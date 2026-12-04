@@ -71,6 +71,8 @@ pub enum DriveError {
     NoFont,
     /// Something this wallet or driver cannot do (yet).
     Unsupported(String),
+    /// A host-side step failed: a host command, a bridge, a file.
+    Host(String),
 }
 
 impl fmt::Display for DriveError {
@@ -91,6 +93,7 @@ impl fmt::Display for DriveError {
             DriveError::Failed { what, seen } => write!(f, "expected {what}; screen: {seen}"),
             DriveError::NoFont => f.write_str("text matching needs a glyph font (`font <file>`)"),
             DriveError::Unsupported(w) => write!(f, "unsupported: {w}"),
+            DriveError::Host(w) => write!(f, "host: {w}"),
         }
     }
 }
@@ -203,6 +206,22 @@ pub fn text_matches(lines: &[String], needle: &str) -> bool {
     all.contains(&squash(needle))
 }
 
+/// Something that runs beside the wallet and has to be serviced as virtual
+/// time passes: a USB bridge to host software ([`crate::bridge`] in the
+/// CLI), a recorder. [`Driver::run`] calls every attachment's
+/// [`Attachment::pump`] after each [`Driver::pump_ns`] of virtual time.
+pub trait Attachment: Send + fmt::Debug {
+    /// Do whatever is due. Must not block.
+    fn pump(&mut self, wallet: &mut dyn Wallet) -> Result<(), String>;
+    /// One line for logs.
+    fn describe(&self) -> String;
+    /// Where host software reaches it (`udp:127.0.0.1:21324`), if anywhere.
+    /// A scenario's `bridge` step puts it in the `BRIDGE` variable.
+    fn endpoint(&self) -> Option<String> {
+        None
+    }
+}
+
 /// Drives one wallet.
 #[derive(Debug)]
 pub struct Driver {
@@ -214,6 +233,10 @@ pub struct Driver {
     pub key_gap_ns: u64,
     /// The slice [`Driver::wait_until`] advances by between checks.
     pub poll_ns: u64,
+    /// The slice [`Driver::run`] advances by between pumps of the
+    /// attachments (1 ms: a USB full-speed frame).
+    pub pump_ns: u64,
+    attachments: Vec<Box<dyn Attachment>>,
     font: Option<Font>,
     mark_rgba: Vec<u8>,
     entropy_mark: Vec<EntropyCount>,
@@ -229,6 +252,8 @@ impl Driver {
             key_down_ns: ms(80),
             key_gap_ns: ms(120),
             poll_ns: ms(10),
+            pump_ns: ms(1),
+            attachments: Vec::new(),
             font: None,
             mark_rgba: Vec::new(),
             entropy_mark: alloc::vec![EntropyCount::default(); n],
@@ -267,11 +292,35 @@ impl Driver {
         self.font.as_ref()
     }
 
-    /// Advance virtual time.
+    /// Advance virtual time (in [`Driver::pump_ns`] slices, pumping the
+    /// attachments after each, when there are any).
     pub fn run(&mut self, ns: u64) -> Result<(), DriveError> {
-        self.wallet.run_for(ns)?;
-        self.now_ns += ns;
+        if self.attachments.is_empty() {
+            self.wallet.run_for(ns)?;
+            self.now_ns += ns;
+            return Ok(());
+        }
+        let mut left = ns;
+        while left > 0 {
+            let step = left.min(self.pump_ns.max(1));
+            self.wallet.run_for(step)?;
+            self.now_ns += step;
+            left -= step;
+            for a in &mut self.attachments {
+                a.pump(self.wallet.as_mut()).map_err(DriveError::Host)?;
+            }
+        }
         Ok(())
+    }
+
+    /// Service `a` from now on, as virtual time passes.
+    pub fn attach(&mut self, a: Box<dyn Attachment>) {
+        self.attachments.push(a);
+    }
+
+    /// The attachments, described.
+    pub fn attachments(&self) -> Vec<String> {
+        self.attachments.iter().map(|a| a.describe()).collect()
     }
 
     /// The current frame.
@@ -407,6 +456,39 @@ impl Driver {
         self.run(self.key_gap_ns)
     }
 
+    /// Drag a finger from (x0, y0) to (x1, y1) over `ns` of virtual time, in
+    /// 16 steps (a touch controller reports every few milliseconds), then
+    /// lift it: a swipe.
+    pub fn swipe(&mut self, x0: u16, y0: u16, x1: u16, y1: u16, ns: u64) -> Result<(), DriveError> {
+        if !self
+            .wallet
+            .model()
+            .input
+            .iter()
+            .any(|i| matches!(i, Input::Touch(_)))
+        {
+            return Err(DriveError::Unsupported(
+                "this model has no touch panel".into(),
+            ));
+        }
+        self.mark();
+        const STEPS: i32 = 16;
+        let lerp = |a: u16, b: u16, k: i32| {
+            (i32::from(a) + (i32::from(b) - i32::from(a)) * k / STEPS) as u16
+        };
+        for k in 0..=STEPS {
+            let (x, y) = (lerp(x0, x1, k), lerp(y0, y1, k));
+            self.wallet.input(InputEvent::Touch { x, y, down: true });
+            self.run(ns / STEPS as u64)?;
+        }
+        self.wallet.input(InputEvent::Touch {
+            x: x1,
+            y: y1,
+            down: false,
+        });
+        self.run(self.key_gap_ns)
+    }
+
     /// Type text: each character is a key whose label is that character
     /// (a keypad digit), or a keyboard key on a model with a keyboard.
     pub fn type_text(&mut self, text: &str) -> Result<(), DriveError> {
@@ -497,6 +579,40 @@ impl Driver {
                 what: format!("{p}"),
                 seen: self.describe(),
             })
+        }
+    }
+
+    /// Run until the screen has not changed for `quiet_ns` (an animation
+    /// has finished), for at most `timeout_ns`. Returns the time it took.
+    pub fn settle(&mut self, quiet_ns: u64, timeout_ns: u64) -> Result<u64, DriveError> {
+        let start = self.now_ns;
+        let mut seen_gen = self.wallet.frame().generation;
+        let mut rgba = self.wallet.frame().rgba.to_vec();
+        let mut since = self.now_ns;
+        loop {
+            if self.now_ns - since >= quiet_ns {
+                return Ok(self.now_ns - start);
+            }
+            if self.now_ns - start >= timeout_ns {
+                return Err(DriveError::Timeout {
+                    what: format!(
+                        "the screen to stay unchanged for {} ms",
+                        quiet_ns / 1_000_000
+                    ),
+                    waited_ns: self.now_ns - start,
+                    seen: self.describe(),
+                });
+            }
+            self.run(self.poll_ns.min(quiet_ns).max(1))?;
+            let f = self.wallet.frame();
+            if f.generation != seen_gen {
+                seen_gen = f.generation;
+                if f.rgba != rgba.as_slice() {
+                    rgba.clear();
+                    rgba.extend_from_slice(f.rgba);
+                    since = self.now_ns;
+                }
+            }
         }
     }
 

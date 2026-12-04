@@ -5,7 +5,7 @@
 //! wltemu inspect <image>           identify and take apart a firmware image
 //! wltemu run <model> <image> [ms]  boot a wallet for `ms` of virtual time
 //!                                  (default 2000) and print its screen
-//!   [--card FILE|blank] [--bridge ckcc[:PATH]]
+//!   [--card FILE|blank] [--bridge ckcc[:PATH]|udp:PORT] [--seed N]
 //!                                  keep running, a microSD card in the
 //!                                  slot, USB bridged for host tools
 //!                                  (src/bin/wltemu/live.rs)
@@ -41,7 +41,7 @@ use wltemu::catalog::MODELS;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]...\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
+        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]|udp:PORT] [--seed N]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]...\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
     );
     ExitCode::from(2)
 }
@@ -66,7 +66,11 @@ fn main() -> ExitCode {
         Some("script") => return done(script::main(rest())),
         Some("matrix") => return done(matrix::main(rest())),
         Some("glyphs") => return done(glyphs::main(rest()).map(|()| true)),
-        Some("run") if args.iter().any(|a| a == "--bridge" || a == "--card") => {
+        Some("run")
+            if args
+                .iter()
+                .any(|a| a == "--bridge" || a == "--card" || a == "--seed") =>
+        {
             return run_live(rest());
         }
         _ => {}
@@ -117,9 +121,9 @@ fn main() -> ExitCode {
     }
 }
 
-/// `run` with `--bridge SPEC` and/or `--card FILE`: the wallet keeps running
-/// (for `ms` if given, else until `quit`) with its USB bridged and the card
-/// in its slot (src/bin/wltemu/live.rs).
+/// `run` with `--bridge SPEC`, `--card FILE` and/or `--seed N`: the wallet
+/// keeps running (for `ms` if given, else until `quit`) with its USB bridged
+/// and the card in its slot (src/bin/wltemu/live.rs).
 fn run_live(mut args: Vec<String>) -> ExitCode {
     let mut opts = match live::take_options(&mut args) {
         Ok(o) => o,
@@ -139,22 +143,27 @@ fn run_live(mut args: Vec<String>) -> ExitCode {
         },
         _ => return usage(),
     };
-    match open_cli(&model, &path) {
+    match open_cli(&model, &path, opts.seed) {
         Ok(w) => live::serve(w, &opts),
         Err(code) => code,
     }
 }
 
 fn run(model: &str, path: &str, ms: u64) -> ExitCode {
-    let mut w = match open_cli(model, path) {
+    let mut w = match open_cli(model, path, None) {
         Ok(w) => w,
         Err(code) => return code,
     };
     run_wallet(w.as_mut(), ms)
 }
 
-/// Build the wallet `run` runs: the image from `path`, `WLTEMU_BOOTLOADER`.
-fn open_cli(model: &str, path: &str) -> Result<Box<dyn wltemu::wallet::Wallet>, ExitCode> {
+/// Build the wallet `run` runs: the image from `path`, `WLTEMU_BOOTLOADER`,
+/// the machine seed.
+fn open_cli(
+    model: &str,
+    path: &str,
+    seed: Option<u64>,
+) -> Result<Box<dyn wltemu::wallet::Wallet>, ExitCode> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) => {
@@ -177,7 +186,11 @@ fn open_cli(model: &str, path: &str) -> Result<Box<dyn wltemu::wallet::Wallet>, 
         }
         None => None,
     };
-    wltemu::wallet::open_with(model, &bytes, boot.as_deref()).map_err(|e| {
+    let opts = wltemu::wallet::OpenOptions {
+        boot: boot.as_deref(),
+        seed,
+    };
+    wltemu::wallet::open_opts(model, &bytes, opts).map_err(|e| {
         eprintln!("{model}: {e}");
         ExitCode::FAILURE
     })

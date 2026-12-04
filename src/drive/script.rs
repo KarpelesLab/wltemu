@@ -104,6 +104,9 @@ pub enum Command {
     Release(String),
     /// `touch x y`: tap the touch panel.
     Touch(u16, u16),
+    /// `swipe x0 y0 x1 y1 [<time>]`: drag across the touch panel (default
+    /// 300 ms).
+    Swipe(u16, u16, u16, u16, u64),
     /// `type 1234`: one key per character.
     Type(String),
     /// `wait <cond> within <time>` (also `boot until <cond> within <time>`).
@@ -121,6 +124,8 @@ pub enum Command {
     Png(String),
     /// `show`: log the screen's hash and text.
     Show,
+    /// `diag`: log the wallet's diagnostics line (PC, faults, USB state).
+    Diag,
     /// `keytime <down> <gap>`: how long `press` holds a key, and the pause.
     KeyTime(u64, u64),
     /// `snapshot <name>`: not supported yet (the `Wallet` trait has no
@@ -132,6 +137,75 @@ pub enum Command {
     UsbExpect(Vec<u8>, u64),
     /// `card ...`: the microSD card (slot 0), see [`CardOp`].
     Card(CardOp),
+    /// `bridge <spec>`: open a bridge (the front end's [`Host::bridge`]) and
+    /// pump it from now on.
+    Bridge(String),
+    /// `env NAME value`: a variable, exported to host commands.
+    Env(String, String),
+    /// `capture NAME <what>` / `append NAME <what>`: text into a variable.
+    Capture {
+        /// The variable.
+        name: String,
+        /// Add to it (space-separated) instead of replacing it.
+        append: bool,
+        /// Where the text comes from.
+        from: Source,
+    },
+    /// `host start [@name] <cmd>`: a host command in the background.
+    HostStart(String, String),
+    /// `host run [@name] <cmd>`: start it, wait (within the `host timeout`),
+    /// fail unless it exits 0.
+    HostRun(String, String),
+    /// `host wait [@name] [within <time>]`: run the wallet until it exits.
+    HostWait(String, u64),
+    /// `host send [@name] <text>`: a line to its standard input.
+    HostSend(String, String),
+    /// `host type [@name] <text>`: characters to its standard input, no
+    /// newline (for a program that reads key by key).
+    HostType(String, String),
+    /// `host kill [@name]`.
+    HostKill(String),
+    /// `host timeout <time>`: the default for `host run` / `host wait`.
+    HostTimeout(u64),
+    /// `expect host [@name] exit [== n]` (default 0).
+    HostExit(String, i32),
+    /// `expect host [@name] output ~ "text"` (`!~` negated).
+    HostOutput(String, String, bool),
+    /// `repeat <n>`: run the block up to `end` n times (`break if` leaves
+    /// it early).
+    Repeat(u32),
+    /// `settle <time> [within <time>]`: run until the screen has not changed
+    /// for that long (an animation is over).
+    Settle(u64, u64),
+    /// `end` of a `repeat` block.
+    End,
+    /// `break if <cond>`: leave the innermost `repeat` when it holds.
+    BreakIf(Cond),
+    /// `fail <message>`: stop the scenario here.
+    Fail(String),
+}
+
+/// Where `capture` takes its text from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Source {
+    /// The screen, or a region of it, read with the font: its non-empty
+    /// lines joined by ` | ` (or line `n` only, from 0); with `nospace`,
+    /// without the spaces read inside it (a word in a large font, whose
+    /// letter gaps can be as wide as the font's space).
+    Screen(Option<Rect>, Option<usize>, bool),
+    /// A host command's output: its last non-empty line, trimmed.
+    HostOutput(String),
+}
+
+/// What `break if` tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cond {
+    /// A screen condition.
+    Screen(Predicate),
+    /// `host [@name] exited`.
+    HostExited(String),
+    /// `host [@name] output ~ "text"`.
+    HostOutput(String, String),
 }
 
 /// What a `card` step does. Images and files are named as the front end
@@ -183,6 +257,11 @@ pub struct Scenario {
     pub seed: Option<u64>,
     /// `font <file>`: the front end loads it.
     pub font: Option<String>,
+    /// `bootloader <path | auto | none>`: boot code for an image that does
+    /// not carry its own (a Trezor Model T's): a file, the one the vendor's
+    /// manifest names for the image (`auto`), or none (direct boot). The
+    /// front end resolves it.
+    pub bootloader: Option<String>,
     /// The steps, in order.
     pub steps: Vec<Step>,
 }
@@ -373,6 +452,21 @@ fn command(w: &[String]) -> Result<Command, String> {
             ),
             _ => return Err("touch wants x y".into()),
         },
+        "swipe" => {
+            let n = |k: usize| -> Result<u16, String> {
+                w.get(k)
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| "swipe wants x0 y0 x1 y1 [<time>]".to_string())
+            };
+            let t = match w.get(5) {
+                Some(t) => dur(t)?,
+                None => super::ms(300),
+            };
+            if w.len() > 6 {
+                return Err("swipe wants x0 y0 x1 y1 [<time>]".into());
+            }
+            Command::Swipe(n(1)?, n(2)?, n(3)?, n(4)?, t)
+        }
         "wait" | "boot" => {
             let rest = match w.get(1).map(String::as_str) {
                 Some("until") => &w[2..],
@@ -382,6 +476,7 @@ fn command(w: &[String]) -> Result<Command, String> {
             let t = within(&rest[n..])?.ok_or("wait needs `within <time>`")?;
             Command::Wait(p, t)
         }
+        "expect" if w.get(1).is_some_and(|s| s == "host") => host_cond(&w[2..])?,
         "expect" if w.get(1).is_some_and(|s| s == "entropy") => {
             let [_, _, src, ctr, op, n] = w else {
                 return Err("expect entropy <source> <draws|delivered|internal> <op> <n>".into());
@@ -421,6 +516,7 @@ fn command(w: &[String]) -> Result<Command, String> {
         },
         "png" => Command::Png(one("file name")?),
         "show" => Command::Show,
+        "diag" => Command::Diag,
         "keytime" => match w {
             [_, d, g] => Command::KeyTime(dur(d)?, dur(g)?),
             _ => return Err("keytime wants <down> <gap>".into()),
@@ -453,12 +549,234 @@ fn command(w: &[String]) -> Result<Command, String> {
                 );
             }
         }),
+        "bridge" => Command::Bridge(one("spec (udp:21324)")?),
+        "env" => match w {
+            [_, n, v @ ..] if valid_name(n) => Command::Env(n.clone(), v.join(" ")),
+            _ => return Err("env wants NAME value".into()),
+        },
+        "capture" | "append" => {
+            let append = w[0] == "append";
+            let [_, name, rest @ ..] = w else {
+                return Err(format!("{} wants NAME and what to read", w[0]));
+            };
+            if !valid_name(name) {
+                return Err(format!("{name:?} is not a variable name"));
+            }
+            let from = match rest.first().map(String::as_str) {
+                Some("host") => {
+                    let (p, r) = proc_name(&rest[1..]);
+                    match r {
+                        [o] if o == "output" => Source::HostOutput(p),
+                        _ => return Err("capture NAME host [@name] output".into()),
+                    }
+                }
+                Some("screen") => {
+                    let (l, ns) = line_no(&rest[1..])?;
+                    Source::Screen(None, l, ns)
+                }
+                Some("region") if rest.len() >= 5 => {
+                    let n = |k: usize| -> Result<u16, String> {
+                        rest[k]
+                            .parse()
+                            .map_err(|_| "capture NAME region x y w h [line n]".to_string())
+                    };
+                    let r = Rect {
+                        x: n(1)?,
+                        y: n(2)?,
+                        w: n(3)?,
+                        h: n(4)?,
+                    };
+                    let (l, ns) = line_no(&rest[5..])?;
+                    Source::Screen(Some(r), l, ns)
+                }
+                _ => return Err("capture NAME screen|region x y w h|host [@name] output".into()),
+            };
+            Command::Capture {
+                name: name.clone(),
+                append,
+                from,
+            }
+        }
+        "host" => {
+            let sub = w.get(1).map(String::as_str).unwrap_or("");
+            let (p, rest) = proc_name(&w[2.min(w.len())..]);
+            match sub {
+                "start" | "run" if !rest.is_empty() => {
+                    let cmd = rest.join(" ");
+                    if sub == "start" {
+                        Command::HostStart(p, cmd)
+                    } else {
+                        Command::HostRun(p, cmd)
+                    }
+                }
+                "wait" => Command::HostWait(p, within(rest)?.unwrap_or(0)),
+                "send" => Command::HostSend(p, rest.join(" ")),
+                "type" => Command::HostType(p, rest.join(" ")),
+                "kill" if rest.is_empty() => Command::HostKill(p),
+                "timeout" => match rest {
+                    [t] => Command::HostTimeout(dur(t)?),
+                    _ => return Err("host timeout <time>".into()),
+                },
+                _ => {
+                    return Err(
+                        "host start|run [@name] <cmd> | host wait [@name] [within <time>] | host send [@name] <text> | host kill [@name] | host timeout <time>"
+                            .into(),
+                    );
+                }
+            }
+        }
+        "repeat" => Command::Repeat(one("count")?.parse().map_err(|_| "repeat wants a count")?),
+        "end" if w.len() == 1 => Command::End,
+        "break" => match w.get(1).map(String::as_str) {
+            Some("if") => Command::BreakIf(cond(&w[2..])?),
+            _ => return Err("break if <condition>".into()),
+        },
+        "fail" => Command::Fail(w[1..].join(" ")),
+        "settle" => match w {
+            [_, t, rest @ ..] => {
+                Command::Settle(dur(t)?, within(rest)?.unwrap_or(super::ms(10_000)))
+            }
+            _ => return Err("settle <time> [within <time>]".into()),
+        },
         other => return Err(format!("unknown command {other:?}")),
     })
 }
 
+/// `host start|run`: the command line is handed to the shell as written
+/// (quotes and all), not as the words the scenario parser split it into.
+fn shell_verbatim(c: Command, raw: &str) -> Command {
+    let rest = |named: bool| {
+        // Skip `host`, `start|run` and the `@name`, then drop a trailing
+        // comment (a `#` after whitespace, outside quotes).
+        let mut t = raw.trim_start();
+        for _ in 0..(2 + usize::from(named)) {
+            t = t.trim_start();
+            t = &t[t.find(char::is_whitespace).unwrap_or(t.len())..];
+        }
+        let t = t.trim();
+        let (mut quote, mut prev_ws) = (None, true);
+        let mut end = t.len();
+        for (i, ch) in t.char_indices() {
+            match (quote, ch) {
+                (None, '"' | '\'') => quote = Some(ch),
+                (Some(q), c) if c == q => quote = None,
+                (None, '#') if prev_ws => {
+                    end = i;
+                    break;
+                }
+                _ => {}
+            }
+            prev_ws = ch.is_whitespace();
+        }
+        String::from(t[..end].trim_end())
+    };
+    let named = raw
+        .split_whitespace()
+        .nth(2)
+        .is_some_and(|w| w.starts_with('@'));
+    match c {
+        Command::HostStart(p, _) => Command::HostStart(p, rest(named)),
+        Command::HostRun(p, _) => Command::HostRun(p, rest(named)),
+        o => o,
+    }
+}
+
+/// A variable name: letters, digits, `_`, not starting with a digit.
+fn valid_name(n: &str) -> bool {
+    n.chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// An optional `@name` (a host process); the default is `host`.
+fn proc_name(w: &[String]) -> (String, &[String]) {
+    match w.first().and_then(|s| s.strip_prefix('@')) {
+        Some(n) if !n.is_empty() => (n.into(), &w[1..]),
+        _ => ("host".into(), w),
+    }
+}
+
+/// An optional `line <n>` and an optional `nospace`.
+fn line_no(w: &[String]) -> Result<(Option<usize>, bool), String> {
+    let (mut line, mut nospace) = (None, false);
+    let mut i = 0;
+    while i < w.len() {
+        match w[i].as_str() {
+            "nospace" => nospace = true,
+            "line" if i + 1 < w.len() => {
+                line = Some(
+                    w[i + 1]
+                        .parse()
+                        .map_err(|_| format!("{:?} is not a line number", w[i + 1]))?,
+                );
+                i += 1;
+            }
+            _ => return Err(format!("unexpected {:?}", w[i..].join(" "))),
+        }
+        i += 1;
+    }
+    Ok((line, nospace))
+}
+
+/// `expect host ...` and `break if host ...`: the words after `host`.
+fn host_cond(w: &[String]) -> Result<Command, String> {
+    let (p, rest) = proc_name(w);
+    Ok(match rest {
+        [e] if e == "exit" => Command::HostExit(p, 0),
+        [e, op, n] if e == "exit" && op == "==" => {
+            Command::HostExit(p, n.parse().map_err(|_| format!("{n:?} is not a number"))?)
+        }
+        [o, op, t] if o == "output" && (op == "~" || op == "!~") => {
+            Command::HostOutput(p, t.clone(), op == "!~")
+        }
+        _ => return Err("expect host [@name] exit [== n] | output ~ \"text\"".into()),
+    })
+}
+
+fn cond(w: &[String]) -> Result<Cond, String> {
+    if w.first().is_some_and(|s| s == "host") {
+        let (p, rest) = proc_name(&w[1..]);
+        return match rest {
+            [e] if e == "exited" => Ok(Cond::HostExited(p)),
+            [o, op, t] if o == "output" && op == "~" => Ok(Cond::HostOutput(p, t.clone())),
+            _ => Err("break if host [@name] exited | host [@name] output ~ \"text\"".into()),
+        };
+    }
+    let (p, n) = predicate(w)?;
+    if n != w.len() {
+        return Err(format!("unexpected {:?}", w[n..].join(" ")));
+    }
+    Ok(Cond::Screen(p))
+}
+
 /// Parse a scenario. Every bad line is reported, not just the first.
 pub fn parse(text: &str) -> Result<Scenario, Vec<ParseError>> {
+    parse_with(text, &mut |_| {
+        Err(String::from("`include` is not supported by this front end"))
+    })
+}
+
+/// How deep `include` may nest.
+const MAX_INCLUDE: usize = 8;
+
+/// [`parse`], with `include <file>` lines: `read` returns the named file's
+/// text (the front end resolves the name). The included file's steps run in
+/// its place, each reported at the `include` line with the file and its own
+/// line in its source; its header directives apply where the including file
+/// gives none.
+pub fn parse_with(
+    text: &str,
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<Scenario, Vec<ParseError>> {
+    parse_depth(text, read, 0)
+}
+
+fn parse_depth(
+    text: &str,
+    read: &mut dyn FnMut(&str) -> Result<String, String>,
+    depth: usize,
+) -> Result<Scenario, Vec<ParseError>> {
     let mut s = Scenario::default();
     let mut errors = Vec::new();
     for (n, raw) in text.lines().enumerate() {
@@ -482,11 +800,40 @@ pub fn parse(text: &str) -> Result<Scenario, Vec<ParseError>> {
             "model" => header(&mut s.model, &mut err),
             "image" => header(&mut s.image, &mut err),
             "font" => header(&mut s.font, &mut err),
+            "bootloader" => header(&mut s.bootloader, &mut err),
             "seed" => match w.get(1).and_then(|v| v.parse().ok()) {
                 Some(v) if w.len() == 2 => s.seed = Some(v),
                 _ => err("seed wants a number".into()),
             },
-            _ => match command(&w) {
+            "include" => match &w[..] {
+                [_, f] if depth < MAX_INCLUDE => match read(f) {
+                    Ok(t) => match parse_depth(&t, read, depth + 1) {
+                        Ok(inner) => {
+                            s.model = s.model.take().or(inner.model);
+                            s.image = s.image.take().or(inner.image);
+                            s.font = s.font.take().or(inner.font);
+                            s.bootloader = s.bootloader.take().or(inner.bootloader);
+                            s.seed = s.seed.or(inner.seed);
+                            for st in inner.steps {
+                                s.steps.push(Step {
+                                    line,
+                                    source: format!("{f}:{}: {}", st.line, st.source),
+                                    command: st.command,
+                                });
+                            }
+                        }
+                        Err(es) => {
+                            for e in es {
+                                err(format!("{f}:{}: {}", e.line, e.msg));
+                            }
+                        }
+                    },
+                    Err(e) => err(format!("include {f}: {e}")),
+                },
+                [_, _] => err(format!("include nests deeper than {MAX_INCLUDE}")),
+                _ => err("include wants one file".into()),
+            },
+            _ => match command(&w).map(|c| shell_verbatim(c, raw)) {
                 Ok(command) => s.steps.push(Step {
                     line,
                     source: raw.trim().into(),
@@ -496,14 +843,41 @@ pub fn parse(text: &str) -> Result<Scenario, Vec<ParseError>> {
             },
         }
     }
+    let mut open: Vec<usize> = Vec::new();
+    for st in &s.steps {
+        match st.command {
+            Command::Repeat(_) => open.push(st.line),
+            Command::End if open.pop().is_none() => errors.push(ParseError {
+                line: st.line,
+                msg: "`end` without `repeat`".into(),
+            }),
+            Command::BreakIf(_) if open.is_empty() => errors.push(ParseError {
+                line: st.line,
+                msg: "`break` outside `repeat`".into(),
+            }),
+            _ => {}
+        }
+    }
+    for line in open {
+        errors.push(ParseError {
+            line,
+            msg: "`repeat` without `end`".into(),
+        });
+    }
     if errors.is_empty() {
+        errors.sort_by_key(|e| e.line);
         Ok(s)
     } else {
+        errors.sort_by_key(|e| e.line);
         Err(errors)
     }
 }
 
 /// Side effects a scenario asks of the front end (the library does no I/O).
+///
+/// Only `save` is required; the host-command and bridge methods default to
+/// "not supported here", so a front end without processes or sockets (the
+/// browser, a test) still runs every scenario that does not use them.
 pub trait Host {
     /// Save a file the scenario produced (`png`, `card get`).
     fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
@@ -515,6 +889,37 @@ pub trait Host {
     /// A line for the log (`show`, warnings).
     fn log(&mut self, line: &str) {
         let _ = line;
+    }
+    /// Start host command `cmd` (a shell command line) in the background as
+    /// process `name`, with `env` added to its environment.
+    fn start(&mut self, name: &str, cmd: &str, env: &[(String, String)]) -> Result<(), String> {
+        let _ = (name, cmd, env);
+        Err("host commands are not supported by this front end".into())
+    }
+    /// Its exit code once it has exited (`None` while it runs). Never blocks.
+    fn exited(&mut self, name: &str) -> Result<Option<i32>, String> {
+        let _ = name;
+        Err("host commands are not supported by this front end".into())
+    }
+    /// Everything it wrote so far, standard output and error interleaved.
+    fn output(&mut self, name: &str) -> Result<String, String> {
+        let _ = name;
+        Err("host commands are not supported by this front end".into())
+    }
+    /// Write `text` to its standard input.
+    fn write(&mut self, name: &str, text: &str) -> Result<(), String> {
+        let _ = (name, text);
+        Err("host commands are not supported by this front end".into())
+    }
+    /// Stop it.
+    fn kill(&mut self, name: &str) -> Result<(), String> {
+        let _ = name;
+        Err("host commands are not supported by this front end".into())
+    }
+    /// Open a bridge from its spec (`udp:21324`).
+    fn bridge(&mut self, spec: &str) -> Result<Box<dyn super::Attachment>, String> {
+        let _ = spec;
+        Err("bridges are not supported by this front end".into())
     }
 }
 
@@ -599,21 +1004,274 @@ fn source_index(d: &Driver, src: &str) -> Option<usize> {
     })
 }
 
+/// What a run carries between steps beyond the driver.
+#[derive(Debug)]
+struct State {
+    vars: Vec<(String, String)>,
+    host_timeout: u64,
+    /// Host processes whose output is in the log already.
+    logged: Vec<String>,
+}
+
+impl State {
+    fn set(&mut self, name: &str, value: String) {
+        match self.vars.iter_mut().find(|(n, _)| n == name) {
+            Some(v) => v.1 = value,
+            None => self.vars.push((name.into(), value)),
+        }
+    }
+
+    /// `$NAME` and `${NAME}` replaced by their values (unknown ones stay).
+    fn expand(&self, s: &str) -> String {
+        let mut out = String::new();
+        let mut rest = s;
+        while let Some(i) = rest.find('$') {
+            out.push_str(&rest[..i]);
+            let after = &rest[i + 1..];
+            let (name, used) = if let Some(b) = after.strip_prefix('{') {
+                match b.find('}') {
+                    Some(j) => (&b[..j], j + 2),
+                    None => ("", 0),
+                }
+            } else {
+                let j = after
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .unwrap_or(after.len());
+                (&after[..j], j)
+            };
+            match self.vars.iter().find(|(n, _)| n == name) {
+                Some((_, v)) if !name.is_empty() => out.push_str(v),
+                _ => {
+                    out.push('$');
+                    out.push_str(&after[..used]);
+                }
+            }
+            rest = &after[used..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    fn expand_pred(&self, p: &Predicate) -> Predicate {
+        match p {
+            Predicate::Text(t) => Predicate::Text(self.expand(t)),
+            Predicate::RegionText(r, t) => Predicate::RegionText(*r, self.expand(t)),
+            Predicate::Not(q) => Predicate::Not(Box::new(self.expand_pred(q))),
+            o => o.clone(),
+        }
+    }
+}
+
+fn host_err(e: String) -> DriveError {
+    DriveError::Host(e)
+}
+
+/// A failed write to a process: most often it has exited, so say what it
+/// said last.
+fn host_fail(host: &mut dyn Host, p: &str, e: String) -> DriveError {
+    let out = host.output(p).unwrap_or_default();
+    DriveError::Host(format!("{e}; its last output: {:?}", tail(&out, 5)))
+}
+
+/// The last `n` lines of a process's output, for error messages.
+fn tail(out: &str, n: usize) -> String {
+    let t: Vec<&str> = out.lines().rev().take(n).collect();
+    t.into_iter().rev().collect::<Vec<_>>().join(" / ")
+}
+
+/// Run the wallet until host process `name` exits, for at most `t`.
+fn host_wait(
+    d: &mut Driver,
+    host: &mut dyn Host,
+    name: &str,
+    t: u64,
+    st: &mut State,
+) -> Result<i32, DriveError> {
+    let start = d.now_ns();
+    loop {
+        if let Some(code) = host.exited(name).map_err(host_err)? {
+            // Its output goes to the log once, when it is seen to exit.
+            if !st.logged.iter().any(|n| n == name) {
+                st.logged.push(name.into());
+                for l in host.output(name).unwrap_or_default().lines() {
+                    host.log(&format!("[{name}] {l}"));
+                }
+                host.log(&format!("[{name}] exit {code}"));
+            }
+            return Ok(code);
+        }
+        if d.now_ns() - start >= t {
+            let out = host.output(name).unwrap_or_default();
+            return Err(DriveError::Timeout {
+                what: format!("host process {name} to exit"),
+                waited_ns: d.now_ns() - start,
+                seen: format!("{}; its last output: {:?}", d.describe(), tail(&out, 5)),
+            });
+        }
+        d.run(d.poll_ns)?;
+    }
+}
+
+fn read_text(d: &Driver, r: Option<Rect>, line: Option<usize>) -> Result<String, DriveError> {
+    let font = d.font().ok_or(DriveError::NoFont)?;
+    let mut bm = d.bitmap();
+    if let Some(r) = r {
+        bm = bm.crop(
+            usize::from(r.x),
+            usize::from(r.y),
+            usize::from(r.w),
+            usize::from(r.h),
+        );
+    }
+    let lines = font.read(&bm);
+    let lines: Vec<&str> = lines
+        .iter()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
+    Ok(match line {
+        Some(n) => lines.get(n).copied().unwrap_or("").into(),
+        None => lines.join(" | "),
+    })
+}
+
+fn check_cond(d: &Driver, st: &State, host: &mut dyn Host, c: &Cond) -> Result<bool, DriveError> {
+    Ok(match c {
+        Cond::Screen(p) => d.check(&st.expand_pred(p))?,
+        Cond::HostExited(n) => host.exited(n).map_err(host_err)?.is_some(),
+        Cond::HostOutput(n, t) => host.output(n).map_err(host_err)?.contains(&st.expand(t)),
+    })
+}
+
 fn step(
     d: &mut Driver,
     cmd: &Command,
     host: &mut dyn Host,
     log: &mut Vec<String>,
+    st: &mut State,
 ) -> Result<(), DriveError> {
     match cmd {
+        Command::Repeat(_) | Command::End | Command::BreakIf(_) => Ok(()),
+        Command::Settle(quiet, t) => d.settle(*quiet, *t).map(|_| ()),
+        Command::Fail(m) => Err(DriveError::Failed {
+            what: st.expand(m),
+            seen: d.describe(),
+        }),
+        Command::Bridge(spec) => {
+            let b = host.bridge(spec).map_err(host_err)?;
+            host.log(&format!("bridge {}", b.describe()));
+            if let Some(e) = b.endpoint() {
+                st.set("BRIDGE", e);
+            }
+            d.attach(b);
+            Ok(())
+        }
+        Command::Env(n, v) => {
+            let v = st.expand(v);
+            st.set(n, v);
+            Ok(())
+        }
+        Command::Capture { name, append, from } => {
+            let text = match from {
+                Source::Screen(r, line, nospace) => {
+                    let t = read_text(d, *r, *line)?;
+                    if *nospace {
+                        t.chars().filter(|c| !c.is_whitespace()).collect()
+                    } else {
+                        t
+                    }
+                }
+                Source::HostOutput(p) => host
+                    .output(p)
+                    .map_err(host_err)?
+                    .lines()
+                    .map(str::trim)
+                    .rfind(|l| !l.is_empty())
+                    .unwrap_or("")
+                    .into(),
+            };
+            let v = match st.vars.iter().find(|(n, _)| n == name) {
+                Some((_, old)) if *append && !old.is_empty() => format!("{old} {text}"),
+                _ => text,
+            };
+            let l = format!("{name} = {v:?}");
+            host.log(&l);
+            log.push(l);
+            st.set(name, v);
+            Ok(())
+        }
+        Command::HostStart(p, c) => {
+            st.logged.retain(|n| n != p);
+            host.start(p, c, &st.vars).map_err(host_err)
+        }
+        Command::HostRun(p, c) => {
+            st.logged.retain(|n| n != p);
+            host.start(p, c, &st.vars).map_err(host_err)?;
+            let code = host_wait(d, host, p, st.host_timeout, st)?;
+            if code == 0 {
+                Ok(())
+            } else {
+                let out = host.output(p).unwrap_or_default();
+                Err(DriveError::Host(format!(
+                    "{p} exited with {code}; its last output: {:?}",
+                    tail(&out, 5)
+                )))
+            }
+        }
+        Command::HostWait(p, t) => {
+            let t = if *t == 0 { st.host_timeout } else { *t };
+            host_wait(d, host, p, t, st).map(|_| ())
+        }
+        Command::HostSend(p, text) => {
+            let mut line = st.expand(text);
+            line.push('\n');
+            host.write(p, &line).map_err(|e| host_fail(host, p, e))
+        }
+        Command::HostType(p, text) => host
+            .write(p, &st.expand(text))
+            .map_err(|e| host_fail(host, p, e)),
+        Command::HostKill(p) => host.kill(p).map_err(host_err),
+        Command::HostTimeout(t) => {
+            st.host_timeout = *t;
+            Ok(())
+        }
+        Command::HostExit(p, want) => match host.exited(p).map_err(host_err)? {
+            Some(c) if c == *want => Ok(()),
+            got => Err(DriveError::Failed {
+                what: format!("host process {p} exited with {want}"),
+                seen: match got {
+                    Some(c) => format!(
+                        "exit {c}; its last output: {:?}",
+                        tail(&host.output(p).unwrap_or_default(), 5)
+                    ),
+                    None => "still running".into(),
+                },
+            }),
+        },
+        Command::HostOutput(p, t, negate) => {
+            let out = host.output(p).map_err(host_err)?;
+            let t = st.expand(t);
+            if out.contains(&t) != *negate {
+                Ok(())
+            } else {
+                Err(DriveError::Failed {
+                    what: format!(
+                        "host process {p} output {} {t:?}",
+                        if *negate { "!~" } else { "~" }
+                    ),
+                    seen: format!("output ends {:?}", tail(&out, 8)),
+                })
+            }
+        }
         Command::Run(ns) => d.run(*ns),
         Command::Press(k) => d.press(k),
         Command::Hold(k) => d.hold(k),
         Command::Release(k) => d.release(k),
         Command::Touch(x, y) => d.touch(*x, *y),
-        Command::Type(t) => d.type_text(t),
-        Command::Wait(p, t) => d.wait_until(p, *t).map(|_| ()),
-        Command::Expect(p) => d.expect(p),
+        Command::Swipe(x0, y0, x1, y1, t) => d.swipe(*x0, *y0, *x1, *y1, *t),
+        Command::Type(t) => d.type_text(&st.expand(t)),
+        Command::Wait(p, t) => d.wait_until(&st.expand_pred(p), *t).map(|_| ()),
+        Command::Expect(p) => d.expect(&st.expand_pred(p)),
         Command::Mark => {
             d.mark();
             Ok(())
@@ -649,14 +1307,22 @@ fn step(
                 })
             }
         }
-        Command::Png(name) => host
-            .save(name, &d.png())
-            .map_err(|e| DriveError::Unsupported(format!("cannot save {name}: {e}"))),
+        Command::Png(name) => {
+            let name = st.expand(name);
+            host.save(&name, &d.png())
+                .map_err(|e| DriveError::Host(format!("cannot save {name}: {e}")))
+        }
         Command::Show => {
             let mut l = format!("t={} ms {}", d.now_ns() / 1_000_000, d.describe());
             if d.font().is_none() {
                 l += " (no font)";
             }
+            host.log(&l);
+            log.push(l);
+            Ok(())
+        }
+        Command::Diag => {
+            let l = format!("t={} ms {}", d.now_ns() / 1_000_000, d.wallet().diag());
             host.log(&l);
             log.push(l);
             Ok(())
@@ -789,6 +1455,24 @@ fn card_files(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), Dr
     }
 }
 
+/// The index of the `end` matching the `repeat` at `start`.
+fn block_end(steps: &[Step], start: usize) -> usize {
+    let mut depth = 0;
+    for (i, st) in steps.iter().enumerate().skip(start) {
+        match st.command {
+            Command::Repeat(_) => depth += 1,
+            Command::End => {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+    }
+    steps.len()
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
@@ -798,25 +1482,62 @@ fn hex(b: &[u8]) -> String {
 /// first failure.
 pub fn run(s: &Scenario, d: &mut Driver, host: &mut dyn Host) -> Outcome {
     let mut out = Outcome::default();
-    if s.seed.is_some() {
-        let l = String::from(
-            "note: `seed` is recorded but not applied (the Wallet trait has no seed input yet)",
-        );
-        host.log(&l);
-        out.log.push(l);
-    }
-    for st in &s.steps {
-        let r = step(d, &st.command, host, &mut out.log);
+    let mut state = State {
+        vars: Vec::new(),
+        host_timeout: 60_000_000_000,
+        logged: Vec::new(),
+    };
+    // `repeat` blocks: (index of the `repeat`, passes left).
+    let mut loops: Vec<(usize, u32)> = Vec::new();
+    let mut pc = 0;
+    while pc < s.steps.len() {
+        let st = &s.steps[pc];
+        let mut r = step(d, &st.command, host, &mut out.log, &mut state);
+        let mut next = pc + 1;
+        match &st.command {
+            Command::Repeat(n) => {
+                if *n == 0 {
+                    next = block_end(&s.steps, pc) + 1;
+                } else {
+                    loops.push((pc, *n));
+                }
+            }
+            Command::End => {
+                if let Some((start, left)) = loops.last_mut() {
+                    *left -= 1;
+                    if *left > 0 {
+                        next = *start + 1;
+                    } else {
+                        loops.pop();
+                    }
+                }
+            }
+            Command::BreakIf(c) if r.is_ok() => match check_cond(d, &state, host, c) {
+                Ok(true) => {
+                    if let Some((start, _)) = loops.pop() {
+                        next = block_end(&s.steps, start) + 1;
+                    }
+                }
+                Ok(false) => {}
+                Err(e) => r = Err(e),
+            },
+            _ => {}
+        }
         let failed = r.is_err();
-        out.steps.push(StepResult {
-            line: st.line,
-            source: st.source.clone(),
-            at_ns: d.now_ns(),
-            error: r.err().map(|e| e.to_string()),
-        });
+        // Inside loops, a step's pass is recorded once per line, so a report
+        // stays readable; failures are always recorded.
+        if failed || loops.is_empty() || !out.steps.iter().any(|x| x.line == st.line) {
+            out.steps.push(StepResult {
+                line: st.line,
+                source: st.source.clone(),
+                at_ns: d.now_ns(),
+                error: r.err().map(|e| e.to_string()),
+            });
+        }
         if failed {
             break;
         }
+        pc = next;
     }
     out.virtual_ns = d.now_ns();
     out.final_hash = d.frame_hash();

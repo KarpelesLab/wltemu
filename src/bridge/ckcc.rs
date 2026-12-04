@@ -201,6 +201,10 @@ impl Bridge for CkccBridge {
         Ok(())
     }
 
+    fn endpoint(&self) -> Option<String> {
+        Some(format!("ckcc:{}", self.path.display()))
+    }
+
     fn describe(&self) -> String {
         format!(
             "ckcc {}: {} reports to the device, {} to the host, {} dropped before the device was configured",

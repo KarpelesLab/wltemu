@@ -106,9 +106,13 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
 
     // Fetch first, sequentially: the network is the slow, flaky part, and a
     // failed fetch is a reported result, not a crash.
-    let mut images: Vec<(fw::Entry, Result<Vec<u8>, String>)> = Vec::new();
+    // Per version: the image and the boot code its scenario asks for.
+    type Fetched = Result<(Vec<u8>, Option<Vec<u8>>), String>;
+    let mut images: Vec<(fw::Entry, Fetched)> = Vec::new();
     for e in chosen {
-        let r = fw::fetch(&cache, &e).map(|(_, b)| b);
+        let r = fw::fetch(&cache, &e).and_then(|(_, b)| {
+            cli_script::bootloader(&l, &model, &cache, Some(&e)).map(|boot| (b, boot))
+        });
         if let Err(err) = &r {
             eprintln!("  {}: {err}", e.label());
         }
@@ -127,13 +131,16 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                     let (e, img) = &images[i];
                     let started = Instant::now();
                     let dir = out.join(safe(&e.label()));
-                    let mut host = DirHost {
-                        dir: dir.clone(),
-                        echo: false,
-                        inputs: l.dir.clone(),
-                    };
-                    let outcome = img.as_ref().map_err(Clone::clone).and_then(|b| {
-                        cli_script::run_one(&l.scenario, &model, b, font.clone(), &mut host)
+                    let mut host = DirHost::new(dir.clone(), false, l.dir.clone());
+                    let outcome = img.as_ref().map_err(Clone::clone).and_then(|(b, boot)| {
+                        cli_script::run_one(
+                            &l.scenario,
+                            &model,
+                            b,
+                            boot.as_deref(),
+                            font.clone(),
+                            &mut host,
+                        )
                     });
                     let (outcome, screen) = match outcome {
                         Ok((o, d)) => {

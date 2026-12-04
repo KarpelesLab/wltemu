@@ -1,7 +1,13 @@
 //! `wltemu script <file>`: run one scenario (docs/automation.md).
 
+use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+use wltemu::drive::Attachment;
 
 use wltemu::drive::glyph::Font;
 use wltemu::drive::script::{self, Host, Outcome, Scenario};
@@ -18,7 +24,20 @@ pub struct Loaded {
 
 pub fn load(path: &str) -> Result<Loaded, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let scenario = script::parse(&text).map_err(|errs| {
+    // `include <file>`: relative to the including scenario's directory.
+    let base = Path::new(path)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let mut read = |f: &str| {
+        let p = if Path::new(f).is_absolute() {
+            PathBuf::from(f)
+        } else {
+            base.join(f)
+        };
+        std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let scenario = script::parse_with(&text, &mut read).map_err(|errs| {
         errs.iter()
             .map(|e| format!("{path}:{}: {}", e.line, e.msg))
             .collect::<Vec<_>>()
@@ -77,12 +96,13 @@ pub fn font(l: &Loaded, over: Option<&str>) -> Result<Option<Font>, String> {
 
 /// The image a scenario names: a path (relative to the scenario), or
 /// `fw:<version>[:factory]` from the firmware cache.
-pub fn image(
+/// Also the published entry it came from (for `fw:`).
+pub fn image_entry(
     l: &Loaded,
     model: &str,
     cache: &Cache,
     over: Option<&str>,
-) -> Result<(String, Vec<u8>), String> {
+) -> Result<(String, Vec<u8>, Option<fw::Entry>), String> {
     let spec = over
         .map(str::to_string)
         .or_else(|| l.scenario.image.clone())
@@ -101,7 +121,7 @@ pub fn image(
         let e = fw::find(&list, v, factory, None)
             .ok_or_else(|| format!("{model}: no published image {v:?}"))?;
         let (_, b) = fw::fetch(cache, e)?;
-        return Ok((e.label(), b));
+        return Ok((e.label(), b, Some(e.clone())));
     }
     let p = if over.is_some() || Path::new(&spec).is_absolute() {
         PathBuf::from(&spec)
@@ -109,27 +129,241 @@ pub fn image(
         l.dir.join(&spec)
     };
     std::fs::read(&p)
-        .map(|b| (spec.clone(), b))
+        .map(|b| (spec.clone(), b, None))
         .map_err(|e| format!("{}: {e}", p.display()))
 }
 
-/// Saves `png` outputs under a directory, and reads the files a scenario
-/// names (`card insert`, `card put`) relative to the scenario's own.
+/// The boot code a scenario's `bootloader` line asks for: `None` (the board
+/// chooses), a file (relative to the scenario), `none` (direct boot, an
+/// empty slice), or `auto`: the bootloader file data.trezor.io publishes for
+/// the version the image's manifest entry names (docs/firmware.md), cached
+/// and checked like an image (first-seen SHA-256: Trezor publishes no
+/// checksum for it either).
+pub fn bootloader(
+    l: &Loaded,
+    model: &str,
+    cache: &Cache,
+    entry: Option<&fw::Entry>,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(spec) = l.scenario.bootloader.as_deref() else {
+        return Ok(None);
+    };
+    match spec {
+        "none" | "direct" => Ok(Some(Vec::new())),
+        "auto" => {
+            let e = entry.ok_or("`bootloader auto` needs a published image (`image fw:...`)")?;
+            let v = e
+                .note
+                .split("bootloader ")
+                .nth(1)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| format!("{}: the manifest names no bootloader", e.label()))?;
+            let m = wltemu::catalog::model(model).ok_or("unknown model")?;
+            let slug = m.internal.to_ascii_lowercase();
+            let file = format!("bootloader-{slug}-{v}.bin");
+            let b = fw::Entry {
+                source: "trezor".into(),
+                version: v.into(),
+                factory: false,
+                url: format!("https://data.trezor.io/bootloader/{slug}/{file}"),
+                file,
+                date: String::new(),
+                sha256: None,
+                note: String::new(),
+            };
+            fw::fetch(cache, &b).map(|(_, bytes)| Some(bytes))
+        }
+        path => {
+            let p = if Path::new(path).is_absolute() {
+                PathBuf::from(path)
+            } else {
+                l.dir.join(path)
+            };
+            std::fs::read(&p)
+                .map(Some)
+                .map_err(|e| format!("{}: {e}", p.display()))
+        }
+    }
+}
+
+/// Saves `png` outputs under a directory; runs host commands (`host ...`)
+/// from the scenario's directory; opens bridges (`bridge ...`).
 pub struct DirHost {
     pub dir: PathBuf,
     pub echo: bool,
-    pub inputs: PathBuf,
+    /// Where host commands run: the scenario's directory.
+    pub cwd: PathBuf,
+    procs: HashMap<String, Proc>,
+}
+
+/// A host command started by a scenario.
+struct Proc {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    out: Arc<Mutex<String>>,
+    readers: Vec<std::thread::JoinHandle<()>>,
+    code: Option<i32>,
+}
+
+impl DirHost {
+    pub fn new(dir: PathBuf, echo: bool, cwd: PathBuf) -> DirHost {
+        DirHost {
+            dir,
+            echo,
+            cwd,
+            procs: HashMap::new(),
+        }
+    }
+
+    fn proc(&mut self, name: &str) -> Result<&mut Proc, String> {
+        self.procs
+            .get_mut(name)
+            .ok_or_else(|| format!("no host process {name:?} was started"))
+    }
+}
+
+impl Drop for DirHost {
+    fn drop(&mut self) {
+        for p in self.procs.values_mut() {
+            if p.code.is_none() {
+                let _ = p.child.kill();
+                let _ = p.child.wait();
+            }
+        }
+    }
+}
+
+/// Copy a pipe into the shared output, as it arrives.
+fn reader(
+    mut r: impl Read + Send + 'static,
+    out: Arc<Mutex<String>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = r.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            if let Ok(mut o) = out.lock() {
+                o.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        }
+    })
 }
 
 impl Host for DirHost {
+    fn start(&mut self, name: &str, cmd: &str, env: &[(String, String)]) -> Result<(), String> {
+        if let Some(p) = self.procs.get_mut(name)
+            && p.code.is_none()
+            && p.child.try_wait().ok().flatten().is_none()
+        {
+            return Err(format!("host process {name:?} is still running"));
+        }
+        let out_dir = std::path::absolute(&self.dir).unwrap_or_else(|_| self.dir.clone());
+        let _ = std::fs::create_dir_all(&out_dir);
+        let mut c = Command::new("sh");
+        c.arg("-c")
+            .arg(cmd)
+            .current_dir(if self.cwd.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                &self.cwd
+            })
+            .env("WLT_OUT", &out_dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let mut child = c.spawn().map_err(|e| format!("{cmd}: {e}"))?;
+        let out = Arc::new(Mutex::new(String::new()));
+        let mut readers = Vec::new();
+        if let Some(o) = child.stdout.take() {
+            readers.push(reader(o, Arc::clone(&out)));
+        }
+        if let Some(e) = child.stderr.take() {
+            readers.push(reader(e, Arc::clone(&out)));
+        }
+        let stdin = child.stdin.take();
+        if self.echo {
+            eprintln!("  [{name}] $ {cmd}");
+        }
+        self.procs.insert(
+            name.into(),
+            Proc {
+                child,
+                stdin,
+                out,
+                readers,
+                code: None,
+            },
+        );
+        Ok(())
+    }
+
+    fn exited(&mut self, name: &str) -> Result<Option<i32>, String> {
+        let p = self.proc(name)?;
+        if p.code.is_none()
+            && let Some(st) = p.child.try_wait().map_err(|e| e.to_string())?
+        {
+            // Everything it wrote is in once the pipes close.
+            for r in p.readers.drain(..) {
+                let _ = r.join();
+            }
+            p.code = Some(st.code().unwrap_or(-1));
+        }
+        Ok(p.code)
+    }
+
+    fn output(&mut self, name: &str) -> Result<String, String> {
+        let p = self.proc(name)?;
+        Ok(p.out.lock().map(|o| o.clone()).unwrap_or_default())
+    }
+
+    fn write(&mut self, name: &str, line: &str) -> Result<(), String> {
+        let echo = self.echo;
+        let p = self.proc(name)?;
+        let w = p
+            .stdin
+            .as_mut()
+            .ok_or_else(|| format!("{name}: standard input is closed"))?;
+        if echo {
+            eprintln!("  [{name}] < {:?}", line);
+        }
+        w.write_all(line.as_bytes())
+            .and_then(|()| w.flush())
+            .map_err(|e| format!("{name}: {e}"))
+    }
+
+    fn kill(&mut self, name: &str) -> Result<(), String> {
+        let p = self.proc(name)?;
+        if p.code.is_none() {
+            let _ = p.child.kill();
+            let st = p.child.wait().map_err(|e| e.to_string())?;
+            for r in p.readers.drain(..) {
+                let _ = r.join();
+            }
+            p.code = Some(st.code().unwrap_or(-1));
+        }
+        Ok(())
+    }
+
+    fn bridge(&mut self, spec: &str) -> Result<Box<dyn Attachment>, String> {
+        wltemu::bridge::open(spec)
+    }
+
+    /// Files a scenario names (`card insert`, `card put`), relative to it.
     fn load(&mut self, name: &str) -> Result<Vec<u8>, String> {
         let p = if Path::new(name).is_absolute() {
             PathBuf::from(name)
         } else {
-            self.inputs.join(name)
+            self.cwd.join(name)
         };
         std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))
     }
+
     fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         if name.contains("..") {
             return Err("file names may not contain `..`".into());
@@ -149,21 +383,56 @@ pub fn run_one(
     s: &Scenario,
     model: &str,
     image: &[u8],
+    boot: Option<&[u8]>,
     font: Option<Font>,
     host: &mut dyn Host,
 ) -> Result<(Outcome, Driver), String> {
     // `WLTEMU_BOOTLOADER=<file>`, as for `wltemu run`: boot code for an
-    // image that carries none (CatCard on a stock Coldcard bootloader).
-    let boot = match std::env::var_os("WLTEMU_BOOTLOADER") {
-        Some(p) => Some(std::fs::read(&p).map_err(|e| format!("WLTEMU_BOOTLOADER: {e}"))?),
-        None => None,
+    // image that carries none (CatCard on a stock Coldcard bootloader), when
+    // the scenario names none.
+    let env_boot = match (boot, std::env::var_os("WLTEMU_BOOTLOADER")) {
+        (None, Some(p)) => Some(std::fs::read(&p).map_err(|e| format!("WLTEMU_BOOTLOADER: {e}"))?),
+        _ => None,
     };
-    let w = wltemu::wallet::open_with(model, image, boot.as_deref())
-        .map_err(|e| format!("{model}: {e}"))?;
+    let boot = boot.or(env_boot.as_deref());
+    let opts = wltemu::wallet::OpenOptions { boot, seed: s.seed };
+    let w = match wltemu::wallet::open_opts(model, image, opts) {
+        Err(wltemu::Error::Unimplemented(why)) if s.seed.is_some() => {
+            host.log(&format!(
+                "note: `seed` is recorded but not applied: no {why}"
+            ));
+            wltemu::wallet::open_with(model, image, boot)
+        }
+        r => r,
+    }
+    .map_err(|e| format!("{model}: {e}"))?;
     let mut d = Driver::new(w);
     d.set_font(font);
     let o = script::run(s, &mut d, host);
     Ok((o, d))
+}
+
+/// MMIO accesses by region since tracing was enabled, busiest first.
+fn print_mmio() {
+    use wltemu::rsemu::core::trace;
+    let (names, _) = trace::mmio_regions();
+    let mut io: Vec<(u64, u64, &String)> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            (
+                trace::mmio_get(i as u16, false),
+                trace::mmio_get(i as u16, true),
+                n,
+            )
+        })
+        .filter(|(r, w, _)| r + w > 0)
+        .collect();
+    io.sort_by_key(|x| std::cmp::Reverse(x.0 + x.1));
+    eprintln!("MMIO accesses by region (reads, writes):");
+    for (r, w, n) in io.iter().take(15) {
+        eprintln!("  {n:<24} {r:>12} {w:>12}");
+    }
 }
 
 pub fn print_outcome(o: &Outcome) {
@@ -203,17 +472,25 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     let model = model
         .or_else(|| l.scenario.model.clone())
         .ok_or("no model: give `model <id>` in the scenario or --model")?;
-    let (label, img) = image(&l, &model, &cache, image_over.as_deref())?;
+    let (label, img, entry) = image_entry(&l, &model, &cache, image_over.as_deref())?;
+    let boot = bootloader(&l, &model, &cache, entry.as_ref())?;
     let f = font(&l, font_over.as_deref())?;
-    let mut host = DirHost {
-        dir: PathBuf::from(out),
-        echo: !quiet,
-        inputs: l.dir.clone(),
-    };
+    let mut host = DirHost::new(PathBuf::from(out), !quiet, l.dir.clone());
     eprintln!("{}: {model}, image {label}", l.name);
     let started = Instant::now();
-    let (o, d) = run_one(&l.scenario, &model, &img, f, &mut host)?;
+    // `WLTEMU_PROFILE=1`: count MMIO accesses by region over the run (a
+    // black-box view of what the firmware waits on, as for `wltemu run`).
+    let profile = std::env::var_os("WLTEMU_PROFILE").is_some();
+    if profile {
+        wltemu::rsemu::core::trace::enable(wltemu::rsemu::core::trace::Channel::MMIO);
+    }
+    let (o, d) = run_one(&l.scenario, &model, &img, boot.as_deref(), f, &mut host)?;
     print_outcome(&o);
+    if profile {
+        print_mmio();
+    }
+    // The last screen, as the matrix keeps it: what a failure looked like.
+    let _ = host.save("final.png", &o.final_png);
     eprintln!(
         "{}: {} ms of virtual time in {:.1?}; final screen {:016x}",
         if o.passed() { "PASSED" } else { "FAILED" },

@@ -38,14 +38,25 @@ const PRESS_NS: u64 = 80_000_000;
 pub struct Options {
     pub bridge: Option<String>,
     pub card: Option<String>,
+    /// The machine seed (`wallet::OpenOptions::seed`).
+    pub seed: Option<u64>,
     pub ms: Option<u64>,
 }
 
-/// Take `--bridge SPEC` and `--card FILE` out of `run`'s arguments.
+/// Take `--bridge SPEC`, `--card FILE` and `--seed N` out of `run`'s
+/// arguments.
 pub fn take_options(args: &mut Vec<String>) -> Result<Options, String> {
+    let seed = match super::fw::take_opt(args, "--seed") {
+        Some(s) => Some(
+            s.parse()
+                .map_err(|_| format!("--seed {s:?}: not a number"))?,
+        ),
+        None => None,
+    };
     Ok(Options {
         bridge: super::fw::take_opt(args, "--bridge"),
         card: super::fw::take_opt(args, "--card"),
+        seed,
         ms: None,
     })
 }
@@ -260,7 +271,13 @@ pub fn serve(mut w: Box<dyn Wallet>, opts: &Options) -> ExitCode {
         // every 20 ms, as the diagnostics line is not free.
         if virt.is_multiple_of(20_000_000) {
             let d = w.diag();
-            let usb = d.split(" usb=").nth(1).unwrap_or("").to_string();
+            // (The reset countdown, `reset(3)`, is one state.)
+            let usb = d.split(" usb=").nth(1).unwrap_or("");
+            let usb = if usb.starts_with("reset(") {
+                String::from("reset")
+            } else {
+                usb.to_string()
+            };
             if usb != last_usb {
                 eprintln!("t={} ms usb={usb}", virt / 1_000_000);
                 last_usb = usb;

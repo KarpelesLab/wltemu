@@ -8,7 +8,10 @@
 //! mirror `src/wasm.rs`: `version`, `catalog`, `inspect`, `open {model}`,
 //! `close`, `run {us}`, `frame`, `input {kind,index|code|x,y,down}`,
 //! `entropy`, `diag`, plus the run-loop controls `pause {paused}` and
-//! `speed {factor}` (1 = real time, 0 = as fast as possible). `inspect` and
+//! `speed {factor}` (1 = real time, 0 = as fast as possible), and
+//! `bridge {spec}` (`udp:21324`: the wallet's USB offered to host tools such
+//! as trezorctl, src/bridge; answers the endpoint; `{spec: null}` closes it;
+//! it closes with the wallet too). `inspect` and
 //! `open` take the binary message sent just before them as their bytes.
 //! Without an `id`, a call gets no answer (inputs are sent that way).
 //!
@@ -60,6 +63,8 @@ enum Event {
 struct Session {
     out: TcpStream,
     wallet: Option<Box<dyn Wallet>>,
+    /// The USB bridge, pumped after every slice while the wallet runs.
+    bridge: Option<Box<dyn crate::bridge::Bridge>>,
     /// The binary message waiting for the call that uses it.
     bytes: Option<Vec<u8>>,
     paused: bool,
@@ -101,6 +106,7 @@ pub fn run(conn: TcpStream, mut rd: BufReader<TcpStream>) -> io::Result<()> {
     let mut s = Session {
         out: conn,
         wallet: None,
+        bridge: None,
         bytes: None,
         paused: false,
         factor: 1.0,
@@ -194,6 +200,11 @@ impl Session {
         match w.run_for(SLICE_NS) {
             Ok(()) => {
                 self.virt += SLICE_NS;
+                if let Some(b) = self.bridge.as_mut()
+                    && let Err(e) = b.pump(w.as_mut())
+                {
+                    eprintln!("bridge: {e}");
+                }
                 Ok(())
             }
             Err(e) => {
@@ -293,6 +304,7 @@ impl Session {
             "open" => {
                 let img = self.bytes.take().unwrap_or_default();
                 self.wallet = None;
+                self.bridge = None;
                 match crate::wallet::open(args.get("model").str().unwrap_or(""), &img) {
                     Ok(w) => {
                         self.wallet = Some(w);
@@ -313,6 +325,7 @@ impl Session {
             }
             "close" => {
                 self.wallet = None;
+                self.bridge = None;
                 Ok(String::from("null"))
             }
             "pause" => {
@@ -353,6 +366,22 @@ impl Session {
                 }
                 Ok(String::from("null"))
             }
+            "bridge" => match args.get("spec").str() {
+                None => {
+                    self.bridge = None;
+                    Ok(String::from("null"))
+                }
+                Some(_) if self.wallet.is_none() => Err(String::from("no session")),
+                Some(spec) => {
+                    self.bridge = None; // free the port first
+                    crate::bridge::open(spec).map(|b| {
+                        let mut o = String::new();
+                        json::string(&mut o, &b.endpoint().unwrap_or_default());
+                        self.bridge = Some(b);
+                        o
+                    })
+                }
+            },
             "entropy" => Ok(self
                 .wallet
                 .as_ref()
