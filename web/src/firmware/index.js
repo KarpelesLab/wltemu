@@ -11,7 +11,12 @@
 //                     through gh-release.tibane.net (GitHub's file host has
 //                     no CORS)
 //   trezor-data       data.trezor.io's releases.json; no file checksum is
-//                     published there, so these are marked unverified
+//                     published there, so these are marked unverified.
+//                     Trezor's own GitHub repository trezor/data carries the
+//                     same manifests and files (identical, checked
+//                     2026-12-05), served with CORS by GitHub's raw and LFS
+//                     hosts: the fallback when data.trezor.io is blocked in
+//                     the browser (an extension, a CDN challenge).
 
 import { COINKITE_FINGERPRINT, COINKITE_KEY } from "./coinkite-key.ts";
 import { readPublicKey, verifyClearsigned } from "./pgp.ts";
@@ -21,6 +26,9 @@ const SIGNATURES_URL = `https://raw.githubusercontent.com/${ARCHIVE}/main/signat
 const MEDIA = `https://media.githubusercontent.com/media/${ARCHIVE}/main`;
 const PROXY = "https://gh-release.tibane.net";
 const HOUR = 3600_000;
+const TREZOR_DATA = "https://data.trezor.io";
+const TREZOR_GH_RAW = "https://raw.githubusercontent.com/trezor/data/master";
+const TREZOR_GH_MEDIA = "https://media.githubusercontent.com/media/trezor/data/master";
 
 async function cached(url, parse) {
   const key = `wltemu:${url}`;
@@ -34,6 +42,20 @@ async function cached(url, parse) {
   const data = await parse(res);
   try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch { /* full */ }
   return data;
+}
+
+/** The first of `urls` that answers, cached under the first one's key. */
+async function cachedAny(urls, parse) {
+  let last;
+  for (const url of urls) {
+    try {
+      return await cached(url, parse);
+    } catch (e) {
+      last = e;
+      console.warn(`${url}: ${e.message}; trying the next source`);
+    }
+  }
+  throw last;
 }
 
 // ---- Coldcard -------------------------------------------------------------
@@ -129,11 +151,15 @@ export async function listVersions(model, src) {
     return out;
   }
   if (src.source === "trezor-data") {
-    const rel = await cached(`https://data.trezor.io/firmware/${src.slug}/releases.json`, (r) => r.json());
+    const rel = await cachedAny(
+      [`${TREZOR_DATA}/firmware/${src.slug}/releases.json`, `${TREZOR_GH_RAW}/firmware/${src.slug}/releases.json`],
+      (r) => r.json(),
+    );
     return rel.map((r) => ({
       label: r.version.join("."),
       date: "",
-      url: `https://data.trezor.io/${r.url.replace(/^data\//, "")}`,
+      url: `${TREZOR_DATA}/${r.url.replace(/^data\//, "")}`,
+      mirrors: [`${TREZOR_GH_MEDIA}/${r.url.replace(/^data\//, "")}`],
       sha256: null,
       note: `bootloader ${r.bootloader_version?.join(".") ?? "?"}`,
     }));
@@ -145,9 +171,22 @@ const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(""
 
 /** Download and, where the list gave one, check the SHA-256. */
 export async function download(v) {
-  const res = await fetch(v.url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  // The listed URL first, then any mirror of the same file: a source the
+  // browser cannot reach (blocked, offline) is not the end of the road.
+  let bytes;
+  let last;
+  for (const url of [v.url, ...(v.mirrors ?? [])]) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      bytes = new Uint8Array(await res.arrayBuffer());
+      break;
+    } catch (e) {
+      last = new Error(`${url}: ${e.message}`);
+      console.warn(`${last.message}; trying the next source`);
+    }
+  }
+  if (!bytes) throw last;
   if (v.sha256) {
     const got = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
     if (got !== v.sha256) throw new Error(`checksum mismatch (got ${got}), refused`);

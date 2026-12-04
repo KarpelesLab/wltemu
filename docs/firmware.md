@@ -16,6 +16,14 @@ the bytes are not trusted. Checked on 2026-12-05.
 | OneKey | GitHub releases API, `OneKeyHQ/firmware`, `firmware-classic1s`, `firmware-pro` | `gh-release.tibane.net/...` | the asset's `digest` |
 | Trezor | `data.trezor.io/firmware/<slug>/releases.json` | `data.trezor.io/firmware/<slug>/trezor-<slug>-<ver>.bin` | none published: shown as **unverified** |
 
+**Trezor fallback.** Trezor's own GitHub repository `trezor/data` carries the
+same `firmware/<slug>/releases.json` (identical for all six models, checked
+2026-12-05) and the same files in Git LFS
+(`media.githubusercontent.com/media/trezor/data/master/firmware/...`,
+byte-identical). The web UI uses it when a browser cannot reach
+`data.trezor.io` (a blocking extension, a CDN challenge), for both the list
+and the download.
+
 GitHub's release file host sends no CORS headers, so a page cannot read it;
 `gh-release.tibane.net` is a caching proxy that adds them. The archive's LFS
 host and `data.trezor.io` send `Access-Control-Allow-Origin: *` themselves.
