@@ -7,3 +7,4 @@
 # (docs/firmware.md). Keep local copies here.
 /fw/
 *.dfu
+/.claude/
