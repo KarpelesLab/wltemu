@@ -17,7 +17,8 @@
 //!    the same.
 //! 2. **Lines**: runs of rows with ink, separated by blank rows. Two runs one
 //!    blank row apart, one of them at most 2 rows tall, are one line (the dot
-//!    of an `i`, an umlaut).
+//!    of an `i`, an umlaut); so are two runs two rows apart, one of them at
+//!    most 4 rows tall (the same in a font drawn at double size).
 //! 3. **Inverted lines**: a line whose bounding box has ink all along its
 //!    four edges (a selected menu item drawn as a bar) is inverted inside
 //!    that box and segmented again.
@@ -76,8 +77,19 @@ impl Bitmap {
             .take(width * height)
             .map(|p| luma(p).min(255))
             .collect();
-        for &l in &px {
-            hist[l as usize] += 1;
+        // The background is the most common colour along the frame's edges:
+        // a screen can be mostly light boxes on a dark panel (a Trezor One's
+        // word list), where the most common colour overall is the boxes'.
+        // Whole frame when it is too small to have edges.
+        let edge = |i: usize| {
+            let (x, y) = (i % width.max(1), i / width.max(1));
+            x == 0 || y == 0 || x + 1 == width || y + 1 == height
+        };
+        let small = width < 3 || height < 3;
+        for (i, &l) in px.iter().enumerate() {
+            if small || edge(i) {
+                hist[l as usize] += 1;
+            }
         }
         let bg = (0..256).max_by_key(|&i| hist[i]).unwrap_or(0) as i32;
         let ink = px.iter().map(|&l| (l as i32 - bg).abs() > 64).collect();
@@ -171,12 +183,14 @@ fn bands(bm: &Bitmap, x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<(usize,
             _ => {}
         }
     }
-    // Merge a sliver one blank row from its neighbour (the dot of an `i`).
+    // Merge a sliver one blank row from its neighbour (the dot of an `i`),
+    // or two rows in a font drawn at double size (a Trezor One's seed words).
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for r in runs {
         if let Some(last) = merged.last_mut()
-            && r.0 - last.1 == 1
-            && (r.1 - r.0 <= 2 || last.1 - last.0 <= 2)
+            && let gap = r.0 - last.1
+            && (1..=2).contains(&gap)
+            && (r.1 - r.0 <= 2 * gap || last.1 - last.0 <= 2 * gap)
         {
             last.1 = r.1;
             continue;
@@ -257,6 +271,9 @@ fn segment_into(
                 _ => {}
             }
         }
+        if allow_invert && split_beside_tall(bm, &glyphs, top, bottom, out) {
+            continue;
+        }
         // Baseline: the most common glyph bottom.
         let mut bottoms: Vec<usize> = glyphs.iter().map(|g| g.y + g.bitmap.height).collect();
         bottoms.sort_unstable();
@@ -270,6 +287,79 @@ fn segment_into(
             glyphs,
         });
     }
+}
+
+/// A band that holds something as tall as the band itself beside other
+/// glyphs is two layouts in one: an icon beside two lines of text (a Trezor
+/// One's prompt), or several button bars side by side on one row. Split it:
+/// each tall glyph becomes its own line (a wide bar is read inverted), and
+/// the columns between them are segmented again, where they fall into
+/// lines of their own. Only when that changes something (a bar, or text
+/// that splits into several lines); a plain line of text is left alone.
+/// Text of stacked lines whose letters share columns (no blank column
+/// between the icon and two text lines) stays one unreadable band.
+fn split_beside_tall(
+    bm: &Bitmap,
+    glyphs: &[GlyphBox],
+    top: usize,
+    bottom: usize,
+    out: &mut Vec<Line>,
+) -> bool {
+    let h = bottom - top;
+    // As tall as the band and solid top to bottom (no blank row: two
+    // letters of stacked lines that share columns have one between them).
+    let tall = |g: &GlyphBox| {
+        g.bitmap.height == h
+            && h >= 4
+            && (0..g.bitmap.height).all(|y| g.bitmap.row_has_ink(y, 0, g.bitmap.width))
+    };
+    let bar = |g: &GlyphBox| tall(g) && g.bitmap.width >= 2 * h;
+    if glyphs.len() < 2 || !glyphs.iter().any(tall) {
+        return false;
+    }
+    // Column ranges of the glyphs between tall ones.
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut cur: Option<(usize, usize)> = None;
+    for g in glyphs {
+        if tall(g) {
+            ranges.extend(cur.take());
+        } else {
+            let e = g.x + g.bitmap.width;
+            cur = Some(cur.map_or((g.x, e), |(s, _)| (s, e)));
+        }
+    }
+    ranges.extend(cur);
+    let stacked = ranges
+        .iter()
+        .any(|&(a, b)| bands(bm, a, b, top, bottom).len() > 1);
+    if !stacked && !glyphs.iter().any(bar) {
+        return false;
+    }
+    let mut cur: Option<(usize, usize)> = None;
+    let flush = |cur: &mut Option<(usize, usize)>, out: &mut Vec<Line>| {
+        if let Some((a, b)) = cur.take() {
+            segment_into(bm, a, b, top, bottom, true, out);
+        }
+    };
+    for g in glyphs {
+        if tall(g) {
+            flush(&mut cur, out);
+            if bar(g) {
+                segment_into(bm, g.x, g.x + g.bitmap.width, top, bottom, true, out);
+            } else {
+                out.push(Line {
+                    top,
+                    bottom,
+                    glyphs: alloc::vec![g.clone()],
+                });
+            }
+        } else {
+            let e = g.x + g.bitmap.width;
+            cur = Some(cur.map_or((g.x, e), |(s, _)| (s, e)));
+        }
+    }
+    flush(&mut cur, out);
+    true
 }
 
 fn mode(sorted: &[usize]) -> Option<usize> {

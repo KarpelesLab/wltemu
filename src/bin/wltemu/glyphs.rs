@@ -3,6 +3,7 @@
 //! ```text
 //! wltemu glyphs show  <frame.png|ppm> [--font F]
 //! wltemu glyphs learn <font-file> <frame.png|ppm> --text "line 1|line 2" [--line N] [--force] [--name NAME]
+//!   both: [--region X,Y,W,H]   only that part of the frame
 //! ```
 //!
 //! Frames come from a scenario's `png` command (or any PPM). `show` prints how
@@ -64,6 +65,25 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
         .transpose()?;
     let force = take_flag(&mut args, "--force");
     let name = take_opt(&mut args, "--name");
+    // `--region X,Y,W,H`: only that part of the frame (as a scenario's
+    // `region` conditions and `capture ... region` read it).
+    let region = match take_opt(&mut args, "--region") {
+        Some(r) => {
+            let v: Vec<usize> = r.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+            match v[..] {
+                [x, y, w, h] => Some((x, y, w, h)),
+                _ => return Err("--region wants X,Y,W,H".into()),
+            }
+        }
+        None => None,
+    };
+    let read_frame = |p: &str| -> Result<Bitmap, String> {
+        let bm = read_frame(p)?;
+        Ok(match region {
+            Some((x, y, w, h)) => bm.crop(x, y, w, h),
+            None => bm,
+        })
+    };
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["show", frame] => {
             let bm = read_frame(frame)?;
@@ -108,6 +128,6 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
             );
             Ok(())
         }
-        _ => Err("usage:\n  wltemu glyphs show <frame.png|ppm> [--font F]\n  wltemu glyphs learn <font> <frame.png|ppm> --text \"line 1|line 2\" [--line N] [--force] [--name NAME]".into()),
+        _ => Err("usage:\n  wltemu glyphs show <frame.png|ppm> [--font F]\n  wltemu glyphs learn <font> <frame.png|ppm> --text \"line 1|line 2\" [--line N] [--force] [--name NAME]\n  (both take --region X,Y,W,H)".into()),
     }
 }
