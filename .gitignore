@@ -1,0 +1,9 @@
+/target
+/Cargo.lock.bak
+/web/node_modules
+/web/dist
+/web/public/wltemu.wasm
+# Firmware images are never committed: they are fetched or supplied at run time
+# (docs/firmware.md). Keep local copies here.
+/fw/
+*.dfu

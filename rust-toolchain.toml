@@ -1,0 +1,7 @@
+[toolchain]
+# Stable. `rust-version` in Cargo.toml is the floor (1.95); this is what a
+# fresh checkout builds with. The wasm target is fetched up front so the web
+# build is never "someone else's job".
+channel    = "stable"
+components = ["rustfmt", "clippy"]
+targets    = ["wasm32-unknown-unknown"]

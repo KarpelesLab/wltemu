@@ -1,0 +1,693 @@
+//! Every wallet model wltemu knows about, as data.
+//!
+//! This table is the single place a model is described: the CLI lists it, the
+//! web UI renders its picker and device face from it (through
+//! [`crate::wasm`]), and the firmware fetchers use [`Model::firmware`] to find
+//! images. Adding a model starts here.
+//!
+//! Hardware facts carry a confidence marker in their text, the same convention
+//! as `../coldcard/hw-reference`: a trailing `[?]` means *not yet confirmed
+//! against a datasheet, BOM or board*, and must be resolved before the device
+//! model that depends on it is written. Unmarked entries are confirmed.
+
+/// Who makes the wallet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Vendor {
+    /// Coinkite (Coldcard).
+    Coinkite,
+    /// SatoshiLabs (Trezor).
+    SatoshiLabs,
+    /// OneKey.
+    OneKey,
+}
+
+impl Vendor {
+    /// Display name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Vendor::Coinkite => "Coinkite",
+            Vendor::SatoshiLabs => "SatoshiLabs",
+            Vendor::OneKey => "OneKey",
+        }
+    }
+
+    /// Stable lowercase id.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Vendor::Coinkite => "coinkite",
+            Vendor::SatoshiLabs => "satoshilabs",
+            Vendor::OneKey => "onekey",
+        }
+    }
+}
+
+/// One chip on the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chip {
+    /// Part number, as on the BOM.
+    pub part: &'static str,
+    /// What the chip does on this board.
+    pub role: &'static str,
+}
+
+/// How the panel stores a pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PixelFormat {
+    /// 1 bit per pixel (OLED).
+    Mono,
+    /// 16-bit RGB565 (TFT/LCD).
+    Rgb565,
+}
+
+impl PixelFormat {
+    /// Stable lowercase id.
+    pub const fn id(self) -> &'static str {
+        match self {
+            PixelFormat::Mono => "mono",
+            PixelFormat::Rgb565 => "rgb565",
+        }
+    }
+}
+
+/// The screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Display {
+    /// Controller part.
+    pub controller: &'static str,
+    /// Width in pixels, as the user sees it.
+    pub width: u16,
+    /// Height in pixels, as the user sees it.
+    pub height: u16,
+    /// Pixel format.
+    pub format: PixelFormat,
+}
+
+/// How the user talks to the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    /// Discrete push buttons, with their labels in panel order.
+    Buttons(&'static [&'static str]),
+    /// A membrane keypad, with its key labels in row-major order.
+    Keypad(&'static [&'static str]),
+    /// A full QWERTY keyboard (Coldcard Q1).
+    Keyboard,
+    /// A capacitive touch panel over the display; the string is the controller.
+    Touch(&'static str),
+}
+
+/// Where firmware images for this model come from (docs/firmware.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirmwareSource {
+    /// <https://github.com/TibaneLabs/coldcard-firmware-archive>: `dir` is the
+    /// archive directory, `tag` the board tag a file name must carry
+    /// (empty: the untagged Mk2/Mk3 builds).
+    ColdcardArchive {
+        /// Archive directory (`mk`, `q1`, `edge-mk`, `edge-q1`).
+        dir: &'static str,
+        /// Board tag in the file name (`mk4`, `q1`, or empty).
+        tag: &'static str,
+    },
+    /// `https://data.trezor.io/firmware/<slug>/releases.json`.
+    TrezorData {
+        /// The internal model slug (`t1b1`, `t2t1`, ...).
+        slug: &'static str,
+    },
+    /// GitHub releases of `repo`, assets whose name starts with `prefix`.
+    /// Release downloads send no CORS header: the browser build takes these
+    /// as uploads or through the local server (docs/firmware.md).
+    GithubReleases {
+        /// `owner/name`.
+        repo: &'static str,
+        /// Asset name prefix (`classic1s.`, `pro.`, ...).
+        prefix: &'static str,
+    },
+}
+
+/// How far the emulation of a model has come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Status {
+    /// Described here; no board yet.
+    Planned,
+    /// The board builds and the bootloader runs.
+    Boots,
+    /// The vendor firmware reaches its UI and can be driven.
+    Runs,
+    /// Every published firmware version passes the regression suite.
+    Verified,
+}
+
+impl Status {
+    /// Stable lowercase id.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Status::Planned => "planned",
+            Status::Boots => "boots",
+            Status::Runs => "runs",
+            Status::Verified => "verified",
+        }
+    }
+}
+
+/// One wallet model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Model {
+    /// Stable id: `<family>-<internal name>`.
+    pub id: &'static str,
+    /// Maker.
+    pub vendor: Vendor,
+    /// Marketing name.
+    pub name: &'static str,
+    /// The vendor's internal name for the hardware (`mk4`, `T2T1`, ...).
+    pub internal: &'static str,
+    /// Year of release.
+    pub year: u16,
+    /// The application MCU.
+    pub mcu: Chip,
+    /// Secure elements and other security chips, possibly none.
+    pub secure: &'static [Chip],
+    /// Every other chip the emulation has to model.
+    pub other: &'static [Chip],
+    /// The screen.
+    pub display: Display,
+    /// The input devices.
+    pub input: &'static [Input],
+    /// Where firmware comes from.
+    pub firmware: FirmwareSource,
+    /// Emulation status.
+    pub status: Status,
+}
+
+const COLDCARD_KEYPAD: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8", "9", "x", "0", "ok"];
+const ATECC608: Chip = Chip {
+    part: "ATECC608A",
+    role: "SE1: PIN attempt counter, pairing secret, key slots",
+};
+const DS28C36B: Chip = Chip {
+    part: "DS28C36B",
+    role: "SE2: trick-PIN slots, second half of the seed key",
+};
+const SSD1306: Display = Display {
+    controller: "SSD1306",
+    width: 128,
+    height: 64,
+    format: PixelFormat::Mono,
+};
+
+/// The catalog, in the order the UI lists it.
+pub static MODELS: &[Model] = &[
+    // ---- Coinkite Coldcard ------------------------------------------------
+    // Sources: ../coldcard/hw-reference/platform.md (BOM-confirmed MCUs), gpio.md,
+    // display.md, secure-elements.md. The Mk2 is out of scope until its MCU is
+    // confirmed; it runs the same untagged images as the Mk3.
+    Model {
+        id: "coldcard-mk3",
+        vendor: Vendor::Coinkite,
+        name: "Coldcard Mk3",
+        internal: "mk3",
+        year: 2019,
+        mcu: Chip {
+            part: "STM32L496RGT6",
+            role: "Cortex-M4F @ 80 MHz, 1 MiB flash, 320 KiB SRAM",
+        },
+        secure: &[ATECC608],
+        other: &[
+            Chip {
+                part: "SPI NOR flash [?]",
+                role: "settings and PSBT staging",
+            },
+            Chip {
+                part: "microSD",
+                role: "removable storage on SDMMC1",
+            },
+        ],
+        display: SSD1306,
+        input: &[Input::Keypad(COLDCARD_KEYPAD)],
+        firmware: FirmwareSource::ColdcardArchive { dir: "mk", tag: "" },
+        status: Status::Planned,
+    },
+    Model {
+        id: "coldcard-mk4",
+        vendor: Vendor::Coinkite,
+        name: "Coldcard Mk4",
+        internal: "mk4",
+        year: 2022,
+        mcu: Chip {
+            part: "STM32L4S5VIT6",
+            role: "Cortex-M4F @ 120 MHz, 2 MiB flash, 640 KiB SRAM",
+        },
+        secure: &[ATECC608, DS28C36B],
+        other: &[
+            Chip {
+                part: "8 MiB QSPI PSRAM [?]",
+                role: "on OCTOSPI1, settings and PSBT staging",
+            },
+            Chip {
+                part: "ST25DV64K",
+                role: "NFC tag on I2C",
+            },
+            Chip {
+                part: "microSD",
+                role: "removable storage on SDMMC1",
+            },
+        ],
+        display: SSD1306,
+        input: &[Input::Keypad(COLDCARD_KEYPAD)],
+        firmware: FirmwareSource::ColdcardArchive {
+            dir: "mk",
+            tag: "mk4",
+        },
+        status: Status::Planned,
+    },
+    Model {
+        id: "coldcard-mk5",
+        vendor: Vendor::Coinkite,
+        name: "Coldcard Mk5",
+        internal: "mk5",
+        year: 2025,
+        mcu: Chip {
+            part: "STM32L4S5VIT6",
+            role: "Cortex-M4F @ 120 MHz; the Mk4 board, STRAP_MK5 (PE0) low",
+        },
+        secure: &[ATECC608, DS28C36B],
+        other: &[
+            Chip {
+                part: "8 MiB QSPI PSRAM [?]",
+                role: "on OCTOSPI1",
+            },
+            Chip {
+                part: "ST25DV64K",
+                role: "NFC tag on I2C",
+            },
+            Chip {
+                part: "microSD",
+                role: "removable storage on SDMMC1",
+            },
+        ],
+        display: SSD1306,
+        input: &[Input::Keypad(COLDCARD_KEYPAD)],
+        firmware: FirmwareSource::ColdcardArchive {
+            dir: "mk",
+            tag: "mk4",
+        },
+        status: Status::Planned,
+    },
+    Model {
+        id: "coldcard-q1",
+        vendor: Vendor::Coinkite,
+        name: "Coldcard Q",
+        internal: "q1",
+        year: 2024,
+        mcu: Chip {
+            part: "STM32L4S5VIT6",
+            role: "Cortex-M4F @ 120 MHz, 2 MiB flash, 640 KiB SRAM",
+        },
+        secure: &[ATECC608, DS28C36B],
+        other: &[
+            Chip {
+                part: "STM32C011F4",
+                role: "display GPU co-processor on I2C",
+            },
+            Chip {
+                part: "QR scanner module",
+                role: "serial barcode reader on USART2",
+            },
+            Chip {
+                part: "8 MiB QSPI PSRAM [?]",
+                role: "on OCTOSPI1",
+            },
+            Chip {
+                part: "ST25DV64K",
+                role: "NFC tag on I2C",
+            },
+            Chip {
+                part: "microSD x2 [?]",
+                role: "removable storage",
+            },
+            Chip {
+                part: "battery / power path",
+                role: "AAA cells or USB; level sense on ADC",
+            },
+        ],
+        display: Display {
+            controller: "ST7789",
+            width: 320,
+            height: 240,
+            format: PixelFormat::Rgb565,
+        },
+        input: &[Input::Keyboard],
+        firmware: FirmwareSource::ColdcardArchive {
+            dir: "q1",
+            tag: "q1",
+        },
+        status: Status::Planned,
+    },
+    // ---- SatoshiLabs Trezor -----------------------------------------------
+    // Every hardware fact below is pending a datasheet/teardown source in
+    // docs/wallets/trezor.md; the internal names and firmware slugs are
+    // confirmed against data.trezor.io.
+    Model {
+        id: "trezor-t1b1",
+        vendor: Vendor::SatoshiLabs,
+        name: "Trezor Model One",
+        internal: "T1B1",
+        year: 2014,
+        mcu: Chip {
+            part: "STM32F205RE [?]",
+            role: "Cortex-M3 @ 120 MHz",
+        },
+        secure: &[],
+        other: &[],
+        display: Display {
+            controller: "SSD1306 [?]",
+            width: 128,
+            height: 64,
+            format: PixelFormat::Mono,
+        },
+        input: &[Input::Buttons(&["left", "right"])],
+        firmware: FirmwareSource::TrezorData { slug: "t1b1" },
+        status: Status::Planned,
+    },
+    Model {
+        id: "trezor-t2t1",
+        vendor: Vendor::SatoshiLabs,
+        name: "Trezor Model T",
+        internal: "T2T1",
+        year: 2018,
+        mcu: Chip {
+            part: "STM32F427VI [?]",
+            role: "Cortex-M4F @ 168 MHz",
+        },
+        secure: &[],
+        other: &[Chip {
+            part: "microSD",
+            role: "SD protect",
+        }],
+        display: Display {
+            controller: "ST7789V [?]",
+            width: 240,
+            height: 240,
+            format: PixelFormat::Rgb565,
+        },
+        input: &[Input::Touch("FT6206 [?]")],
+        firmware: FirmwareSource::TrezorData { slug: "t2t1" },
+        status: Status::Planned,
+    },
+    Model {
+        id: "trezor-t2b1",
+        vendor: Vendor::SatoshiLabs,
+        name: "Trezor Safe 3 (rev. A)",
+        internal: "T2B1",
+        year: 2023,
+        mcu: Chip {
+            part: "STM32F4 [?]",
+            role: "Cortex-M4F",
+        },
+        secure: &[Chip {
+            part: "OPTIGA Trust M [?]",
+            role: "PIN-gated secret, attestation",
+        }],
+        other: &[],
+        display: Display {
+            controller: "OLED [?]",
+            width: 128,
+            height: 64,
+            format: PixelFormat::Mono,
+        },
+        input: &[Input::Buttons(&["left", "right"])],
+        firmware: FirmwareSource::TrezorData { slug: "t2b1" },
+        status: Status::Planned,
+    },
+    Model {
+        id: "trezor-t3b1",
+        vendor: Vendor::SatoshiLabs,
+        name: "Trezor Safe 3 (rev. B)",
+        internal: "T3B1",
+        year: 2024,
+        mcu: Chip {
+            part: "STM32U585 [?]",
+            role: "Cortex-M33 with TrustZone @ 160 MHz",
+        },
+        secure: &[Chip {
+            part: "OPTIGA Trust M [?]",
+            role: "PIN-gated secret, attestation",
+        }],
+        other: &[],
+        display: Display {
+            controller: "OLED [?]",
+            width: 128,
+            height: 64,
+            format: PixelFormat::Mono,
+        },
+        input: &[Input::Buttons(&["left", "right"])],
+        firmware: FirmwareSource::TrezorData { slug: "t3b1" },
+        status: Status::Planned,
+    },
+    Model {
+        id: "trezor-t3t1",
+        vendor: Vendor::SatoshiLabs,
+        name: "Trezor Safe 5",
+        internal: "T3T1",
+        year: 2024,
+        mcu: Chip {
+            part: "STM32U585 [?]",
+            role: "Cortex-M33 with TrustZone @ 160 MHz",
+        },
+        secure: &[Chip {
+            part: "OPTIGA Trust M [?]",
+            role: "PIN-gated secret, attestation",
+        }],
+        other: &[
+            Chip {
+                part: "haptic driver [?]",
+                role: "vibration feedback",
+            },
+            Chip {
+                part: "microSD",
+                role: "SD protect",
+            },
+        ],
+        display: Display {
+            controller: "TFT [?]",
+            width: 240,
+            height: 240,
+            format: PixelFormat::Rgb565,
+        },
+        input: &[Input::Touch("capacitive [?]")],
+        firmware: FirmwareSource::TrezorData { slug: "t3t1" },
+        status: Status::Planned,
+    },
+    Model {
+        id: "trezor-t3w1",
+        vendor: Vendor::SatoshiLabs,
+        name: "Trezor Safe 7",
+        internal: "T3W1",
+        year: 2025,
+        mcu: Chip {
+            part: "STM32U5 [?]",
+            role: "Cortex-M33 with TrustZone",
+        },
+        secure: &[
+            Chip {
+                part: "OPTIGA Trust M [?]",
+                role: "PIN-gated secret, attestation",
+            },
+            Chip {
+                part: "TROPIC01 [?]",
+                role: "open-architecture secure element",
+            },
+        ],
+        other: &[
+            Chip {
+                part: "nRF52 [?]",
+                role: "Bluetooth LE co-processor",
+            },
+            Chip {
+                part: "battery / charger [?]",
+                role: "Li-ion with wireless charging",
+            },
+        ],
+        display: Display {
+            controller: "TFT [?]",
+            width: 380,
+            height: 520,
+            format: PixelFormat::Rgb565,
+        },
+        input: &[Input::Touch("capacitive [?]")],
+        firmware: FirmwareSource::TrezorData { slug: "t3w1" },
+        status: Status::Planned,
+    },
+    // ---- OneKey ------------------------------------------------------------
+    // Open-source firmware, but the licence is not yet established (the repos
+    // derive from Trezor's GPL-3.0 code): until docs/wallets/onekey.md settles
+    // it, the source is treated as off limits like Trezor's (CLAUDE.md). Every
+    // hardware fact is pending a source; the release repos and asset prefixes
+    // are confirmed. The secure element runs its own vendor-encrypted
+    // application (`thd89_app_*.enc`), so it is modelled at its protocol.
+    Model {
+        id: "onekey-classic1s",
+        vendor: Vendor::OneKey,
+        name: "OneKey Classic 1S",
+        internal: "classic1s",
+        year: 2023,
+        mcu: Chip {
+            part: "STM32F205 [?]",
+            role: "Cortex-M3",
+        },
+        secure: &[Chip {
+            part: "THD89 [?]",
+            role: "secure element: seed and PIN",
+        }],
+        other: &[Chip {
+            part: "BLE module [?]",
+            role: "Bluetooth LE",
+        }],
+        display: Display {
+            controller: "OLED [?]",
+            width: 128,
+            height: 64,
+            format: PixelFormat::Mono,
+        },
+        input: &[Input::Buttons(&["up", "down", "back", "ok"])],
+        firmware: FirmwareSource::GithubReleases {
+            repo: "OneKeyHQ/firmware-classic1s",
+            prefix: "classic1s.",
+        },
+        status: Status::Planned,
+    },
+    Model {
+        id: "onekey-classic",
+        vendor: Vendor::OneKey,
+        name: "OneKey Classic",
+        internal: "classic",
+        year: 2021,
+        mcu: Chip {
+            part: "STM32F205 [?]",
+            role: "Cortex-M3",
+        },
+        secure: &[Chip {
+            part: "SE [?]",
+            role: "secure element",
+        }],
+        other: &[Chip {
+            part: "BLE module [?]",
+            role: "Bluetooth LE",
+        }],
+        display: Display {
+            controller: "OLED [?]",
+            width: 128,
+            height: 64,
+            format: PixelFormat::Mono,
+        },
+        input: &[Input::Buttons(&["up", "down", "back", "ok"])],
+        firmware: FirmwareSource::GithubReleases {
+            repo: "OneKeyHQ/firmware",
+            prefix: "classic.",
+        },
+        status: Status::Planned,
+    },
+    Model {
+        id: "onekey-touch",
+        vendor: Vendor::OneKey,
+        name: "OneKey Touch",
+        internal: "touch",
+        year: 2022,
+        mcu: Chip {
+            part: "STM32H7 [?]",
+            role: "Cortex-M7",
+        },
+        secure: &[Chip {
+            part: "SE [?]",
+            role: "secure element",
+        }],
+        other: &[Chip {
+            part: "nRF52 [?]",
+            role: "Bluetooth LE",
+        }],
+        display: Display {
+            controller: "TFT [?]",
+            width: 480,
+            height: 800,
+            format: PixelFormat::Rgb565,
+        },
+        input: &[Input::Touch("capacitive [?]")],
+        firmware: FirmwareSource::GithubReleases {
+            repo: "OneKeyHQ/firmware",
+            prefix: "touch.",
+        },
+        status: Status::Planned,
+    },
+    Model {
+        id: "onekey-pro",
+        vendor: Vendor::OneKey,
+        name: "OneKey Pro",
+        internal: "pro",
+        year: 2024,
+        mcu: Chip {
+            part: "STM32H7 [?]",
+            role: "Cortex-M7",
+        },
+        secure: &[Chip {
+            part: "THD89 [?]",
+            role: "secure element(s): seed, PIN, fingerprint template",
+        }],
+        other: &[
+            Chip {
+                part: "nRF52 [?]",
+                role: "Bluetooth LE",
+            },
+            Chip {
+                part: "fingerprint sensor [?]",
+                role: "unlock",
+            },
+            Chip {
+                part: "battery / charger [?]",
+                role: "Li-ion, wireless charging",
+            },
+        ],
+        display: Display {
+            controller: "TFT [?]",
+            width: 480,
+            height: 800,
+            format: PixelFormat::Rgb565,
+        },
+        input: &[Input::Touch("capacitive [?]")],
+        firmware: FirmwareSource::GithubReleases {
+            repo: "OneKeyHQ/firmware-pro",
+            prefix: "pro.",
+        },
+        status: Status::Planned,
+    },
+];
+
+/// Look a model up by [`Model::id`].
+pub fn model(id: &str) -> Option<&'static Model> {
+    MODELS.iter().find(|m| m.id == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_prefixed() {
+        for (i, m) in MODELS.iter().enumerate() {
+            let family = match m.vendor {
+                Vendor::Coinkite => "coldcard-",
+                Vendor::SatoshiLabs => "trezor-",
+                Vendor::OneKey => "onekey-",
+            };
+            assert!(m.id.starts_with(family), "{}", m.id);
+            assert!(
+                MODELS[i + 1..].iter().all(|o| o.id != m.id),
+                "duplicate {}",
+                m.id
+            );
+        }
+    }
+
+    #[test]
+    fn lookup() {
+        assert_eq!(model("coldcard-mk4").map(|m| m.internal), Some("mk4"));
+        assert!(model("nope").is_none());
+    }
+}

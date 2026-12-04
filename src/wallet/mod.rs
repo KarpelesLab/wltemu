@@ -1,0 +1,115 @@
+//! The boards, and the one interface every front end drives them through.
+//!
+//! The CLI, the local WebSocket server, the browser build and the automation
+//! driver all hold a `Box<dyn Wallet>` and nothing more specific. That is what
+//! keeps the three goals (docs/PLAN.md) one code path: whatever a test script
+//! can do, a person in the web UI can do, and the other way round.
+//!
+//! **Time is virtual.** [`Wallet::run_for`] advances the machine by an amount
+//! of guest time; the caller decides how that maps to the wall clock (real
+//! time in the UI, as fast as possible in a test). Inputs are stamped with the
+//! virtual instant they take effect, through rsemu's record/replay seam, so a
+//! session replays identically on every host.
+
+use alloc::boxed::Box;
+
+use crate::catalog::{self, Model};
+use crate::firmware::{self, Image};
+use crate::{Error, Result};
+
+#[cfg(feature = "coldcard")]
+pub mod coldcard;
+#[cfg(feature = "onekey")]
+pub mod onekey;
+#[cfg(feature = "trezor")]
+pub mod trezor;
+
+/// One thing the user does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputEvent {
+    /// A push button or keypad key, by its index in the model's
+    /// [`catalog::Input`] list.
+    Button {
+        /// Index of the key in the model's label list.
+        index: u8,
+        /// Pressed (`true`) or released.
+        down: bool,
+    },
+    /// A key on a keyboard (Coldcard Q1), as a Unicode scalar or one of the
+    /// `KEY_*` codes above `0x11_0000`.
+    Key {
+        /// Unicode scalar or `KEY_*`.
+        code: u32,
+        /// Pressed (`true`) or released.
+        down: bool,
+    },
+    /// A touch panel contact, in display pixels.
+    Touch {
+        /// X in display pixels.
+        x: u16,
+        /// Y in display pixels.
+        y: u16,
+        /// Finger down (`true`) or lifted.
+        down: bool,
+    },
+}
+
+/// The screen as the panel currently shows it.
+#[derive(Debug, Clone, Copy)]
+pub struct Frame<'a> {
+    /// Width in pixels.
+    pub width: u16,
+    /// Height in pixels.
+    pub height: u16,
+    /// RGBA8888, row-major, `width * height * 4` bytes: already converted
+    /// from the panel's own format, so every front end blits it as is.
+    pub rgba: &'a [u8],
+    /// Increments whenever the content changes; a front end redraws on change.
+    pub generation: u64,
+}
+
+/// A running wallet.
+pub trait Wallet: Send + core::fmt::Debug {
+    /// What is being emulated.
+    fn model(&self) -> &'static Model;
+    /// Advance by `ns` nanoseconds of virtual time.
+    fn run_for(&mut self, ns: u64) -> Result<()>;
+    /// The current picture.
+    fn frame(&self) -> Frame<'_>;
+    /// Queue an input at the current virtual instant.
+    fn input(&mut self, ev: InputEvent);
+    /// Bytes the device sent over USB since the last call (HID/CDC payloads,
+    /// framed per the vendor's transport), for the automation driver.
+    fn usb_take(&mut self) -> Box<[u8]>;
+    /// Send bytes to the device over USB.
+    fn usb_send(&mut self, data: &[u8]);
+}
+
+/// Build a wallet of model `id` and program `image` into it.
+pub fn open(id: &str, image: &[u8]) -> Result<Box<dyn Wallet>> {
+    let model = catalog::model(id).ok_or(Error::UnknownModel)?;
+    let image = firmware::identify(image)?;
+    match model.vendor {
+        #[cfg(feature = "coldcard")]
+        catalog::Vendor::Coinkite => coldcard::open(model, image),
+        #[cfg(feature = "trezor")]
+        catalog::Vendor::SatoshiLabs => trezor::open(model, image),
+        #[cfg(feature = "onekey")]
+        catalog::Vendor::OneKey => onekey::open(model, image),
+        #[allow(unreachable_patterns)]
+        _ => {
+            let _ = image;
+            Err(Error::Unimplemented(
+                "this wallet family is not compiled in",
+            ))
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn expect_dfuse(image: Image) -> Result<firmware::dfuse::DfuSe> {
+    match image {
+        Image::DfuSe(d) => Ok(d),
+        _ => Err(Error::WrongModel),
+    }
+}
