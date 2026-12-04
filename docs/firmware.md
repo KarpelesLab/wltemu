@@ -20,9 +20,11 @@ the bytes are not trusted. Checked on 2026-12-05.
 same `firmware/<slug>/releases.json` (identical for all six models, checked
 2026-12-05) and the same files in Git LFS
 (`media.githubusercontent.com/media/trezor/data/master/firmware/...`,
-byte-identical). The web UI uses it when a browser cannot reach
-`data.trezor.io` (a blocking extension, a CDN challenge), for both the list
-and the download.
+byte-identical). The web UI uses it as the **primary** source for both the
+list and the download, with `data.trezor.io` as the fallback: some Chrome
+setups refuse the request to `data.trezor.io` (not reproduced; cause
+unknown), and GitHub's LFS host is the path the Coldcard archive already
+relies on.
 
 GitHub's release file host sends no CORS headers, so a page cannot read it;
 `gh-release.tibane.net` is a caching proxy that adds them. The archive's LFS

@@ -15,8 +15,9 @@
 //                     Trezor's own GitHub repository trezor/data carries the
 //                     same manifests and files (identical, checked
 //                     2026-12-05), served with CORS by GitHub's raw and LFS
-//                     hosts: the fallback when data.trezor.io is blocked in
-//                     the browser (an extension, a CDN challenge).
+//                     hosts. It is the primary source: some Chrome setups
+//                     refuse data.trezor.io (cause unknown), which stays
+//                     the fallback.
 
 import { COINKITE_FINGERPRINT, COINKITE_KEY } from "./coinkite-key.ts";
 import { readPublicKey, verifyClearsigned } from "./pgp.ts";
@@ -156,14 +157,14 @@ export async function listVersions(model, src) {
   }
   if (src.source === "trezor-data") {
     const rel = await cachedAny(
-      [`${TREZOR_DATA}/firmware/${src.slug}/releases.json`, `${TREZOR_GH_RAW}/firmware/${src.slug}/releases.json`],
+      [`${TREZOR_GH_RAW}/firmware/${src.slug}/releases.json`, `${TREZOR_DATA}/firmware/${src.slug}/releases.json`],
       (r) => r.json(),
     );
     return rel.map((r) => ({
       label: r.version.join("."),
       date: "",
-      url: `${TREZOR_DATA}/${r.url.replace(/^data\//, "")}`,
-      mirrors: [`${TREZOR_GH_MEDIA}/${r.url.replace(/^data\//, "")}`],
+      url: `${TREZOR_GH_MEDIA}/${r.url.replace(/^data\//, "")}`,
+      mirrors: [`${TREZOR_DATA}/${r.url.replace(/^data\//, "")}`],
       sha256: null,
       note: `bootloader ${r.bootloader_version?.join(".") ?? "?"}`,
     }));
