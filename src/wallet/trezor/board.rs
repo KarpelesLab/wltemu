@@ -19,6 +19,7 @@ use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
+use super::usb::{FRAME_NS, UsbHost};
 use crate::board::Edit;
 use crate::wallet::{EntropyCount, Frame};
 use crate::{Error, Result};
@@ -39,6 +40,9 @@ pub(crate) struct Spec<'a> {
     pub entropy: &'a [&'a str],
     /// The FT6x06 touch port the fragment names, if the board has one.
     pub touch: Option<&'a str>,
+    /// The USB bus the fragment's OTG controller names, if a host should sit
+    /// on its other end ([`super::usb`]).
+    pub usb: Option<&'a str>,
 }
 
 /// A built board.
@@ -51,6 +55,7 @@ pub(crate) struct Board {
     generation: u64,
     meters: Vec<Option<Arc<EntropyMeter>>>,
     touch: Option<Arc<Panel>>,
+    usb: Option<UsbHost>,
 }
 
 impl core::fmt::Debug for Board {
@@ -89,6 +94,12 @@ impl Board {
             options.realize.media.insert(name, bytes);
         }
         capture::install(&mut options).map_err(rs)?;
+        let usb = match spec.usb {
+            Some(name) => Some(UsbHost::new(
+                rsemu::bus::usb::buses::open(&options.realize.hosts, name, 1).map_err(rs)?,
+            )),
+            None => None,
+        };
         let touch = match spec.touch {
             Some(port) => Some(touch::open(&options.realize.hosts, port).map_err(rs)?),
             None => None,
@@ -116,6 +127,7 @@ impl Board {
             generation: 0,
             meters,
             touch,
+            usb,
         };
         b.refresh();
         Ok(b)
@@ -133,10 +145,44 @@ impl Board {
 
     pub fn run_for(&mut self, ns: u64) -> Result<()> {
         // A guest fault or a halted core is the firmware's business and shows
-        // on its screen; only a framework error ends the run.
-        let r = self.machine.run_for(GlobalTime::from_nanos(ns)).map_err(rs);
+        // on its screen; only a framework error ends the run. With a USB host,
+        // in frames, so it looks at the bus once a millisecond.
+        let mut left = ns;
+        let mut r = Ok(());
+        while left > 0 && r.is_ok() {
+            let step = if self.usb.is_some() {
+                left.min(FRAME_NS)
+            } else {
+                left
+            };
+            r = self
+                .machine
+                .run_for(GlobalTime::from_nanos(step))
+                .map_err(rs);
+            if let Some(u) = self.usb.as_mut() {
+                u.frame();
+            }
+            left -= step;
+        }
         self.refresh();
         r
+    }
+
+    /// Bytes the device sent on its IN endpoint since the last call.
+    pub fn usb_take(&mut self) -> alloc::boxed::Box<[u8]> {
+        self.usb.as_mut().map_or_else(
+            || alloc::boxed::Box::from([]),
+            |u| core::mem::take(&mut u.received).into_boxed_slice(),
+        )
+    }
+
+    /// Queue bytes for the device's OUT endpoint, in 64-byte packets.
+    pub fn usb_send(&mut self, data: &[u8]) {
+        if let Some(u) = self.usb.as_mut() {
+            for chunk in data.chunks(64) {
+                u.outgoing.push(chunk.to_vec());
+            }
+        }
     }
 
     pub fn frame(&self) -> Frame<'_> {
@@ -188,6 +234,9 @@ impl Board {
             s += &alloc::format!(" cfsr={cfsr:#010x} hfsr={hfsr:#010x} bfar={bfar:#010x}");
         }
         s += &alloc::format!(" vtor={vtor:#010x}");
+        if let Some(u) = &self.usb {
+            s += &u.describe();
+        }
         s
     }
 }

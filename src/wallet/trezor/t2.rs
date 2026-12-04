@@ -47,6 +47,17 @@ const FRAGMENT: &str = include_str!("../../../machines/trezor-t2t1.board");
 const ENTROPY: &[&str] = &["rng"];
 /// The touch port the fragment's FT6x06 opens.
 const TOUCH: &str = "touch";
+/// What the Model T changes inside the MCU file: EXTI line 4's mux input
+/// for port C takes the touch controller's /INT itself rather than PC4's
+/// output side. Later firmware (2.13) takes the touch from a rising edge on
+/// EXTI4 (PC4 selected in `EXTICR2`), and an edge driven onto `gpioc.in4`
+/// changes `IDR` but never reaches the mux through `gpioc.p4`, so EXTI never
+/// latches it (rsemu#116). Remove with that issue.
+const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
+    find: "wire gpioc.p4  -> syscfg.pc4",
+    replace: "wire tp.int -> syscfg.pc4",
+    why: "the touch /INT reaches EXTI4 through the SYSCFG mux",
+}];
 
 /// The flash array: 2 MiB from `0x08000000`.
 const FLASH_BASE: u32 = 0x0800_0000;
@@ -232,11 +243,12 @@ pub(crate) fn open(
     let board = Board::build(Spec {
         name: model.id,
         mcu: MCU,
-        edits: &[],
+        edits: EDITS,
         fragment: FRAGMENT,
         media: vec![("firmware", flash)],
         entropy: ENTROPY,
         touch: Some(TOUCH),
+        usb: Some("usb"),
     })?;
     Ok(Box::new(ModelT { model, board, how }))
 }
@@ -290,8 +302,10 @@ impl Wallet for ModelT {
     }
 
     fn usb_take(&mut self) -> Box<[u8]> {
-        Box::new([])
+        self.board.usb_take()
     }
 
-    fn usb_send(&mut self, _data: &[u8]) {}
+    fn usb_send(&mut self, data: &[u8]) {
+        self.board.usb_send(data);
+    }
 }

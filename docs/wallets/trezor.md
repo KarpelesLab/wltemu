@@ -140,13 +140,26 @@ reaches its home screen after ~3 s of virtual time, ~20 s of host time;
 `machines/trezor-t2t1.board` on rsemu's `stm32f427`; `src/wallet/trezor/t2.rs`
 (machine builder in `trezor/board.rs`, byte-capable stub in `trezor/direct.rs`).
 
-**Status: boots.** Every release tried reaches its home screen through the
+**Status: runs.** Every release tried reaches its home screen through the
 stock bootloader the manifest names (2.1.8 to 2.13.1; 2.0.5 with bootloader
-2.1.0), draws on the RNG, and reads touches from the FT6x06. What the touch
-screen can drive past the home screen needs a host: an uninitialised
-Model T is set up over USB, and the board's USB has no host yet. `cargo test`
-boots a synthetic image through the stub; `WLTEMU_T2T1_BIN` (and
-`WLTEMU_T2T1_BOOTLOADER`) check a release's home screen.
+2.1.0) and draws on the RNG. USB enumerates (`1209:53c1`, the shared host in
+`trezor/usb.rs`, as on the Model One) and the touch screen drives the UI: on
+2.13.1, `Initialize` answers `Features`, `ResetDevice` puts up "Create
+wallet" (a `ButtonRequest`), and a tap on CREATE WALLET starts it
+("Processing… Done"), a tap on the cancel button answers `Failure`
+("Cancelled"); 2.3.6 does the same. `cargo test` boots a synthetic image
+through the stub; with `WLTEMU_T2T1_BIN` and `WLTEMU_T2T1_BOOTLOADER` it
+checks a release's home screen and that cancel round trip.
+
+For the trezorctl scenarios (onboarding, restore, passphrase, signing), the
+board offers what the Model One does: `Wallet::usb_send`/`usb_take` move
+64-byte packets on the firmware's first IN/OUT endpoints (the interface
+trezorlib's transports frame), and `InputEvent::Touch` in display pixels. A
+UDP bridge needs nothing Model-T-specific. Taps must last about 100 ms of
+virtual time (the controller reports every 16 ms). Not checked yet:
+`EntropyRequest`/`EntropyAck` during `ResetDevice` (the device sat at
+"Done" with no further message in 8 s of the cancel-free run), swipes, and
+the passphrase keyboard.
 
 ### Boot
 
@@ -195,7 +208,7 @@ dumps, the PC and fault registers, and what the firmware draws):
 | Panel: ST7789V-class on FMC NE1, 8-bit, D/CX on A16 | the firmware's `BCR1` (`MWID` = 8 bit), its writes at `0x60000000`/`0x60010000`; the picture is right |
 | Panel TE on **PD12** [?] | the firmware polls GPIOD before each frame; with a 60 Hz pulse on PD12 it draws, on PD3/6/13 it does not |
 | Touch: FT6x06-class at 0x38 on **I2C1** (PB6/PB7, AF4) | the only I2C it sets up; it writes `G_MODE` (0xA4) = 0 (polling) |
-| Touch /INT on **PC4** [?] | input with pull-up; with /INT wired there a touch starts the register reads |
+| Touch /INT on **PC4** [?] | input with pull-up; with /INT wired there a touch starts the register reads (2.3.6 polls `IDR` in polling mode; 2.13.1 sets trigger mode and takes the rising edges on EXTI4, `EXTICR2` = PC) |
 | microSD on SDIO (PC8–PC12, PD2, AF12) | the pins it configures |
 | USB on OTG HS (PB14/PB15) | it clears the HS core's FIFO RAM and configures PB14/PB15 |
 | DMA2D in use | the bootloader and later firmware draw through it |
@@ -203,8 +216,8 @@ dumps, the PC and fault registers, and what the firmware draws):
 
 ### Not working yet
 
-- **USB** has no host (`usb_send`/`usb_take` are empty), so the touch UI past
-  the home screen cannot be reached; rsemu#98 applies here as on the Model One.
+- rsemu#98 (`SET_ADDRESS` timing) applies here as on the Model One; the
+  shared host carries its workaround.
 - Direct boot of 2.4+ (above). With a bootloader these boot.
 - No backlight model; the FT6x06's reset line and PC5's function are unknown.
 
@@ -215,6 +228,7 @@ dumps, the PC and fault registers, and what the firmware draws):
 | OTP area (programmable), device signature, USB OTG HS | `machines/trezor-t2t1.board`, `wltemu.otp` | #101 |
 | DMA2D (Chrom-ART) | `wltemu.dma2d`, `src/board/stopgap/dma2d.rs` (RM0090 §11) | #101, #102 |
 | The panel's TE output | `wltemu.square` on PD12 | #99 |
+| /INT to EXTI4 (the mux taps PC4's output side) | an `Edit` in `t2.rs` re-pointing `syscfg.pc4` | #116 |
 
 ## Safe 5 (T3T1) and Safe 3 rev. B (T3B1): first look
 
@@ -239,7 +253,8 @@ Not built. What was established black-box (no `.board` yet):
 - Model One: rsemu#94 (option bytes), #96 (ground / push-button), #98
   (`dwc2` `SET_ADDRESS`), #107 (flash stall).
 - Model T: rsemu#101 (OTP, device signature, OTG HS/FS and DMA2D not mapped
-  on the F427, OTP programming), #102 (DMA2D), #99 (ST7789 TE pin).
+  on the F427, OTP programming), #102 (DMA2D), #99 (ST7789 TE pin), #116
+  (an edge on `gpioX.in{n}` does not reach EXTI).
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
   (Tropic Square's public docs), FT6x06-class touch.
 

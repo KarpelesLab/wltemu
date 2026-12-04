@@ -95,3 +95,66 @@ fn a_release_draws_its_home_screen() {
         "the firmware never drew on the RNG"
     );
 }
+
+/// One Trezor wire message as the USB packets carry it: `?##`, the type and
+/// the length big-endian, the payload, then `?` and more payload per packet.
+fn packet(ty: u16, payload: &[u8]) -> Vec<u8> {
+    let mut msg = b"##".to_vec();
+    msg.extend_from_slice(&ty.to_be_bytes());
+    msg.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    msg.extend_from_slice(payload);
+    let mut out = Vec::new();
+    for chunk in msg.chunks(63) {
+        out.push(b'?');
+        out.extend_from_slice(chunk);
+        out.resize(out.len().next_multiple_of(64), 0);
+    }
+    out
+}
+
+/// Run until the device sends a message, and return its type.
+fn reply(w: &mut dyn wltemu::wallet::Wallet, max_ms: u64) -> Option<u16> {
+    let mut got = Vec::new();
+    for _ in 0..max_ms / 10 {
+        w.run_for(10_000_000).unwrap();
+        got.extend_from_slice(&w.usb_take());
+        if got.len() >= 64 && got.starts_with(b"?##") {
+            return Some(u16::from_be_bytes([got[3], got[4]]));
+        }
+    }
+    None
+}
+
+/// The USB host and the touch screen drive a release's UI: `Initialize`
+/// gets `Features`, `ResetDevice` puts up its confirmation (a
+/// `ButtonRequest`), and a tap on its cancel button (bottom left) answers
+/// `Failure`. Runs only when `WLTEMU_T2T1_BIN` and `WLTEMU_T2T1_BOOTLOADER`
+/// name a release and its bootloader.
+#[test]
+fn a_release_is_driven_over_usb_and_touch() {
+    let (Some(fw), Some(bl)) = (
+        std::env::var_os("WLTEMU_T2T1_BIN"),
+        std::env::var_os("WLTEMU_T2T1_BOOTLOADER"),
+    ) else {
+        return;
+    };
+    let img = std::fs::read(fw).unwrap();
+    let bl = std::fs::read(bl).unwrap();
+    let mut w = open_with("trezor-t2t1", &img, Some(&bl)).unwrap();
+    w.run_for(7_000_000_000).unwrap();
+    w.usb_send(&packet(0, &[])); // Initialize
+    assert_eq!(reply(w.as_mut(), 3000), Some(17), "Features: {}", w.diag());
+    w.usb_send(&packet(14, &[])); // ResetDevice
+    assert_eq!(reply(w.as_mut(), 3000), Some(26), "ButtonRequest");
+    w.usb_send(&packet(27, &[])); // ButtonAck
+    w.run_for(1_000_000_000).unwrap();
+    for down in [true, false] {
+        w.input(InputEvent::Touch {
+            x: 25,
+            y: 212,
+            down,
+        });
+        w.run_for(100_000_000).unwrap();
+    }
+    assert_eq!(reply(w.as_mut(), 3000), Some(3), "Failure (cancelled)");
+}
