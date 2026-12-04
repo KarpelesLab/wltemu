@@ -726,7 +726,9 @@ fn card(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), DriveErr
 /// ([`crate::fat`]) is behind the `fat` feature (not in the browser build).
 #[cfg(not(feature = "fat"))]
 fn card_files(_: &mut Driver, _: &CardOp, _: &mut dyn Host) -> Result<(), DriveError> {
-    Err(card_err("files on a card need the `fat` feature (not in the browser build)"))
+    Err(card_err(
+        "files on a card need the `fat` feature (not in the browser build)",
+    ))
 }
 
 /// The `card` steps that read or write files on the card.
