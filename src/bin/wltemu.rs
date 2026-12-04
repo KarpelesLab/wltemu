@@ -108,7 +108,22 @@ fn run(model: &str, path: &str, ms: u64) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut w = match wltemu::wallet::open(model, &bytes) {
+    // `WLTEMU_BOOTLOADER=<file>`: boot code for an image that carries none
+    // (a Trezor bootloader file, or a firmware image that carries one);
+    // `WLTEMU_BOOTLOADER=direct`: no bootloader at all (direct boot).
+    let boot = match std::env::var_os("WLTEMU_BOOTLOADER") {
+        Some(v) if v == "direct" => Some(Ok(Vec::new())),
+        v => v.map(std::fs::read),
+    };
+    let boot = match boot {
+        Some(Ok(b)) => Some(b),
+        Some(Err(e)) => {
+            eprintln!("WLTEMU_BOOTLOADER: {e}");
+            return ExitCode::FAILURE;
+        }
+        None => None,
+    };
+    let mut w = match wltemu::wallet::open_with(model, &bytes, boot.as_deref()) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("{model}: {e}");

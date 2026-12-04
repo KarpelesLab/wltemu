@@ -68,6 +68,11 @@ coldcard = [
 # (the U5 is a Cortex-M33 with TrustZone), and the SSD1306-class OLED and
 # ST77xx-class TFT controllers. docs/wallets/trezor.md lists what is missing.
 trezor = [
+    # Model One: the STM32F205 (Cortex-M3) with its OTG FS, the two buttons
+    # (a keypad.matrix, machines/trezor-t1b1.board).
+    "rsemu/machine-stm32f205",
+    "rsemu/dev-keypad-matrix",
+    "rsemu/dev-usb-dwc2",
     "rsemu/cpu-arm-v7m-fp",
     "rsemu/cpu-arm-v8m",
     "rsemu/dev-ssd1306",

@@ -1,0 +1,58 @@
+  # Trezor Model One (T1B1): the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32f205` machine by src/board (board::compose),
+  # with the flash raised to 1 MiB by an edit in src/wallet/trezor/t1.rs.
+  # Every name below not declared here (spi1, gpioa..., otgfs) is the MCU
+  # file's.
+  #
+  # Sources (clean room, CLAUDE.md): black-box observation of the published
+  # bootloaders and firmware running on rsemu's STM32F205 -- the GPIO, SPI and
+  # RCC registers they leave programmed, which pins toggle around display
+  # traffic, and what each button does on a screen that labels them -- plus
+  # the SSD1306 datasheet (Solomon Systech, rev 1.1) for the 4-wire SPI
+  # interface and ST RM0033 for the pin functions. docs/wallets/trezor.md has
+  # the account, fact by fact, with the confidence of each.
+  #
+  # Not here:
+  #   * USB VBUS sensing (PA9): the firmware does not configure it (observed).
+  #   * The option bytes are a stand-in ROM (rsemu issue, see below).
+
+  # -- Option bytes at 0x1FFF_C000 (RM0033 §2.5, Table 6). Every bootloader
+  # reads them at start-up; rsemu's stm32f205 does not map them yet, so a
+  # read bus-faults (KarpelesLab/rsemu#94). Stand-in: the factory values
+  # (RDP level 0 = 0xAA, USER 0xEC, nWRP all set). Writes through FLASH_OPTCR
+  # reach st.flash but are not reflected here. Remove when rsemu maps them.
+  object optbytes "rom" { size = 16, image = "optbytes" }
+  map mem 0x1fffc000 size 16 = optbytes
+
+  # -- OLED: SSD1306-class 128x64 on SPI1 (SCK PA5, MOSI PA7, AF5), software
+  # CS on PA4, D/C on PB0, RESET on PB1. SPI1 is a master, mode 0, PCLK2/8
+  # (CR1 = 0x0054 as every bootloader leaves it).
+  object oled "solomon.ssd1306" {
+    variant   = "ssd1306"
+    interface = "spi4"
+    width     = 128
+    height    = 64
+  }
+  wire spi1.sck  -> oled.sck
+  wire spi1.mosi -> oled.mosi
+  wire gpioa.p4  -> oled.cs  { pull = "up" }
+  wire gpiob.p0  -> oled.dc
+  wire gpiob.p1  -> oled.res { pull = "up" }
+
+  # -- Buttons: two switches to ground, on PC5 (left) and PC2 (right), read
+  # with the MCU's own pull-ups (PUPDR = 01 on both). Modelled as a 1x2
+  # keypad.matrix whose one row is the ground plane. rsemu has no ground
+  # net or plain push-button device (KarpelesLab/rsemu#96), so the row is
+  # wired from PI0, a pad the LQFP64 package does not bond out: nothing ever
+  # drives that net, and an undriven net reads low, which is ground for the
+  # matrix. Remove when rsemu has a ground or a button class.
+  object buttons "keypad.matrix" {
+    rows   = 1
+    cols   = 2
+    diodes = false
+    layout = "left,right"
+  }
+  wire gpioi.p0     -> buttons.row0
+  wire buttons.col0 -> gpioc.in5 { pull = "up" }
+  wire buttons.col1 -> gpioc.in2 { pull = "up" }

@@ -161,15 +161,27 @@ pub trait Wallet: Send + core::fmt::Debug {
 
 /// Build a wallet of model `id` and program `image` into it.
 pub fn open(id: &str, image: &[u8]) -> Result<Box<dyn Wallet>> {
+    open_with(id, image, None)
+}
+
+/// [`open`], with the boot code to put in front of `image` when the update
+/// image does not carry it: a bootloader file, or another published image
+/// that carries one (Trezor, docs/wallets/trezor.md). `None` lets the board
+/// choose (the image's own, or a documented fallback); an empty slice asks
+/// for no bootloader at all, where the board has a direct-boot mode.
+pub fn open_with(id: &str, image: &[u8], boot: Option<&[u8]>) -> Result<Box<dyn Wallet>> {
     let model = catalog::model(id).ok_or(Error::UnknownModel)?;
     #[cfg(feature = "onekey")]
     let raw = image;
+    let bytes = image;
     let image = firmware::identify(image)?;
+    #[cfg(not(feature = "trezor"))]
+    let _ = (bytes, boot);
     match model.vendor {
         #[cfg(feature = "coldcard")]
         catalog::Vendor::Coinkite => coldcard::open(model, image),
         #[cfg(feature = "trezor")]
-        catalog::Vendor::SatoshiLabs => trezor::open(model, image),
+        catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot),
         #[cfg(feature = "onekey")]
         catalog::Vendor::OneKey => onekey::open(model, image, raw),
         #[allow(unreachable_patterns)]

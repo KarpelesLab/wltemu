@@ -2,8 +2,12 @@
 //!
 //! Plan: one rsemu machine per MCU family — STM32F2 (Model One), STM32F4
 //! (Model T, Safe 3 rev. A), STM32U5 (Safe 3 rev. B, Safe 5, Safe 7) — in
-//! `machines/`. Update images carry no bootloader; the boardloader and
-//! bootloader are sourced separately (docs/firmware.md, open question).
+//! `machines/`. Update images carry no bootloader of their own on the later
+//! models; how each model boots is in its module.
+//!
+//! - [`boot`]: what every Trezor board shares (placing images in flash,
+//!   finding a bootloader an image carries, the direct-boot stub).
+//! - [`t1`]: the Model One (T1B1), built.
 //!
 //! The Trezor firmware is GPL-3.0: never read its source (CLAUDE.md).
 
@@ -15,7 +19,15 @@ use crate::firmware::Image;
 use crate::firmware::trezor::Shape;
 use crate::{Error, Result};
 
-pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet>> {
+pub(crate) mod boot;
+pub mod t1;
+
+pub(crate) fn open(
+    model: &'static Model,
+    image: Image,
+    bytes: &[u8],
+    bootloader: Option<&[u8]>,
+) -> Result<Box<dyn Wallet>> {
     let Image::Trezor(img) = image else {
         return Err(Error::WrongModel);
     };
@@ -30,5 +42,8 @@ pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet
     if !fits {
         return Err(Error::WrongModel);
     }
-    Err(Error::Unimplemented("Trezor board"))
+    match model.internal {
+        "T1B1" => t1::open(model, bytes, &img, bootloader),
+        _ => Err(Error::Unimplemented("Trezor board")),
+    }
 }
