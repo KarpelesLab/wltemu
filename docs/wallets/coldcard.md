@@ -57,13 +57,67 @@ rsemu 0.0.24, as of 2026-12-05:
   CI; with `WLTEMU_MK3_DFU=<release.dfu>` it also checks the stock first
   screen.
 
+**Mk4 and Mk5** (`machines/coldcard-mk4.board`, `src/wallet/coldcard.rs`), on
+rsemu 0.0.24, as of 2026-12-05:
+
+- One board for both. It is rsemu's `stm32l4s5` (STM32L4S5VI, rsemu#63) plus our
+  wiring:
+  - the SSD1306 on SPI1 (CS PA4, D/C PA8, RESET PA6);
+  - the numpad on its Mk4 pins (rows PD8–PD11, columns PB0–PB2);
+  - SE1, an ATECC608B, on UART4's single-wire link (`kernel-hz` 120 MHz,
+    PCLK1 as the bootloader sets it);
+  - SE2, a DS28C36B (`maxim.ds28c36`), blank, on I2C2 (wired link);
+  - the ST25DV64K on PB6/PB7, which the firmware bit-bangs as I2C1;
+  - 8 MiB of PSRAM (`psram.qspi`) on OCTOSPI1's port;
+  - the microSD slot.
+- The Mk5 is the same board with two `param`s set: the panel mount is
+  `normal` instead of `rotated` (the Mk5 drives both remaps 0), and STRAP_MK5
+  (PE0) has a pull-down. The Mk5 has a resistor to ground there. The model
+  resolves it against the internal pull-up as low and counts a weak
+  contention.
+- **Plain Mk4+ releases carry no bootloader**, so a board boots from a
+  `-factory` image. Opening a plain release fails with an error that says so.
+  On the web: `?model=coldcard-mk4&version=5.6.3 (factory)`.
+- **The stock v5.6.3 (`mk`) and v5.4.5 (`mk4`) factory bootloaders run.** In
+  about 1.7 s of virtual time they bring up the 120 MHz clock tree, read the
+  MCU RNG, find the secrets page blank, and self-provision. They talk to SE2,
+  which draws its ROM-options random and generates a key (8 B delivered,
+  32 B internal). They write the pairing secret and its complement to
+  `0x0801c000`, and draw **"Replug"**: upright on the Mk4, and upright
+  through the other mount on the Mk5. The Mk5 bootloader reads the strap and
+  uses the Mk5 panel settings (lower contrast, remaps 0).
+- **It does not get further, because SE1 never answers.** SE1 sees no draws
+  in that run, and the SE1 serial number field of the secrets page (offset
+  64) stays erased. After a replug (`Wallet::power_cycle`; in the CLI,
+  `WLTEMU_REPLUG=<ms>`), the bootloader sees that and re-runs SE1 setup,
+  then shows "Replug" again. This is the Mk3's blocker: the ATECC model gaps
+  of rsemu#76, the first of which is the 34.7 µs wake pulse the model
+  refuses. PSRAM setup comes after this step, so it has not run yet. When it
+  does, every write will be lost to rsemu#95 (the model drops `02h` in QPI
+  mode).
+- `wltemu run` prints `secrets=blank|pending|no-se1-serial|ok|zero|corrupt`
+  in its diagnostics. These are the bootloader's own acceptance rules
+  (platform.md), read black-box from the flash array.
+- Entropy meters in `Model::entropy_sources` order: `rng`, `se1`, `se2`.
+- Not modelled: V12EN (PC1; the SSD1306 model has no supply pin), the SD
+  card-detect and activity LEDs (PC13, PC6, PC7), NFC_ED (PC4), and the
+  genuine light (SE1's GPIO, rsemu#76).
+- `tests/coldcard_mk4.rs` builds and runs both boards on a synthetic factory
+  image in CI, checks that a plain release is refused, and checks a power
+  cycle. With `WLTEMU_MK4_FACTORY_DFU=<factory.dfu>` it also boots the stock
+  bootloader on both boards and checks that a screen is drawn and the
+  secrets page is written.
+
+**Q** is not built yet.
+
 ## rsemu work
 
 - STM32L496 and STM32L4S5 machines (RM0351 / RM0432).
 - Place `st.firewall` on the L4 boards (the callgate depends on it).
-- DS28C36B device (Maxim datasheet).
+- DS28C36B device: in 0.0.24 (`dev-ds28c36`, built to the #28 spec).
 - ATECC608 over the UART-1-wire bridge (rsemu has `bus-swi`; check Mk3 wiring).
 - ST25DV is present; check the -64K variant's memory size.
+- PSRAM: `02h` in QPI mode is a quad write (rsemu#95).
 
 ## CatCard
 
@@ -73,5 +127,5 @@ bring-up firmware (PLAN §2.1).
 
 ## Open questions
 
-- Mk3 SPI NOR part and size; Mk4 PSRAM part (marked `[?]` in the catalog).
+- Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
 - Q microSD slot count.

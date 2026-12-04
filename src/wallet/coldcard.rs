@@ -13,7 +13,15 @@
 //! bootloader needs from it (rsemu#76), and the per-device pairing secret is
 //! not minted yet.
 //!
-//! Mk4, Mk5 and Q wait on the STM32L4S5 (rsemu#63) and the DS28C36B (#28).
+//! **Mk4 and Mk5** are built, one board with two straps: rsemu's STM32L4S5VI,
+//! the SSD1306 on SPI1, the numpad on its Mk4 pins, the ATECC608B on UART4's
+//! single-wire link, the DS28C36B on I2C2, the ST25DV64K on the bit-banged
+//! I2C1, the PSRAM on OCTOSPI1 and the microSD slot. Plain Mk4+ releases carry
+//! no bootloader, so these boot from a `-factory` image. Its bootloader
+//! provisions the secure elements, writes the pairing secret and asks for a
+//! replug; SE1's half of that does not complete yet (rsemu#76).
+//!
+//! The Q waits on its STM32C011 GPU path (docs/wallets/coldcard.md).
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -57,6 +65,27 @@ const MK3_FLASH: usize = 1 << 20;
 /// The Mk3's SPI NOR (MX25L8006E, 8 Mbit).
 const MK3_NOR: usize = 1 << 20;
 
+/// The Mk4's and Mk5's MCU: rsemu's STM32L4S5VI (rsemu#63).
+const MK4_MCU: &str = "stm32l4s5";
+/// The Mk4/Mk5 wiring.
+const MK4_BOARD: &str = include_str!("../../machines/coldcard-mk4.board");
+/// The Mk4's UART4 edit, as the Mk3's: SE1's single-wire link. The kernel
+/// clock is PCLK1 at the 120 MHz the Mk4 bootloader sets (HSE 8 MHz, M=2,
+/// N=60, R=2, APB1 /1; hw-reference platform.md §1).
+const MK4_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
+    find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"u5\", port = \"uart4\" }",
+    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", swi = \"se1\", timing = \"brr\", kernel-hz = 120000000 }",
+    why: "SE1 is on UART4, single-wire",
+}];
+/// The Mk5 is the Mk4 board with its panel mounted the other way round and
+/// STRAP_MK5 (PE0) tied low (hw-reference gpio.md, display.md).
+const MK5_PARAMS: &[(&str, &str)] = &[("oled-mount", "normal"), ("strap-mk5", "down")];
+/// The device paths of the Mk4/Mk5 TRNGs, in [`Model::entropy_sources`]
+/// order: the STM32 RNG, SE1, SE2.
+const MK4_ENTROPY: &[&str] = &["rng", "se1", "se2"];
+/// The L4S5VI's flash: 2 MiB.
+const MK4_FLASH: usize = 2 << 20;
+
 /// Where the application element of a release must sit, per generation.
 fn app_base(model: &Model) -> u32 {
     match model.internal {
@@ -92,10 +121,66 @@ pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet
                 vec![0xFFu8; MK3_NOR],
             )?))
         }
+        "mk4" | "mk5" => {
+            let flash = program(&dfu, MK4_FLASH)?;
+            // A plain Mk4+ release is the application alone; the bootloader
+            // ships in the `-factory` image of the same line (docs/firmware.md).
+            if flash[..8].iter().all(|&b| b == 0xFF) {
+                return Err(Error::BadImage(
+                    "no bootloader at 0x08000000: a plain Mk4/Mk5 release carries the application only; open the -factory image of the same release",
+                ));
+            }
+            let params = if model.internal == "mk5" {
+                MK5_PARAMS
+            } else {
+                &[]
+            };
+            Ok(Box::new(Coldcard::build_with(
+                model,
+                Board {
+                    mcu: MK4_MCU,
+                    edits: MK4_EDITS,
+                    wiring: MK4_BOARD,
+                    params,
+                    entropy: MK4_ENTROPY,
+                },
+                flash,
+                None,
+            )?))
+        }
         _ => Err(Error::Unimplemented(
-            "Coldcard Mk4/Mk5/Q board (rsemu#63, #28)",
+            "Coldcard Q board (the STM32C011 GPU path; docs/wallets/coldcard.md)",
         )),
     }
+}
+
+/// Program every element of a release into an erased flash array of `size`
+/// bytes: erased flash reads 0xFF, and each element lands at its own address.
+fn program(dfu: &crate::firmware::dfuse::DfuSe, size: usize) -> Result<Vec<u8>> {
+    let mut flash = vec![0xFFu8; size];
+    for e in dfu.elements() {
+        let off = e.address.checked_sub(FLASH_BASE).map(|o| o as usize);
+        let range = off.and_then(|o| Some(o..o.checked_add(e.data.len())?));
+        let range = range
+            .filter(|r| r.end <= size)
+            .ok_or(Error::BadImage("element outside the flash array"))?;
+        flash[range].copy_from_slice(&e.data);
+    }
+    Ok(flash)
+}
+
+/// What one board generation is made of.
+struct Board<'a> {
+    /// rsemu's MCU machine.
+    mcu: &'a str,
+    /// The board's edits inside the MCU's statements.
+    edits: &'a [crate::board::Edit],
+    /// The board fragment (`machines/*.board`).
+    wiring: &'a str,
+    /// `param` overrides, for a model that is a strap of another's board.
+    params: &'static [(&'static str, &'static str)],
+    /// Device paths of the TRNGs, in [`Model::entropy_sources`] order.
+    entropy: &'a [&'a str],
 }
 
 /// A running Coldcard.
@@ -138,10 +223,35 @@ impl Coldcard {
         flash: Vec<u8>,
         nor: Vec<u8>,
     ) -> Result<Coldcard> {
+        let board = Board {
+            mcu,
+            edits,
+            wiring: board,
+            params: &[],
+            entropy,
+        };
+        Coldcard::build_with(model, board, flash, Some(nor))
+    }
+
+    /// Build `board` with `flash` as the MCU's flash array and `nor`, if the
+    /// board has one, as the SPI NOR's contents.
+    fn build_with(
+        model: &'static Model,
+        board: Board<'_>,
+        flash: Vec<u8>,
+        nor: Option<Vec<u8>>,
+    ) -> Result<Coldcard> {
+        let Board {
+            mcu,
+            edits,
+            wiring,
+            params,
+            entropy,
+        } = board;
         let entry = catalog::machine(mcu).ok_or(Error::Unimplemented(
             "the MCU machine is not compiled into rsemu",
         ))?;
-        let source = crate::board::compose_with(entry.source, edits, model.id, board)?;
+        let source = crate::board::compose_with(entry.source, edits, model.id, wiring)?;
 
         // Keep the core, for the diagnostics a bring-up lives on.
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
@@ -155,8 +265,13 @@ impl Coldcard {
         let mut options = BuildOptions::new()
             .with_classes(catalog::classes())
             .with_bindings(bindings);
+        for (name, value) in params {
+            options = options.with_param(*name, *value);
+        }
         options.realize.media.insert("firmware", flash);
-        options.realize.media.insert("spiflash", nor);
+        if let Some(nor) = nor {
+            options.realize.media.insert("spiflash", nor);
+        }
         capture::install(&mut options).map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
 
@@ -195,6 +310,50 @@ impl Coldcard {
         };
         cc.refresh();
         Ok(cc)
+    }
+
+    /// Where the bootloader's per-device secrets page is, on the generations
+    /// wltemu knows it for (hw-reference platform.md, `rom_secrets_t`).
+    fn secrets_page(&self) -> Option<u32> {
+        match self.model.internal {
+            "mk4" | "mk5" | "q1" => Some(0x0801_c000),
+            _ => None,
+        }
+    }
+
+    /// The state of the pairing secret, by the acceptance rules the
+    /// bootloader applies at boot (platform.md): `blank` (all ones: it will
+    /// self-provision), `zero` (bricked), `pending` (a secret without its
+    /// complement: SE programming did not commit), `ok` (secret XOR complement
+    /// is all ones), `corrupt`, or `no-se1-serial` (a secret, but SE1's
+    /// serial number still erased). Read black-box from the flash array.
+    fn secrets(&self) -> Option<&'static str> {
+        let base = self.secrets_page()?;
+        let mem = self.machine.space("mem")?;
+        let mut b = [0u8; 80];
+        mem.read_bytes(
+            u64::from(base),
+            &mut b,
+            rsemu::core::space::MemAttrs::default(),
+        )
+        .ok()?;
+        let (secret, check) = (&b[..32], &b[32..64]);
+        // The SE1 serial number (offset 64): all ones means SE1 is not
+        // configured yet, and the bootloader will configure and lock it.
+        let serial = b[64..73].iter().all(|&x| x == 0xFF);
+        Some(if secret.iter().all(|&x| x == 0xFF) {
+            "blank"
+        } else if serial {
+            "no-se1-serial"
+        } else if secret.iter().all(|&x| x == 0) {
+            "zero"
+        } else if check.iter().all(|&x| x == 0xFF) {
+            "pending"
+        } else if secret.iter().zip(check).all(|(a, c)| a ^ c == 0xFF) {
+            "ok"
+        } else {
+            "corrupt"
+        })
     }
 
     /// Re-capture the panel if its content changed since the last capture.
@@ -264,6 +423,10 @@ impl Wallet for Coldcard {
         if faults > 0 {
             s += &alloc::format!(" (last at {addr:#010x})");
         }
+        if let Some(state) = self.secrets() {
+            s += " secrets=";
+            s += state;
+        }
         s
     }
 
@@ -272,4 +435,13 @@ impl Wallet for Coldcard {
     }
 
     fn usb_send(&mut self, _data: &[u8]) {}
+
+    fn power_cycle(&mut self) -> Result<()> {
+        // rsemu's cold reset is a power-on: every register to its reset
+        // value, RAM lost, and the non-volatile state of each part (the flash
+        // array, the ATECC's zones, the DS28C36's pages) kept.
+        self.machine.reset(rsemu::core::device::ResetKind::Cold);
+        self.refresh();
+        Ok(())
+    }
 }

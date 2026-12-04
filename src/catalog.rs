@@ -201,6 +201,14 @@ const ATECC608: Chip = Chip {
     role: "SE1: PIN attempt counter, pairing secret, key slots",
     trng: true,
 };
+// Mk4 and Q1: ATECC608B; Mk5: 608B or 608C by BOM (hw-reference
+// secure-elements.md). rsemu has no 608C part yet (rsemu#76), so the Mk5 board
+// fits the 608B.
+const ATECC608B: Chip = Chip {
+    part: "ATECC608B",
+    role: "SE1: PIN attempt counter, pairing secret, key slots",
+    trng: true,
+};
 const DS28C36B: Chip = Chip {
     part: "DS28C36B",
     role: "SE2: trick-PIN slots, second half of the seed key",
@@ -262,10 +270,10 @@ pub static MODELS: &[Model] = &[
             role: "Cortex-M4F @ 120 MHz, 2 MiB flash, 640 KiB SRAM",
             trng: true,
         },
-        secure: &[ATECC608, DS28C36B],
+        secure: &[ATECC608B, DS28C36B],
         other: &[
             Chip {
-                part: "8 MiB QSPI PSRAM [?]",
+                part: "ESP-PSRAM64H, 8 MiB QSPI PSRAM",
                 role: "on OCTOSPI1, settings and PSBT staging",
                 trng: false,
             },
@@ -289,7 +297,7 @@ pub static MODELS: &[Model] = &[
             },
             catcard("catcard-mk4-mk5-"),
         ],
-        status: Status::Planned,
+        status: Status::Boots,
     },
     Model {
         id: "coldcard-mk5",
@@ -302,10 +310,10 @@ pub static MODELS: &[Model] = &[
             role: "Cortex-M4F @ 120 MHz; the Mk4 board, STRAP_MK5 (PE0) low",
             trng: true,
         },
-        secure: &[ATECC608, DS28C36B],
+        secure: &[ATECC608B, DS28C36B],
         other: &[
             Chip {
-                part: "8 MiB QSPI PSRAM [?]",
+                part: "ESP-PSRAM64H, 8 MiB QSPI PSRAM",
                 role: "on OCTOSPI1",
                 trng: false,
             },
@@ -329,7 +337,7 @@ pub static MODELS: &[Model] = &[
             },
             catcard("catcard-mk4-mk5-"),
         ],
-        status: Status::Planned,
+        status: Status::Boots,
     },
     Model {
         id: "coldcard-q1",
@@ -342,7 +350,7 @@ pub static MODELS: &[Model] = &[
             role: "Cortex-M4F @ 120 MHz, 2 MiB flash, 640 KiB SRAM",
             trng: true,
         },
-        secure: &[ATECC608, DS28C36B],
+        secure: &[ATECC608B, DS28C36B],
         other: &[
             Chip {
                 part: "STM32C011F4",
@@ -355,7 +363,7 @@ pub static MODELS: &[Model] = &[
                 trng: false,
             },
             Chip {
-                part: "8 MiB QSPI PSRAM [?]",
+                part: "ESP-PSRAM64H, 8 MiB QSPI PSRAM",
                 role: "on OCTOSPI1",
                 trng: false,
             },
@@ -791,7 +799,7 @@ mod tests {
             .entropy_sources()
             .map(|c| c.part)
             .collect();
-        assert_eq!(mk4, ["STM32L4S5VIT6", "ATECC608A", "DS28C36B"]);
+        assert_eq!(mk4, ["STM32L4S5VIT6", "ATECC608B", "DS28C36B"]);
     }
 
     #[test]

@@ -1,0 +1,130 @@
+  # Coldcard Mk4 and Mk5: the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32l4s5` machine (the STM32L4S5VI, firewall in
+  # the core's bus path, OCTOSPI behind its I/O manager) by src/board
+  # (board::compose). Every name below that is not declared here (spi1,
+  # i2c2, gpioa..., ospi-port1, sd-slot, seed, hse) is the MCU file's; UART4
+  # is re-pointed at SE1's link by an edit in src/wallet/coldcard.rs.
+  #
+  # The Mk5 is the same board (hw-reference gpio.md: "Mk5 uses the same board
+  # definition as Mk4; only the STRAP_MK5 pin differs"). The two differences
+  # wltemu models are the two params below, which src/wallet/coldcard.rs sets
+  # per model: the panel's mount and the STRAP_MK5 resistor.
+  #
+  # Sources, all clean-room (CLAUDE.md): ../coldcard/hw-reference gpio.md
+  # (the Mk4/Mk5 deltas, the I2C buses, the bus summary), display.md (the
+  # SSD1306 bring-up per generation), input.md (the numpad pins and decode),
+  # storage.md (the PSRAM on OCTOSPI1), secure-elements.md (SE1 on UART4, SE2
+  # at 0x1B on I2C2, the ST25DV on I2C1), and the Espressif ESP-PSRAM64H
+  # datasheet (hw-reference/datasheets: MFID 0Dh, KGD 5Dh).
+  #
+  # Not here yet:
+  #   * V12EN (PC1), the Mk5's +12 V panel rail: the SSD1306 model has no
+  #     supply pin, so the Mk5 panel lights whether or not firmware raises it.
+  #   * SD_DETECT (PC13), USB_ACTIVE (PC6) and SD_ACTIVE (PC7): rsemu has no
+  #     LED or switch class to hang on them; they read their pulls.
+  #   * NFC_ED (PC4), the ST25DV's GPO: left unconnected.
+  #   * The genuine light: SE1's own GPIO (rsemu#76), not an MCU pin.
+
+  # The panel's glass: "rotated" on the Mk4 (segment remap A1h, COM scan C8h
+  # put the picture upright), "normal" on the Mk5, whose panel is mounted the
+  # other way round and driven with both remaps 0 (A0h, C0h; display.md).
+  param oled-mount = "rotated"
+  # STRAP_MK5 (PE0): open on the Mk4, where the firmware's internal pull-up
+  # reads it high; a resistor to ground on the Mk5 (gpio.md: "driven low =>
+  # Mk5"). "none" or "down".
+  param strap-mk5 = "none"
+
+  # -- OLED: SSD1306 128x64 on SPI1 (SCK PA5, MOSI PA7), software CS PA4,
+  # D/C PA8, RESET PA6 (gpio.md, unchanged from the Mk3).
+  object oled "solomon.ssd1306" {
+    variant   = "ssd1306"
+    interface = "spi4"
+    mount     = oled-mount
+    width     = 128
+    height    = 64
+  }
+  wire spi1.sck  -> oled.sck
+  wire spi1.mosi -> oled.mosi
+  wire gpioa.p4  -> oled.cs  { pull = "up" }
+  wire gpioa.p8  -> oled.dc
+  wire gpioa.p6  -> oled.res { pull = "up" }
+
+  # -- STRAP_MK5 (PE0). The net carries the strap resistor and nothing else
+  # drives it but the port; the `wire.not` is only a sink to hang the net on.
+  # On the Mk5 the resistor to ground outweighs the internal pull-up, which
+  # the model resolves as low (and counts as a weak contention).
+  object strap "wire.not" { }
+  wire gpioe.p0 -> strap.in { pull = strap-mk5 }
+
+  # -- Numpad: the Mk3's 4x3 membrane and decoder on new pins (input.md).
+  # Rows PD8..PD11 are open-drain outputs; columns PB0, PB1, PB2 are inputs
+  # with pull-ups. Decoded through "y0x987654321": row 0 is OK, 0, X.
+  object keypad "keypad.matrix" {
+    rows   = 4
+    cols   = 3
+    diodes = false
+    layout = "ok,0,x,9,8,7,6,5,4,3,2,1"
+  }
+  wire gpiod.p8    -> keypad.row0 { pull = "up" }
+  wire keypad.row0 -> gpiod.in8
+  wire gpiod.p9    -> keypad.row1 { pull = "up" }
+  wire keypad.row1 -> gpiod.in9
+  wire gpiod.p10   -> keypad.row2 { pull = "up" }
+  wire keypad.row2 -> gpiod.in10
+  wire gpiod.p11   -> keypad.row3 { pull = "up" }
+  wire keypad.row3 -> gpiod.in11
+  wire gpiob.p0    -> keypad.col0 { pull = "up" }
+  wire keypad.col0 -> gpiob.in0
+  wire gpiob.p1    -> keypad.col1 { pull = "up" }
+  wire keypad.col1 -> gpiob.in1
+  wire gpiob.p2    -> keypad.col2 { pull = "up" }
+  wire keypad.col2 -> gpiob.in2
+
+  # -- SE1: ATECC608B, single-wire, on the `se1` SWI link that UART4 drives
+  # (PA0, half-duplex; secure-elements.md).
+  object se1 "atmel.atecc" {
+    clock     = hse / 8
+    part      = "atecc608b"
+    interface = "swi"
+    swi       = "se1"
+    seed      = seed
+  }
+
+  # -- SE2: DS28C36B at 0x1B on I2C2 (SCL PB13, SDA PB14, external pull-ups;
+  # gpio.md "I2C buses"), driven by the I2C2 peripheral. Blank, so a stock
+  # bootloader provisions it (rsemu dev-ds28c36, issue #28's spec §7.2 (A)).
+  # Its busy times are in microseconds of a 1 MHz domain.
+  object se2 "maxim.ds28c36" {
+    clock = hse / 8
+    seed  = seed
+  }
+  wire i2c2.scl -> se2.scl  { pull = "up" }
+  wire se2.scl  -> i2c2.scl
+  wire i2c2.sda -> se2.sda  { pull = "up" }
+  wire se2.sda  -> i2c2.sda
+
+  # -- NFC: ST25DV64K on I2C1, which the firmware bit-bangs on PB6 (SCL) and
+  # PB7 (SDA) as open-drain GPIO, external pull-ups (gpio.md: "I2C1 ... is
+  # SOFTWARE bit-banged"). Addresses 0x53 (user and dynamic) and 0x57
+  # (system). 1 MHz domain, as the part's own timings are written.
+  object nfc "st.st25dv" {
+    clock   = hse / 8
+    density = "64K"
+  }
+  wire gpiob.p6 -> nfc.scl  { pull = "up" }
+  wire nfc.scl  -> gpiob.in6
+  wire gpiob.p7 -> nfc.sda  { pull = "up" }
+  wire nfc.sda  -> gpiob.in7
+
+  # -- PSRAM: 8 MiB ESP-PSRAM64H (an APS6404L die) on OCTOSPI1's port, quad,
+  # memory-mapped at 0x90000000 (storage.md).
+  object psram "psram.qspi" {
+    bus  = ospi-port1
+    cs   = 0
+    size = 8M
+  }
+
+  # -- microSD on SDMMC1 (D0-3 PC8-PC11, CMD PD2, CK PC12): a card only when
+  # the host supplies the `sd` drive; otherwise the slot is empty.
+  object card "sd.card" { drive = "sd", slot = sd-slot }
