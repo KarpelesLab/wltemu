@@ -158,7 +158,7 @@ fn profile(w: &mut dyn wltemu::wallet::Wallet, ms: u64, started: std::time::Inst
         *pcs.entry(pc).or_default() += 1;
     }
     let mut v: Vec<_> = pcs.into_iter().collect();
-    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.sort_by_key(|x| std::cmp::Reverse(x.1));
     let total: u64 = v.iter().map(|x| x.1).sum();
     eprintln!(
         "{ms} ms of virtual time in {:.2?}; PC samples by 64-byte block:",
@@ -182,7 +182,7 @@ fn profile(w: &mut dyn wltemu::wallet::Wallet, ms: u64, started: std::time::Inst
         })
         .filter(|(r, w, _)| r + w > 0)
         .collect();
-    io.sort_by(|a, b| (b.0 + b.1).cmp(&(a.0 + a.1)));
+    io.sort_by_key(|x| std::cmp::Reverse(x.0 + x.1));
     eprintln!("MMIO accesses by region (reads, writes):");
     for (r, w, n) in io.iter().take(15) {
         eprintln!("  {n:<24} {r:>12} {w:>12}");
