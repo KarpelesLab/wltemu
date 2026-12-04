@@ -26,6 +26,11 @@ pub(crate) const FRAME_NS: u64 = 1_000_000;
 /// The address the host gives the device.
 const ADDRESS: DeviceAddress = DeviceAddress(1);
 
+/// How long a control transfer may be NAKed before the host gives up on it.
+const TRANSFER_TIMEOUT_FRAMES: u32 = 5000;
+/// How many times a failed enumeration is retried with a port reset.
+const ENUMERATION_RETRIES: u8 = 2;
+
 /// Where the host is in bringing the device up (USB 2.0 §9.1.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -40,7 +45,10 @@ enum Phase {
     AddressStatus,
     /// `SET_ADDRESS` done this many frames ago: the recovery interval.
     AddressRecovery(u8),
-    /// Reading the configuration descriptor (all of it).
+    /// Reading the configuration descriptor's first 9 bytes (for its
+    /// wTotalLength).
+    ConfigHead,
+    /// Reading the configuration descriptor set (all of it).
     Config,
     /// `SET_CONFIGURATION 1`.
     Configure,
@@ -73,6 +81,12 @@ pub(crate) struct UsbHost {
     class: Option<u8>,
     pub(crate) outgoing: Vec<Vec<u8>>,
     pub(crate) received: Vec<u8>,
+    /// Frames the current control transfer has been NAKed in a row.
+    naks: u32,
+    /// Enumeration attempts that failed and were retried.
+    tries: u8,
+    /// What the last failed attempt said.
+    last_error: Option<String>,
 }
 
 impl UsbHost {
@@ -89,6 +103,9 @@ impl UsbHost {
             class: None,
             outgoing: Vec::new(),
             received: Vec::new(),
+            naks: 0,
+            tries: 0,
+            last_error: None,
         }
     }
 
@@ -119,7 +136,13 @@ impl UsbHost {
                 let pid = u16::from_le_bytes([self.device[10], self.device[11]]);
                 alloc::format!(" usb={vid:04x}:{pid:04x} configured")
             }
-            p => alloc::format!(" usb={p:?}").to_lowercase(),
+            p => {
+                let mut s = alloc::format!(" usb={p:?}").to_lowercase();
+                if let Some(e) = &self.last_error {
+                    s += &alloc::format!(" (tries={}, last: {e})", self.tries);
+                }
+                s
+            }
         }
     }
 
@@ -146,13 +169,13 @@ impl UsbHost {
             Phase::Ready => self.traffic(),
             Phase::AddressRecovery(n) if n < 2 => self.phase = Phase::AddressRecovery(n + 1),
             Phase::AddressRecovery(_) => {
-                self.start(Phase::Config, usbhost::get_descriptor(2, 0, 255), None);
+                self.start(Phase::ConfigHead, usbhost::get_descriptor(2, 0, 9), None);
             }
             Phase::AddressStatus => {
                 // The zero-length status `IN` the firmware queued, read where
                 // the device now answers.
                 if self.bus.read(ADDRESS, 0, &mut []).status == Status::Ack {
-                    self.start(Phase::Config, usbhost::get_descriptor(2, 0, 255), None);
+                    self.start(Phase::ConfigHead, usbhost::get_descriptor(2, 0, 9), None);
                 }
             }
             Phase::Failed(..) => {}
@@ -178,11 +201,24 @@ impl UsbHost {
         };
         // A handful of transactions per frame, as a host fits several in one.
         let mut progress = Progress::Nak;
+        let mut moved = false;
         for _ in 0..16 {
             progress = x.step(&self.bus, addr, self.max0);
             if progress != Progress::Moved {
                 break;
             }
+            moved = true;
+        }
+        // A request the device keeps NAKing times out, as on a PC: USB 2.0
+        // §9.2.6.4 gives a standard request 500 ms per stage; a host gives
+        // the whole transfer a few seconds.
+        if progress == Progress::Nak && !moved {
+            self.naks += 1;
+            if self.naks >= TRANSFER_TIMEOUT_FRAMES {
+                progress = Progress::Failed(Status::Nak);
+            }
+        } else {
+            self.naks = 0;
         }
         match progress {
             Progress::Done => {}
@@ -202,10 +238,23 @@ impl UsbHost {
                 let during = match self.phase {
                     Phase::Device => "device descriptor",
                     Phase::Address => "set address",
-                    Phase::Config => "configuration descriptor",
+                    Phase::ConfigHead | Phase::Config => "configuration descriptor",
                     _ => "set configuration",
                 };
-                self.phase = Phase::Failed(during, status);
+                self.last_error = Some(alloc::format!(
+                    "{during}: {status:?} after {} byte(s)",
+                    x.data().len()
+                ));
+                self.xfer = None;
+                self.naks = 0;
+                // A PC resets the port and tries again a couple of times
+                // before it gives up on a device.
+                if self.tries < ENUMERATION_RETRIES {
+                    self.tries += 1;
+                    self.phase = Phase::Detached;
+                } else {
+                    self.phase = Phase::Failed(during, status);
+                }
                 return;
             }
             _ => return,
@@ -225,6 +274,16 @@ impl UsbHost {
                 // address, and a host waits that long.
                 self.xfer = None;
                 self.phase = Phase::AddressRecovery(0);
+            }
+            Phase::ConfigHead => {
+                // The configuration descriptor's own 9 bytes first, then the
+                // whole set by its wTotalLength (USB 2.0 §9.6.3), as PC hosts
+                // read it.
+                let total = match data.get(2..4) {
+                    Some(&[lo, hi]) => u16::from_le_bytes([lo, hi]).max(9),
+                    _ => 255,
+                };
+                self.start(Phase::Config, usbhost::get_descriptor(2, 0, total), None);
             }
             Phase::Config => {
                 self.find_endpoints(&data);

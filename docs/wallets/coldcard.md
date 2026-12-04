@@ -244,6 +244,72 @@ rsemu 0.0.24, as of 2026-12-05:
   CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock bootloader and
   checks that it draws and writes the secrets page.
 
+## Host I/O: microSD, USB, ckcc
+
+What the acceptance scenarios (onboarding, restore, passphrase, signing a
+PSBT from a card; `scenarios/coldcard-mk3/`) need from the outside world,
+on every Coldcard board (`src/wallet/coldcard.rs`):
+
+- **microSD.** The board's `sd.card` socket holds a 32 MiB SDSC card that
+  `Wallet::insert_card` / `card` / `eject_card` load and read back as whole
+  images (rsemu's removable-media door, `dev::medium`). The socket is built
+  holding a blank card, which wltemu takes out before the first
+  instruction, so a unit starts empty. The card-detect pin follows the
+  socket: SD_SW (PA9, Mk3) and SD_DETECT (PC13, Mk4/Mk5) read high with a
+  card, through a `wire.not`; SD_DETECT (PD3, Q) reads low (hw-reference
+  storage.md). A card stays in across a replug. `wltemu::fat` puts files on
+  an image and takes them off; the scenario steps are `card insert|eject|
+  put|get|expect|save` and the CLI's `wltemu run --card` (docs/automation.md,
+  "Cards"). Not modelled: the activity LED (SD_ACTIVE, PC7), the Q's slot B.
+- **USB.** The MCU file's OTG FS core (`usb.dwc2` on bus `usb`) has
+  wltemu's USB host at the other end of the cable, the one the Trezor boards
+  use (`src/wallet/usb.rs`), preferring the endpoints of the HID interface.
+  It enumerates as a PC does (the 2 ms SetAddress recovery, the
+  configuration descriptor's 9-byte head before the whole set, a 5 s
+  transfer timeout and two retries with a port reset), then moves 64-byte
+  reports (`Wallet::usb_send` / `usb_take`; `usb_ready` once configured).
+- **ckcc.** `wltemu run ... --bridge ckcc[:<path>]` binds the Unix datagram
+  socket Coinkite's simulator would, so stock `ckcc -x` reaches the emulated
+  device unmodified (src/bridge/ckcc.rs; docs/automation.md, "Bridges").
+  Give ckcc time: `CKCC_DEFAULT_TIMEOUT=600000`.
+
+### Checked against CatCard Mk3
+
+CatCard v7.0.0-beta1 (`catcard-mk3-7.0.0-beta1.dfu`, from the GitHub
+release), on the v3.0.6 bootloader, on rsemu master plus the local #91 fix,
+2026-12-05. Driven with `wltemu run --card blank --bridge ckcc` and keys on
+stdin: PIN 12-34 chosen and logged in (about 135 s of virtual time from
+reset, ~15 min of host time), then Settings → Debug:
+
+- **The card works both ways.** Debug → microSD with the blank card in:
+  `slot: card detected`, `32 MiB rca 0001`, `SDSC 1 bit`, `block 0 ok (55
+  aa)` (the MBR wltemu's formatter wrote), `block 1 rewrite ok`. After
+  `card eject`: `slot: empty`, `init: no card`. After `card put hello.txt`
+  (card out, file on, card in), Debug → Save log to SD answered "Log saved
+  /CATCARD.LOG", and `card ls` on the host listed `hello.txt` (16 bytes) and
+  `CATCARD.LOG` (565 bytes); `card get CATCARD.LOG` read it back (it starts
+  `boot: loader left NVIC ...`, and logs `usb: started`).
+- **USB does not enumerate yet, so ckcc cannot reach CatCard.** CatCard
+  attaches the OTG core at 36.4 s ("usb: started" in its log). The host
+  reads the device descriptor at address 0 and sets address 1; at address 1
+  the configuration descriptor's first 9 bytes come back, but the read of
+  the whole set (its wTotalLength) is NAKed from its first packet until the
+  host's 5 s timeout, on every try (three, with port resets; CatCard's own
+  self-heal re-initialises the core once, at 44.4 s, at its PIN prompt).
+  Short EP0 replies work and the long one does not: CatCard sends replies
+  over 127 bytes (its configuration with the CCID reader beside the HID
+  interface) through a second, held path, one packet per transfer, each
+  started on the previous one's XFRC. Whether that path or rsemu's `dwc2`
+  (variant `l4`, on master with local changes) is at fault is not
+  established; the next step is an rsemu trace of DIEPTSIZ0/DIEPCTL0 and
+  the TX FIFO writes during that request. Until it enumerates the bridge
+  drops ckcc's reports (`dropped` in its log line). CatCard's default USB
+  mode is its own protocol (`39F2:0401`); the stock protocol for `ckcc`
+  needs Settings → Hardware → USB mode → ckcc (CatCard docs/USB.md).
+- **What runs now** without stock firmware drawing: everything above about
+  the card, the `card` scenario steps, and the ckcc bridge's framing and
+  socket (unit tests). The four stock scenarios wait for rsemu#114.
+
 ## rsemu work
 
 - STM32L496 and STM32L4S5 machines (RM0351 / RM0432).
@@ -260,6 +326,7 @@ rsemu 0.0.24, as of 2026-12-05:
 - PSRAM: `02h` in QPI mode is a quad write (rsemu#95).
 - ST7789: drive TE from a frame clock; describe the glass (rsemu#99).
 - STM32C011: the ST ROM I²C bootloader, for the Q GPU firmware install (rsemu#103).
+- USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host I/O above); not filed until the cause is traced to the model or the firmware.
 
 ## CatCard
 
