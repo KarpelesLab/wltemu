@@ -19,8 +19,8 @@ use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
-use super::usb::{FRAME_NS, UsbHost};
 use crate::board::Edit;
+use crate::wallet::usb::{FRAME_NS, UsbHost};
 use crate::wallet::{EntropyCount, Frame};
 use crate::{Error, Result};
 

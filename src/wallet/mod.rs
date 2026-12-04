@@ -23,6 +23,8 @@ pub mod coldcard;
 pub mod onekey;
 #[cfg(feature = "trezor")]
 pub mod trezor;
+#[cfg(any(feature = "coldcard", feature = "trezor"))]
+pub(crate) mod usb;
 
 /// Non-character keys for [`InputEvent::Key`], above the Unicode range so
 /// they can never collide with a character. Printable keys send their
@@ -151,6 +153,47 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn usb_take(&mut self) -> Box<[u8]>;
     /// Send bytes to the device over USB.
     fn usb_send(&mut self, data: &[u8]);
+    /// Whether the host side has the device enumerated and configured, so a
+    /// vendor tool would see it plugged in (the USB bridges answer their
+    /// "is a device there?" probes with it). Boards without a USB host model
+    /// say yes.
+    fn usb_ready(&self) -> bool {
+        true
+    }
+    /// How many removable-media slots the board models (a microSD socket
+    /// is one). Slots are numbered from 0 in the order the model's
+    /// documentation lists them.
+    ///
+    /// **Removable media.** A card is a whole image, as `dd` would read it
+    /// off a real one: [`crate::fat`] puts files on an image and takes them
+    /// off. [`Wallet::insert_card`] is a hot plug at the current virtual
+    /// instant: the card comes up in its power-on state and the board's
+    /// card-detect switch, where it has one, says so, so the firmware sees
+    /// what it sees when a person pushes a card in. A card stays in its
+    /// slot across [`Wallet::power_cycle`]. A board's socket holds a card of
+    /// a fixed capacity, and a smaller image fills it from the start, the
+    /// rest reading as erased (zero).
+    fn card_slots(&self) -> usize {
+        0
+    }
+    /// Put a card holding `image` into `slot`, replacing what is there.
+    fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
+        let _ = (slot, image);
+        Err(Error::Unimplemented("removable media on this board"))
+    }
+    /// The bytes of the card in `slot` as they stand now (the whole card,
+    /// so at least as long as the image that went in), or `None` when the
+    /// slot is empty or does not exist.
+    fn card(&self, slot: usize) -> Option<alloc::vec::Vec<u8>> {
+        let _ = slot;
+        None
+    }
+    /// Take the card out of `slot` and return its bytes. The firmware sees
+    /// the socket go empty.
+    fn eject_card(&mut self, slot: usize) -> Result<alloc::vec::Vec<u8>> {
+        let _ = slot;
+        Err(Error::Unimplemented("removable media on this board"))
+    }
     /// Unplug and replug: a power-on reset that keeps what is non-volatile
     /// (flash, secure-element EEPROM) and loses the rest. A Coldcard asks for
     /// it after provisioning its secure elements ("Replug").

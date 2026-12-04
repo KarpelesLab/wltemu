@@ -1,8 +1,16 @@
-//! The host end of a Trezor's USB link, shared by every board: a small USB
-//! host that enumerates what the firmware presents and then moves 64-byte
-//! packets on its first IN and OUT endpoints ([`crate::wallet::Wallet::usb_send`],
-//! [`crate::wallet::Wallet::usb_take`]). Moved here from the Model One's
-//! module (`trezor/t1.rs`) so the Model T uses the same one.
+//! The host end of a wallet's USB link, shared by every board that has one:
+//! a small USB host that enumerates what the firmware presents and then
+//! moves 64-byte packets on one IN and one OUT endpoint
+//! ([`crate::wallet::Wallet::usb_send`], [`crate::wallet::Wallet::usb_take`]).
+//! Written for the Trezor boards (first in `trezor/t1.rs`, then
+//! `trezor/usb.rs`), and moved here so the Coldcard boards use the same one.
+//!
+//! Which endpoints: by default the first IN and the first OUT endpoint of
+//! the configuration, which is the vendor interface on a Trezor. A board
+//! whose transport may sit behind another interface (a stock Coldcard
+//! presents mass storage beside its HID interface, hw-reference
+//! usb-ckcc-protocol.md §1.1; CatCard a CCID reader beside its own) names
+//! the interface class to use with [`UsbHost::with_class`].
 
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -30,6 +38,8 @@ enum Phase {
     /// Collecting `SET_ADDRESS`'s status stage at the new address (the
     /// rsemu#98 workaround, see [`UsbHost::control`]).
     AddressStatus,
+    /// `SET_ADDRESS` done this many frames ago: the recovery interval.
+    AddressRecovery(u8),
     /// Reading the configuration descriptor (all of it).
     Config,
     /// `SET_CONFIGURATION 1`.
@@ -47,7 +57,7 @@ enum Phase {
 /// A small USB host on the board's bus: enumerates what the firmware
 /// presents, then moves 64-byte packets on the first IN and OUT endpoints of
 /// the configuration. It does what a PC's host stack does on plug-in; the
-/// Trezor protocol framing on top is the caller's (rsemu's `bus::usb::host`
+/// vendor protocol framing on top is the caller's (rsemu's `bus::usb::host`
 /// does the control-transfer state machine).
 pub(crate) struct UsbHost {
     bus: Arc<UsbBus>,
@@ -58,6 +68,9 @@ pub(crate) struct UsbHost {
     config: Vec<u8>,
     ep_in: Option<u8>,
     ep_out: Option<u8>,
+    /// Use the endpoints of the first interface of this class
+    /// (`bInterfaceClass`, USB 2.0 §9.6.5), when one has both.
+    class: Option<u8>,
     pub(crate) outgoing: Vec<Vec<u8>>,
     pub(crate) received: Vec<u8>,
 }
@@ -73,9 +86,29 @@ impl UsbHost {
             config: Vec::new(),
             ep_in: None,
             ep_out: None,
+            class: None,
             outgoing: Vec::new(),
             received: Vec::new(),
         }
+    }
+
+    /// A host that moves packets on the endpoints of the first interface of
+    /// class `class` (`0x03` for HID), falling back to the first endpoints
+    /// of the configuration when no interface of that class has an IN and
+    /// an OUT endpoint.
+    #[cfg_attr(not(feature = "coldcard"), allow(dead_code))]
+    pub(crate) fn with_class(bus: Arc<UsbBus>, class: u8) -> UsbHost {
+        UsbHost {
+            class: Some(class),
+            ..UsbHost::new(bus)
+        }
+    }
+
+    /// Configured: the vendor endpoints are live (what a PC's host stack
+    /// reports as "plugged in").
+    #[cfg_attr(not(feature = "coldcard"), allow(dead_code))]
+    pub(crate) fn ready(&self) -> bool {
+        self.phase == Phase::Ready
     }
 
     pub(crate) fn describe(&self) -> String {
@@ -94,7 +127,9 @@ impl UsbHost {
     pub(crate) fn frame(&mut self) {
         if !self.bus.connected(0) {
             if self.phase != Phase::Detached {
+                let class = self.class;
                 *self = UsbHost::new(Arc::clone(&self.bus));
+                self.class = class;
             }
             return;
         }
@@ -109,6 +144,10 @@ impl UsbHost {
                 self.start(Phase::Device, usbhost::get_descriptor(1, 0, 18), None);
             }
             Phase::Ready => self.traffic(),
+            Phase::AddressRecovery(n) if n < 2 => self.phase = Phase::AddressRecovery(n + 1),
+            Phase::AddressRecovery(_) => {
+                self.start(Phase::Config, usbhost::get_descriptor(2, 0, 255), None);
+            }
             Phase::AddressStatus => {
                 // The zero-length status `IN` the firmware queued, read where
                 // the device now answers.
@@ -181,7 +220,11 @@ impl UsbHost {
                 self.start(Phase::Address, usbhost::set_address(ADDRESS), Some(&[]));
             }
             Phase::Address => {
-                self.start(Phase::Config, usbhost::get_descriptor(2, 0, 255), None);
+                // USB 2.0 §9.2.6.3: after SetAddress's status stage the
+                // device has 2 ms of recovery before it must answer at the new
+                // address, and a host waits that long.
+                self.xfer = None;
+                self.phase = Phase::AddressRecovery(0);
             }
             Phase::Config => {
                 self.find_endpoints(&data);
@@ -201,25 +244,9 @@ impl UsbHost {
         }
     }
 
-    /// The first IN and first OUT endpoint of the configuration (USB 2.0
-    /// §9.6.6: descriptor type 5, address at +2).
+    /// The endpoints to move packets on: see [`endpoints`].
     fn find_endpoints(&mut self, cfg: &[u8]) {
-        let mut at = 0;
-        while at + 2 <= cfg.len() {
-            let len = usize::from(cfg[at]);
-            if len < 2 {
-                break;
-            }
-            if cfg[at + 1] == 5 && at + 2 < cfg.len() {
-                let ep = cfg[at + 2];
-                if ep & 0x80 != 0 {
-                    self.ep_in.get_or_insert(ep & 0x0F);
-                } else {
-                    self.ep_out.get_or_insert(ep & 0x0F);
-                }
-            }
-            at += len;
-        }
+        (self.ep_in, self.ep_out) = endpoints(cfg, self.class);
     }
 
     fn traffic(&mut self) {
@@ -237,5 +264,80 @@ impl UsbHost {
                     .extend_from_slice(&buf[..(c.len as usize).min(64)]);
             }
         }
+    }
+}
+
+/// The IN and OUT endpoint numbers to move packets on, from a configuration
+/// descriptor set (USB 2.0 §9.6.5: an interface descriptor is type 4 with
+/// `bInterfaceClass` at +5; §9.6.6: an endpoint descriptor is type 5 with
+/// `bEndpointAddress` at +2, bit 7 set for IN). With `class`, the first IN
+/// and OUT endpoints of the first interface of that class that has both; if
+/// none does, or without `class`, the first IN and the first OUT endpoint of
+/// the configuration.
+pub(crate) fn endpoints(cfg: &[u8], class: Option<u8>) -> (Option<u8>, Option<u8>) {
+    // (interface class, IN, OUT) per interface, in order.
+    let mut ifaces: Vec<(Option<u8>, Option<u8>, Option<u8>)> = alloc::vec![(None, None, None)];
+    let mut at = 0;
+    while at + 2 <= cfg.len() {
+        let len = usize::from(cfg[at]);
+        if len < 2 {
+            break;
+        }
+        match cfg[at + 1] {
+            4 if at + 5 < cfg.len() => ifaces.push((Some(cfg[at + 5]), None, None)),
+            5 if at + 2 < cfg.len() => {
+                let ep = cfg[at + 2];
+                if let Some(cur) = ifaces.last_mut() {
+                    if ep & 0x80 != 0 {
+                        cur.1.get_or_insert(ep & 0x0F);
+                    } else {
+                        cur.2.get_or_insert(ep & 0x0F);
+                    }
+                }
+            }
+            _ => {}
+        }
+        at += len;
+    }
+    if let Some(c) = class
+        && let Some(&(_, i, o)) = ifaces
+            .iter()
+            .find(|(k, i, o)| *k == Some(c) && i.is_some() && o.is_some())
+    {
+        return (i, o);
+    }
+    (
+        ifaces.iter().find_map(|f| f.1),
+        ifaces.iter().find_map(|f| f.2),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::endpoints;
+
+    /// A mass-storage interface (bulk 0x81/0x02), then a HID interface
+    /// (interrupt 0x83/0x04).
+    const MSC_THEN_HID: &[u8] = &[
+        9, 2, 55, 0, 2, 1, 0, 0x80, 50, // configuration
+        9, 4, 0, 0, 2, 0x08, 6, 0x50, 0, // interface 0: mass storage
+        7, 5, 0x81, 2, 64, 0, 0, // bulk IN 1
+        7, 5, 0x02, 2, 64, 0, 0, // bulk OUT 2
+        9, 4, 1, 0, 2, 0x03, 0, 0, 0, // interface 1: HID
+        7, 5, 0x83, 3, 64, 0, 1, // interrupt IN 3
+        7, 5, 0x04, 3, 64, 0, 1, // interrupt OUT 4
+    ];
+
+    #[test]
+    fn the_first_endpoints_by_default() {
+        assert_eq!(endpoints(MSC_THEN_HID, None), (Some(1), Some(2)));
+    }
+
+    #[test]
+    fn the_named_class_when_asked() {
+        assert_eq!(endpoints(MSC_THEN_HID, Some(0x03)), (Some(3), Some(4)));
+        // No interface of that class: the first endpoints, as by default.
+        assert_eq!(endpoints(MSC_THEN_HID, Some(0xFF)), (Some(1), Some(2)));
+        assert_eq!(endpoints(&[], Some(0x03)), (None, None));
     }
 }

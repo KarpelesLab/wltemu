@@ -125,6 +125,12 @@
     size = 8M
   }
 
-  # -- microSD on SDMMC1 (D0-3 PC8-PC11, CMD PD2, CK PC12): a card only when
-  # the host supplies the `sd` drive; otherwise the slot is empty.
-  object card "sd.card" { drive = "sd", slot = sd-slot }
+  # -- microSD on SDMMC1 (D0-3 PC8-PC11, CMD PD2, CK PC12; storage.md): a
+  # 32 MiB card the host loads and takes out, as on the Mk3
+  # (machines/coldcard-mk3.board). SD_DETECT (PC13) is pulled up and reads 1
+  # while a card is in (storage.md, Mk4 [C]), the opposite of the socket's
+  # active-low `cd`, hence the inverter.
+  object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
+  object sddet "wire.not" {}
+  wire card.cd   -> sddet.in
+  wire sddet.out -> gpioc.in13 { pull = "up" }

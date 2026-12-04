@@ -15,7 +15,7 @@
   #   * The ATECC fixes a stock bootloader needs are on rsemu master, not in
   #     0.0.24 (rsemu#76); the UART end also needs rsemu#91.
   #   * The genuine light: driven by SE1's own GPIO (rsemu#76), not an MCU pin.
-  #   * SD_SW (PA9), the card-detect switch.
+  #   * SD_ACTIVE (PC7), the card activity LED.
 
   # -- OLED: SSD1306 128x64 on SPI1 (SCK PA5, MOSI PA7), software CS PA4,
   # D/C PA8, RESET PA6. The panel is mounted rotated in the case; the firmware
@@ -103,6 +103,17 @@
   map mem 0x1fff7800 size 0x28   = optbank1
   map mem 0x1ffff800 size 0x28   = optbank2
 
-  # -- microSD on SDMMC1 (D0-3 PC8-PC11, CMD PD2, CK PC12): a card only when
-  # the host supplies the `sd` drive; otherwise the slot is empty.
-  object card "sd.card" { drive = "sd", slot = sd-slot }
+  # -- microSD on SDMMC1 (D0-3 PC8-PC11, CMD PD2, CK PC12; storage.md). The
+  # socket holds a 32 MiB card (SDSC, byte-addressed) that the host loads an
+  # image into and takes out again (Wallet::insert_card / eject_card). It is
+  # built holding a blank one, which src/wallet/coldcard.rs takes out before
+  # the first instruction, so a unit starts with an empty socket.
+  #
+  # SD_SW (PA9) is the socket's card-detect switch, pulled up, and reads
+  # high while a card is in (storage.md: "card present = pin high" [C]).
+  # rsemu's socket drives its `cd` low while a card is in, so an inverter
+  # sits between the two.
+  object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
+  object sdsw "wire.not" {}
+  wire card.cd  -> sdsw.in
+  wire sdsw.out -> gpioa.in9 { pull = "up" }

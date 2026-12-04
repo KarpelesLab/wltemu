@@ -140,5 +140,10 @@
     size = 8M
   }
 
-  # -- microSD slot A on SDMMC1.
-  object card "sd.card" { drive = "sd", slot = sd-slot }
+  # -- microSD slot A on SDMMC1: a 32 MiB card the host loads and takes out,
+  # as on the Mk3 (machines/coldcard-mk3.board). SD_DETECT (PD3) is pulled up
+  # and reads 0 while a card is in (storage.md, Q1 [C]): the socket's
+  # active-low `cd` as it is. Slot B (SD_DETECT2, PD4, behind SD_MUX) is not
+  # modelled.
+  object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
+  wire card.cd -> gpiod.in3 { pull = "up" }

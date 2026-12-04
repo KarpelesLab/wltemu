@@ -50,10 +50,10 @@ use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
 use super::boot::{self, BootShape, Step};
-use super::usb::{FRAME_NS, UsbHost};
 use crate::board::Edit;
 use crate::catalog::{Input, Model};
 use crate::firmware::trezor::{Shape, TrezorImage};
+use crate::wallet::usb::{FRAME_NS, UsbHost};
 use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 use crate::{Error, Result};
 

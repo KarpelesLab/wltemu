@@ -30,6 +30,14 @@
 //!
 //! **Q** is built on the same MCU wiring, with the ST7789 on SPI1 and the
 //! 10x6 keyboard; its GPU co-processor is absent (docs/wallets/coldcard.md).
+//!
+//! **Host I/O**, on every generation: the MCU's OTG FS core is on a USB bus
+//! with wltemu's small host ([`super::usb`]) at the other end, which moves
+//! 64-byte reports on the firmware's HID interface ([`Wallet::usb_send`],
+//! [`Wallet::usb_take`]; `wltemu run --bridge ckcc` hands them to Coinkite's
+//! tools). The microSD socket takes card images from the host
+//! ([`Wallet::insert_card`], [`Wallet::card`], [`Wallet::eject_card`]), and
+//! its card-detect switch drives the board's detect pin.
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -43,12 +51,15 @@ use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::arm::v7m::ArmV7m;
 use rsemu::dev::atmel::atecc::Atecc;
 use rsemu::dev::keypad::{DEFAULT_KEYPAD_PORT, Keys, keys};
+use rsemu::dev::medium::{self, MediaPort};
+use rsemu::dev::sd::slots::Slot;
 use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
 mod se;
 
+use super::usb::{FRAME_NS, UsbHost};
 use super::{EntropyCount, Frame, InputEvent, Wallet, expect_dfuse};
 use crate::catalog::{Input, Model};
 use crate::firmware::Image;
@@ -80,6 +91,19 @@ const REPLUG_AFTER_NS: u64 = 300_000_000;
 const REPLUG_POLL_NS: u64 = 10_000_000;
 /// The device paths of the Mk3's TRNGs, in [`Model::entropy_sources`] order.
 const MK3_ENTROPY: &[&str] = &["rng", "se1"];
+/// The USB bus the MCU file's OTG FS core (`otgfs`, `usb.dwc2`) plugs its
+/// device half into; wltemu's host sits on the other end of the cable.
+const USB_BUS: &str = "usb";
+/// The interface class the host moves packets on: HID (USB HID 1.11 §4.1,
+/// class code 3). Stock firmware's ckcc transport and CatCard's own are both
+/// a HID interface with a 64-byte interrupt IN and OUT endpoint (hw-reference
+/// usb-ckcc-protocol.md §1.1, CatCard docs/USB.md), and either may sit beside
+/// another interface (mass storage, a CCID reader).
+const USB_CLASS_HID: u8 = 0x03;
+/// The card slot the MCU file's SDMMC1 looks in (its `sd-slot` parameter's
+/// default), and the bay of the board's `sd.card` socket.
+const SD_SLOT: &str = "sd0";
+const SD_BAY: &str = "card";
 
 /// Flash: where the array starts, and how big it is on the Mk3 (1 MiB).
 const FLASH_BASE: u32 = 0x0800_0000;
@@ -344,6 +368,14 @@ pub struct Coldcard {
     replug_wait: Option<u64>,
     /// Power cycles wltemu has done for the unit by itself.
     replugs: u32,
+    /// The PC on the other end of the USB cable.
+    usb: UsbHost,
+    /// The microSD socket's door (rsemu's removable-media port), and the
+    /// slot SDMMC1 reads the card from.
+    sd_door: Option<MediaPort>,
+    sd_slot: Arc<Slot>,
+    /// Virtual time run since the secrets page was last looked at.
+    since_replug_poll: u64,
 }
 
 /// The Q's 320x240 view of its ST7789's 240x320 frame memory.
@@ -462,9 +494,28 @@ impl Coldcard {
             .and_then(|link| link.attach(Arc::clone(&tap) as Arc<dyn SwiSlave>))
             .map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
+        // Both ends of the USB cable and of the card slot meet on these
+        // names; open them first so they are ours too.
+        let usb = UsbHost::with_class(
+            rsemu::bus::usb::buses::open(&options.realize.hosts, USB_BUS, 1).map_err(rs)?,
+            USB_CLASS_HID,
+        );
+        let sd_slot = rsemu::dev::sd::slots::open(&options.realize.hosts, SD_SLOT).map_err(rs)?;
 
         let registry = catalog::registry().map_err(rs)?;
         let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
+        // The board's socket is built holding a blank card of the board's
+        // capacity (`size` in machines/coldcard-*.board), so that later
+        // insertions have a card of that size to load into (rsemu's
+        // `sd.card` door copies an image into the card it has). Take it out
+        // before the first instruction: a unit starts with an empty socket.
+        let sd_door = medium::attached(&machine)
+            .into_iter()
+            .map(|a| a.port)
+            .find(|p| p.bay(SD_BAY).is_some());
+        if let Some(door) = &sd_door {
+            door.eject(SD_BAY).map_err(rs)?;
+        }
         let cpu = cores
             .last()
             .ok_or(Error::Unimplemented("the board has no Cortex-M core"))?;
@@ -502,6 +553,10 @@ impl Coldcard {
             secrets_seen: None,
             replug_wait: None,
             replugs: 0,
+            usb,
+            sd_door,
+            sd_slot,
+            since_replug_poll: 0,
         };
         cc.secrets_seen = cc.secrets();
         cc.refresh();
@@ -579,6 +634,14 @@ impl Coldcard {
         })
     }
 
+    /// The microSD socket's door, for slot 0, the only one modelled.
+    fn door(&self, slot: usize) -> Result<MediaPort> {
+        match (&self.sd_door, slot) {
+            (Some(d), 0) => Ok(d.clone()),
+            _ => Err(Error::Unimplemented("no such card slot on this board")),
+        }
+    }
+
     /// Re-capture the panel if its content changed since the last capture.
     fn refresh(&mut self) {
         let now = self.panel.frame_counter();
@@ -601,23 +664,24 @@ impl Wallet for Coldcard {
     fn run_for(&mut self, ns: u64) -> Result<()> {
         // A guest fault or a halted core is the firmware's business and shows
         // on its screen; only a framework error ends the run.
+        //
+        // The USB host looks at the bus once a full-speed frame (1 ms), as a
+        // PC's does, so the machine runs in frames. While a factory-fresh
+        // unit may still ask for its replug, the secrets page is looked at
+        // every 10 ms of virtual time, so the replug comes when it would at
+        // the bench, whatever slices the caller runs in.
         let mut left = ns;
         while left > 0 {
-            // While a factory-fresh unit may still ask for its replug, look at
-            // the secrets page every 10 ms of virtual time, so the replug
-            // comes when it would at the bench, whatever slices the caller
-            // runs in.
-            let watching =
-                self.auto_replug && (self.secrets_seen != Some("ok") || self.replug_wait.is_some());
-            let step = if watching {
-                left.min(REPLUG_POLL_NS)
-            } else {
-                left
-            };
+            let step = left.min(FRAME_NS);
             self.machine
                 .run_for(GlobalTime::from_nanos(step))
                 .map_err(rs)?;
-            self.replug_if_asked(step);
+            self.usb.frame();
+            self.since_replug_poll += step;
+            if self.since_replug_poll >= REPLUG_POLL_NS {
+                let waited = core::mem::take(&mut self.since_replug_poll);
+                self.replug_if_asked(waited);
+            }
             left -= step;
         }
         self.refresh();
@@ -711,14 +775,66 @@ impl Wallet for Coldcard {
         if self.replugs > 0 {
             s += &alloc::format!(" replugs={}", self.replugs);
         }
+        s += if self.sd_slot.is_occupied() {
+            " sd=card"
+        } else {
+            " sd=empty"
+        };
+        s += &self.usb.describe();
         s
     }
 
     fn usb_take(&mut self) -> Box<[u8]> {
-        Box::new([])
+        core::mem::take(&mut self.usb.received).into_boxed_slice()
     }
 
-    fn usb_send(&mut self, _data: &[u8]) {}
+    /// Queued for the HID OUT endpoint in 64-byte reports, one per frame.
+    fn usb_send(&mut self, data: &[u8]) {
+        for chunk in data.chunks(64) {
+            self.usb.outgoing.push(chunk.to_vec());
+        }
+    }
+
+    fn usb_ready(&self) -> bool {
+        self.usb.ready()
+    }
+
+    /// One: the microSD socket (on the Q, slot A; slot B is not modelled).
+    fn card_slots(&self) -> usize {
+        usize::from(self.sd_door.is_some())
+    }
+
+    fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
+        let door = self.door(slot)?;
+        // rsemu's door copies the image into the socket's card and power-
+        // cycles it, and the socket drives its card-detect switch.
+        let store = rsemu::core::space::RamStore::try_new(image.len() as u64).map_err(rs)?;
+        if !image.is_empty() {
+            store
+                .write_at(0, image)
+                .map_err(|e| Error::Emulator(alloc::format!("card image: {e}")))?;
+        }
+        let medium = Arc::new(store);
+        door.insert(SD_BAY, medium, false).map_err(rs)
+    }
+
+    fn card(&self, slot: usize) -> Option<Vec<u8>> {
+        if slot != 0 {
+            return None;
+        }
+        self.sd_slot.card().map(|c| c.contents())
+    }
+
+    fn eject_card(&mut self, slot: usize) -> Result<Vec<u8>> {
+        let door = self.door(slot)?;
+        let bytes = self
+            .sd_slot
+            .card()
+            .map(|c| c.contents())
+            .ok_or_else(|| Error::Emulator("the card slot is empty".into()))?;
+        door.eject(SD_BAY).map_err(rs)?;
+        Ok(bytes)
+    }
 
     fn power_cycle(&mut self) -> Result<()> {
         // rsemu's cold reset is a power-on: every register to its reset

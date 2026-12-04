@@ -26,7 +26,6 @@ pub(crate) mod boot;
 pub mod direct;
 pub mod t1;
 pub mod t2;
-pub(crate) mod usb;
 
 pub(crate) fn open(
     model: &'static Model,
