@@ -140,7 +140,9 @@ STM32L4 firewall class, the keypad matrix, and the DfuSe loader.
 |---|---|---|
 | [#62](https://github.com/KarpelesLab/rsemu/issues/62) | STM32L496 machine | Coldcard Mk3 |
 | [#63](https://github.com/KarpelesLab/rsemu/issues/63) | STM32L4S5 (L4+) machine, firewall placed, OCTOSPIM | Coldcard Mk4, Mk5, Q |
-| [#28](https://github.com/KarpelesLab/rsemu/issues/28) | DS28C36B | Coldcard SE2 |
+| [#75](https://github.com/KarpelesLab/rsemu/issues/75) | USART as the host end of the SWI bus | every Coldcard (SE1 on UART4) |
+| [#76](https://github.com/KarpelesLab/rsemu/issues/76) | ATECC608 model gaps a stock bootloader hits (spec on [#27](https://github.com/KarpelesLab/rsemu/issues/27)) | every Coldcard (SE1) |
+| [#28](https://github.com/KarpelesLab/rsemu/issues/28) | DS28C36B (spec in its comments) | Coldcard SE2 |
 | [#74](https://github.com/KarpelesLab/rsemu/issues/74) | STM32C011 machine | Coldcard Q display co-processor |
 | [#64](https://github.com/KarpelesLab/rsemu/issues/64) | STM32F205 machine | Trezor Model One, OneKey Classic line |
 | [#65](https://github.com/KarpelesLab/rsemu/issues/65) | STM32F427/F429 machine, FMC LCD bank | Trezor Model T |
