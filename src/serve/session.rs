@@ -1,0 +1,455 @@
+//! One WebSocket = one session = one wallet. The server owns the run loop: the
+//! emulator runs on this thread, paced to the wall clock (or flat out), and
+//! pushes what the page shows.
+//!
+//! # Protocol
+//!
+//! Page → server, text: `{"id":N,"call":"<name>","args":{...}}`. The calls
+//! mirror `src/wasm.rs`: `version`, `catalog`, `inspect`, `open {model}`,
+//! `close`, `run {us}`, `frame`, `input {kind,index|code|x,y,down}`,
+//! `entropy`, `diag`, plus the run-loop controls `pause {paused}` and
+//! `speed {factor}` (1 = real time, 0 = as fast as possible). `inspect` and
+//! `open` take the binary message sent just before them as their bytes.
+//! Without an `id`, a call gets no answer (inputs are sent that way).
+//!
+//! Server → page, text: `{"id":N,"ok":<value>}` or `{"id":N,"error":"..."}`;
+//! and pushes `{"push":"status","running":b,"speed":x,"virtualMs":n,"entropy":[...]}`
+//! about five times a second, and `{"push":"stopped","error":"...","diag":"..."}`
+//! when the emulator fails.
+//!
+//! Server → page, binary: a screen update, sent only when the frame
+//! generation changes, at most ~60 times a second. Little-endian:
+//!
+//! ```text
+//! 0  u8   1 (screen rectangle)
+//! 1  u8×3 reserved, 0
+//! 4  u32  frame generation (low 32 bits)
+//! 8  u16  screen width     10 u16 screen height
+//! 12 u16  x  14 u16 y  16 u16 w  18 u16 h    the dirty rectangle
+//! 20      w*h*4 bytes of RGBA8888, row-major
+//! ```
+//!
+//! The rectangle bounds every pixel that changed since the previous update,
+//! so a 480x800 panel redrawing a spinner sends the spinner, not the screen.
+
+use std::io::{self, BufReader};
+use std::net::{Shutdown, TcpStream};
+use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
+use std::time::{Duration, Instant};
+
+use super::value::{self, Value};
+use super::ws::{self, Message};
+use crate::json;
+use crate::wallet::{InputEvent, Wallet};
+
+/// Virtual time per emulator step: small enough that inputs and control
+/// messages are seen promptly, large enough that the per-call cost vanishes.
+const SLICE_NS: u64 = 1_000_000;
+/// Minimum wall time between screen updates (~60 Hz).
+const FRAME_EVERY: Duration = Duration::from_millis(16);
+/// Wall time between status pushes.
+const STATUS_EVERY: Duration = Duration::from_millis(200);
+/// Lagging the wall clock by more than this, pacing gives up catching up.
+const MAX_LAG: Duration = Duration::from_millis(250);
+
+enum Event {
+    Msg(Message),
+    Ping(Vec<u8>),
+}
+
+struct Session {
+    out: TcpStream,
+    wallet: Option<Box<dyn Wallet>>,
+    /// The binary message waiting for the call that uses it.
+    bytes: Option<Vec<u8>>,
+    paused: bool,
+    /// Virtual seconds per wall second; 0 = unpaced.
+    factor: f64,
+    /// Pacing baseline: virtual time `base_virt` was reached at `base_wall`.
+    base_wall: Instant,
+    base_virt: u64,
+    /// Virtual nanoseconds run since `open`.
+    virt: u64,
+    /// The last screen sent: its generation, size and pixels.
+    sent_gen: Option<u64>,
+    sent_size: (u16, u16),
+    sent: Vec<u8>,
+    last_frame: Instant,
+    last_status: Instant,
+    status_virt: u64,
+}
+
+/// Serve a session on an upgraded connection until it closes.
+pub fn run(conn: TcpStream, mut rd: BufReader<TcpStream>) -> io::Result<()> {
+    let (tx, rx) = mpsc::channel();
+    // The read side lives on its own thread, so a blocking read never stalls
+    // the emulator; everything that writes stays on this one.
+    std::thread::spawn(move || {
+        let mut pings = Vec::new();
+        loop {
+            let m = ws::read_message(&mut rd, &mut pings).unwrap_or(Message::Close);
+            for p in pings.drain(..) {
+                let _ = tx.send(Event::Ping(p));
+            }
+            let close = m == Message::Close;
+            if tx.send(Event::Msg(m)).is_err() || close {
+                return;
+            }
+        }
+    });
+    let now = Instant::now();
+    let mut s = Session {
+        out: conn,
+        wallet: None,
+        bytes: None,
+        paused: false,
+        factor: 1.0,
+        base_wall: now,
+        base_virt: 0,
+        virt: 0,
+        sent_gen: None,
+        sent_size: (0, 0),
+        sent: Vec::new(),
+        last_frame: now,
+        last_status: now,
+        status_virt: 0,
+    };
+    let r = s.event_loop(&rx);
+    let _ = ws::write_frame(&mut s.out, 0x8, &[]);
+    let _ = s.out.shutdown(Shutdown::Both);
+    r
+}
+
+impl Session {
+    fn running(&self) -> bool {
+        self.wallet.is_some() && !self.paused
+    }
+
+    fn event_loop(&mut self, rx: &mpsc::Receiver<Event>) -> io::Result<()> {
+        loop {
+            // How long the emulator may wait for a message: not at all when
+            // it is behind the wall clock, until it is due when ahead, a while
+            // when idle.
+            let wait = if self.running() {
+                self.ahead()
+            } else {
+                Some(STATUS_EVERY)
+            };
+            let ev = match wait {
+                None | Some(Duration::ZERO) => match rx.try_recv() {
+                    Ok(e) => Some(e),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => return Ok(()),
+                },
+                Some(d) => match rx.recv_timeout(d) {
+                    Ok(e) => Some(e),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                },
+            };
+            match ev {
+                Some(Event::Ping(p)) => ws::write_frame(&mut self.out, 0xA, &p)?,
+                Some(Event::Msg(Message::Close)) => return Ok(()),
+                Some(Event::Msg(Message::Binary(b))) => self.bytes = Some(b),
+                Some(Event::Msg(Message::Text(t))) => self.request(&t)?,
+                None if self.running() && self.ahead().is_none() => self.step()?,
+                None => {}
+            }
+            self.push_frame(false)?;
+            if self.last_status.elapsed() >= STATUS_EVERY {
+                self.push_status()?;
+            }
+        }
+    }
+
+    /// `None` when the emulator should run now; otherwise how far ahead of
+    /// the wall clock it is.
+    fn ahead(&mut self) -> Option<Duration> {
+        if self.factor <= 0.0 {
+            return None;
+        }
+        let wall = self.base_wall.elapsed();
+        let target = self.base_virt + (wall.as_secs_f64() * self.factor * 1e9) as u64;
+        if self.virt >= target {
+            let d = Duration::from_secs_f64((self.virt - target) as f64 / 1e9 / self.factor);
+            return Some(d.max(Duration::from_micros(100)));
+        }
+        // Slower than the device (the interpreter usually is): do not bank
+        // the deficit, or a later speed-up would race to repay it.
+        if Duration::from_secs_f64((target - self.virt) as f64 / 1e9 / self.factor) > MAX_LAG {
+            self.repace();
+        }
+        None
+    }
+
+    fn repace(&mut self) {
+        self.base_wall = Instant::now();
+        self.base_virt = self.virt;
+    }
+
+    fn step(&mut self) -> io::Result<()> {
+        let Some(w) = self.wallet.as_mut() else {
+            return Ok(());
+        };
+        match w.run_for(SLICE_NS) {
+            Ok(()) => {
+                self.virt += SLICE_NS;
+                Ok(())
+            }
+            Err(e) => {
+                self.paused = true;
+                let mut o = String::from("{\"push\":\"stopped\",\"error\":");
+                json::string(&mut o, &format!("{e}"));
+                o.push_str(",\"diag\":");
+                json::string(&mut o, &w.diag());
+                o.push('}');
+                // The last picture first: the page stops listening once told.
+                self.push_frame(true)?;
+                ws::write_text(&mut self.out, &o)?;
+                self.push_status()
+            }
+        }
+    }
+
+    fn push_status(&mut self) -> io::Result<()> {
+        let wall = self.last_status.elapsed().as_secs_f64();
+        let speed = if wall > 0.0 && self.running() {
+            (self.virt - self.status_virt) as f64 / 1e9 / wall
+        } else {
+            0.0
+        };
+        self.last_status = Instant::now();
+        self.status_virt = self.virt;
+        let entropy = self
+            .wallet
+            .as_ref()
+            .map_or_else(|| String::from("null"), |w| json::entropy(&w.entropy()));
+        let msg = format!(
+            "{{\"push\":\"status\",\"running\":{},\"speed\":{speed:.4},\"virtualMs\":{},\"entropy\":{entropy}}}",
+            self.running(),
+            self.virt / 1_000_000
+        );
+        ws::write_text(&mut self.out, &msg)
+    }
+
+    /// Send the screen if it changed (or unconditionally with `force`, as a
+    /// whole frame).
+    fn push_frame(&mut self, force: bool) -> io::Result<()> {
+        let Some(w) = self.wallet.as_ref() else {
+            return Ok(());
+        };
+        if !force && self.last_frame.elapsed() < FRAME_EVERY {
+            return Ok(());
+        }
+        let f = w.frame();
+        if !force && self.sent_gen == Some(f.generation) {
+            return Ok(());
+        }
+        let (fw, fh) = (usize::from(f.width), usize::from(f.height));
+        let whole =
+            force || self.sent_size != (f.width, f.height) || self.sent.len() != f.rgba.len();
+        let rect = if whole {
+            Some((0, 0, fw, fh))
+        } else {
+            dirty(&self.sent, f.rgba, fw, fh)
+        };
+        self.sent_gen = Some(f.generation);
+        self.last_frame = Instant::now();
+        let Some((x, y, rw, rh)) = rect else {
+            return Ok(()); // a new generation with the same pixels
+        };
+        let mut m = Vec::with_capacity(20 + rw * rh * 4);
+        m.extend_from_slice(&[1, 0, 0, 0]);
+        m.extend_from_slice(&(f.generation as u32).to_le_bytes());
+        for v in [fw, fh, x, y, rw, rh] {
+            m.extend_from_slice(&(v as u16).to_le_bytes());
+        }
+        for row in y..y + rh {
+            let i = (row * fw + x) * 4;
+            m.extend_from_slice(&f.rgba[i..i + rw * 4]);
+        }
+        self.sent_size = (f.width, f.height);
+        self.sent.clear();
+        self.sent.extend_from_slice(f.rgba);
+        ws::write_binary(&mut self.out, &m)
+    }
+
+    fn request(&mut self, text: &str) -> io::Result<()> {
+        let v = match value::parse(text) {
+            Ok(v) => v,
+            Err(e) => return self.reply(&Value::Null, Err(format!("bad request: {e}"))),
+        };
+        let id = v.get("id").clone();
+        let args = v.get("args");
+        let call = v.get("call").str().unwrap_or("");
+        let r = match call {
+            "version" => {
+                let mut o = String::new();
+                json::string(&mut o, env!("CARGO_PKG_VERSION"));
+                Ok(o)
+            }
+            "catalog" => Ok(json::catalog()),
+            "inspect" => Ok(json::image_report(&self.bytes.take().unwrap_or_default())),
+            "open" => {
+                let img = self.bytes.take().unwrap_or_default();
+                self.wallet = None;
+                match crate::wallet::open(args.get("model").str().unwrap_or(""), &img) {
+                    Ok(w) => {
+                        self.wallet = Some(w);
+                        self.paused = false;
+                        self.virt = 0;
+                        self.status_virt = 0;
+                        self.sent_gen = None;
+                        self.repace();
+                        Ok(String::from("{\"ok\":true}"))
+                    }
+                    Err(e) => {
+                        let mut o = String::from("{\"error\":");
+                        json::string(&mut o, &format!("{e}"));
+                        o.push('}');
+                        Ok(o)
+                    }
+                }
+            }
+            "close" => {
+                self.wallet = None;
+                Ok(String::from("null"))
+            }
+            "pause" => {
+                self.paused = args.get("paused").truthy();
+                self.repace();
+                Ok(String::from("null"))
+            }
+            "speed" => {
+                self.factor = args.get("factor").num().unwrap_or(1.0).max(0.0);
+                self.repace();
+                Ok(String::from("null"))
+            }
+            "run" => match self.wallet.as_mut() {
+                // Explicit stepping, for scripts and tests; the page leaves
+                // the clock to the server.
+                Some(w) => {
+                    let ns = args.get("us").num().unwrap_or(0.0).max(0.0) as u64 * 1000;
+                    match w.run_for(ns) {
+                        Ok(()) => {
+                            self.virt += ns;
+                            Ok(String::from("null"))
+                        }
+                        Err(e) => Err(format!("{e}")),
+                    }
+                }
+                None => Err(String::from("no session")),
+            },
+            "frame" => {
+                // The answer is the generation; the pixels follow as a whole
+                // binary frame.
+                let g = self.wallet.as_ref().map_or(0, |w| w.frame().generation);
+                self.reply(&id, Ok(format!("{g}")))?;
+                return self.push_frame(true);
+            }
+            "input" => {
+                if let (Some(w), Some(ev)) = (self.wallet.as_mut(), input(args)) {
+                    w.input(ev);
+                }
+                Ok(String::from("null"))
+            }
+            "entropy" => Ok(self
+                .wallet
+                .as_ref()
+                .map_or_else(|| String::from("null"), |w| json::entropy(&w.entropy()))),
+            "diag" => {
+                let mut o = String::new();
+                json::string(
+                    &mut o,
+                    &self.wallet.as_ref().map(|w| w.diag()).unwrap_or_default(),
+                );
+                Ok(o)
+            }
+            _ => Err(format!("unknown call {call:?}")),
+        };
+        let pushed_open = call == "open" && self.wallet.is_some();
+        self.reply(&id, r)?;
+        if pushed_open {
+            self.push_frame(true)?;
+            self.push_status()?;
+        } else if matches!(call, "pause" | "close") {
+            self.push_status()?;
+        }
+        Ok(())
+    }
+
+    fn reply(&mut self, id: &Value, r: Result<String, String>) -> io::Result<()> {
+        let Some(id) = id.num() else {
+            return Ok(()); // fire-and-forget
+        };
+        let mut o = format!("{{\"id\":{id}");
+        match r {
+            Ok(v) => {
+                o.push_str(",\"ok\":");
+                o.push_str(&v);
+            }
+            Err(e) => {
+                o.push_str(",\"error\":");
+                json::string(&mut o, &e);
+            }
+        }
+        o.push('}');
+        ws::write_text(&mut self.out, &o)
+    }
+}
+
+/// The page's input object, as in `WasmBackend.input`.
+fn input(a: &Value) -> Option<InputEvent> {
+    let down = a.get("down").truthy();
+    let n = |k| a.get(k).num().map(|v| v as u32);
+    Some(match a.get("kind").str()? {
+        "button" => InputEvent::Button {
+            index: n("index")? as u8,
+            down,
+        },
+        "key" => InputEvent::Key {
+            code: n("code")?,
+            down,
+        },
+        "touch" => InputEvent::Touch {
+            x: n("x")? as u16,
+            y: n("y")? as u16,
+            down,
+        },
+        _ => return None,
+    })
+}
+
+/// The smallest rectangle `(x, y, w, h)` holding every pixel that differs
+/// between two RGBA frames of `w`x`h`, or `None` when they are equal.
+fn dirty(old: &[u8], new: &[u8], w: usize, h: usize) -> Option<(usize, usize, usize, usize)> {
+    let row = |y: usize| y * w * 4..(y + 1) * w * 4;
+    let y0 = (0..h).find(|&y| old[row(y)] != new[row(y)])?;
+    let y1 = (y0..h).rev().find(|&y| old[row(y)] != new[row(y)])?;
+    let (mut x0, mut x1) = (w, 0);
+    for y in y0..=y1 {
+        let (o, n) = (&old[row(y)], &new[row(y)]);
+        if let Some(a) = (0..w).find(|&x| o[x * 4..x * 4 + 4] != n[x * 4..x * 4 + 4]) {
+            let b = (a..w)
+                .rev()
+                .find(|&x| o[x * 4..x * 4 + 4] != n[x * 4..x * 4 + 4])?;
+            x0 = x0.min(a);
+            x1 = x1.max(b);
+        }
+    }
+    Some((x0, y0, x1 - x0 + 1, y1 - y0 + 1))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dirty_rectangle() {
+        let (w, h) = (8, 6);
+        let a = vec![0u8; w * h * 4];
+        let mut b = a.clone();
+        assert_eq!(super::dirty(&a, &b, w, h), None);
+        b[(2 * w + 5) * 4 + 1] = 9;
+        b[(4 * w + 3) * 4] = 9;
+        assert_eq!(super::dirty(&a, &b, w, h), Some((3, 2, 3, 3)));
+    }
+}

@@ -36,6 +36,8 @@ pub mod firmware;
 pub mod json;
 pub mod wallet;
 
+#[cfg(feature = "cli")]
+pub mod serve;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 

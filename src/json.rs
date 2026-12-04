@@ -144,6 +144,20 @@ pub fn catalog() -> String {
     out
 }
 
+/// A wallet's entropy counters ([`crate::wallet::Wallet::entropy`]) as
+/// `[{"draws":..,"delivered":..,"internal":..}, ...]`.
+pub fn entropy(counts: &[crate::wallet::EntropyCount]) -> String {
+    let mut out = String::new();
+    list(&mut out, counts, |out, c| {
+        let _ = write!(
+            out,
+            "{{\"draws\":{},\"delivered\":{},\"internal\":{}}}",
+            c.draws, c.delivered, c.internal
+        );
+    });
+    out
+}
+
 /// What [`crate::firmware::identify`] made of an image, as JSON. Errors become
 /// `{"error": "..."}`.
 pub fn image_report(bytes: &[u8]) -> String {

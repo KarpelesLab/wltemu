@@ -5,10 +5,12 @@
 //! wltemu inspect <image>           identify and take apart a firmware image
 //! wltemu run <model> <image> [ms]  boot a wallet for `ms` of virtual time
 //!                                  (default 2000) and print its screen
+//! wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...
+//!                                  the web UI with the emulator running
+//!                                  natively (src/serve/)
 //! ```
 //!
-//! Planned (docs/PLAN.md): `serve` (the local WebSocket server the web UI
-//! connects to), `script` (run an automation scenario), `matrix` (a scenario
+//! Planned (docs/PLAN.md): `script` (run an automation scenario), `matrix` (a scenario
 //! across every published firmware version).
 
 use std::process::ExitCode;
@@ -17,7 +19,7 @@ use wltemu::catalog::MODELS;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms]"
+        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]..."
     );
     ExitCode::from(2)
 }
@@ -60,6 +62,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        ["serve", rest @ ..] => wltemu::serve::main(rest),
         ["run", model, path] => run(model, path, 2000),
         ["run", model, path, ms] => match ms.parse() {
             Ok(ms) => run(model, path, ms),

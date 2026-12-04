@@ -216,22 +216,7 @@ pub extern "C" fn wltemu_input(kind: u32, a: u32, b: u32, down: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn wltemu_entropy() -> u32 {
     let out = SESSION.with(|s| match s.borrow().as_ref() {
-        Some(w) => {
-            let mut o = String::from("[");
-            for (i, c) in w.entropy().iter().enumerate() {
-                if i > 0 {
-                    o.push(',');
-                }
-                o += &alloc::format!(
-                    "{{\"draws\":{},\"delivered\":{},\"internal\":{}}}",
-                    c.draws,
-                    c.delivered,
-                    c.internal
-                );
-            }
-            o.push(']');
-            o
-        }
+        Some(w) => crate::json::entropy(&w.entropy()),
         None => String::from("null"),
     });
     reply(out)
