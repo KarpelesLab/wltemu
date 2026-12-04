@@ -124,20 +124,30 @@ by default. rsemu's `gdb` stub and `monitor` attach to any session.
 
 ### 5.1 rsemu gaps (land upstream)
 
-| need | for | rsemu today |
+Each missing chip is an issue on KarpelesLab/rsemu. Already in rsemu and used
+as is: the Cortex-M0+/M3/M4F/M33 cores, STM32U585, ATECC508A/608 (I²C and
+SWI), SSD1306/SSD1309/SH1106, ST7789/ST7735 over SPI, ST25DV, QSPI PSRAM, the
+STM32L4 firewall class, the keypad matrix, and the DfuSe loader.
+
+| issue | chip | for |
 |---|---|---|
-| STM32L496 machine | Coldcard Mk3 | `stm32l476` + `gen-stm32l4-machines.py`: add the L496 (more SRAM, SRAM2 size, extra peripherals) |
-| STM32L4S5 (L4+) machine | Coldcard Mk4/Mk5/Q | `octospi`, `hash`, L4 peripherals exist; needs the L4+ memory map/RM0432 deltas, OCTOSPIM, GFXMMU/DMA2D (unused?) |
-| STM32 Firewall placement | Coldcard bootloader callgate | `st.firewall` class exists, not placed on L4 boards |
-| DS28C36B | Coldcard SE2 | missing |
-| STM32F205 / F427 machines | Trezor One / T, OneKey Classic | `stm32f407` exists; F2 is close (no FPU), F427 adds SRAM3/FMC/LTDC |
-| STM32U585 | Trezor T3B1/T3T1 | **exists** (`machine-stm32u585`); needs TrustZone/SAU/GTZC fidelity checks, OCTOSPI, DMA2D?, haptic timer |
-| STM32U5 (T3W1 part) | Trezor Safe 7 | depends on the confirmed part |
-| STM32H7 + Cortex-M7 | OneKey Touch/Pro | missing (M7 caches, TCM, AXI SRAM, MDMA, LTDC/DSI) |
-| OPTIGA Trust M | Trezor Safe 3/5/7 | missing; I²C, shielded connection protocol (Infineon docs public) |
-| TROPIC01 | Trezor Safe 7 | missing; open-architecture SE, public docs |
-| capacitive touch controllers (FT6x06 class) | Trezor T/5/7, OneKey | missing |
-| ARMv7-M → IR lift / JIT | speed | rsemu has ARM M-profile interpreters; lift is a later rsemu phase |
+| [#62](https://github.com/KarpelesLab/rsemu/issues/62) | STM32L496 machine | Coldcard Mk3 |
+| [#63](https://github.com/KarpelesLab/rsemu/issues/63) | STM32L4S5 (L4+) machine, firewall placed, OCTOSPIM | Coldcard Mk4, Mk5, Q |
+| [#28](https://github.com/KarpelesLab/rsemu/issues/28) | DS28C36B | Coldcard SE2 |
+| [#67](https://github.com/KarpelesLab/rsemu/issues/67) | STM32C011 machine | Coldcard Q display co-processor |
+| [#64](https://github.com/KarpelesLab/rsemu/issues/64) | STM32F205 machine | Trezor Model One, OneKey Classic line |
+| [#65](https://github.com/KarpelesLab/rsemu/issues/65) | STM32F427/F429 machine, FMC LCD bank | Trezor Model T |
+| [#71](https://github.com/KarpelesLab/rsemu/issues/71) | ST77xx 8080 parallel interface | Trezor Model T |
+| [#70](https://github.com/KarpelesLab/rsemu/issues/70) | FT6x06-class touch controller | Trezor T/5/7, OneKey Touch/Pro |
+| [#68](https://github.com/KarpelesLab/rsemu/issues/68) | Infineon OPTIGA Trust M | Trezor Safe 3/5/7 |
+| [#69](https://github.com/KarpelesLab/rsemu/issues/69) | Tropic Square TROPIC01 | Trezor Safe 7 |
+| [#66](https://github.com/KarpelesLab/rsemu/issues/66) | STM32H7 + Cortex-M7 caches/TCM | OneKey Touch/Pro |
+| [#72](https://github.com/KarpelesLab/rsemu/issues/72) | nRF52832/52840 | BLE co-processors (Safe 7, OneKey) |
+
+Not filed: the parts not yet identified (Safe 3 rev. A MCU, Safe 7 MCU, the
+Safe 5 haptic driver) and the wallet-specific parts that stay in wltemu
+(OneKey's THD89 protocol model, the Coldcard Q QR-scanner module). Speed (an
+ARMv7-M IR lift / JIT) is rsemu's own roadmap.
 
 ### 5.2 Per-family boot
 
