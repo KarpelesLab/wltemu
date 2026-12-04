@@ -227,11 +227,25 @@ impl Drop for DirHost {
     fn drop(&mut self) {
         for p in self.procs.values_mut() {
             if p.code.is_none() {
-                let _ = p.child.kill();
+                kill_group(&mut p.child);
                 let _ = p.child.wait();
             }
         }
     }
+}
+
+/// Stop a host command and everything it started: its process group on
+/// Unix (it leads one, see `start`), the process itself elsewhere.
+fn kill_group(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let _ = Command::new("kill")
+            .arg("-KILL")
+            .arg(format!("-{}", child.id()))
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
 }
 
 /// Copy a pipe into the shared output, as it arrives.
@@ -277,6 +291,10 @@ impl Host for DirHost {
         for (k, v) in env {
             c.env(k, v);
         }
+        // Its own process group, so stopping it stops what it started too
+        // (`sh -c`, `script`, the tool under them).
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut c, 0);
         let mut child = c.spawn().map_err(|e| format!("{cmd}: {e}"))?;
         let out = Arc::new(Mutex::new(String::new()));
         let mut readers = Vec::new();
@@ -340,7 +358,7 @@ impl Host for DirHost {
     fn kill(&mut self, name: &str) -> Result<(), String> {
         let p = self.proc(name)?;
         if p.code.is_none() {
-            let _ = p.child.kill();
+            kill_group(&mut p.child);
             let st = p.child.wait().map_err(|e| e.to_string())?;
             for r in p.readers.drain(..) {
                 let _ = r.join();
