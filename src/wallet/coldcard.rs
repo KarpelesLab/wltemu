@@ -175,32 +175,39 @@ pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet
     }
 }
 
-/// The non-character key codes of [`InputEvent::Key`]: `KEY_BASE` plus a
-/// number per key (the shared `wallet::keys` numbering; switch to that
-/// module's constants once it lands).
-const KEY_BASE: u32 = 0x11_0000;
-
 /// The Q's keyboard key for an [`InputEvent::Key`] code, as a name in the
 /// `layout` of `machines/coldcard-q1.board`. Printable keys come as the
 /// Unicode scalar of their main legend (lower-case letters, digits, `'`, `,`,
-/// `.`, `/`, and space); the rest as `KEY_BASE` + 1 up, 2 down, 3 left,
-/// 4 right, 5 enter, 6 cancel, 7 backspace, 8 tab, 9 shift, 10 symbol,
-/// 12 QR, 13 NFC, 14 lamp. Each code is one physical key. The board applies
-/// no SHIFT or SYMBOL logic: the firmware reads the modifiers from the matrix
-/// itself (hw-reference input.md). POWER (11) is not a matrix key. It is
-/// PWR_BTN on PB12, which the board leaves unpressed.
+/// `.`, `/`, and space); the rest as the [`super::keys`] codes. Each code is
+/// one physical key. The board applies no SHIFT or SYMBOL logic: the firmware
+/// reads the modifiers from the matrix itself (hw-reference input.md). POWER
+/// is not a matrix key. It is PWR_BTN on PB12, which the board leaves
+/// unpressed.
 fn q1_key(code: u32) -> Option<&'static str> {
+    use super::keys;
     const LETTERS: [&str; 26] = [
         "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
         "s", "t", "u", "v", "w", "x", "y", "z",
     ];
     const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-    const SPECIAL: [&str; 14] = [
-        "up", "down", "left", "right", "enter", "cancel", "delete", "tab", "shift", "symbol", "",
-        "qr", "nfc", "lamp",
-    ];
-    if let Some(n) = code.checked_sub(KEY_BASE + 1) {
-        return SPECIAL.get(n as usize).copied().filter(|s| !s.is_empty());
+    let special = match code {
+        keys::UP => Some("up"),
+        keys::DOWN => Some("down"),
+        keys::LEFT => Some("left"),
+        keys::RIGHT => Some("right"),
+        keys::ENTER => Some("enter"),
+        keys::CANCEL => Some("cancel"),
+        keys::BACKSPACE => Some("delete"),
+        keys::TAB => Some("tab"),
+        keys::SHIFT => Some("shift"),
+        keys::SYM => Some("symbol"),
+        keys::QR => Some("qr"),
+        keys::NFC => Some("nfc"),
+        keys::LAMP => Some("lamp"),
+        _ => None,
+    };
+    if special.is_some() || code >= keys::BASE {
+        return special;
     }
     let c = char::from_u32(code)?;
     Some(match c {
@@ -564,14 +571,14 @@ mod tests {
         assert_eq!(q1_key(u32::from('7')), Some("7"));
         assert_eq!(q1_key(u32::from(' ')), Some("space"));
         assert_eq!(q1_key(u32::from('\'')), Some("quote"));
-        assert_eq!(q1_key(KEY_BASE + 5), Some("enter"));
-        assert_eq!(q1_key(KEY_BASE + 7), Some("delete"));
-        assert_eq!(q1_key(KEY_BASE + 14), Some("lamp"));
+        assert_eq!(q1_key(super::super::keys::ENTER), Some("enter"));
+        assert_eq!(q1_key(super::super::keys::BACKSPACE), Some("delete"));
+        assert_eq!(q1_key(super::super::keys::LAMP), Some("lamp"));
         // No modifier logic: an upper-case letter is not a key, nor is POWER
         // (off the matrix) or a code past the table.
         assert_eq!(q1_key(u32::from('Q')), None);
-        assert_eq!(q1_key(KEY_BASE + 11), None);
-        assert_eq!(q1_key(KEY_BASE + 15), None);
+        assert_eq!(q1_key(super::super::keys::POWER), None);
+        assert_eq!(q1_key(super::super::keys::BASE + 15), None);
     }
 
     #[test]
