@@ -24,6 +24,46 @@ pub mod onekey;
 #[cfg(feature = "trezor")]
 pub mod trezor;
 
+/// Non-character keys for [`InputEvent::Key`], above the Unicode range so
+/// they can never collide with a character. Printable keys send their
+/// Unicode scalar (lowercase letters, digits, punctuation as engraved; the
+/// board applies its own Shift/Sym logic, so the firmware sees the key, not
+/// the character). The names follow the Coldcard Q's key caps.
+pub mod keys {
+    /// First code of the non-character range.
+    pub const BASE: u32 = 0x11_0000;
+    /// Up arrow.
+    pub const UP: u32 = BASE + 1;
+    /// Down arrow.
+    pub const DOWN: u32 = BASE + 2;
+    /// Left arrow.
+    pub const LEFT: u32 = BASE + 3;
+    /// Right arrow.
+    pub const RIGHT: u32 = BASE + 4;
+    /// ENTER (the Q's confirm key).
+    pub const ENTER: u32 = BASE + 5;
+    /// CANCEL.
+    pub const CANCEL: u32 = BASE + 6;
+    /// Backspace (the erase key, bottom right).
+    pub const BACKSPACE: u32 = BASE + 7;
+    /// Tab (the arrow-to-bar key).
+    pub const TAB: u32 = BASE + 8;
+    /// SHIFT / CAPS.
+    pub const SHIFT: u32 = BASE + 9;
+    /// SYM.
+    pub const SYM: u32 = BASE + 10;
+    /// Power.
+    pub const POWER: u32 = BASE + 11;
+    /// QR (scan).
+    pub const QR: u32 = BASE + 12;
+    /// NFC.
+    pub const NFC: u32 = BASE + 13;
+    /// The light key (torch).
+    pub const LAMP: u32 = BASE + 14;
+    /// Space bar.
+    pub const SPACE: u32 = 0x20;
+}
+
 /// One thing the user does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputEvent {
@@ -38,7 +78,7 @@ pub enum InputEvent {
     /// A key on a keyboard (Coldcard Q1), as a Unicode scalar or one of the
     /// `KEY_*` codes above `0x11_0000`.
     Key {
-        /// Unicode scalar or `KEY_*`.
+        /// Unicode scalar or a [`keys`] code.
         code: u32,
         /// Pressed (`true`) or released.
         down: bool,

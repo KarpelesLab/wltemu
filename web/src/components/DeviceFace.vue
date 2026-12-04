@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
+import { COLDCARD_NUMPAD_ARROWS, COLDCARD_Q } from "../keyboards.js";
 
 // The device as the user holds it: the screen at its native resolution
 // (scaled by whole pixels, never smoothed) and the controls the catalog lists.
@@ -15,7 +16,13 @@ const scale = computed(() => {
   return Math.max(1, Math.min(max, Math.floor(560 / d.value.width)));
 });
 
-const QWERTY = ["1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm"];
+// Arrow legends engraved on a Coldcard numpad (5 up, 7 left, 8 down, 9 right).
+const arrows = computed(() => (props.model.vendor === "coinkite" ? COLDCARD_NUMPAD_ARROWS : {}));
+const Q = COLDCARD_Q;
+
+function code(c, down) {
+  emit("input", { kind: "key", code: c, down });
+}
 
 function idle() {
   const c = canvas.value;
@@ -101,19 +108,29 @@ function touch(ev, down) {
 
     <template v-for="(inp, n) in model.input" :key="n">
       <div v-if="inp.kind === 'keypad'" class="keypad">
-        <button v-for="(k, i) in inp.labels" :key="i" class="key" :class="{ wide: k === 'ok' || k === 'x' }" @pointerdown="key(i, true)" @pointerup="key(i, false)" @pointerleave="key(i, false)">{{ k === "x" ? "✕" : k === "ok" ? "✓" : k }}</button>
+        <button v-for="(k, i) in inp.labels" :key="i" class="key" :class="{ wide: k === 'ok' || k === 'x', cancel: k === 'x', confirm: k === 'ok' }" @pointerdown="key(i, true)" @pointerup="key(i, false)" @pointerleave="key(i, false)"><span v-if="arrows[k]" class="arrow" :class="arrows[k]"></span>{{ k === "x" ? "✕" : k === "ok" ? "✓" : k }}</button>
       </div>
       <div v-else-if="inp.kind === 'buttons'" class="buttons">
         <button v-for="(k, i) in inp.labels" :key="i" class="key" @pointerdown="key(i, true)" @pointerup="key(i, false)" @pointerleave="key(i, false)">{{ k }}</button>
       </div>
       <div v-else-if="inp.kind === 'keyboard'" class="keyboard">
-        <div v-for="row in QWERTY" :key="row" class="row">
-          <button v-for="ch in row" :key="ch" class="key sm" @pointerdown="emit('input', { kind: 'key', code: ch.codePointAt(0), down: true })" @pointerup="emit('input', { kind: 'key', code: ch.codePointAt(0), down: false })">{{ ch }}</button>
+        <div class="cluster">
+          <div class="fn">
+            <div v-for="(r, ri) in Q.cluster.left" :key="ri" class="row">
+              <button v-for="k in r" :key="k.code" class="key sm fnk" :title="k.title" @pointerdown="code(k.code, true)" @pointerup="code(k.code, false)" @pointerleave="code(k.code, false)">{{ k.label }}</button>
+            </div>
+          </div>
+          <div class="dpad">
+            <button v-for="(k, dir) in Q.cluster.pad" :key="dir" class="key sm" :class="dir" :title="dir" @pointerdown="code(k.code, true)" @pointerup="code(k.code, false)" @pointerleave="code(k.code, false)">{{ k.label }}</button>
+          </div>
+          <div class="fn">
+            <button v-for="k in Q.cluster.right" :key="k.code" class="key sm wide2" @pointerdown="code(k.code, true)" @pointerup="code(k.code, false)" @pointerleave="code(k.code, false)">{{ k.label }}</button>
+          </div>
         </div>
-        <div class="row">
-          <button class="key sm wide" @pointerdown="emit('input', { kind: 'key', code: 0x1b, down: true })" @pointerup="emit('input', { kind: 'key', code: 0x1b, down: false })">cancel</button>
-          <button class="key sm space" @pointerdown="emit('input', { kind: 'key', code: 0x20, down: true })" @pointerup="emit('input', { kind: 'key', code: 0x20, down: false })">space</button>
-          <button class="key sm wide" @pointerdown="emit('input', { kind: 'key', code: 0x0d, down: true })" @pointerup="emit('input', { kind: 'key', code: 0x0d, down: false })">enter</button>
+        <div v-for="(r, ri) in Q.rows" :key="ri" class="row">
+          <button v-for="k in r" :key="k.code" class="key sm" :style="k.w ? { minWidth: k.w * 30 + (k.w - 1) * 5 + 'px' } : null" :title="k.title" @pointerdown="code(k.code, true)" @pointerup="code(k.code, false)" @pointerleave="code(k.code, false)">
+            <span v-if="k.alt" class="alt">{{ k.alt }}</span>{{ k.label }}
+          </button>
         </div>
       </div>
       <div v-else-if="inp.kind === 'touch'" class="hint dim">touch panel: click the screen</div>
@@ -146,5 +163,25 @@ function touch(ev, down) {
 .key.sm { height: 32px; min-width: 30px; font-size: 12px; }
 .key.space { min-width: 160px; }
 .key.wide { min-width: 58px; }
+.key.cancel { color: #ff6b6b; }
+.key.confirm { color: #8fe388; }
 .hint { font: 12px var(--mono); }
+.key { position: relative; }
+/* Numpad arrow legends: a small chevron on the side the arrow points. */
+.arrow { position: absolute; width: 6px; height: 6px; border: solid #d9dde6; border-width: 0 0 2px 2px; opacity: .85; }
+.arrow.up { top: 5px; left: 50%; transform: translateX(-50%) rotate(135deg); }
+.arrow.down { bottom: 5px; left: 50%; transform: translateX(-50%) rotate(-45deg); }
+.arrow.left { left: 9px; top: 50%; transform: translateY(-50%) rotate(45deg); }
+.arrow.right { right: 9px; top: 50%; transform: translateY(-50%) rotate(-135deg); }
+.cluster { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+.fn { display: flex; flex-direction: column; gap: 5px; }
+.fnk { font-size: 10px; }
+.wide2 { min-width: 78px; }
+.dpad { display: grid; grid-template-columns: 34px 34px 34px; grid-template-rows: 26px 26px 26px; gap: 2px; }
+.dpad .key { min-width: 0; height: auto; font-size: 10px; }
+.dpad .up { grid-area: 1 / 2; }
+.dpad .left { grid-area: 2 / 1; }
+.dpad .right { grid-area: 2 / 3; }
+.dpad .down { grid-area: 3 / 2; }
+.alt { position: absolute; top: 1px; right: 3px; font-size: 8px; color: #b9a46a; }
 </style>
