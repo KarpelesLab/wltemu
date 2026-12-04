@@ -1,0 +1,59 @@
+name: Pages
+
+# Publishes the web UI to https://karpeleslab.github.io/wltemu/ on every push
+# to master. Non-threaded wasm: Pages cannot send the COOP/COEP headers
+# SharedArrayBuffer needs (docs/PLAN.md §4.1).
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    if: github.repository == 'KarpelesLab/wltemu'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: build the cdylib
+        run: |
+          cargo rustc --crate-type cdylib --target wasm32-unknown-unknown \
+            --no-default-features --features web --release
+          cp target/wasm32-unknown-unknown/release/wltemu.wasm web/public/wltemu.wasm
+      - name: build the site
+        run: npm ci && npm run build
+        working-directory: web
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

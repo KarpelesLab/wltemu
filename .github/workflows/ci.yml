@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTFLAGS: -D warnings
+
+jobs:
+  test:
+    name: fmt, clippy, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets
+      - run: cargo test
+      # The library without the CLI or any wallet: the no_std core must build.
+      - run: cargo build --no-default-features
+      # Each wallet family alone, so a feature never leans on another.
+      - run: |
+          for f in coldcard trezor onekey; do
+            cargo build --no-default-features --features "$f"
+          done
+
+  msrv:
+    name: MSRV (1.95)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.95
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --all-features
+
+  wasm:
+    name: wasm cdylib + web build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: |
+          cargo rustc --crate-type cdylib --target wasm32-unknown-unknown \
+            --no-default-features --features web --release
+          cp target/wasm32-unknown-unknown/release/wltemu.wasm web/public/
+      - run: npm ci && npm run build
+        working-directory: web
