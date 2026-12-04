@@ -16,6 +16,16 @@
 //!
 //! The automation commands live in `wltemu/` beside this file
 //! (docs/automation.md).
+//!
+//! Bring-up knobs for `run`:
+//! - `WLTEMU_REPLUG=<ms,...>`: power cycles at those instants;
+//! - `WLTEMU_TRACE=1`: the diagnostics line every 10 ms;
+//! - `WLTEMU_PROFILE=1`: PC samples and MMIO by region
+//!   (`WLTEMU_PROFILE_FROM=<ms>` skips the start);
+//! - `WLTEMU_FRAMES=<ms>`: the screen every `<ms>`, when it changed;
+//! - Coldcard: `WLTEMU_SE1=1` prints every SE1 command and response on the
+//!   single wire, and `WLTEMU_EXC=1` adds VTOR and the exceptions taken to
+//!   the diagnostics.
 
 use std::process::ExitCode;
 
@@ -141,6 +151,7 @@ fn run(model: &str, path: &str, ms: u64) -> ExitCode {
         .unwrap_or_default();
     // In 10 ms slices, so a framework error is reported near where it happened.
     let mut done = 0;
+    let mut shown = u64::MAX;
     while done < ms {
         if replug.contains(&done)
             && let Err(e) = w.power_cycle()
@@ -155,6 +166,20 @@ fn run(model: &str, path: &str, ms: u64) -> ExitCode {
         done += step;
         if std::env::var_os("WLTEMU_TRACE").is_some() {
             eprintln!("{done:>6} ms  {}", w.diag());
+        }
+        // WLTEMU_FRAMES=<ms>: the screen every <ms> of virtual time, when it
+        // changed, so a long run shows the screens it passed through.
+        if let Some(every) = std::env::var("WLTEMU_FRAMES")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&e| e > 0 && done % e == 0)
+        {
+            let g = w.frame().generation;
+            if g != shown {
+                shown = g;
+                println!("at {done} ms (every {every} ms):");
+                print_frame(&w.frame());
+            }
         }
     }
     eprintln!("{done} ms of virtual time in {:.2?}", started.elapsed());
@@ -202,9 +227,22 @@ fn print_frame(f: &wltemu::wallet::Frame<'_>) {
 fn profile(w: &mut dyn wltemu::wallet::Wallet, ms: u64, started: std::time::Instant) -> ExitCode {
     use std::collections::BTreeMap;
     use wltemu::rsemu::core::trace;
+    // WLTEMU_PROFILE_FROM=<ms>: run that long unobserved first, so a late
+    // stage of a boot is profiled on its own.
+    let from: u64 = std::env::var("WLTEMU_PROFILE_FROM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+        .min(ms);
+    for _ in 0..from {
+        if let Err(e) = w.run_for(1_000_000) {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    }
     trace::enable(trace::Channel::MMIO);
     let mut pcs: BTreeMap<String, u64> = BTreeMap::new();
-    for _ in 0..ms * 10 {
+    for _ in 0..(ms - from) * 10 {
         if let Err(e) = w.run_for(100_000) {
             eprintln!("{e}");
             break;

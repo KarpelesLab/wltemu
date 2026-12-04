@@ -9,9 +9,16 @@
 //! application and the real bootloader, and both are programmed into flash,
 //! so the stock boot chain runs from reset.
 //!
-//! What it cannot do yet: the ATECC model lacks parts of what a stock
-//! bootloader needs from it (rsemu#76), and the per-device pairing secret is
-//! not minted yet.
+//! **A Mk3 starts factory-fresh**: the pairing-secret page is erased and SE1
+//! is unconfigured, so the stock bootloader provisions SE1 itself on its first
+//! boot. It picks the pairing secret from the MCU's TRNG, writes and locks
+//! SE1's configuration and data zones, commits the secret to flash, and asks
+//! for a replug, which wltemu gives it ([`Coldcard::replug_if_asked`]). This
+//! is route (A) of coldcard-emu `BOOTLOADER.md` §4.1, the ground truth for
+//! what a provisioned unit holds.
+//!
+//! On every generation, [`se::Se1Tap`] sits on SE1's single wire and decodes
+//! the traffic for bring-up (`WLTEMU_SE1=1`).
 //!
 //! **Mk4 and Mk5** are built, one board with two straps: rsemu's STM32L4S5VI,
 //! the SSD1306 on SPI1, the numpad on its Mk4 pins, the ATECC608B on UART4's
@@ -29,14 +36,18 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use rsemu::bus::swi::{SwiSlave, links};
 use rsemu::core::Captured;
 use rsemu::core::clock::GlobalTime;
 use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::arm::v7m::ArmV7m;
+use rsemu::dev::atmel::atecc::Atecc;
 use rsemu::dev::keypad::{DEFAULT_KEYPAD_PORT, Keys, keys};
 use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
+
+mod se;
 
 use super::{EntropyCount, Frame, InputEvent, Wallet, expect_dfuse};
 use crate::catalog::{Input, Model};
@@ -52,11 +63,21 @@ const MK3_BOARD: &str = include_str!("../../machines/coldcard-mk3.board");
 /// one frame per token). `timing = "brr"` because the part reads its tokens
 /// from pulse widths; `kernel-hz` is PCLK1 as the bootloader sets the clock
 /// tree before it first talks to SE1 (80 MHz, hw-reference platform.md).
+/// The UART drives `se1-host` and the part listens on `se1`: wltemu's
+/// [`se::Se1Tap`] joins the two and decodes what crosses.
 const MK3_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
     find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"f7\", port = \"uart4\" }",
-    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"f7\", swi = \"se1\", timing = \"brr\", kernel-hz = 80000000 }",
+    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"f7\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 80000000 }",
     why: "SE1 is on UART4, single-wire",
 }];
+/// The link the MCU's UART drives; the tap forwards it to the part's (`se1`).
+const SE1_HOST_LINK: &str = "se1-host";
+/// How long a unit that has just provisioned SE1 is left on its "Replug"
+/// screen before wltemu power-cycles it, in ns of virtual time.
+const REPLUG_AFTER_NS: u64 = 300_000_000;
+/// How often, in virtual time, a unit that may yet ask for its replug is
+/// looked at.
+const REPLUG_POLL_NS: u64 = 10_000_000;
 /// The device paths of the Mk3's TRNGs, in [`Model::entropy_sources`] order.
 const MK3_ENTROPY: &[&str] = &["rng", "se1"];
 
@@ -75,7 +96,7 @@ const MK4_BOARD: &str = include_str!("../../machines/coldcard-mk4.board");
 /// N=60, R=2, APB1 /1; hw-reference platform.md §1).
 const MK4_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
     find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"u5\", port = \"uart4\" }",
-    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", swi = \"se1\", timing = \"brr\", kernel-hz = 120000000 }",
+    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 120000000 }",
     why: "SE1 is on UART4, single-wire",
 }];
 /// The Mk5 is the Mk4 board with its panel mounted the other way round and
@@ -97,16 +118,55 @@ fn app_base(model: &Model) -> u32 {
     }
 }
 
-pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet>> {
+/// The elements of `boot` (another release's DfuSe file) that cover no byte
+/// of `image`'s: on a Coldcard, its bootloader element. This is how a
+/// firmware that ships without a bootloader, such as CatCard, runs on the
+/// stock bootloader of a release (docs/wallets/coldcard.md, CatCard).
+fn boot_elements(
+    image: &crate::firmware::dfuse::DfuSe,
+    boot: &[u8],
+) -> Result<Vec<crate::firmware::dfuse::Element>> {
+    let boot = crate::firmware::dfuse::parse(boot)?;
+    let covered: Vec<(u64, u64)> = image
+        .elements()
+        .map(|e| {
+            (
+                u64::from(e.address),
+                u64::from(e.address) + e.data.len() as u64,
+            )
+        })
+        .collect();
+    Ok(boot
+        .elements()
+        .filter(|e| {
+            let (lo, hi) = (
+                u64::from(e.address),
+                u64::from(e.address) + e.data.len() as u64,
+            );
+            !covered.iter().any(|&(a, b)| lo < b && a < hi)
+        })
+        .cloned()
+        .collect())
+}
+
+pub(crate) fn open(
+    model: &'static Model,
+    image: Image,
+    boot: Option<&[u8]>,
+) -> Result<Box<dyn Wallet>> {
     let dfu = expect_dfuse(image)?;
     if !dfu.elements().any(|e| e.address == app_base(model)) {
         return Err(Error::WrongModel);
     }
     match model.internal {
         "mk3" => {
+            let extra = match boot {
+                Some(b) => boot_elements(&dfu, b)?,
+                None => Vec::new(),
+            };
             // Erased flash reads 0xFF; each element lands at its own address.
             let mut flash = vec![0xFFu8; MK3_FLASH];
-            for e in dfu.elements() {
+            for e in dfu.elements().chain(extra.iter()) {
                 let off = e.address.checked_sub(FLASH_BASE).map(|o| o as usize);
                 let range = off.and_then(|o| Some(o..o.checked_add(e.data.len())?));
                 let range = range
@@ -114,7 +174,7 @@ pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet
                     .ok_or(Error::BadImage("element outside the Mk3 flash"))?;
                 flash[range].copy_from_slice(&e.data);
             }
-            Ok(Box::new(Coldcard::build(
+            let mut cc = Coldcard::build(
                 model,
                 MK3_MCU,
                 MK3_EDITS,
@@ -122,7 +182,9 @@ pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet
                 MK3_ENTROPY,
                 flash,
                 vec![0xFFu8; MK3_NOR],
-            )?))
+            )?;
+            cc.auto_replug = true;
+            Ok(Box::new(cc))
         }
         "mk4" | "mk5" => {
             let flash = program(&dfu, MK4_FLASH)?;
@@ -269,6 +331,19 @@ pub struct Coldcard {
     /// The Q's picture as the user sees it (RGBA, landscape), when the panel
     /// model's own capture is not that: see [`Coldcard::q1_glass`].
     view: Option<Vec<u8>>,
+    /// The listener on SE1's wire.
+    tap: Arc<se::Se1Tap>,
+    /// SE1 itself.
+    se1: Option<Arc<Atecc>>,
+    /// Power-cycle the unit when its bootloader has provisioned it and asks
+    /// for a replug ([`Coldcard::replug_if_asked`]).
+    auto_replug: bool,
+    /// The secrets page's state when last looked at.
+    secrets_seen: Option<&'static str>,
+    /// Virtual time spent on "Replug" so far, while the unit waits for one.
+    replug_wait: Option<u64>,
+    /// Power cycles wltemu has done for the unit by itself.
+    replugs: u32,
 }
 
 /// The Q's 320x240 view of its ST7789's 240x320 frame memory.
@@ -357,6 +432,21 @@ impl Coldcard {
             kept.push(&cpu);
             Ok(cpu)
         });
+        // SE1: keep the part, and splice the tap in between it and the UART.
+        let parts: Arc<Captured<Atecc>> = Arc::new(Captured::new());
+        let wire: Arc<Captured<dyn SwiSlave>> = Arc::new(Captured::new());
+        let (kept_part, kept_wire) = (Arc::clone(&parts), Arc::clone(&wire));
+        bindings.replace("atmel.atecc", move |props| {
+            let part = Arc::new(Atecc::new(props)?);
+            kept_part.push(&part);
+            kept_wire.push(&part.swi());
+            Ok(part)
+        });
+        #[cfg(feature = "std")]
+        let print = std::env::var_os("WLTEMU_SE1").is_some();
+        #[cfg(not(feature = "std"))]
+        let print = false;
+        let tap = Arc::new(se::Se1Tap::new(wire, print));
         let mut options = BuildOptions::new()
             .with_classes(catalog::classes())
             .with_bindings(bindings);
@@ -368,6 +458,9 @@ impl Coldcard {
             options.realize.media.insert("spiflash", nor);
         }
         capture::install(&mut options).map_err(rs)?;
+        links::open(&options.realize.hosts, SE1_HOST_LINK)
+            .and_then(|link| link.attach(Arc::clone(&tap) as Arc<dyn SwiSlave>))
+            .map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
 
         let registry = catalog::registry().map_err(rs)?;
@@ -403,7 +496,14 @@ impl Coldcard {
             generation: 0,
             labels,
             view: (model.internal == "q1").then(Vec::new),
+            tap,
+            se1: parts.last(),
+            auto_replug: false,
+            secrets_seen: None,
+            replug_wait: None,
+            replugs: 0,
         };
+        cc.secrets_seen = cc.secrets();
         cc.refresh();
         Ok(cc)
     }
@@ -412,8 +512,35 @@ impl Coldcard {
     /// wltemu knows it for (hw-reference platform.md, `rom_secrets_t`).
     fn secrets_page(&self) -> Option<u32> {
         match self.model.internal {
+            "mk3" => Some(0x0800_7800),
             "mk4" | "mk5" | "q1" => Some(0x0801_c000),
             _ => None,
+        }
+    }
+
+    /// A factory-fresh unit's first boot ends with the bootloader asking for
+    /// a power cycle ("Replug") once it has provisioned SE1 and committed the
+    /// pairing secret: the secrets page turns `ok` during the run. Play the
+    /// person at the bench: leave the screen up for a moment, then cut and
+    /// restore power ([`Wallet::power_cycle`]).
+    fn replug_if_asked(&mut self, ns: u64) {
+        if !self.auto_replug {
+            return;
+        }
+        let now = self.secrets();
+        if now == Some("ok") && self.secrets_seen != Some("ok") {
+            self.replug_wait = Some(0);
+        }
+        self.secrets_seen = now;
+        if let Some(waited) = self.replug_wait {
+            let waited = waited.saturating_add(ns);
+            if waited >= REPLUG_AFTER_NS {
+                self.replug_wait = None;
+                self.replugs += 1;
+                let _ = self.power_cycle();
+            } else {
+                self.replug_wait = Some(waited);
+            }
         }
     }
 
@@ -474,9 +601,27 @@ impl Wallet for Coldcard {
     fn run_for(&mut self, ns: u64) -> Result<()> {
         // A guest fault or a halted core is the firmware's business and shows
         // on its screen; only a framework error ends the run.
-        let r = self.machine.run_for(GlobalTime::from_nanos(ns)).map_err(rs);
+        let mut left = ns;
+        while left > 0 {
+            // While a factory-fresh unit may still ask for its replug, look at
+            // the secrets page every 10 ms of virtual time, so the replug
+            // comes when it would at the bench, whatever slices the caller
+            // runs in.
+            let watching =
+                self.auto_replug && (self.secrets_seen != Some("ok") || self.replug_wait.is_some());
+            let step = if watching {
+                left.min(REPLUG_POLL_NS)
+            } else {
+                left
+            };
+            self.machine
+                .run_for(GlobalTime::from_nanos(step))
+                .map_err(rs)?;
+            self.replug_if_asked(step);
+            left -= step;
+        }
         self.refresh();
-        r
+        Ok(())
     }
 
     fn frame(&self) -> Frame<'_> {
@@ -529,11 +674,12 @@ impl Wallet for Coldcard {
     fn diag(&self) -> alloc::string::String {
         let (faults, addr) = self.cpu.bus_faults();
         let mut s = alloc::format!(
-            "pc={:#010x} xpsr={:#010x} sp={:#010x} lr={:#010x} bus-faults={faults}",
+            "pc={:#010x} xpsr={:#010x} sp={:#010x} lr={:#010x} bus-faults={faults} cycles={}",
             self.cpu.pc(),
             self.cpu.xpsr(),
             self.cpu.reg(13),
-            self.cpu.reg(14)
+            self.cpu.reg(14),
+            self.cpu.cycles()
         );
         if faults > 0 {
             s += &alloc::format!(" (last at {addr:#010x})");
@@ -541,6 +687,29 @@ impl Wallet for Coldcard {
         if let Some(state) = self.secrets() {
             s += " secrets=";
             s += state;
+        }
+        s += &alloc::format!(
+            " se1-commands={} se1-last=[{}]",
+            self.tap.commands(),
+            self.tap.last().trim()
+        );
+        if let Some(se1) = &self.se1 {
+            s += " se1-serial=";
+            for b in se1.serial() {
+                s += &alloc::format!("{b:02x}");
+            }
+        }
+        #[cfg(feature = "std")]
+        if std::env::var_os("WLTEMU_EXC").is_some() {
+            use rsemu::core::device::Device as _;
+            rsemu::core::trace::enable(rsemu::core::trace::Channel::EXC);
+            s += &alloc::format!(" vtor={:#x} exc=", self.cpu.vtor());
+            for e in self.cpu.exceptions().unwrap_or_default() {
+                s += &alloc::format!("{}:{} ", e.name, e.count);
+            }
+        }
+        if self.replugs > 0 {
+            s += &alloc::format!(" replugs={}", self.replugs);
         }
         s
     }

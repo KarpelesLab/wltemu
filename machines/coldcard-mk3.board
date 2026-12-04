@@ -12,7 +12,8 @@
   # ID is the Macronix MX25L8006E datasheet's (RDID: C2h, 20h, 14h).
   #
   # Not here yet:
-  #   * Everything a stock bootloader needs from the ATECC model (rsemu#76).
+  #   * The ATECC fixes a stock bootloader needs are on rsemu master, not in
+  #     0.0.24 (rsemu#76); the UART end also needs rsemu#91.
   #   * The genuine light: driven by SE1's own GPIO (rsemu#76), not an MCU pin.
   #   * SD_SW (PA9), the card-detect switch.
 
@@ -74,8 +75,11 @@
   wire gpioa.p2    -> keypad.col2 { pull = "up" }
   wire keypad.col2 -> gpioa.in2
 
-  # -- SE1: ATECC608A, single-wire, on the `se1` SWI link that UART4 drives
-  # (PA0, half-duplex).
+  # -- SE1: ATECC608A, single-wire, on the `se1` SWI link. UART4 (PA0,
+  # half-duplex) drives `se1-host`, and wltemu's SE1 tap
+  # (src/wallet/coldcard/se.rs) passes every token between the two. It
+  # starts blank and unlocked: the stock bootloader provisions it on the
+  # first boot (docs/wallets/coldcard.md).
   object se1 "atmel.atecc" {
     clock     = hse / 8
     part      = "atecc608a"
@@ -83,6 +87,21 @@
     swi       = "se1"
     seed      = seed
   }
+
+  # -- STOPGAP until rsemu maps them itself (rsemu#97): the STM32L496's
+  # system memory (ST's ROM bootloader, 0x1FFF0000, 28 KiB) and the two
+  # option-byte areas (bank 1 at 0x1FFF7800, bank 2 at 0x1FFFF800, 0x28 bytes
+  # each), RM0351 Table 8 and §3.4.1 Table 9. The stock bootloader hashes all
+  # three into its "world" digest on every boot (coldcard-emu
+  # BOOT-SEQUENCE.md §6), and an unmapped read there is a bus fault that
+  # locks the core up. We cannot have ST's ROM, so all three are a fixed
+  # fill: the digest is stable, and only the genuine light depends on it.
+  object sysmem   "rom" { size = 0x7000, fill = 0xff }
+  object optbank1 "rom" { size = 0x28,   fill = 0xff }
+  object optbank2 "rom" { size = 0x28,   fill = 0xff }
+  map mem 0x1fff0000 size 0x7000 = sysmem
+  map mem 0x1fff7800 size 0x28   = optbank1
+  map mem 0x1ffff800 size 0x28   = optbank2
 
   # -- microSD on SDMMC1 (D0-3 PC8-PC11, CMD PD2, CK PC12): a card only when
   # the host supplies the `sd` drive; otherwise the slot is empty.
