@@ -52,6 +52,13 @@ pub fn trezor_image_url(manifest_url: &str) -> String {
     )
 }
 
+/// A published Trezor bootloader (`version` as `1.12.1`). Exists for the
+/// Model One's 1.8.0, 1.10.0, 1.11.0 and 1.12.1; its double SHA-256 is the
+/// manifest's `bootloader_hash` (docs/firmware.md).
+pub fn trezor_bootloader_url(slug: &str, version: &str) -> String {
+    format!("https://data.trezor.io/bootloader/{slug}/bootloader-{slug}-{version}.bin")
+}
+
 /// A repository's release list (GitHub API), with each asset's `digest`.
 pub fn github_releases_url(repo: &str) -> String {
     format!("https://api.github.com/repos/{repo}/releases?per_page=100")

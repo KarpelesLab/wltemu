@@ -162,6 +162,7 @@ STM32L4 firewall class, the keypad matrix, and the DfuSe loader.
 | [#28](https://github.com/KarpelesLab/rsemu/issues/28) | DS28C36B (spec in its comments) | Coldcard SE2 |
 | [#74](https://github.com/KarpelesLab/rsemu/issues/74) | STM32C011 machine | Coldcard Q display co-processor |
 | [#64](https://github.com/KarpelesLab/rsemu/issues/64) | STM32F205 machine | Trezor Model One, OneKey Classic line |
+| [#94](https://github.com/KarpelesLab/rsemu/issues/94), [#96](https://github.com/KarpelesLab/rsemu/issues/96), [#98](https://github.com/KarpelesLab/rsemu/issues/98), [#107](https://github.com/KarpelesLab/rsemu/issues/107) | F2/F4 option bytes; a ground net for buttons; `dwc2` `SET_ADDRESS`; flash stall while `BSY` | Trezor Model One (worked around in wltemu; #107 blocks 1.8.0–1.9.3) |
 | [#65](https://github.com/KarpelesLab/rsemu/issues/65) | STM32F427/F429 machine, FMC LCD bank | Trezor Model T |
 | [#71](https://github.com/KarpelesLab/rsemu/issues/71) | ST77xx 8080 parallel interface | Trezor Model T |
 | [#70](https://github.com/KarpelesLab/rsemu/issues/70) | FT6x06-class touch controller | Trezor T/5/7, OneKey Touch/Pro |
@@ -189,6 +190,9 @@ ARMv7-M IR lift / JIT) is rsemu's own roadmap.
   first-party source (open question); (c) a **direct-boot mode** that enters the
   firmware in the state the bootloader leaves (documented as lower fidelity,
   marked in every report it produces).
+  **Model One: decided** (docs/wallets/trezor.md): (b) exists — releases from
+  1.6.1 carry their stock bootloader and 1.8.0+ bootloaders are also
+  published (docs/firmware.md); (c) is the fallback for 1.3.6–1.6.0.
 - **OneKey**: as Trezor, plus the SE: its application is distributed encrypted
   (`thd89_app_*.enc.bin`), so the THD89 is a protocol-level model whose
   behaviour is established black-box.

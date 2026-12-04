@@ -409,22 +409,28 @@ pub static MODELS: &[Model] = &[
         name: "Trezor Model One",
         internal: "T1B1",
         year: 2014,
+        // 1 MiB of flash in use and the 120 MHz PLL setup are observed
+        // (docs/wallets/trezor.md); the marking (RET6, later RGT6) is from a
+        // third-party dev-kit page, not yet confirmed by a board photo.
         mcu: Chip {
-            part: "STM32F205RE [?]",
+            part: "STM32F205RET6/RGT6 [?]",
             role: "Cortex-M3 @ 120 MHz",
             trng: true,
         },
         secure: &[],
         other: &[],
+        // The SSD1306 command set over 4-wire SPI: observed (every stock
+        // bootloader and firmware drives rsemu's SSD1306 model correctly).
         display: Display {
-            controller: "SSD1306 [?]",
+            controller: "SSD1306",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,
         },
+        // Left on PC5, right on PC2 (docs/wallets/trezor.md).
         input: &[Input::Buttons(&["left", "right"])],
         firmware: &[FirmwareSource::TrezorData { slug: "t1b1" }],
-        status: Status::Planned,
+        status: Status::Runs,
     },
     Model {
         id: "trezor-t2t1",
