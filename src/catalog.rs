@@ -593,9 +593,11 @@ pub static MODELS: &[Model] = &[
     // ---- OneKey ------------------------------------------------------------
     // Open-source firmware, but the licence is not yet established (the repos
     // derive from Trezor's GPL-3.0 code): until docs/wallets/onekey.md settles
-    // it, the source is treated as off limits like Trezor's (CLAUDE.md). Every
-    // hardware fact is pending a source; the release repos and asset prefixes
-    // are confirmed. The secure element runs its own vendor-encrypted
+    // it, the source is treated as off limits like Trezor's (CLAUDE.md). The
+    // MCUs are established black-box from the images (vector-table length,
+    // initial stack, link address, code size; docs/wallets/onekey.md) and by
+    // running them; the rest is pending a source. The release repos and asset
+    // prefixes are confirmed. The secure element runs its own vendor-encrypted
     // application (`thd89_app_*.enc`), so it is modelled at its protocol.
     Model {
         id: "onekey-classic1s",
@@ -604,8 +606,8 @@ pub static MODELS: &[Model] = &[
         internal: "classic1s",
         year: 2023,
         mcu: Chip {
-            part: "STM32F205 [?]",
-            role: "Cortex-M3",
+            part: "STM32F427 (F42x/F43x-class)",
+            role: "Cortex-M4F",
             trng: true,
         },
         secure: &[Chip {
@@ -619,7 +621,7 @@ pub static MODELS: &[Model] = &[
             trng: false,
         }],
         display: Display {
-            controller: "OLED [?]",
+            controller: "SSD1306-compatible [?]",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,
@@ -630,7 +632,7 @@ pub static MODELS: &[Model] = &[
             repo: "OneKeyHQ/firmware-classic1s",
             prefix: "classic1s.",
         }],
-        status: Status::Planned,
+        status: Status::Boots,
     },
     Model {
         id: "onekey-classic",
@@ -639,7 +641,7 @@ pub static MODELS: &[Model] = &[
         internal: "classic",
         year: 2021,
         mcu: Chip {
-            part: "STM32F205 [?]",
+            part: "STM32F205 (1 MiB)",
             role: "Cortex-M3",
             trng: true,
         },
@@ -654,7 +656,7 @@ pub static MODELS: &[Model] = &[
             trng: false,
         }],
         display: Display {
-            controller: "OLED [?]",
+            controller: "SSD1306-compatible",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,
@@ -665,7 +667,7 @@ pub static MODELS: &[Model] = &[
             repo: "OneKeyHQ/firmware",
             prefix: "classic.",
         }],
-        status: Status::Planned,
+        status: Status::Boots,
     },
     Model {
         id: "onekey-touch",
@@ -674,7 +676,7 @@ pub static MODELS: &[Model] = &[
         internal: "touch",
         year: 2022,
         mcu: Chip {
-            part: "STM32H7 [?]",
+            part: "STM32H7 (H743/H747-class [?])",
             role: "Cortex-M7",
             trng: true,
         },
@@ -700,7 +702,7 @@ pub static MODELS: &[Model] = &[
             repo: "OneKeyHQ/firmware",
             prefix: "touch.",
         }],
-        status: Status::Planned,
+        status: Status::Boots,
     },
     Model {
         id: "onekey-pro",
@@ -709,7 +711,7 @@ pub static MODELS: &[Model] = &[
         internal: "pro",
         year: 2024,
         mcu: Chip {
-            part: "STM32H7 [?]",
+            part: "STM32H7 (H743/H747-class [?])",
             role: "Cortex-M7",
             trng: true,
         },
@@ -747,7 +749,7 @@ pub static MODELS: &[Model] = &[
             repo: "OneKeyHQ/firmware-pro",
             prefix: "pro.",
         }],
-        status: Status::Planned,
+        status: Status::Boots,
     },
 ];
 
