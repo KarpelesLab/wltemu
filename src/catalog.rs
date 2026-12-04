@@ -113,12 +113,15 @@ pub enum FirmwareSource {
         slug: &'static str,
     },
     /// GitHub releases of `repo`, assets whose name starts with `prefix`.
-    /// Release downloads send no CORS header: the browser build takes these
-    /// as uploads or through the local server (docs/firmware.md).
+    /// GitHub's file host sends no CORS header, so the browser downloads
+    /// through the `gh-release.tibane.net` proxy, and checks every file
+    /// against the SHA-256 GitHub's API lists for it (docs/firmware.md).
     GithubReleases {
+        /// What the firmware is called in the UI (`CatCard`, `OneKey`).
+        label: &'static str,
         /// `owner/name`.
         repo: &'static str,
-        /// Asset name prefix (`classic1s.`, `pro.`, ...).
+        /// Asset name prefix (`classic1s.`, `catcard-mk3-`, ...).
         prefix: &'static str,
     },
 }
@@ -171,10 +174,21 @@ pub struct Model {
     pub display: Display,
     /// The input devices.
     pub input: &'static [Input],
-    /// Where firmware comes from.
-    pub firmware: FirmwareSource,
+    /// Where firmware comes from: the vendor's own first, then other
+    /// firmware for the same hardware (CatCard on the Coldcard boards).
+    pub firmware: &'static [FirmwareSource],
     /// Emulation status.
     pub status: Status,
+}
+
+/// CatCard (`TibaneLabs/catcard`), our own MIT firmware for Coldcard
+/// hardware: `catcard-{board}[-bitcoin][-games]-{version}.dfu`.
+const fn catcard(prefix: &'static str) -> FirmwareSource {
+    FirmwareSource::GithubReleases {
+        label: "CatCard",
+        repo: "TibaneLabs/catcard",
+        prefix,
+    }
 }
 
 const COLDCARD_KEYPAD: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8", "9", "x", "0", "ok"];
@@ -222,7 +236,10 @@ pub static MODELS: &[Model] = &[
         ],
         display: SSD1306,
         input: &[Input::Keypad(COLDCARD_KEYPAD)],
-        firmware: FirmwareSource::ColdcardArchive { dir: "mk", tag: "" },
+        firmware: &[
+            FirmwareSource::ColdcardArchive { dir: "mk", tag: "" },
+            catcard("catcard-mk3-"),
+        ],
         status: Status::Planned,
     },
     Model {
@@ -252,10 +269,13 @@ pub static MODELS: &[Model] = &[
         ],
         display: SSD1306,
         input: &[Input::Keypad(COLDCARD_KEYPAD)],
-        firmware: FirmwareSource::ColdcardArchive {
-            dir: "mk",
-            tag: "mk4",
-        },
+        firmware: &[
+            FirmwareSource::ColdcardArchive {
+                dir: "mk",
+                tag: "mk4",
+            },
+            catcard("catcard-mk4-mk5-"),
+        ],
         status: Status::Planned,
     },
     Model {
@@ -285,10 +305,13 @@ pub static MODELS: &[Model] = &[
         ],
         display: SSD1306,
         input: &[Input::Keypad(COLDCARD_KEYPAD)],
-        firmware: FirmwareSource::ColdcardArchive {
-            dir: "mk",
-            tag: "mk4",
-        },
+        firmware: &[
+            FirmwareSource::ColdcardArchive {
+                dir: "mk",
+                tag: "mk4",
+            },
+            catcard("catcard-mk4-mk5-"),
+        ],
         status: Status::Planned,
     },
     Model {
@@ -335,10 +358,13 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Rgb565,
         },
         input: &[Input::Keyboard],
-        firmware: FirmwareSource::ColdcardArchive {
-            dir: "q1",
-            tag: "q1",
-        },
+        firmware: &[
+            FirmwareSource::ColdcardArchive {
+                dir: "q1",
+                tag: "q1",
+            },
+            catcard("catcard-q1-"),
+        ],
         status: Status::Planned,
     },
     // ---- SatoshiLabs Trezor -----------------------------------------------
@@ -364,7 +390,7 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Mono,
         },
         input: &[Input::Buttons(&["left", "right"])],
-        firmware: FirmwareSource::TrezorData { slug: "t1b1" },
+        firmware: &[FirmwareSource::TrezorData { slug: "t1b1" }],
         status: Status::Planned,
     },
     Model {
@@ -389,7 +415,7 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Rgb565,
         },
         input: &[Input::Touch("FT6206 [?]")],
-        firmware: FirmwareSource::TrezorData { slug: "t2t1" },
+        firmware: &[FirmwareSource::TrezorData { slug: "t2t1" }],
         status: Status::Planned,
     },
     Model {
@@ -414,7 +440,7 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Mono,
         },
         input: &[Input::Buttons(&["left", "right"])],
-        firmware: FirmwareSource::TrezorData { slug: "t2b1" },
+        firmware: &[FirmwareSource::TrezorData { slug: "t2b1" }],
         status: Status::Planned,
     },
     Model {
@@ -439,7 +465,7 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Mono,
         },
         input: &[Input::Buttons(&["left", "right"])],
-        firmware: FirmwareSource::TrezorData { slug: "t3b1" },
+        firmware: &[FirmwareSource::TrezorData { slug: "t3b1" }],
         status: Status::Planned,
     },
     Model {
@@ -473,7 +499,7 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Rgb565,
         },
         input: &[Input::Touch("capacitive [?]")],
-        firmware: FirmwareSource::TrezorData { slug: "t3t1" },
+        firmware: &[FirmwareSource::TrezorData { slug: "t3t1" }],
         status: Status::Planned,
     },
     Model {
@@ -513,7 +539,7 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Rgb565,
         },
         input: &[Input::Touch("capacitive [?]")],
-        firmware: FirmwareSource::TrezorData { slug: "t3w1" },
+        firmware: &[FirmwareSource::TrezorData { slug: "t3w1" }],
         status: Status::Planned,
     },
     // ---- OneKey ------------------------------------------------------------
@@ -548,10 +574,11 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Mono,
         },
         input: &[Input::Buttons(&["up", "down", "back", "ok"])],
-        firmware: FirmwareSource::GithubReleases {
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "OneKey",
             repo: "OneKeyHQ/firmware-classic1s",
             prefix: "classic1s.",
-        },
+        }],
         status: Status::Planned,
     },
     Model {
@@ -579,10 +606,11 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Mono,
         },
         input: &[Input::Buttons(&["up", "down", "back", "ok"])],
-        firmware: FirmwareSource::GithubReleases {
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "OneKey",
             repo: "OneKeyHQ/firmware",
             prefix: "classic.",
-        },
+        }],
         status: Status::Planned,
     },
     Model {
@@ -610,10 +638,11 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Rgb565,
         },
         input: &[Input::Touch("capacitive [?]")],
-        firmware: FirmwareSource::GithubReleases {
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "OneKey",
             repo: "OneKeyHQ/firmware",
             prefix: "touch.",
-        },
+        }],
         status: Status::Planned,
     },
     Model {
@@ -651,10 +680,11 @@ pub static MODELS: &[Model] = &[
             format: PixelFormat::Rgb565,
         },
         input: &[Input::Touch("capacitive [?]")],
-        firmware: FirmwareSource::GithubReleases {
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "OneKey",
             repo: "OneKeyHQ/firmware-pro",
             prefix: "pro.",
-        },
+        }],
         status: Status::Planned,
     },
 ];

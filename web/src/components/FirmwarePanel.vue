@@ -1,40 +1,40 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { download, listVersions } from "../firmware.js";
+import { download, listVersions, sourceLabel } from "../firmware/index.js";
 
 const props = defineProps({ model: Object, onImage: Function });
 const emit = defineEmits(["log"]);
 
-const versions = ref([]);
-const listError = ref("");
-const loading = ref(true);
+// One list per firmware source the model has (vendor first, then e.g. CatCard).
+const sources = ref(props.model.firmware.map((src) => ({ src, title: sourceLabel(src), versions: [], error: "", loading: true })));
 const busy = ref("");
 const report = ref(null);
 const dragging = ref(false);
 
-onMounted(async () => {
-  try {
-    versions.value = await listVersions(props.model);
-  } catch (e) {
-    listError.value = e.message;
-  } finally {
-    loading.value = false;
-  }
-});
+onMounted(() =>
+  Promise.all(
+    sources.value.map(async (s) => {
+      try {
+        s.versions = await listVersions(props.model, s.src);
+      } catch (e) {
+        s.error = e.message;
+      } finally {
+        s.loading = false;
+      }
+    }),
+  ),
+);
 
 async function use(name, bytes) {
   report.value = (await props.onImage({ name, bytes })) ?? null;
 }
 
-async function fetchVersion(v) {
-  if (!v.browser) {
-    window.open(v.url, "_blank", "noopener");
-    emit("log", `${v.label}: this source cannot be fetched by the page — drop the downloaded file here`, "warn");
-    return;
-  }
-  busy.value = v.label;
+async function fetchVersion(title, v) {
+  busy.value = v.url;
   try {
-    await use(`${props.model.internal} ${v.label}`, await download(v.url));
+    const bytes = await download(v);
+    emit("log", `${title} ${v.label}: ${v.sha256 ? "SHA-256 verified" : "no published checksum, unverified"}`, v.sha256 ? "info" : "warn");
+    await use(`${title} ${v.label}`, bytes);
   } catch (e) {
     emit("log", `${v.label}: ${e.message}`, "error");
   } finally {
@@ -78,19 +78,22 @@ function hex(n) {
       </template>
     </div>
 
-    <div class="sub">Published versions</div>
-    <div v-if="loading" class="dim">loading…</div>
-    <div v-else-if="listError" class="err">{{ listError }}</div>
-    <div v-else-if="!versions.length" class="dim">none found</div>
-    <ul v-else class="versions">
-      <li v-for="v in versions" :key="v.url">
-        <button :disabled="!!busy" @click="fetchVersion(v)">
-          <span class="mono">{{ v.label }}</span>
-          <span class="dim">{{ busy === v.label ? "fetching…" : v.date || v.note || "" }}</span>
-          <span v-if="!v.browser" class="ext" title="opens the download; then drop the file above">↗</span>
-        </button>
-      </li>
-    </ul>
+    <template v-for="s in sources" :key="s.title">
+      <div class="sub">{{ s.title }}</div>
+      <div v-if="s.loading" class="dim">loading…</div>
+      <div v-else-if="s.error" class="err">{{ s.error }}</div>
+      <div v-else-if="!s.versions.length" class="dim">none published</div>
+      <ul v-else class="versions">
+        <li v-for="v in s.versions" :key="v.url">
+          <button :disabled="!!busy" @click="fetchVersion(s.title, v)">
+            <span class="mono">{{ v.label }}</span>
+            <span v-if="v.note" class="note">{{ v.note }}</span>
+            <span class="dim">{{ busy === v.url ? "fetching…" : v.date }}</span>
+            <span v-if="!v.sha256" class="unv" title="the source publishes no checksum">unverified</span>
+          </button>
+        </li>
+      </ul>
+    </template>
   </section>
 </template>
 
@@ -103,6 +106,8 @@ function hex(n) {
 .versions button { display: flex; width: 100%; gap: 10px; align-items: baseline; padding: 5px 8px; border-radius: 5px; color: var(--fg); text-align: left; }
 .versions button:hover:not(:disabled) { background: var(--raise); }
 .versions .dim { margin-left: auto; font-size: 11px; }
-.ext { color: var(--accent); }
+.note { font: 10px var(--mono); color: var(--accent); }
+.unv { font: 10px var(--mono); color: var(--warn); opacity: .7; }
+.versions { max-height: 260px; }
 .err { color: var(--bad); font-size: 12px; }
 </style>

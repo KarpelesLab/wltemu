@@ -92,7 +92,12 @@ pub fn model(out: &mut String, m: &Model) {
         }
     });
     out.push_str(",\"firmware\":");
-    match m.firmware {
+    list(out, m.firmware, firmware_source);
+    out.push('}');
+}
+
+fn firmware_source(out: &mut String, f: &FirmwareSource) {
+    match *f {
         FirmwareSource::ColdcardArchive { dir, tag } => {
             out.push_str("{\"source\":\"coldcard-archive\",\"dir\":");
             string(out, dir);
@@ -105,15 +110,20 @@ pub fn model(out: &mut String, m: &Model) {
             string(out, slug);
             out.push('}');
         }
-        FirmwareSource::GithubReleases { repo, prefix } => {
-            out.push_str("{\"source\":\"github-releases\",\"repo\":");
+        FirmwareSource::GithubReleases {
+            label,
+            repo,
+            prefix,
+        } => {
+            out.push_str("{\"source\":\"github-releases\",\"label\":");
+            string(out, label);
+            out.push_str(",\"repo\":");
             string(out, repo);
             out.push_str(",\"prefix\":");
             string(out, prefix);
             out.push('}');
         }
     }
-    out.push('}');
 }
 
 /// The whole catalog as a JSON array.

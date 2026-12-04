@@ -2,14 +2,27 @@
 
 wltemu never ships a vendor image (CLAUDE.md). It fetches published images at
 run time or loads what the user supplies, and caches them in `fw/` (gitignored).
-Everything below was checked on 2026-12-05.
 
-| family | listing | download | browser CORS | format |
-|---|---|---|---|---|
-| Coldcard | GitHub contents API: `api.github.com/repos/TibaneLabs/coldcard-firmware-archive/contents/<dir>` (60 req/h unauthenticated) | `media.githubusercontent.com/media/TibaneLabs/coldcard-firmware-archive/main/<dir>/<file>` — the archive is in **Git LFS**, so `raw.githubusercontent.com` returns the pointer, not the image | `*` on both | DfuSe |
-| Trezor | `data.trezor.io/firmware/<slug>/releases.json` | `data.trezor.io/firmware/<slug>/trezor-<slug>-<ver>.bin` (the manifest's `url`) | `*` | `TRZR` / `TRZF` / `TRZV`+`TRZF` |
-| OneKey | GitHub releases API: `api.github.com/repos/OneKeyHQ/<repo>/releases` | `github.com/OneKeyHQ/<repo>/releases/download/<tag>/<asset>` | **none** on the download redirect: upload, or via `wltemu serve` | `TRZF` (Classic line), `OKTV`+`TC2F` (Pro) |
-| CatCard | `../coldcard/catcard/out/` (local build) | — | — | DfuSe |
+The sources and the trust model are the ones
+[catcard-mgr](https://github.com/TibaneLabs/catcard-mgr) already uses: **every
+list carries a SHA-256 per file from a source we trust, and every download is
+checked against it before the emulator sees a byte.** The hosts that deliver
+the bytes are not trusted. Checked on 2026-12-05.
+
+| family | list (trusted) | bytes from | checksum |
+|---|---|---|---|
+| Coldcard | Coinkite's `signatures.txt`, clearsigned by Coinkite's release key (pinned: `4589 779A DFC1 4F33 2753 4EA8 A3A3 1BAD 5A2A 5B10`), read from `raw.githubusercontent.com/TibaneLabs/coldcard-firmware-archive/main/signatures.txt` | `media.githubusercontent.com/media/TibaneLabs/coldcard-firmware-archive/main/<dir>/<file>` (Git LFS: `raw.*` would return the pointer) | SHA-256 from the signed text |
+| CatCard | GitHub releases API, `TibaneLabs/catcard` | `gh-release.tibane.net/<repo>/<tag>/<asset>` | the asset's `digest` in the API |
+| OneKey | GitHub releases API, `OneKeyHQ/firmware`, `firmware-classic1s`, `firmware-pro` | `gh-release.tibane.net/...` | the asset's `digest` |
+| Trezor | `data.trezor.io/firmware/<slug>/releases.json` | `data.trezor.io/firmware/<slug>/trezor-<slug>-<ver>.bin` | none published: shown as **unverified** |
+
+GitHub's release file host sends no CORS headers, so a page cannot read it;
+`gh-release.tibane.net` is a caching proxy that adds them. The archive's LFS
+host and `data.trezor.io` send `Access-Control-Allow-Origin: *` themselves.
+
+In the browser: `web/src/firmware/` (`pgp.ts` and `coinkite-key.ts` are
+catcard-mgr's, unchanged). In Rust: `src/firmware/sources.rs` has the URLs; the
+native fetcher (PLAN phase 1) will do the same checks.
 
 ## Coldcard
 
@@ -17,10 +30,15 @@ Archive directories: `mk/` (Mk3/4/5 stable, v3.0.6 – v5.6.x), `q1/` (Q stable,
 v0.0.3Q –), `edge-mk/`, `edge-q1/` (experimental). File names:
 `<UTC build timestamp>-v<version>[-<board>]-coldcard[-factory].dfu`
 (`firmware::sources::parse_coldcard_name`). Untagged files are the Mk2/Mk3
-builds; `-mk4` runs on Mk4 and Mk5. Every release `.dfu` has two elements, the
-application and the factory bootloader at `0x08000000` — so the real bootloader
-runs (`../coldcard/coldcard-emu/README.md`). `signatures.txt` in the archive
-carries Coinkite's SHA-256 for each file; the fetcher verifies it.
+builds (newer files also say `mk3`); `mk4` runs on Mk4, `mk` on Mk4 and Mk5.
+
+**Which images carry the bootloader** (seen in the images, 2026-12-05): a Mk3
+release `.dfu` has two elements, the application at `0x08008000` and the
+bootloader at `0x08000000`. From Mk4 on, the plain release has the
+application only (`0x08020000`); the bootloader is in the **`-factory`**
+image. So a Mk4/Mk5/Q board boots the real bootloader from a factory image of
+the same line, and can then be given any plain release as an update — which
+is also how the device itself is upgraded.
 
 ## Trezor
 
@@ -50,6 +68,13 @@ in wltemu is open: see `docs/PLAN.md` §5.2.
 application (`thd89_app_*.enc*.bin`), encrypted. The image header's version
 field reads `2.99.99` in every release seen, so the version comes from the
 asset name.
+
+## CatCard
+
+`TibaneLabs/catcard` releases: `catcard-{mk3,mk4-mk5,q1}[-bitcoin][-games]-<version>.dfu`,
+one element at the application base, no bootloader (it is installed through
+the stock bootloader). Listed in the UI on every Coldcard model after
+Coinkite's own.
 
 ## Open questions
 

@@ -1,0 +1,152 @@
+// Firmware listings and downloads, per catalog firmware source.
+//
+// Same sources and trust model as TibaneLabs/catcard-mgr (docs/firmware.md):
+// each list carries a SHA-256 per file from a source we trust, and every
+// download is checked against it before the emulator sees a byte. The hosts
+// that deliver the bytes (GitHub, the archive, the CORS proxy) are not trusted.
+//
+//   coldcard-archive  Coinkite's signatures.txt, clearsigned by Coinkite's
+//                     pinned release key; bytes from the archive's LFS host
+//   github-releases   GitHub's releases API and its per-asset digest; bytes
+//                     through gh-release.tibane.net (GitHub's file host has
+//                     no CORS)
+//   trezor-data       data.trezor.io's releases.json; no file checksum is
+//                     published there, so these are marked unverified
+
+import { COINKITE_FINGERPRINT, COINKITE_KEY } from "./coinkite-key.ts";
+import { readPublicKey, verifyClearsigned } from "./pgp.ts";
+
+const ARCHIVE = "TibaneLabs/coldcard-firmware-archive";
+const SIGNATURES_URL = `https://raw.githubusercontent.com/${ARCHIVE}/main/signatures.txt`;
+const MEDIA = `https://media.githubusercontent.com/media/${ARCHIVE}/main`;
+const PROXY = "https://gh-release.tibane.net";
+const HOUR = 3600_000;
+
+async function cached(url, parse) {
+  const key = `wltemu:${url}`;
+  try {
+    const hit = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (hit && Date.now() - hit.at < HOUR) return hit.data;
+  } catch { /* no storage, or a corrupt entry: refetch */ }
+  const res = await fetch(url, { headers: url.includes("api.github.com") ? { Accept: "application/vnd.github+json" } : {} });
+  if (res.status === 403 || res.status === 429) throw new Error("GitHub is rate-limiting this network; try again later");
+  if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+  const data = await parse(res);
+  try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch { /* full */ }
+  return data;
+}
+
+// ---- Coldcard -------------------------------------------------------------
+
+// `<date>T<hhmm>-v<version>-[<board>-]coldcard[-factory].dfu`. Coinkite's board
+// names: none (Mk2/Mk3), `mk3`, `mk4`, `mk` (Mk4 and Mk5), `q1`.
+const CC_NAME = /^(\d{4}-\d{2}-\d{2})T(\d{4})-v(\d+(?:\.\d+)*Q?X?)-(?:(mk3|mk4|mk|q1)-)?coldcard(-factory)?\.dfu$/;
+const CC_BOARDS = { mk3: ["", "mk3"], mk4: ["mk4", "mk"], mk5: ["mk"], q1: ["q1"] };
+
+// Verified once per page load: the text is only trusted after the check.
+let signedList = null;
+async function coldcardList() {
+  signedList ??= (async () => {
+    const key = await readPublicKey(COINKITE_KEY);
+    if (key.fingerprint !== COINKITE_FINGERPRINT) throw new Error("pinned Coinkite key does not match its fingerprint");
+    const res = await fetch(SIGNATURES_URL, { cache: "no-cache" });
+    if (!res.ok) throw new Error(`signatures.txt: HTTP ${res.status}`);
+    const { text } = await verifyClearsigned(await res.text(), key);
+    const out = [];
+    for (const line of text.split("\n")) {
+      const m = /^([0-9a-f]{64}) [ *]?(\S+)$/.exec(line.trim());
+      const n = m && CC_NAME.exec(m[2]);
+      if (!n) continue;
+      const board = n[4] ?? "";
+      const edge = n[3].endsWith("X");
+      const line_ = (board === "q1" ? "q1" : "mk");
+      out.push({
+        file: m[2], sha256: m[1], version: n[3], board, factory: !!n[5], edge,
+        date: n[1], url: `${MEDIA}/${edge ? `edge-${line_}` : line_}/${m[2]}`,
+      });
+    }
+    return out.sort((a, b) => b.file.localeCompare(a.file));
+  })();
+  try {
+    return await signedList;
+  } catch (e) {
+    signedList = null;
+    throw new Error(`Coinkite's signed list failed its check, nothing from it is offered: ${e.message}`);
+  }
+}
+
+// ---- public API -----------------------------------------------------------
+
+/** A short name for a source, for the version list's headings. */
+export function sourceLabel(src) {
+  return { "coldcard-archive": "Coinkite (signed)", "trezor-data": "Trezor" }[src.source] ?? src.label ?? src.repo;
+}
+
+/**
+ * Versions one source offers for `model`, newest first:
+ * `{ label, date, url, sha256|null, note? }`.
+ */
+export async function listVersions(model, src) {
+  if (src.source === "coldcard-archive") {
+    const boards = CC_BOARDS[model.internal] ?? [];
+    return (await coldcardList())
+      .filter((f) => boards.includes(f.board))
+      .map((f) => ({
+        label: f.version + (f.factory ? " (factory)" : ""),
+        date: f.date,
+        url: f.url,
+        sha256: f.sha256,
+        note: f.edge ? "edge" : "",
+      }));
+  }
+  if (src.source === "github-releases") {
+    const rel = await cached(`https://api.github.com/repos/${src.repo}/releases?per_page=100`, (r) => r.json());
+    const out = [];
+    for (const r of rel) {
+      if (r.draft) continue;
+      for (const a of r.assets) {
+        const digest = /^sha256:([0-9a-f]{64})$/.exec(a.digest ?? "");
+        // No digest, no offer: it could not be checked. Encrypted SE apps are
+        // not MCU firmware.
+        if (!a.name.startsWith(src.prefix) || !digest || a.name.includes("thd89")) continue;
+        // Tags: `touch/v4.12.0`, `v4.21.0`, `v4.21.0-btc`, `v7.0.0-beta1`.
+        const version = r.tag_name.replace(/^.*\//, "").replace(/^v/, "").replace(/-btc$/, "");
+        const flavour = a.name.slice(src.prefix.length).replace(/\.(dfu|bin)$/, "");
+        const extra = [/(^|-)bitcoin-|-btc-/.test(flavour) || a.name.includes("-btc-") ? "btc-only" : "", /games/.test(flavour) ? "games" : ""].filter(Boolean);
+        out.push({
+          label: extra.length ? `${version} (${extra.join(", ")})` : version,
+          date: (r.published_at ?? "").slice(0, 10),
+          url: `${PROXY}/${src.repo}/${encodeURIComponent(r.tag_name)}/${encodeURIComponent(a.name)}`,
+          sha256: digest[1],
+          note: r.prerelease ? "pre-release" : "",
+        });
+      }
+    }
+    return out;
+  }
+  if (src.source === "trezor-data") {
+    const rel = await cached(`https://data.trezor.io/firmware/${src.slug}/releases.json`, (r) => r.json());
+    return rel.map((r) => ({
+      label: r.version.join("."),
+      date: "",
+      url: `https://data.trezor.io/${r.url.replace(/^data\//, "")}`,
+      sha256: null,
+      note: `bootloader ${r.bootloader_version?.join(".") ?? "?"}`,
+    }));
+  }
+  return [];
+}
+
+const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** Download and, where the list gave one, check the SHA-256. */
+export async function download(v) {
+  const res = await fetch(v.url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (v.sha256) {
+    const got = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+    if (got !== v.sha256) throw new Error(`checksum mismatch (got ${got}), refused`);
+  }
+  return bytes;
+}

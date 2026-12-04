@@ -92,9 +92,10 @@ Vue 3 + Vite app in `web/`, wltemu compiled to `wasm32-unknown-unknown`
 
 - lists models from the catalog, draws a **device face** (screen + keys/touch
   area) per model;
-- fetches firmware straight from the archive / `data.trezor.io` (both send
-  `Access-Control-Allow-Origin: *`; verified), or takes a local file — the only
-  way for OneKey, whose GitHub release downloads have no CORS;
+- fetches firmware the way catcard-mgr does (docs/firmware.md): Coinkite's
+  PGP-signed list, GitHub release digests, assets through the
+  `gh-release.tibane.net` CORS proxy, every file SHA-256-checked; or takes a
+  local file;
 - runs the machine in a requestAnimationFrame loop, paced to real time, with
   snapshot/restore and a session recorder (download the input log; replay it).
 
@@ -140,7 +141,8 @@ by default. rsemu's `gdb` stub and `monitor` attach to any session.
 
 ### 5.2 Per-family boot
 
-- **Coldcard**: program both DfuSe elements; mint the pairing secret into the
+- **Coldcard**: program the bootloader and application (Mk3: both in the
+  release `.dfu`; Mk4+: the bootloader from the `-factory` image); mint the pairing secret into the
   bootloader's secret page and the SE1/SE2 models; reset. The real bootloader
   verifies the signature, sets up the firewall and clocks, jumps to the app.
 - **Trezor**: update images contain only the firmware. Options, in order of

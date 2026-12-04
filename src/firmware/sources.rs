@@ -1,11 +1,18 @@
 //! Where published firmware lives, and how its file names read.
 //!
-//! The Coldcard archive (via `media.githubusercontent.com`) and
-//! `data.trezor.io` were checked to answer browser requests from any origin
-//! (`Access-Control-Allow-Origin: *`), so the web UI fetches those images
-//! directly. GitHub release assets (OneKey) are not: there the browser build
-//! takes an upload, and the local server fetches on its behalf
-//! (docs/firmware.md).
+//! The same sources and trust model as
+//! [catcard-mgr](https://github.com/TibaneLabs/catcard-mgr):
+//!
+//! - Coldcard: the file list and SHA-256s are Coinkite's `signatures.txt`,
+//!   clearsigned by Coinkite's release key (pinned); the archive and GitHub
+//!   only deliver bytes.
+//! - GitHub releases (CatCard, OneKey): the list and each asset's SHA-256 come
+//!   from GitHub's releases API; the bytes come through `gh-release.tibane.net`,
+//!   a caching proxy that adds the CORS headers GitHub's file host leaves out.
+//!   The proxy is not trusted: a file that does not match the digest is refused.
+//! - Trezor: `data.trezor.io` answers browsers directly.
+//!
+//! docs/firmware.md has the details.
 
 use alloc::format;
 use alloc::string::String;
@@ -13,11 +20,17 @@ use alloc::string::String;
 /// The Coldcard archive's GitHub repository.
 pub const COLDCARD_ARCHIVE_REPO: &str = "TibaneLabs/coldcard-firmware-archive";
 
-/// Listing of one archive directory (GitHub contents API; 60 requests/hour
-/// unauthenticated, so the UI caches it).
-pub fn coldcard_listing_url(dir: &str) -> String {
-    format!("https://api.github.com/repos/{COLDCARD_ARCHIVE_REPO}/contents/{dir}")
-}
+/// Coinkite's clearsigned SHA-256 list of every release, as the archive
+/// mirrors it. Only its signed text is trusted, never the archive.
+pub const COLDCARD_SIGNATURES_URL: &str =
+    "https://raw.githubusercontent.com/TibaneLabs/coldcard-firmware-archive/main/signatures.txt";
+
+/// The fingerprint of Coinkite's release-signing key (Peter D. Gray), which
+/// signs `signatures.txt`.
+pub const COINKITE_KEY_FINGERPRINT: &str = "4589779adfc14f3327534ea8a3a31bad5a2a5b10";
+
+/// The CORS proxy for GitHub release assets.
+pub const GH_RELEASE_PROXY: &str = "https://gh-release.tibane.net";
 
 /// Download URL for one archived image. The archive stores images in Git LFS,
 /// so `raw.githubusercontent.com` would answer with the LFS pointer: the
@@ -39,10 +52,15 @@ pub fn trezor_image_url(manifest_url: &str) -> String {
     )
 }
 
-/// A repository's release list (GitHub API). Readable from a browser; the
-/// asset downloads it points at are not (no CORS on the redirect).
+/// A repository's release list (GitHub API), with each asset's `digest`.
 pub fn github_releases_url(repo: &str) -> String {
     format!("https://api.github.com/repos/{repo}/releases?per_page=100")
+}
+
+/// One release asset, through [`GH_RELEASE_PROXY`]. Check it against the
+/// release list's digest before use.
+pub fn github_asset_url(repo: &str, tag: &str, asset: &str) -> String {
+    format!("{GH_RELEASE_PROXY}/{repo}/{tag}/{asset}")
 }
 
 /// The pieces of a Coinkite release file name:
