@@ -1,0 +1,88 @@
+//! The Trezor Model T board: it composes, realizes, boots through the
+//! direct-boot stub, and takes touch input.
+//!
+//! Vendor firmware is never committed (CLAUDE.md), so the CI test boots a
+//! synthetic image: a `TRZV` vendor header and a `TRZF` firmware header around
+//! a vector table and a loop. A published image can be pointed at with
+//! `WLTEMU_T2T1_BIN` (any release from `data.trezor.io/firmware/t2t1/`).
+
+#![cfg(feature = "trezor")]
+
+use wltemu::wallet::{InputEvent, open};
+
+/// A minimal Model T image: vendor header of `vlen` bytes, a 1024-byte
+/// firmware header, then `code`.
+fn image(code: &[u8]) -> Vec<u8> {
+    let vlen = 0x200usize;
+    let mut f = vec![0u8; vlen + 1024];
+    f[..4].copy_from_slice(b"TRZV");
+    f[4..8].copy_from_slice(&(vlen as u32).to_le_bytes());
+    let h = &mut f[vlen..];
+    h[..4].copy_from_slice(b"TRZF");
+    h[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
+    h[16..20].copy_from_slice(&[2, 99, 0, 0]);
+    h[24..28].copy_from_slice(b"T2T1");
+    f.extend_from_slice(code);
+    f
+}
+
+#[test]
+fn the_stub_hands_over_to_the_firmware_reset_vector() {
+    // The vector table lands at 0x08040000 + 0x200 + 0x400 = 0x08040600:
+    // SP at the top of SRAM1, the reset handler a `b .` at 0x08040640, and
+    // every exception (SysTick is running at hand-off) a `bx lr` at 0x08040642.
+    let mut code = vec![0u8; 0x44];
+    code[0..4].copy_from_slice(&0x2001_c000u32.to_le_bytes());
+    code[4..8].copy_from_slice(&0x0804_0641u32.to_le_bytes());
+    for v in 2..16 {
+        code[v * 4..v * 4 + 4].copy_from_slice(&0x0804_0643u32.to_le_bytes());
+    }
+    code[0x40..0x44].copy_from_slice(&[0xfe, 0xe7, 0x70, 0x47]);
+    let mut w = open("trezor-t2t1", &image(&code)).expect("board builds");
+    w.run_for(2_000_000).expect("runs");
+    let d = w.diag();
+    assert!(d.contains("pc=0x08040640"), "{d}");
+    assert!(d.contains("vtor=0x08040600"), "{d}");
+    let f = w.frame();
+    assert_eq!((f.width, f.height), (240, 240));
+    w.input(InputEvent::Touch {
+        x: 120,
+        y: 120,
+        down: true,
+    });
+    w.run_for(1_000_000).expect("runs with a finger down");
+    // One meter, the MCU's RNG.
+    assert_eq!(w.entropy().len(), 1);
+}
+
+#[test]
+fn a_model_one_image_is_refused() {
+    let mut f = vec![0u8; 256 + 4];
+    f[..4].copy_from_slice(b"TRZR");
+    f[4] = 4;
+    assert!(open("trezor-t2t1", &f).is_err());
+}
+
+/// A published release boots to its first screen. Runs only when
+/// `WLTEMU_T2T1_BIN` names one.
+#[test]
+fn a_release_draws_its_home_screen() {
+    let Some(path) = std::env::var_os("WLTEMU_T2T1_BIN") else {
+        return;
+    };
+    let img = std::fs::read(path).unwrap();
+    let mut w = open("trezor-t2t1", &img).unwrap();
+    for _ in 0..20 {
+        w.run_for(100_000_000).unwrap();
+    }
+    let f = w.frame();
+    assert!(
+        f.rgba.chunks(4).any(|p| p[0] > 128),
+        "the screen is still blank: {}",
+        w.diag()
+    );
+    assert!(
+        w.entropy()[0].delivered > 0,
+        "the firmware never drew on the RNG"
+    );
+}

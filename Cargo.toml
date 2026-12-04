@@ -73,6 +73,11 @@ trezor = [
     "rsemu/machine-stm32f205",
     "rsemu/dev-keypad-matrix",
     "rsemu/dev-usb-dwc2",
+    # Model T: the STM32F427 with the ST7789V on its FMC, the FT6x06 touch
+    # controller and the microSD slot (machines/trezor-t2t1.board).
+    "rsemu/machine-stm32f427",
+    "rsemu/dev-ft6x06",
+    "rsemu/dev-stm32-sdio",
     "rsemu/cpu-arm-v7m-fp",
     "rsemu/cpu-arm-v8m",
     "rsemu/dev-ssd1306",
@@ -85,6 +90,8 @@ trezor = [
 # element is modelled here at its protocol. docs/wallets/onekey.md.
 onekey = [
     "rsemu/machine-stm32f205",
+    # Model T: the STM32F427 with the ST7789V on its FMC, the FT6x06 touch
+    # controller and the microSD slot (machines/trezor-t2t1.board).
     "rsemu/machine-stm32f427",
     "rsemu/machine-stm32h743",
     "rsemu/cpu-arm-v7m-fp",

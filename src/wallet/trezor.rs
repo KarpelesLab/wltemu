@@ -19,8 +19,11 @@ use crate::firmware::Image;
 use crate::firmware::trezor::Shape;
 use crate::{Error, Result};
 
+pub(crate) mod board;
 pub(crate) mod boot;
+pub mod direct;
 pub mod t1;
+pub mod t2t1;
 
 pub(crate) fn open(
     model: &'static Model,
@@ -44,6 +47,7 @@ pub(crate) fn open(
     }
     match model.internal {
         "T1B1" => t1::open(model, bytes, &img, bootloader),
+        "T2T1" => t2t1::open(model, &img, bytes),
         _ => Err(Error::Unimplemented("Trezor board")),
     }
 }
