@@ -207,6 +207,13 @@ Each model's status moves `planned → boots → runs → verified` in the catal
 
 ## 6. Automation and testing
 
+**Status**: the driver, the scenario format, the glyph matcher, the matrix
+runner and the native fetcher are built; `docs/automation.md` is the guide
+and the reference for the format as implemented (the sketch below is the
+original intent). Open: snapshots and a seed input (need `Wallet` methods),
+USB through vendor tools (needs `wltemu serve`), and golden PNGs use a small
+stored-deflate encoder of ours rather than `display-png`.
+
 ### 6.1 Driver
 
 A Rust API (`wltemu::drive`) and a small scenario format on top, both thin
@@ -284,10 +291,10 @@ What "for evaluation" needs beyond running:
 | phase | deliverable | done when |
 |---|---|---|
 | 0 | scaffold: crate, catalog, image parsers, wasm boundary, web shell, CI, Pages | **done** |
-| 1 | firmware fetcher + cache (CLI and web), version lists per model | `wltemu fw list/fetch coldcard-mk4` and the web picker list every version |
+| 1 | firmware fetcher + cache (CLI and web), version lists per model | `wltemu fw list/fetch coldcard-mk4` and the web picker list every version — **done** (CLI: `wltemu fw`, docs/automation.md) |
 | 2 | rsemu: STM32L4S5 + firewall + DS28C36B; Coldcard Mk4 board; CatCard boots | CatCard selftest screen in the emulator |
 | 3 | stock Coldcard Mk4 boots through its bootloader to the UI; keypad | onboarding screen; matrix over all Mk4 versions reaches it |
-| 4 | driver + scenario format + matrix runner; `wltemu serve` + WS transport | a scenario runs identically in CLI, server and browser |
+| 4 | driver + scenario format + matrix runner; `wltemu serve` + WS transport | a scenario runs identically in CLI, server and browser — driver, scenarios, glyph matcher and matrix **done** (`wltemu::drive`, `wltemu script/matrix/glyphs`); `serve` open |
 | 5 | Mk3, Mk5, Q; USB (HID) end to end; host software attaches | `ckcc` talks to the emulated device |
 | 6 | Trezor Safe 5/3B on U585; boot strategy decided (§5.2); OPTIGA | firmware UI reachable; Suite connects |
 | 7 | Trezor One, T, Safe 3A, Safe 7; OneKey | — |

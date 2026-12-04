@@ -21,8 +21,9 @@ GitHub's release file host sends no CORS headers, so a page cannot read it;
 host and `data.trezor.io` send `Access-Control-Allow-Origin: *` themselves.
 
 In the browser: `web/src/firmware/` (`pgp.ts` and `coinkite-key.ts` are
-catcard-mgr's, unchanged). In Rust: `src/firmware/sources.rs` has the URLs; the
-native fetcher (PLAN phase 1) will do the same checks.
+catcard-mgr's, unchanged). In Rust: `src/firmware/sources.rs` has the URLs, and
+the native fetcher (`wltemu fw`, `src/bin/wltemu/fw.rs`, docs/automation.md)
+does the same checks, with `pgp.ts` ported to Rust (`src/bin/wltemu/pgp.rs`).
 
 ## Coldcard
 

@@ -36,9 +36,11 @@ default = ["cli", "coldcard", "trezor", "onekey"]
 # glue is meant to stay `no_std + alloc`, like rsemu's emulation core.
 std = ["rsemu/std"]
 
-# The `wltemu` command-line tool: list models, inspect firmware images, and
-# (once the boards exist) run them.
-cli = ["std", "rsemu/trace"]
+# The `wltemu` command-line tool: list models, inspect firmware images, run
+# them, fetch firmware (`fw`), and the automation front ends (`script`,
+# `matrix`, `glyphs`; docs/automation.md). Only the CLI fetches over HTTPS and
+# checks PGP signatures, so purecrypto is pulled in here and nowhere else.
+cli = ["std", "rsemu/trace", "dep:purecrypto"]
 
 # Coinkite Coldcard: Mk3 (STM32L496), Mk4/Mk5/Q1 (STM32L4S5). Gets you the
 # Cortex-M4F core with its FPU, the ATECC608 secure element (SE1), the SSD1306
@@ -94,6 +96,22 @@ web = ["wasm", "coldcard", "trezor", "onekey"]
 # it; generic chips (an MCU family, a display controller, a secure element sold
 # to anyone) belong upstream in rsemu, board glue belongs here (CLAUDE.md).
 rsemu = { version = "0.0.24", default-features = false }
+
+# CLI only (the `cli` feature): the firmware fetcher's HTTPS client and the
+# check of Coinkite's PGP-signed release list (RSA PKCS#1 v1.5 over SHA-2).
+# First-party (KarpelesLab, MIT), pure Rust, and already in the tree through
+# rsemu, so it adds no new author: its TLS engine is sans-I/O and the HTTP/1.1
+# GET on top is ours (src/bin/wltemu/http.rs). The one new transitive crate is
+# `cacrt` (KarpelesLab), the embedded root certificates. A general HTTP client
+# (ureq, reqwest) would bring rustls/ring or native TLS and dozens of crates
+# for a handful of GET requests. The library itself never links it.
+purecrypto = { version = "0.10", optional = true, default-features = false, features = [
+    "std",
+    "hash",
+    "rsa",
+    "tls",
+    "embedded-roots",
+] }
 
 [lints.rust]
 unsafe_code = "deny"

@@ -1,0 +1,113 @@
+//! `wltemu glyphs show|learn`: build a glyph font from emulator renders.
+//!
+//! ```text
+//! wltemu glyphs show  <frame.png|ppm> [--font F]
+//! wltemu glyphs learn <font-file> <frame.png|ppm> --text "line 1|line 2" [--line N] [--force] [--name NAME]
+//! ```
+//!
+//! Frames come from a scenario's `png` command (or any PPM). `show` prints how
+//! the frame segments, line by line, and what the font reads; `learn` labels
+//! the glyphs of the frame (or of one line) with the text given, `|`
+//! separating lines, and writes the font. See `wltemu::drive::glyph`.
+
+use wltemu::drive::glyph::{Bitmap, Font, segment};
+use wltemu::drive::png;
+
+use super::fw::{take_flag, take_opt};
+
+fn read_frame(path: &str) -> Result<Bitmap, String> {
+    let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    if b.starts_with(b"P6") {
+        // Binary PPM: P6 <w> <h> <max> then RGB.
+        let mut fields = Vec::new();
+        let mut at = 2;
+        while fields.len() < 3 {
+            while at < b.len() && (b[at].is_ascii_whitespace() || b[at] == b'#') {
+                if b[at] == b'#' {
+                    while at < b.len() && b[at] != b'\n' {
+                        at += 1;
+                    }
+                }
+                at += 1;
+            }
+            let s = at;
+            while at < b.len() && b[at].is_ascii_digit() {
+                at += 1;
+            }
+            fields.push(
+                std::str::from_utf8(&b[s..at])
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .ok_or(format!("{path}: bad PPM header"))?,
+            );
+        }
+        let (w, h) = (fields[0], fields[1]);
+        let px = b
+            .get(at + 1..at + 1 + w * h * 3)
+            .ok_or(format!("{path}: short PPM"))?;
+        let rgba: Vec<u8> = px.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        return Ok(Bitmap::from_rgba(w, h, &rgba));
+    }
+    let p = png::decode(&b).map_err(|e| format!("{path}: {e}"))?;
+    Ok(Bitmap::from_rgba(
+        p.width as usize,
+        p.height as usize,
+        &p.rgba,
+    ))
+}
+
+pub fn main(mut args: Vec<String>) -> Result<(), String> {
+    let font_path = take_opt(&mut args, "--font");
+    let text = take_opt(&mut args, "--text");
+    let line = take_opt(&mut args, "--line")
+        .map(|l| l.parse::<usize>().map_err(|_| "--line wants a number"))
+        .transpose()?;
+    let force = take_flag(&mut args, "--force");
+    let name = take_opt(&mut args, "--name");
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["show", frame] => {
+            let bm = read_frame(frame)?;
+            let font = match &font_path {
+                Some(p) => Some(Font::parse(&std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?)?),
+                None => None,
+            };
+            for (i, l) in segment(&bm).iter().enumerate() {
+                let read = font.as_ref().map(|f| f.read_line(l)).unwrap_or_default();
+                println!(
+                    "line {i}: rows {}..{}, {} glyphs{}",
+                    l.top,
+                    l.bottom,
+                    l.glyphs.len(),
+                    if font.is_some() { format!(", reads {read:?}") } else { String::new() }
+                );
+                let x0 = l.glyphs.first().map_or(0, |g| g.x);
+                let x1 = l.glyphs.last().map_or(0, |g| g.x + g.bitmap.width);
+                for row in bm.crop(x0, l.top, x1 - x0, l.bottom - l.top).rows() {
+                    println!("  {}", row.replace('.', " "));
+                }
+            }
+            Ok(())
+        }
+        ["learn", fontfile, frame] => {
+            let bm = read_frame(frame)?;
+            let mut font = match std::fs::read_to_string(fontfile) {
+                Ok(t) => Font::parse(&t).map_err(|e| format!("{fontfile}: {e}"))?,
+                Err(_) => Font::default(),
+            };
+            if let Some(n) = name {
+                font.name = n;
+            }
+            let text = text.ok_or("learn wants --text \"line 1|line 2\"")?;
+            let labels: Vec<&str> = text.split('|').collect();
+            let added = font.learn(&bm, line, &labels, force)?;
+            std::fs::write(fontfile, font.to_text()).map_err(|e| format!("{fontfile}: {e}"))?;
+            eprintln!(
+                "{fontfile}: {added} new glyphs, {} in all, space = {} columns",
+                font.glyphs.len(),
+                font.space
+            );
+            Ok(())
+        }
+        _ => Err("usage:\n  wltemu glyphs show <frame.png|ppm> [--font F]\n  wltemu glyphs learn <font> <frame.png|ppm> --text \"line 1|line 2\" [--line N] [--force] [--name NAME]".into()),
+    }
+}

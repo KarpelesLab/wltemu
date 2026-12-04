@@ -8,24 +8,52 @@
 //! wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...
 //!                                  the web UI with the emulator running
 //!                                  natively (src/serve/)
+//! wltemu fw list|fetch ...         published firmware, fetched and checked
+//! wltemu script <file.wlt> ...     run an automation scenario
+//! wltemu matrix --scenario ...     a scenario across firmware versions
+//! wltemu glyphs show|learn ...     glyph templates for reading the screen
 //! ```
 //!
-//! Planned (docs/PLAN.md): `script` (run an automation scenario), `matrix` (a scenario
-//! across every published firmware version).
+//! The automation commands live in `wltemu/` beside this file
+//! (docs/automation.md).
 
 use std::process::ExitCode;
+
+#[path = "wltemu/mod.rs"]
+mod cmd;
+use cmd::{fw, glyphs, matrix, script};
 
 use wltemu::catalog::MODELS;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]..."
+        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]...\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
     );
     ExitCode::from(2)
 }
 
+/// A subcommand's result as the exit code: 1 for a failed run or an error.
+fn done(r: Result<bool, String>) -> ExitCode {
+    match r {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let rest = || args[1..].to_vec();
+    match args.first().map(String::as_str) {
+        Some("fw") => return done(fw::main(rest()).map(|()| true)),
+        Some("script") => return done(script::main(rest())),
+        Some("matrix") => return done(matrix::main(rest())),
+        Some("glyphs") => return done(glyphs::main(rest()).map(|()| true)),
+        _ => {}
+    }
     match args
         .iter()
         .map(String::as_str)

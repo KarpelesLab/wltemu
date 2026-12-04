@@ -3,10 +3,26 @@
 version = 4
 
 [[package]]
+name = "cacrt"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de50c589220a5516d733d43e585df9489cd93f373e6f8deead9d16c50d3fa30d"
+
+[[package]]
+name = "compcol"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84c330b7f7245f93b23e795915fb19a6b8ed7cab7c4ae76eeccd3fd2e0c0ffc7"
+
+[[package]]
 name = "purecrypto"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "50c6f8961de671595391295edd999501bddd25c9b34638af69a0e23f1a7fb5b5"
+dependencies = [
+ "cacrt",
+ "compcol",
+]
 
 [[package]]
 name = "rsemu"
@@ -21,5 +37,6 @@ dependencies = [
 name = "wltemu"
 version = "0.0.0"
 dependencies = [
+ "purecrypto",
  "rsemu",
 ]

@@ -22,7 +22,12 @@ the browser at <https://karpeleslab.github.io/wltemu/>.
 ```sh
 cargo run -- models                        # every model, its chips and status
 cargo run -- inspect some-firmware.dfu     # identify and take apart an image
+cargo run -- fw list coldcard-mk3          # published firmware, signature-checked
+cargo run --release -- script scenarios/coldcard-mk3-boot.wlt   # drive a wallet
 ```
+
+Automation (firmware fetcher, scenarios, the version matrix):
+[`docs/automation.md`](docs/automation.md).
 
 The web UI: see [`web/README.md`](web/README.md).
 
