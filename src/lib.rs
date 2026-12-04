@@ -29,6 +29,7 @@
 
 extern crate alloc;
 
+pub mod board;
 pub mod catalog;
 pub mod error;
 pub mod firmware;

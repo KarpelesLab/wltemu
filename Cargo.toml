@@ -45,12 +45,21 @@ cli = ["std"]
 # OLED of the numpad models and the ST7789 LCD of the Q1, and the ST25DV NFC
 # tag of the Mk4 and later. docs/wallets/coldcard.md lists what is still
 # missing from rsemu.
+#
+# The Mk3 board stands on rsemu's `stm32l476` until its STM32L496 lands
+# (rsemu#62); the L4 peripherals are the same family (RM0351).
 coldcard = [
+    "rsemu/machine-stm32l476",
     "rsemu/cpu-arm-v7m-fp",
+    "rsemu/bus-swi",
     "rsemu/dev-atecc",
     "rsemu/dev-ssd1306",
     "rsemu/dev-st77xx",
     "rsemu/dev-st25dv",
+    "rsemu/dev-keypad-matrix",
+    "rsemu/dev-flash-spinor",
+    "rsemu/dev-stm32-sdio",
+    "rsemu/dev-usb-dwc2",
 ]
 
 # SatoshiLabs Trezor: Model One (STM32F205), Model T (STM32F427), Safe 3/5/7
