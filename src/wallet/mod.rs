@@ -179,7 +179,7 @@ pub fn open_with(id: &str, image: &[u8], boot: Option<&[u8]>) -> Result<Box<dyn 
     let _ = (bytes, boot);
     match model.vendor {
         #[cfg(feature = "coldcard")]
-        catalog::Vendor::Coinkite => coldcard::open(model, image),
+        catalog::Vendor::Coinkite => coldcard::open(model, image, boot),
         #[cfg(feature = "trezor")]
         catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot),
         #[cfg(feature = "onekey")]

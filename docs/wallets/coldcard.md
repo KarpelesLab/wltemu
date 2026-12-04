@@ -31,9 +31,59 @@ planned until its MCU is confirmed.
 
 Release `.dfu`: app at `0x08008000` (Mk3) / `0x08020000` (Mk4+), bootloader
 at `0x08000000`, stopping just before the per-device pairing-secret page.
-wltemu mints that secret and provisions SE1/SE2 to match, then resets into
-the real bootloader. The bootloader owns the clock tree (120 MHz on L4S5) and
-the firewall-protected callgate the firmware calls into.
+The bootloader owns the clock tree (120 MHz on L4S5) and the
+firewall-protected callgate the firmware calls into.
+
+### A unit starts factory-fresh, and provisions itself
+
+There are two ways to give the bootloader a unit whose MCU flash and SE1
+agree on a pairing secret (coldcard-emu `BOOTLOADER.md` §4.1, and the SE1
+analysis on rsemu#27 §5):
+
+- **(A) self-provision**: leave the secrets page erased and SE1 blank
+  (unlocked, data zone `FF`). The stock bootloader then does what it does on
+  a unit's first factory power-up: it picks the pairing secret from the MCU
+  TRNG, writes SE1's config template and locks it, writes the data slots
+  (copyright line, pairing secret, two TRNG keys it forgets, zeros, the
+  1024 match count), locks slots 0, 2 and 4 and then the data zone, saves the
+  SE1 serial and commits the secret and its complement to flash, and draws
+  **Replug**.
+- **(B) pre-provision**: write a state byte-identical to what (A) leaves.
+
+**wltemu does (A).** It needs no knowledge of the layout beyond what the
+bootloader itself does, and every pairing secret is minted by the
+emulator's own seeded TRNG, so it is deterministic and belongs to no real
+device. When the secrets page turns valid during a run, wltemu leaves
+"Replug" up for 300 ms of virtual time and power-cycles the board
+(`Coldcard::replug_if_asked`, through `Wallet::power_cycle`): flash and SE1
+keep their contents, everything else resets, and the next boot is a
+provisioned unit's. The diagnostics line says `replugs=1`. On the Mk3 the
+first boot costs about 3 s of virtual time.
+
+(B) is the faster start the web build will want, and is not done yet: it
+needs rsemu's `eeprom` and `serial` properties for the ATECC (on rsemu master
+after #76, not in 0.0.24) to put SE1 in the exact post-provisioning state,
+including `SlotLocked = EA FF`, which the 0.0.24 `lock` property cannot
+express. When it lands, a test should compare (B) against (A) byte for
+byte.
+
+### Watching SE1
+
+Every Coldcard board routes UART4 to a link called `se1-host`, and SE1
+listens on `se1`; `src/wallet/coldcard/se.rs`'s `Se1Tap` joins the two and
+decodes the traffic (DS40002249B §8 tokens and flags, the §9 packet layer).
+`WLTEMU_SE1=1 wltemu run …` prints every exchange:
+
+```
+se1 -> wake (34700 ns low)
+se1 -> Nonce (16) p1=00 p2=0000 data[20]=91d3…
+se1   <- 35 bytes: 23 30 e3 bc …
+se1 -> CheckMac (28) p1=01 p2=0001 data[77]=…
+se1   <- status 00 (ok)
+```
+
+The diagnostics line carries `se1-commands=`, the last decoded line and the
+part's serial.
 
 ## Bring-up status
 
@@ -44,18 +94,56 @@ rsemu 0.0.24, as of 2026-12-05:
   plus our wiring: SSD1306 on SPI1 with software CS/DC/RESET, the numpad
   matrix, the MX25L8006E on SPI2, SE1 on UART4's single-wire link (rsemu#75,
   `timing = "brr"`, kernel clock 80 MHz), the microSD slot.
-- **A stock v3.0.6 release boots its real bootloader** (flash programmed from
-  both `.dfu` elements), which configures the firewall, talks to SE1 over the
-  single wire, and draws its first screen, **"Replug"**, upright. It does not
-  get past SE1 yet: the remaining ATECC model gaps (rsemu#76) and the
-  per-device pairing secret, which wltemu does not mint yet, are the
-  suspects. That bring-up is next.
-- Entropy meters (rsemu#73) are live: in its first 1.5 s the bootloader reads
-  ~491 KB from the STM32 RNG (122,882 draws) and nothing from SE1.
-- Speed: about x0.05 of real time (rsemu#87).
+- **On rsemu 0.0.24 the stock bootloader stops at "Replug" because every
+  SE1 read fails**, not because of the wake (the 34.7 µs wake is accepted,
+  and SE1 sees `Info` and `Read` commands). The host never gets a whole
+  answer: the `f7` USART ignores `RQR.RXFRQ`, so the bootloader's flush of
+  its own half-duplex echo does nothing, and every response is decoded one
+  token late (**rsemu#91**). It retries each read 8 times and gives up. The
+  ATECC model in 0.0.24 also misdecodes config-zone addresses and lacks the
+  rest of what provisioning needs (rsemu#76).
+- **With rsemu master (#76's fixes, `6219ba61`) plus a one-line local fix
+  for #91, the whole factory flow runs**, from v3.0.6, v4.1.9 and the CatCard
+  combination below alike:
+  1. the bootloader self-provisions SE1 (31 config words, config lock, 16
+     data slots, three slot locks, data lock, every status `00`), commits
+     the pairing secret and draws "Replug";
+  2. wltemu replugs; the second boot draws "Verifying" with its progress
+     bar, verifies the signature, and passes the pairing check (Nonce,
+     CheckMac on slot 1 → `00`);
+  3. the genuine-light check (CheckMac on slot 14 against the world digest)
+     answers `01`, because slot 14 is still the zeros provisioning wrote:
+     the unit has never been blessed. The light stays red, as on a real
+     unit at this point, and the bootloader hands over to the firmware.
+- **The verify needed rsemu#97**: the world digest hashes ST's system memory
+  (`0x1FFF0000`, 28 KiB) and both option-byte areas, which rsemu does not
+  map, and the read bus-faults into a lockup at the end of the progress bar.
+  `machines/coldcard-mk3.board` maps three fixed-fill `rom` objects there as
+  a marked stopgap. The fill only changes the digest, so only the genuine
+  light.
+- **The firmware's UI does not appear yet: rsemu#114.** v4.1.9 formats its
+  internal `/flash` (flash programming, then SysTick and the flash IRQ
+  running), then sends its first frame to the SSD1306 with **DMA1 channel 3
+  → SPI1** (`CSELR` = SPI1_TX, 1024 bytes from SRAM2). rsemu's `stm32.spi`
+  raises no DMA requests and the L4 machine wires none, so nothing is drawn,
+  and the firmware idles in its main loop under the bootloader's last screen
+  (". . ."). v3.0.6 also never draws; it is the one Mk3 build that senses its
+  keypad with the TSC (coldcard-emu `OPEN-ITEMS.md`), which rsemu does not
+  model either, so **use v4.1.9 or v4.2.0** as the Mk3 reference image.
+- **After #114, expect the next two gates** (coldcard-emu
+  `FIRMWARE-STARTUP.md`): with the bag number blank (offset 80 of the secrets
+  page) and RDP below 2 the firmware is in *factory mode* and starts its
+  self-test rather than the PIN screen; and the PIN prompt waits for the
+  keypad interrupts. Neither has been exercised yet.
+- Entropy meters (rsemu#73): the first boot reads ~1 MB from the STM32 RNG
+  (256,192 draws by the end of the verify); SE1 delivers 64 B (two random
+  Nonces on the second boot).
+- Speed: about x0.05 of real time (rsemu#87): the factory flow to the
+  firmware handover is ~8 s of virtual time, 2-3 minutes of host time.
 - `tests/coldcard_mk3.rs` builds and runs the board on a synthetic image in
-  CI; with `WLTEMU_MK3_DFU=<release.dfu>` it also checks the stock first
-  screen.
+  CI. With `WLTEMU_MK3_DFU=<release.dfu>` it checks the stock first screen
+  and, on an rsemu with #76 and #91, the whole factory flow to the firmware
+  handover.
 
 **Mk4 and Mk5** (`machines/coldcard-mk4.board`, `src/wallet/coldcard.rs`), on
 rsemu 0.0.24, as of 2026-12-05:
@@ -90,9 +178,12 @@ rsemu 0.0.24, as of 2026-12-05:
   in that run, and the SE1 serial number field of the secrets page (offset
   64) stays erased. After a replug (`Wallet::power_cycle`; in the CLI,
   `WLTEMU_REPLUG=<ms>`), the bootloader sees that and re-runs SE1 setup,
-  then shows "Replug" again. This is the Mk3's blocker: the ATECC model gaps
-  of rsemu#76, the first of which is the 34.7 µs wake pulse the model
-  refuses. PSRAM setup comes after this step, so it has not run yet. When it
+  then shows "Replug" again. The SE1 tap shows why: SE1 wakes and gets its
+  commands, but every read reaches the host with half its tokens lost
+  (`ORE`). The part's tokens are timed at 230 400 Bd and the bootloader's
+  `BRR = 521` at 120 MHz is 230 326 Bd; rsemu's USART holds each received
+  frame until the end of its stop bit, so the next token always overruns
+  (**rsemu#110**; with a local fix the Mk4 provisions SE1). PSRAM setup comes after this step, so it has not run yet. When it
   does, every write will be lost to rsemu#95 (the model drops `02h` in QPI
   mode).
 - `wltemu run` prints `secrets=blank|pending|no-se1-serial|ok|zero|corrupt`
@@ -158,7 +249,13 @@ rsemu 0.0.24, as of 2026-12-05:
 - STM32L496 and STM32L4S5 machines (RM0351 / RM0432).
 - Place `st.firewall` on the L4 boards (the callgate depends on it).
 - DS28C36B device: in 0.0.24 (`dev-ds28c36`, built to the #28 spec).
-- ATECC608 over the UART-1-wire bridge (rsemu has `bus-swi`; check Mk3 wiring).
+- ATECC608: the stock bootloader's needs (rsemu#76) are fixed on rsemu master,
+  not released; wltemu needs a release after 0.0.24.
+- USART host end of SE1: `RQR.RXFRQ` on the `f7` variant (rsemu#91, Mk3), and
+  a received frame landing at mid stop bit (rsemu#110, Mk4/Mk5/Q).
+- STM32L4 system memory and option-byte areas (rsemu#97; stopgap in the Mk3
+  board).
+- SPI DMA requests (rsemu#114): the Mk3 firmware draws through DMA.
 - ST25DV is present; check the -64K variant's memory size.
 - PSRAM: `02h` in QPI mode is a quad write (rsemu#95).
 - ST7789: drive TE from a frame clock; describe the glass (rsemu#99).
@@ -169,6 +266,41 @@ rsemu 0.0.24, as of 2026-12-05:
 `../coldcard/catcard` builds `out/catcard-{mk3,mk4-mk5,q1}.dfu`; `wltemu inspect`
 reads them (one element at the app base, no bootloader element). It is the
 bring-up firmware (PLAN §2.1).
+
+**CatCard Mk3 on the stock Mk3 bootloader** (2026-12-05). A CatCard `.dfu`
+carries no bootloader, so it runs on the bootloader element (`0x08000000`,
+`0x7800` bytes) of a stock Mk3 release: `wallet::open_with(model, catcard,
+Some(stock_release))` takes from the second file only the elements that
+cover none of the image's bytes. In the CLI:
+
+```sh
+WLTEMU_BOOTLOADER=coldcard-mk3-4.1.9.dfu wltemu run coldcard-mk3 catcard-mk3.dfu 40000
+```
+
+Neither half is modified. (A DfuSe file holding both elements, CatCard's
+application and the stock bootloader, opens with plain `open` too.)
+
+With `out/catcard-mk3.dfu` and the v3.0.6 bootloader, on rsemu master plus
+the local #91 fix:
+
+- the bootloader self-provisions SE1 exactly as for stock firmware, wltemu
+  replugs it, and the second boot verifies CatCard's header and signature:
+  **the stock bootloader accepts the CatCard image**;
+- the pairing check passes, the genuine-light check fails (slot 14 unblessed),
+  and the bootloader shows its red-light warning screen ("Danger! Caution!",
+  with the progress bar) before handing over;
+- **CatCard then draws its own UI**: its PIN-prefix entry screen ("PIN
+  prefix", with the key hints), about 30 s of virtual time after reset.
+  CatCard draws by polling SPI1, so rsemu#114 does not stop it.
+- **It is drivable with the keypad**: a `wltemu script` that runs 40 s and
+  presses 1, 2, 3, 4 sees the prompt turn into `****` with "✓accept ✗delete"
+  (41.8 s of virtual time, ~280 s of host time). The
+  screen says "0 of 13 tries left" on this fresh unit, where the stock
+  firmware's accounting would give 1024 (rsemu#27's comment §3.3); whether
+  that is CatCard's reading or the model's answer to gate 18 is not
+  established yet.
+
+On rsemu 0.0.24 it stops at "Replug" like stock firmware (rsemu#91, #76).
 
 ## Open questions
 

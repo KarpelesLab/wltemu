@@ -64,6 +64,27 @@ fn the_board_builds_and_runs_a_synthetic_image() {
     assert!(w.diag().contains("pc=0x08000100"), "{}", w.diag());
 }
 
+/// An application without a bootloader (CatCard's shape) runs on the
+/// bootloader element of another release: `open_with`'s `boot`. Only the
+/// elements that cover none of the image's bytes are taken, so the other
+/// release's application does not leak into flash.
+#[test]
+fn an_application_runs_on_another_releases_bootloader() {
+    let mut bl = vec![0xFFu8; 0x104];
+    bl[0..4].copy_from_slice(&0x2001_8000u32.to_le_bytes());
+    bl[4..8].copy_from_slice(&0x0800_0101u32.to_le_bytes());
+    bl[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+    let release = dfuse(&[(0x0800_8000, &[0x55u8; 64]), (0x0800_0000, &bl)]);
+    let app = dfuse(&[(0x0800_8000, &[0u8; 16])]);
+    let mut w = wltemu::wallet::open_with("coldcard-mk3", &app, Some(&release)).unwrap();
+    w.run_for(5_000_000).unwrap();
+    assert!(w.diag().contains("pc=0x08000100"), "{}", w.diag());
+    // Without it, the core finds erased flash and gets nowhere near.
+    let mut w = open("coldcard-mk3", &app).unwrap();
+    w.run_for(5_000_000).unwrap();
+    assert!(!w.diag().contains("pc=0x08000100"), "{}", w.diag());
+}
+
 /// A stock Mk3 release boots its real bootloader to its first screen. Runs
 /// only when `WLTEMU_MK3_DFU` names a release `.dfu`.
 #[test]
@@ -82,4 +103,49 @@ fn a_stock_mk3_bootloader_draws_its_first_screen() {
         "the screen is still blank: {}",
         w.diag()
     );
+}
+
+/// The guest PC, from the diagnostics line.
+fn pc(diag: &str) -> u32 {
+    let hex = diag
+        .split_whitespace()
+        .find_map(|t| t.strip_prefix("pc=0x"))
+        .unwrap_or("0");
+    u32::from_str_radix(hex, 16).unwrap_or(0)
+}
+
+/// The factory's first boot, end to end: a stock Mk3 bootloader finds the
+/// pairing-secret page erased and SE1 blank, provisions SE1 over the single
+/// wire (config template, config lock, data slots, slot locks, data lock),
+/// commits the pairing secret to flash and asks for a replug. wltemu
+/// power-cycles the board, and the provisioned unit verifies its firmware,
+/// passes the pairing check with SE1 and hands over to the firmware.
+///
+/// Runs only when `WLTEMU_MK3_DFU` names a release `.dfu`, and needs an rsemu
+/// with the #76 ATECC fixes, #91 (the f7 USART's `RQR`) and #97 (worked
+/// around in the board); rsemu 0.0.24 fails every SE1 read
+/// (docs/wallets/coldcard.md).
+#[test]
+fn a_stock_mk3_bootloader_provisions_se1_and_hands_over() {
+    let Some(path) = std::env::var_os("WLTEMU_MK3_DFU") else {
+        return;
+    };
+    let img = std::fs::read(path).unwrap();
+    let mut w = open("coldcard-mk3", &img).unwrap();
+    let mut replugged = false;
+    // Provisioning takes about 3 s of virtual time, the second boot's verify
+    // about 5 s more.
+    for _ in 0..120 {
+        w.run_for(100_000_000).unwrap();
+        let d = w.diag();
+        if !replugged && d.contains("replugs=1") {
+            replugged = true;
+            assert!(d.contains("secrets=ok"), "{d}");
+        }
+        // Past the bootloader's flash: the firmware is running.
+        if replugged && pc(&d) >= 0x0800_8000 && pc(&d) < 0x0810_0000 {
+            return;
+        }
+    }
+    panic!("never reached the firmware: {}", w.diag());
 }
