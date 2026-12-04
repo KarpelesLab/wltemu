@@ -131,6 +131,15 @@ purecrypto = { version = "0.10", optional = true, default-features = false, feat
     "embedded-roots",
 ] }
 
+# The FAT reader and writer behind `wltemu::fat` (SD card images a scenario
+# puts files on and takes them off). First-party (KarpelesLab, MIT) and the
+# crate rsemu's own disk images use. Only `fat`: its allocator-free driver,
+# no_std. Not on wasm32: there fstool always pulls `uuid` with its `js`
+# backend (getrandom, wasm-bindgen), which the plain C-ABI browser build
+# (src/wasm.rs) must not link.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+fstool = { version = "0.5.4", default-features = false, features = ["fat"] }
+
 [lints.rust]
 unsafe_code = "deny"
 missing_debug_implementations = "warn"

@@ -33,6 +33,8 @@ pub mod board;
 pub mod catalog;
 pub mod drive;
 pub mod error;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod fat;
 pub mod firmware;
 pub mod json;
 pub mod wallet;
