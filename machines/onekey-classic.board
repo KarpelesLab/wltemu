@@ -1,0 +1,49 @@
+  # OneKey Classic: the board around the MCU (bring-up).
+
+  # -- OLED: 128x64 on SPI1 (SCK PA5, MOSI PA7, AF5), chip select PA4, D/C
+  # PB0, reset PB1: the pins the bootloader configures before it streams
+  # 1 KiB pages over SPI1 (observed: GPIO MODER/AFR and SPI1 traffic).
+  # SSD1306-compatible command set [?]: the bring-up picture is right with
+  # rsemu's SSD1306.
+  object oled "solomon.ssd1306" {
+    variant   = "ssd1306"
+    interface = "spi4"
+    width     = 128
+    height    = 64
+  }
+  wire spi1.sck  -> oled.sck
+  wire spi1.mosi -> oled.mosi
+  wire gpioa.p4  -> oled.cs  { pull = "up" }
+  wire gpiob.p0  -> oled.dc
+  wire gpiob.p1  -> oled.res { pull = "up" }
+
+  # -- Inputs the bootloader leaves without an internal pull: external
+  # pull-ups [?], as on the Classic 1S board (its notes). With them the
+  # bootloader draws a battery icon instead of a USB one, so one of the
+  # GPIOC pins senses power [?]. The buttons are not identified yet.
+  object gnd "wire.or" { inputs = 2 }
+  object pullups "keypad.matrix" {
+    rows   = 1
+    cols   = 12
+    diodes = false
+    layout = "a1,a4,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
+  }
+  wire gnd.out -> pullups.row0
+  wire pullups.col0  -> gpioa.in1  { pull = "up" }
+  wire pullups.col2  -> gpioa.in6  { pull = "up" }
+  wire pullups.col3  -> gpioa.in8  { pull = "up" }
+  wire pullups.col4  -> gpioa.in9  { pull = "up" }
+  wire pullups.col5  -> gpioc.in0  { pull = "up" }
+  wire pullups.col6  -> gpioc.in1  { pull = "up" }
+  wire pullups.col7  -> gpioc.in6  { pull = "up" }
+  wire pullups.col8  -> gpioc.in7  { pull = "up" }
+  wire pullups.col9  -> gpioc.in8  { pull = "up" }
+  wire pullups.col10 -> gpioc.in10 { pull = "up" }
+  wire pullups.col11 -> gpioc.in12 { pull = "up" }
+  #
+  # -- The option bytes, which rsemu's `stm32f205` machine does not map yet
+  # (rsemu issue pending): RM0033 §2.7, at 0x1FFFC000. The bootloader reads
+  # them. Their contents are the `optbytes` medium, which src/wallet/onekey.rs
+  # fills with the factory values (RDP level 0, WDG_SW, no write protection).
+  object optbytes "rom" { size = 16, image = "optbytes" }
+  map mem 0x1fffc000 size 16 = optbytes

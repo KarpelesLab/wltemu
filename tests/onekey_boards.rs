@@ -1,0 +1,163 @@
+//! The OneKey boards: they compose, realize and run.
+//!
+//! Vendor firmware is never committed (CLAUDE.md), so the CI tests boot
+//! synthetic images shaped like the releases (docs/wallets/onekey.md). Real
+//! releases can be pointed at with environment variables:
+//!
+//! | variable | file |
+//! |---|---|
+//! | `WLTEMU_ONEKEY_CLASSIC1S` | `classic1s.*.signed.bin` (it carries its bootloader) |
+//! | `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT` | `classic.*.signed.bin` + `classic-boot.*.signed.bin` |
+//! | `WLTEMU_ONEKEY_PRO` + `WLTEMU_ONEKEY_PRO_BOOT` | `pro.*.signed.bin` + `pro.bootloader.*.signed.bin` |
+
+#![cfg(feature = "onekey")]
+
+use wltemu::wallet::onekey::OneKey;
+use wltemu::wallet::{InputEvent, Wallet, open};
+
+/// A Thumb `b .` (branch to itself).
+const SPIN: [u8; 2] = [0xfe, 0xe7];
+
+/// A vector table: initial SP, then `n` handlers all pointing at `handler`.
+fn vectors(sp: u32, handler: u32, n: usize) -> Vec<u8> {
+    let mut v = sp.to_le_bytes().to_vec();
+    for _ in 0..n {
+        v.extend_from_slice(&(handler | 1).to_le_bytes());
+    }
+    v
+}
+
+/// A `TRZF` release file: 1 KiB header (code length at +12, model tag at
+/// +24), then `code`.
+fn trzf(tag: &[u8; 4], code: &[u8]) -> Vec<u8> {
+    let mut f = vec![0u8; 1024];
+    f[..4].copy_from_slice(b"TRZF");
+    f[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
+    f[24..28].copy_from_slice(tag);
+    f.extend_from_slice(code);
+    f
+}
+
+#[test]
+fn classic1s_runs_the_bootloader_its_image_carries() {
+    // The application: its vector table at 0x08010400, a spin at +0x200.
+    let mut code = vectors(0x2003_0000, 0x0801_0600, 16);
+    code.resize(0x200, 0);
+    code.extend_from_slice(&SPIN);
+    code.resize(0x400, 0);
+    // The bootloader it carries for 0x08000000: a spin at 0x08000100.
+    let mut boot = vectors(0x2002_fff8, 0x0800_0100, 16);
+    boot.resize(0x100, 0);
+    boot.extend_from_slice(&SPIN);
+    boot.resize(0x1_0000, 0);
+    code.extend_from_slice(&boot);
+    let img = trzf(b"C2B2", &code);
+
+    let mut w = open("onekey-classic1s", &img).expect("board builds");
+    w.run_for(2_000_000).expect("runs");
+    let f = w.frame();
+    assert_eq!((f.width, f.height), (128, 64));
+    assert!(w.diag().contains("pc=0x08000100"), "{}", w.diag());
+    w.input(InputEvent::Button {
+        index: 0,
+        down: true,
+    });
+    w.run_for(1_000_000).expect("runs with a button held");
+}
+
+#[test]
+fn a_classic1s_image_is_not_a_classic_one() {
+    let img = trzf(b"C2B2", &[0u8; 64]);
+    assert!(open("onekey-classic", &img).is_err());
+    let img = trzf(b"T1B1", &[0u8; 64]);
+    assert!(open("onekey-classic1s", &img).is_err());
+}
+
+#[test]
+fn classic_direct_boots_its_application() {
+    let mut code = vectors(0x2002_0000, 0x0801_0600, 16);
+    code.resize(0x200, 0);
+    code.extend_from_slice(&SPIN);
+    let img = trzf(b"T1B1", &code);
+    let mut w = OneKey::open("onekey-classic", &img).expect("board builds");
+    w.run_for(2_000_000).expect("runs");
+    assert!(w.diag().contains("pc=0x08010600"), "{}", w.diag());
+    // The declared stand-in for the bootloader: the RNG is on.
+    assert_eq!(w.peek32(0x4002_3834).map(|v| v & (1 << 6)), Some(1 << 6));
+}
+
+#[test]
+fn h7_boards_direct_boot_their_application() {
+    // `OKTV` vendor header (length 0x600), then `TC2F`/`OKTF`, then code whose
+    // full vector table is at +0xC00 (code +0x200).
+    for (id, magic) in [("onekey-pro", b"TC2F"), ("onekey-touch", b"OKTF")] {
+        let mut code = vec![0u8; 0x200];
+        code.extend_from_slice(&vectors(0x2002_0000, 0x0806_0e00, 16));
+        code.resize(0x400, 0);
+        code.extend_from_slice(&SPIN);
+        let mut f = vec![0u8; 0x600];
+        f[..4].copy_from_slice(b"OKTV");
+        f[4..8].copy_from_slice(&0x600u32.to_le_bytes());
+        let mut h = vec![0u8; 1024];
+        h[..4].copy_from_slice(magic);
+        h[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        f.extend_from_slice(&h);
+        f.extend_from_slice(&code);
+        let mut w = open(id, &f).expect("board builds");
+        w.run_for(2_000_000).expect("runs");
+        assert!(w.diag().contains("pc=0x08060e00"), "{id}: {}", w.diag());
+        assert_eq!((w.frame().width, w.frame().height), (480, 800));
+    }
+}
+
+fn lit(w: &dyn Wallet) -> usize {
+    w.frame().rgba.chunks(4).filter(|p| p[0] > 128).count()
+}
+
+/// The stock Classic bootloader (from the `classic-boot` updater) draws its
+/// first screen.
+#[test]
+fn a_stock_classic_bootloader_draws_its_first_screen() {
+    let (Some(app), Some(boot)) = (
+        std::env::var_os("WLTEMU_ONEKEY_CLASSIC"),
+        std::env::var_os("WLTEMU_ONEKEY_CLASSIC_BOOT"),
+    ) else {
+        return;
+    };
+    let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
+    let mut w = OneKey::open_with_bootloader("onekey-classic", &app, &boot).unwrap();
+    w.run_for(1_500_000_000).unwrap();
+    assert!(lit(&w) > 200, "the screen is still blank: {}", w.diag());
+}
+
+/// A stock Classic 1S release runs the bootloader it carries.
+#[test]
+fn a_stock_classic1s_bootloader_runs() {
+    let Some(path) = std::env::var_os("WLTEMU_ONEKEY_CLASSIC1S") else {
+        return;
+    };
+    let mut w = OneKey::open("onekey-classic1s", &std::fs::read(path).unwrap()).unwrap();
+    w.run_for(1_000_000_000).unwrap();
+    // It reaches the secure element (I2C1, 7-bit address 0x10).
+    assert!(
+        w.se_log().iter().any(|l| l.starts_with("W 10")),
+        "{}",
+        w.diag()
+    );
+}
+
+/// A stock Pro bootloader runs until its display pipeline (DMA2D, rsemu
+/// issue) is needed.
+#[test]
+fn a_stock_pro_bootloader_runs() {
+    let (Some(app), Some(boot)) = (
+        std::env::var_os("WLTEMU_ONEKEY_PRO"),
+        std::env::var_os("WLTEMU_ONEKEY_PRO_BOOT"),
+    ) else {
+        return;
+    };
+    let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
+    let mut w = OneKey::open_with_bootloader("onekey-pro", &app, &boot).unwrap();
+    w.run_for(300_000_000).unwrap();
+    assert!(w.diag().contains("(last at 0x52001000)"), "{}", w.diag());
+}

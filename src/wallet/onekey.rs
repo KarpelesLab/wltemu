@@ -1,23 +1,596 @@
 //! OneKey boards (docs/wallets/onekey.md).
 //!
-//! Plan: an STM32F2 board for the Classic line and an STM32H7 board for Touch
-//! and Pro, in `machines/`, each with a protocol-level model of the secure
-//! element (its application is shipped encrypted, so it cannot run as code).
-//! Until the firmware licence is established, its source is not read
-//! (CLAUDE.md); the image format is learned black-box like Trezor's.
+//! Until the firmware licence is established its source is not read
+//! (CLAUDE.md): every fact below was learned black-box, from the published
+//! images' headers and vector tables, the peripheral addresses they hold as
+//! constants, and what the firmware does when it runs here.
+//!
+//! | model | MCU (from the images) | machine |
+//! |---|---|---|
+//! | Classic 1S | STM32F42x/F43x: 91 IRQ vectors, 192 KiB SRAM, code past 1 MiB | rsemu `stm32f427` + `machines/onekey-classic1s.board` |
+//! | Classic | STM32F205-class: 81 IRQ vectors, 128 KiB SRAM, image > 512 KiB | rsemu `stm32f205` (1 MiB) + `machines/onekey-classic.board` |
+//! | Touch, Pro | STM32H7: 150 IRQ vectors, 128 KiB DTCM stack | rsemu `stm32h743` + `machines/onekey-h7.board` |
+//!
+//! **Boot**, per model, as close to the device's chain as the published
+//! files allow:
+//!
+//! * **Classic 1S**: the application carries the bootloader it installs at
+//!   0x08000000 (64 KiB, found by its vector table's shape); that bootloader
+//!   is programmed and the real chain runs from reset.
+//! * **Classic**: the bootloader is published only inside the `classic-boot`
+//!   updater; [`OneKey::open_with_bootloader`] takes it from there and the
+//!   real chain runs. Without it (the [`Wallet`] path, one image) the
+//!   application is **direct-booted**: reset `VTOR` at its vector table, plus
+//!   a declared stand-in for what the bootloader leaves enabled (the RNG).
+//! * **Touch, Pro**: the bootloader is published, the boardloader below it is
+//!   not. [`OneKey::open_with_bootloader`] boots the bootloader through its
+//!   own vector table; otherwise the application is direct-booted. Both get
+//!   the RNG stand-in, since both read it without enabling it.
+//!
+//! Nothing is synthesised in flash: what is not programmed stays erased.
+
+pub mod thd89;
 
 use alloc::boxed::Box;
+use alloc::sync::Arc;
+use alloc::vec;
+use alloc::vec::Vec;
 
-use super::Wallet;
-use crate::catalog::Model;
+use rsemu::core::Captured;
+use rsemu::core::clock::GlobalTime;
+use rsemu::core::entropy::EntropyMeter;
+use rsemu::cpu::arm::v7m::ArmV7m;
+use rsemu::dev::keypad::{DEFAULT_KEYPAD_PORT, Keys, keys};
+use rsemu::host::display::panel::{PanelScanout, capture};
+use rsemu::host::display::{PixelFormat, Scanout, Surface};
+use rsemu::machine::{BuildOptions, Machine, catalog};
+
+use super::{EntropyCount, Frame, InputEvent, Wallet};
+use crate::board::Edit;
+use crate::catalog::{Input, Model};
 use crate::firmware::Image;
+use crate::firmware::trezor::TrezorImage;
 use crate::{Error, Result};
 
-pub(crate) fn open(_model: &'static Model, image: Image) -> Result<Box<dyn Wallet>> {
-    // Classic-line images are `TRZF` with a OneKey model tag (`C2B2` on the
-    // Classic 1S); Touch/Pro are `OKTV` + `TC2F` (firmware::trezor).
-    let Image::Trezor(_) = image else {
+const FLASH_BASE: u32 = 0x0800_0000;
+
+/// The character-port names rsemu's STM32 machines give their USARTs.
+const PORTS: &[&str] = &[
+    "console", "usart1", "usart2", "usart3", "uart4", "uart5", "usart6", "uart7", "uart8",
+    "lpuart1",
+];
+
+/// One board: the MCU machine, the changes it needs inside it, the wiring,
+/// and where the image goes.
+struct Board {
+    mcu: &'static str,
+    edits: &'static [Edit],
+    wiring: &'static str,
+    /// The part's flash size.
+    flash: usize,
+    /// Where the release file (headers included) is programmed.
+    image_base: u32,
+    /// The size of the bootloader the application carries for itself to
+    /// install (0: none).
+    embedded_boot: usize,
+    /// Where a separately published bootloader goes, and the edit that boots
+    /// it; `None`: the model has none published.
+    boot_edit: Option<Edit>,
+    boot_base: u32,
+    /// The bootloader is published only inside a bootloader-updater
+    /// application (`classic-boot.*`), which carries it to write over
+    /// 0x08000000: take it from there, and run the real first stage.
+    boot_from_updater: bool,
+    /// What the unpublished earlier boot stage is observed to leave set up,
+    /// and the code that runs first cannot do without: `(address, bits)`
+    /// OR-ed in by a bus write before the first instruction. A declared
+    /// stand-in for that stage (docs/wallets/onekey.md), empty when the real
+    /// boot chain runs.
+    stand_in: &'static [(u32, u32)],
+    /// Device paths of the TRNGs, in [`Model::entropy_sources`] order; `None`
+    /// for a chip with no model (yet).
+    entropy: &'static [Option<&'static str>],
+}
+
+/// Classic 1S: the STM32F42x. The image is linked at 0x08010000 (its string
+/// pointers resolve there), its vector table follows the 1 KiB `TRZF`
+/// header, and its code runs past 0x08100000, so the part has 2 MiB.
+const CLASSIC1S: Board = Board {
+    mcu: "stm32f427",
+    edits: &[
+        Edit {
+            find: "  param i2clink = \"wired\"",
+            replace: "  param i2clink = \"transactional\"",
+            why: "the SE model is a byte-level I2C target",
+        },
+        Edit {
+            find: "  object lcd \"sitronix.st77xx\" {\n    variant   = \"st7789v\"\n    interface = lcd-interface\n    dcx-bit   = lcd-dcx-bit\n    width     = 240\n    height    = 240\n  }\n  map fmcbus 0 size 64M = mirror(lcd.i8080)   # NE1\n",
+            replace: "  # (no TFT on the FMC: the Classic 1S has an OLED, see the board file)\n",
+            why: "the Classic 1S has no FMC panel",
+        },
+    ],
+    wiring: include_str!("../../machines/onekey-classic1s.board"),
+    flash: 2 << 20,
+    image_base: 0x0801_0000,
+    embedded_boot: 0x1_0000,
+    boot_edit: None,
+    boot_base: 0,
+    boot_from_updater: false,
+    stand_in: &[],
+    entropy: &[Some("rng"), None],
+};
+
+/// Classic: an STM32F205-class part. Its image is linked at 0x08010000 and
+/// is larger than an F205RE's 512 KiB, so the part has (at least) 1 MiB: the
+/// F205RG. No bootloader is published for it beyond the `classic-boot`
+/// updater, so the application is direct-booted.
+const CLASSIC: Board = Board {
+    mcu: "stm32f205",
+    edits: &[
+        Edit {
+            find: "  param flash   = 512K",
+            replace: "  param flash   = 1M",
+            why: "the Classic's image needs 1 MiB (an F205RG)",
+        },
+        Edit {
+            find: "flash-kb = 512,",
+            replace: "flash-kb = 1024,",
+            why: "the flash-size word of a 1 MiB part",
+        },
+        Edit {
+            find: "    part          = \"cortex-m3\"",
+            replace: "    part          = \"cortex-m3\"\n    vtor          = 0x08010400",
+            why: "direct boot: reset through the application's vector table",
+        },
+    ],
+    wiring: include_str!("../../machines/onekey-classic.board"),
+    flash: 1 << 20,
+    image_base: 0x0801_0000,
+    embedded_boot: 0,
+    boot_edit: None,
+    boot_base: 0,
+    boot_from_updater: true,
+    // The application reads the RNG without enabling it: RCC_AHB2ENR.RNGEN
+    // (RM0033 §5.3.12) and RNG_CR.RNGEN (§20.4.1).
+    stand_in: &[(0x4002_3834, 1 << 6), (0x5006_0800, 1 << 2)],
+    entropy: &[Some("rng"), None],
+};
+
+/// Touch and Pro: an STM32H7 with 150 IRQ vectors. The images are linked at
+/// 0x08060000 (`OKTV` vendor header there, the firmware header at +0x600,
+/// code at +0xA00, the full vector table at +0xC00). Direct boot through the
+/// full table. The images are larger than the 2 MiB of flash past
+/// 0x08060000; only what fits is programmed (docs/wallets/onekey.md).
+const H7: Board = Board {
+    mcu: "stm32h743",
+    edits: &[Edit {
+        find: "    vtor          = flash-base",
+        replace: "    vtor          = 0x08060c00",
+        why: "direct boot: reset through the application's vector table",
+    }],
+    wiring: include_str!("../../machines/onekey-h7.board"),
+    flash: 2 << 20,
+    image_base: 0x0806_0000,
+    embedded_boot: 0,
+    // The published bootloader: a 1 KiB `TC2B`/`OKTB` header, then its
+    // vector table, linked at 0x08020000 (its string pointers resolve there).
+    boot_edit: Some(Edit {
+        find: "    vtor          = flash-base",
+        replace: "    vtor          = 0x08020400",
+        why: "boot the published bootloader (no boardloader is published)",
+    }),
+    boot_base: 0x0802_0000,
+    boot_from_updater: false,
+    // Bootloader and application both read the RNG without enabling it:
+    // RCC_AHB2ENR.RNGEN (RM0433 §8.7.41) and RNG_CR.RNGEN (§34.7.1).
+    stand_in: &[(0x5802_44DC, 1 << 6), (0x4802_1800, 1 << 2)],
+    entropy: &[Some("rng"), None, None],
+};
+
+pub(crate) fn open(model: &'static Model, image: Image, raw: &[u8]) -> Result<Box<dyn Wallet>> {
+    let Image::Trezor(img) = image else {
         return Err(Error::WrongModel);
     };
-    Err(Error::Unimplemented("OneKey board"))
+    Ok(Box::new(OneKey::build(
+        model,
+        board_for(model, &img)?,
+        &img,
+        raw,
+        None,
+    )?))
+}
+
+/// The board a model's image runs on, once the image is checked to be that
+/// model's.
+fn board_for(model: &Model, img: &TrezorImage) -> Result<&'static Board> {
+    match model.internal {
+        "classic1s" if img.magic == *b"TRZF" && img.model == Some(*b"C2B2") => Ok(&CLASSIC1S),
+        "classic1s" => Err(Error::WrongModel),
+        // The Classic shares the Trezor One's `T1B1` tag.
+        "classic" if img.magic == *b"TRZF" && img.model == Some(*b"T1B1") => Ok(&CLASSIC),
+        "touch" if img.magic == *b"OKTF" => Ok(&H7),
+        "pro" if img.magic == *b"TC2F" => Ok(&H7),
+        _ => Err(Error::Unimplemented("OneKey board")),
+    }
+}
+
+/// A running OneKey.
+pub struct OneKey {
+    model: &'static Model,
+    machine: Machine,
+    cpu: Arc<ArmV7m>,
+    panel: Option<PanelScanout>,
+    keys: Arc<Keys>,
+    surface: Surface,
+    seen: u64,
+    generation: u64,
+    /// One rsemu entropy meter per catalog entropy source (None where the
+    /// chip has no model).
+    meters: Vec<Option<Arc<EntropyMeter>>>,
+    /// The MCU's character ports by name (USARTs not wired to a part).
+    ports: Vec<(&'static str, Arc<rsemu::host::chardev::CharPort>)>,
+    /// The secure elements, in board order.
+    ses: Vec<Arc<thd89::Thd89>>,
+    /// Button labels, by the index [`InputEvent::Button`] carries.
+    labels: &'static [&'static str],
+}
+
+impl core::fmt::Debug for OneKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("OneKey")
+            .field("model", &self.model.id)
+            .field("generation", &self.generation)
+            .finish()
+    }
+}
+
+fn rs(e: rsemu::Error) -> Error {
+    Error::Emulator(alloc::format!("{e}"))
+}
+
+impl OneKey {
+    fn build(
+        model: &'static Model,
+        board: &Board,
+        img: &TrezorImage,
+        raw: &[u8],
+        bootloader: Option<&[u8]>,
+    ) -> Result<OneKey> {
+        let edits: Vec<Edit>;
+        let edits = match bootloader {
+            // A published bootloader replaces the direct boot: the core
+            // resets through *its* vector table instead.
+            Some(_) => {
+                edits = board
+                    .edits
+                    .iter()
+                    .filter(|e| !e.why.starts_with("direct boot"))
+                    .copied()
+                    .chain(board.boot_edit)
+                    .collect();
+                &edits[..]
+            }
+            None => board.edits,
+        };
+        let entry = catalog::machine(board.mcu).ok_or(Error::Unimplemented(
+            "the MCU machine is not compiled into rsemu",
+        ))?;
+        let source = crate::board::compose_with(entry.source, edits, model.id, board.wiring)?;
+
+        // Erased flash reads 0xFF; the release file, headers and all, goes
+        // where the device's bootloader would have written it.
+        let mut flash = vec![0xFFu8; board.flash];
+        let off = (board.image_base - FLASH_BASE) as usize;
+        let len = (img.code_offset as usize + img.code_len as usize).min(raw.len());
+        let room = board.flash.saturating_sub(off);
+        if len > room && board.mcu != "stm32h743" {
+            return Err(Error::BadImage("the image does not fit this board's flash"));
+        }
+        // The H7 images run past the end of the array; see `H7`.
+        let len = len.min(room);
+        flash[off..off + len].copy_from_slice(&raw[..len]);
+        if board.embedded_boot > 0 {
+            let boot = embedded_bootloader(&raw[..len], board.embedded_boot)
+                .ok_or(Error::BadImage("no embedded bootloader in the image"))?;
+            flash[..boot.len()].copy_from_slice(boot);
+        }
+        if let Some(boot) = bootloader {
+            let base = match (board.boot_from_updater, board.boot_edit) {
+                (true, _) => FLASH_BASE,
+                (false, Some(_)) => board.boot_base,
+                (false, None) => {
+                    return Err(Error::Unimplemented(
+                        "this board takes no separate bootloader",
+                    ));
+                }
+            };
+            let at = (base - FLASH_BASE) as usize;
+            let room = (board.image_base - base) as usize;
+            if boot.len() > room {
+                return Err(Error::BadImage(
+                    "the bootloader does not fit below the image",
+                ));
+            }
+            flash[at..at + boot.len()].copy_from_slice(boot);
+        }
+
+        let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
+        let kept = Arc::clone(&cores);
+        let mut bindings = catalog::bindings().map_err(rs)?;
+        bindings.replace("cpu.arm.v7m", move |props| {
+            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            kept.push(&cpu);
+            Ok(cpu)
+        });
+        let mut registry = catalog::registry().map_err(rs)?;
+        let mut classes = catalog::classes();
+        let ses: Arc<rsemu::core::sync::Mutex<Vec<Arc<thd89::Thd89>>>> =
+            Arc::new(rsemu::core::sync::Mutex::new(Vec::new()));
+        let kept_se = Arc::clone(&ses);
+        thd89::install(&mut registry, &mut classes, &mut bindings, move |d| {
+            kept_se.lock().push(Arc::clone(d));
+        })
+        .map_err(rs)?;
+        let mut options = BuildOptions::new()
+            .with_classes(classes)
+            .with_bindings(bindings);
+        options.realize.media.insert("firmware", flash);
+        // The F2/F4 option bytes as they leave the factory (RM0033 §2.7,
+        // RM0090 §3.6.1): USER 0xEC, RDP 0xAA (level 0), nWRP all set. Only
+        // the boards that map an `optbytes` ROM read it.
+        options.realize.media.insert(
+            "optbytes",
+            vec![
+                0xEC, 0xAA, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF,
+                0xFF, 0xFF,
+            ],
+        );
+        capture::install(&mut options).map_err(rs)?;
+        let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
+        let ports = PORTS
+            .iter()
+            .map(|&n| rsemu::host::chardev::ports::open(&options.realize.hosts, n).map(|p| (n, p)))
+            .collect::<rsemu::Result<Vec<_>>>()
+            .map_err(rs)?;
+
+        let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
+        let cpu = cores
+            .last()
+            .ok_or(Error::Unimplemented("the board has no Cortex-M core"))?;
+        let panel = capture::take(&options.realize.hosts);
+        let (w, h) = match &panel {
+            Some(p) => (p.info().width, p.info().height),
+            None => (
+                u32::from(model.display.width),
+                u32::from(model.display.height),
+            ),
+        };
+        let surface = Surface::new(PixelFormat::RGBA8888, w, h);
+        let labels = model
+            .input
+            .iter()
+            .find_map(|i| match i {
+                Input::Keypad(l) | Input::Buttons(l) => Some(*l),
+                _ => None,
+            })
+            .unwrap_or(&[]);
+        let meters = board
+            .entropy
+            .iter()
+            .map(|p| p.and_then(|path| machine.entropy_meter(path)))
+            .collect();
+        if let Some(mem) = machine.space("mem") {
+            use rsemu::core::space::MemAttrs;
+            use rsemu::core::value::Width;
+            let first_stage_runs = bootloader.is_some() && board.boot_from_updater;
+            let stand_in = if first_stage_runs {
+                &[][..]
+            } else {
+                board.stand_in
+            };
+            for &(addr, bits) in stand_in {
+                let a = u64::from(addr);
+                let v = mem.read(a, Width::U32, MemAttrs::DEBUG).unwrap_or(0);
+                mem.write(a, Width::U32, v | u64::from(bits), MemAttrs::DEFAULT)
+                    .map_err(|_| Error::Emulator(alloc::format!("stand-in write at {addr:#x}")))?;
+            }
+        }
+        let mut ok = OneKey {
+            model,
+            machine,
+            cpu,
+            panel,
+            keys,
+            surface,
+            seen: u64::MAX,
+            generation: 0,
+            meters,
+            ses: core::mem::take(&mut *ses.lock()),
+            ports,
+            labels,
+        };
+        ok.refresh();
+        Ok(ok)
+    }
+
+    /// Build a OneKey board by model id, as [`crate::wallet::open`] does, but
+    /// keep the concrete type: tests and bring-up tools read the MCU's
+    /// registers through [`OneKey::peek32`].
+    pub fn open(id: &str, image: &[u8]) -> Result<OneKey> {
+        let model = crate::catalog::model(id).ok_or(Error::UnknownModel)?;
+        if model.vendor != crate::catalog::Vendor::OneKey {
+            return Err(Error::WrongModel);
+        }
+        let Image::Trezor(img) = crate::firmware::identify(image)? else {
+            return Err(Error::WrongModel);
+        };
+        OneKey::build(model, board_for(model, &img)?, &img, image, None)
+    }
+
+    /// [`OneKey::open`] with a published bootloader image (`TC2B`/`OKTB`,
+    /// Touch and Pro) programmed below the application and booted instead of
+    /// the application itself. The boardloader below it is still absent.
+    pub fn open_with_bootloader(id: &str, image: &[u8], bootloader: &[u8]) -> Result<OneKey> {
+        let model = crate::catalog::model(id).ok_or(Error::UnknownModel)?;
+        if model.vendor != crate::catalog::Vendor::OneKey {
+            return Err(Error::WrongModel);
+        }
+        let Image::Trezor(img) = crate::firmware::identify(image)? else {
+            return Err(Error::WrongModel);
+        };
+        let board = board_for(model, &img)?;
+        let boot = match bootloader.get(..4) {
+            Some(b"TC2B" | b"OKTB") if !board.boot_from_updater => bootloader,
+            Some(b"TRZF") if board.boot_from_updater => updater_payload(bootloader)
+                .ok_or(Error::BadImage("no bootloader inside the updater"))?,
+            _ => return Err(Error::BadImage("not a bootloader for this model")),
+        };
+        OneKey::build(model, board, &img, image, Some(boot))
+    }
+
+    /// A debugger's read of a 32-bit word of the MCU's address space: no
+    /// side effects on a peripheral that models them. `None` where nothing
+    /// answers.
+    pub fn peek32(&self, addr: u32) -> Option<u32> {
+        use rsemu::core::space::MemAttrs;
+        use rsemu::core::value::Width;
+        let mem = self.machine.space("mem")?;
+        mem.read(u64::from(addr), Width::U32, MemAttrs::DEBUG)
+            .ok()
+            .map(|v| v as u32)
+    }
+
+    /// What the firmware wrote to each USART character port since the last
+    /// call, by port name (bring-up: a debug console, a co-processor link).
+    pub fn serial_take(&self) -> Vec<(&'static str, Vec<u8>)> {
+        self.ports
+            .iter()
+            .map(|(n, p)| (*n, p.drain()))
+            .filter(|(_, b)| !b.is_empty())
+            .collect()
+    }
+
+    /// The core, for bring-up tools (registers, PC).
+    pub fn cpu(&self) -> &Arc<ArmV7m> {
+        &self.cpu
+    }
+
+    /// What the firmware said to the secure elements since the last call,
+    /// one line per I2C transfer (bring-up).
+    pub fn se_log(&self) -> Vec<alloc::string::String> {
+        self.ses
+            .iter()
+            .flat_map(|se| se.take_log())
+            .map(|t| thd89::describe(&t))
+            .collect()
+    }
+
+    /// Re-capture the panel if its content changed since the last capture.
+    fn refresh(&mut self) {
+        let Some(panel) = &self.panel else { return };
+        let now = panel.frame_counter();
+        if now != self.seen {
+            self.seen = now;
+            panel.capture(&mut self.surface);
+            self.generation += 1;
+        }
+    }
+}
+
+impl Wallet for OneKey {
+    fn model(&self) -> &'static Model {
+        self.model
+    }
+
+    fn run_for(&mut self, ns: u64) -> Result<()> {
+        // A guest fault is the firmware's business; only a framework error
+        // ends the run.
+        let r = self.machine.run_for(GlobalTime::from_nanos(ns)).map_err(rs);
+        self.refresh();
+        r
+    }
+
+    fn frame(&self) -> Frame<'_> {
+        Frame {
+            width: self.surface.width() as u16,
+            height: self.surface.height() as u16,
+            rgba: self.surface.pixels(),
+            generation: self.generation,
+        }
+    }
+
+    fn input(&mut self, ev: InputEvent) {
+        if let InputEvent::Button { index, down } = ev
+            && let Some(name) = self.labels.get(usize::from(index))
+        {
+            self.keys.press(name, down);
+        }
+    }
+
+    fn entropy(&self) -> Vec<EntropyCount> {
+        self.meters
+            .iter()
+            .map(|m| {
+                m.as_ref()
+                    .map_or_else(EntropyCount::default, |m| EntropyCount {
+                        draws: m.draws(),
+                        delivered: m.delivered(),
+                        internal: m.internal(),
+                    })
+            })
+            .collect()
+    }
+
+    fn diag(&self) -> alloc::string::String {
+        let (faults, addr) = self.cpu.bus_faults();
+        let mut s = alloc::format!(
+            "pc={:#010x} xpsr={:#010x} sp={:#010x} lr={:#010x} bus-faults={faults}",
+            self.cpu.pc(),
+            self.cpu.xpsr(),
+            self.cpu.reg(13),
+            self.cpu.reg(14)
+        );
+        if faults > 0 {
+            s += &alloc::format!(" (last at {addr:#010x})");
+        }
+        s
+    }
+
+    fn usb_take(&mut self) -> Box<[u8]> {
+        Box::new([])
+    }
+
+    fn usb_send(&mut self, _data: &[u8]) {}
+}
+
+/// The bootloader an application image carries to install over the one in
+/// flash: a vector table for code linked at 0x08000000 (initial SP in SRAM,
+/// reset and the first fault handlers below 0x08010000), `size` bytes long.
+/// Found by its shape, not by decoding any code (docs/wallets/onekey.md).
+fn embedded_bootloader(image: &[u8], size: usize) -> Option<&[u8]> {
+    (0..=image.len().saturating_sub(size))
+        .step_by(4)
+        .find(|&at| boot_vectors_at(image, at))
+        .map(|at| &image[at..at + size])
+}
+
+/// Whether a vector table for code linked at 0x08000000 starts at `at`.
+fn boot_vectors_at(image: &[u8], at: usize) -> bool {
+    let word = |i: usize| crate::firmware::le32(image, at + 4 * i);
+    let code = |v: u32| v & 1 == 1 && (FLASH_BASE..FLASH_BASE + 0x1_0000).contains(&v);
+    word(0).is_some_and(|sp| sp & 0xFFF0_0003 == 0x2000_0000)
+        && (1..6).all(|i| word(i).is_some_and(code))
+}
+
+/// The bootloader inside a bootloader-updater application: its vector table
+/// (found as [`embedded_bootloader`] finds one) to the end of the file, at
+/// most 64 KiB. The updater appends it after its own code; where it ends is
+/// not marked, so trailing bytes past the bootloader's code may come along,
+/// into flash the bootloader does not execute.
+fn updater_payload(updater: &[u8]) -> Option<&[u8]> {
+    let at = (0..updater.len())
+        .step_by(4)
+        .find(|&at| boot_vectors_at(updater, at))?;
+    let end = updater.len().min(at + 0x1_0000);
+    Some(&updater[at..end])
 }

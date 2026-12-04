@@ -78,11 +78,11 @@ pub fn parse(b: &[u8]) -> Result<Option<TrezorImage>> {
                 model: None,
             }
         }
-        b"TRZF" | b"TC2F" => trzf(b, 0, Shape::Firmware)?,
+        b"TRZF" | b"TC2F" | b"OKTF" => trzf(b, 0, Shape::Firmware)?,
         b"TRZV" | b"OKTV" => {
             let vlen = le32(b, 4).ok_or(Error::BadImage("truncated vendor header"))?;
             match b.get(vlen as usize..vlen as usize + 4) {
-                Some(b"TRZF" | b"TC2F") => {}
+                Some(b"TRZF" | b"TC2F" | b"OKTF") => {}
                 _ => {
                     return Err(Error::BadImage(
                         "no firmware header after the vendor header",

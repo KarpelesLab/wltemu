@@ -1,0 +1,90 @@
+  # OneKey Classic 1S: the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32f427` machine by src/board; src/wallet/onekey.rs
+  # removes that machine's FMC panel and makes I2C1 transactional. Everything
+  # here was learned black-box (docs/wallets/onekey.md): the MCU from the
+  # image's vector table, the pins from the GPIO mode/alternate-function
+  # registers the bootloader programs, the buses from the peripherals it
+  # touches. Nothing is from OneKey's source. `[?]` marks an assumption.
+
+  # -- Peripherals of the STM32F427 that rsemu's `stm32f427` machine does not
+  # place yet (rsemu issue, see docs). Generic ST blocks at RM0090 Table 1's
+  # addresses and Table 62's vector positions, all of which the bootloader
+  # touches; remove once rsemu has them.
+  object spi1 "stm32.spi" { clock = hse * 21, variant = "f4", link = "wired" }
+  map mem apb2-base + 0x3000 size 0x400 = spi1
+  wire spi1.irq -> cpu.irq35
+  object i2c2 "st.i2c" { clock = hse * 21 / 4, link = "transactional", bus = "i2c2" }
+  map mem apb1-base + 0x5800 size 0x28 = i2c2
+  wire i2c2.ev -> cpu.irq33
+  wire i2c2.er -> cpu.irq34
+  object otgfs "usb.dwc2" {
+    clock     = hse * 6
+    bus       = "usb"
+    variant   = "f4"
+    channels  = 8
+    endpoints = 4
+    fifo      = 320
+    cid       = 0x1200
+  }
+  map mem ahb2-base size 256K = otgfs
+  wire otgfs.irq -> cpu.irq67
+  object gpiof "st.gpio" { }
+  object gpiog "st.gpio" { }
+  object gpioi "st.gpio" { }
+  object gpioj "st.gpio" { }
+  object gpiok "st.gpio" { }
+  map mem ahb1-base + gpio-stride * 5  size 0x28 = gpiof
+  map mem ahb1-base + gpio-stride * 6  size 0x28 = gpiog
+  map mem ahb1-base + gpio-stride * 8  size 0x28 = gpioi
+  map mem ahb1-base + gpio-stride * 9  size 0x28 = gpioj
+  map mem ahb1-base + gpio-stride * 10 size 0x28 = gpiok
+
+  # -- OLED, 128x64, on SPI1: SCK PA5 and MOSI PA7 (AF5), D/C PB0, reset PB1,
+  # as the bootloader programs them; it then streams ~1 KiB (one frame) over
+  # SPI1. SSD1306 command set [?] (the Classic's bootloader, same pins, draws
+  # a correct picture through rsemu's SSD1306). No chip-select output is
+  # configured during boot, so CS is left unwired (selected) [?].
+  object oled "solomon.ssd1306" {
+    variant   = "ssd1306"
+    interface = "spi4"
+    width     = 128
+    height    = 64
+  }
+  wire spi1.sck  -> oled.sck
+  wire spi1.mosi -> oled.mosi
+  wire gpiob.p0  -> oled.dc
+  wire gpiob.p1  -> oled.res { pull = "up" }
+
+  # -- Secure element: the bootloader addresses 7-bit 0x10 on I2C1 (PB6/PB7,
+  # AF4) right after the display. THD89 [?] (the part the release assets'
+  # SE application names); `onekey.thd89` answers that address and records
+  # the traffic (src/wallet/onekey/thd89.rs). I2C2 (PB10/PB11, AF4) is
+  # initialised but not addressed during boot.
+  object se1 "onekey.thd89" { bus = "i2c1", address = 0x10 }
+
+  # -- Inputs the bootloader leaves without an internal pull and then polls:
+  # given external pull-ups here [?], as an idle board's would be. Without
+  # them they read low and the bootloader waits on them for ever. Which of
+  # them are the four buttons is still open; no key of this "matrix" is ever
+  # pressed, it only carries the pulls.
+  object gnd "wire.or" { inputs = 2 }
+  object pullups "keypad.matrix" {
+    rows   = 1
+    cols   = 12
+    diodes = false
+    layout = "a1,a4,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
+  }
+  wire gnd.out -> pullups.row0
+  wire pullups.col0  -> gpioa.in1  { pull = "up" }
+  wire pullups.col1  -> gpioa.in4  { pull = "up" }
+  wire pullups.col2  -> gpioa.in6  { pull = "up" }
+  wire pullups.col3  -> gpioa.in8  { pull = "up" }
+  wire pullups.col4  -> gpioa.in9  { pull = "up" }
+  wire pullups.col5  -> gpioc.in0  { pull = "up" }
+  wire pullups.col6  -> gpioc.in1  { pull = "up" }
+  wire pullups.col7  -> gpioc.in6  { pull = "up" }
+  wire pullups.col8  -> gpioc.in7  { pull = "up" }
+  wire pullups.col9  -> gpioc.in8  { pull = "up" }
+  wire pullups.col10 -> gpioc.in10 { pull = "up" }
+  wire pullups.col11 -> gpioc.in12 { pull = "up" }

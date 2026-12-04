@@ -79,8 +79,14 @@ trezor = [
 # has no M7 cache/TCM model yet) and the OLED controller. The THD89 secure
 # element is modelled here at its protocol. docs/wallets/onekey.md.
 onekey = [
+    "rsemu/machine-stm32f205",
+    "rsemu/machine-stm32f427",
+    "rsemu/machine-stm32h743",
     "rsemu/cpu-arm-v7m-fp",
     "rsemu/dev-ssd1306",
+    "rsemu/dev-stm32-spi",
+    "rsemu/dev-usb-dwc2",
+    "rsemu/dev-keypad-matrix",
 ]
 
 # The browser boundary (src/wasm.rs): plain C-ABI exports, no wasm-bindgen, so

@@ -162,6 +162,8 @@ pub trait Wallet: Send + core::fmt::Debug {
 /// Build a wallet of model `id` and program `image` into it.
 pub fn open(id: &str, image: &[u8]) -> Result<Box<dyn Wallet>> {
     let model = catalog::model(id).ok_or(Error::UnknownModel)?;
+    #[cfg(feature = "onekey")]
+    let raw = image;
     let image = firmware::identify(image)?;
     match model.vendor {
         #[cfg(feature = "coldcard")]
@@ -169,7 +171,7 @@ pub fn open(id: &str, image: &[u8]) -> Result<Box<dyn Wallet>> {
         #[cfg(feature = "trezor")]
         catalog::Vendor::SatoshiLabs => trezor::open(model, image),
         #[cfg(feature = "onekey")]
-        catalog::Vendor::OneKey => onekey::open(model, image),
+        catalog::Vendor::OneKey => onekey::open(model, image, raw),
         #[allow(unreachable_patterns)]
         _ => {
             let _ = image;
