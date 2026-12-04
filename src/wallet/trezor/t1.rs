@@ -246,6 +246,7 @@ pub(crate) fn open(
     image: &[u8],
     img: &TrezorImage,
     bootloader: Option<&[u8]>,
+    seed: Option<u64>,
 ) -> Result<Box<dyn Wallet>> {
     let (parts, vectors) = layout(image, img)?;
     let mut flash = vec![0xFFu8; FLASH_SIZE];
@@ -283,7 +284,7 @@ pub(crate) fn open(
             Boot::Direct
         }
     };
-    Ok(Box::new(TrezorOne::build(model, flash, how)?))
+    Ok(Box::new(TrezorOne::build(model, flash, how, seed)?))
 }
 
 /// A running Model One.
@@ -317,7 +318,12 @@ fn rs(e: rsemu::Error) -> Error {
 }
 
 impl TrezorOne {
-    fn build(model: &'static Model, flash: Vec<u8>, boot: Boot) -> Result<TrezorOne> {
+    fn build(
+        model: &'static Model,
+        flash: Vec<u8>,
+        boot: Boot,
+        seed: Option<u64>,
+    ) -> Result<TrezorOne> {
         let entry = catalog::machine(MCU).ok_or(Error::Unimplemented(
             "the MCU machine is not compiled into rsemu",
         ))?;
@@ -335,6 +341,14 @@ impl TrezorOne {
             .with_bindings(bindings);
         options.realize.media.insert("firmware", flash);
         options.realize.media.insert("optbytes", option_bytes());
+        // The machine seed (rsemu's `seed` parameter of the MCU file): the
+        // TRNG's stream and the UID derive from it.
+        if let Some(s) = seed {
+            options
+                .resolve
+                .params
+                .push((String::from("seed"), alloc::format!("{s}")));
+        }
         capture::install(&mut options).map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
         // The host end of the OTG FS link: the bus the controller's `bus =
@@ -473,5 +487,9 @@ impl Wallet for TrezorOne {
         for chunk in data.chunks(64) {
             self.usb.outgoing.push(chunk.to_vec());
         }
+    }
+
+    fn usb_ready(&self) -> bool {
+        self.usb.ready()
     }
 }

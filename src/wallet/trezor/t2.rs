@@ -231,6 +231,7 @@ pub(crate) fn open(
     bytes: &[u8],
     img: &TrezorImage,
     bootloader_image: Option<&[u8]>,
+    seed: Option<u64>,
 ) -> Result<Box<dyn Wallet>> {
     let (flash, how) = match bootloader_image {
         Some(bl) if !bl.is_empty() => {
@@ -249,6 +250,7 @@ pub(crate) fn open(
         entropy: ENTROPY,
         touch: Some(TOUCH),
         usb: Some("usb"),
+        seed,
     })?;
     Ok(Box::new(ModelT { model, board, how }))
 }
@@ -307,5 +309,9 @@ impl Wallet for ModelT {
 
     fn usb_send(&mut self, data: &[u8]) {
         self.board.usb_send(data);
+    }
+
+    fn usb_ready(&self) -> bool {
+        self.board.usb_ready()
     }
 }

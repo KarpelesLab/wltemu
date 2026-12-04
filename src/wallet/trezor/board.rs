@@ -43,6 +43,9 @@ pub(crate) struct Spec<'a> {
     /// The USB bus the fragment's OTG controller names, if a host should sit
     /// on its other end ([`super::usb`]).
     pub usb: Option<&'a str>,
+    /// The machine seed (rsemu's `seed` parameter of the MCU file: the
+    /// TRNG's stream and the UID derive from it); `None` keeps the default.
+    pub seed: Option<u64>,
 }
 
 /// A built board.
@@ -90,6 +93,12 @@ impl Board {
         let mut options = BuildOptions::new()
             .with_classes(classes)
             .with_bindings(bindings);
+        if let Some(s) = spec.seed {
+            options
+                .resolve
+                .params
+                .push((alloc::string::String::from("seed"), alloc::format!("{s}")));
+        }
         for (name, bytes) in spec.media {
             options.realize.media.insert(name, bytes);
         }
@@ -177,6 +186,10 @@ impl Board {
     }
 
     /// Queue bytes for the device's OUT endpoint, in 64-byte packets.
+    pub fn usb_ready(&self) -> bool {
+        self.usb.as_ref().is_some_and(UsbHost::ready)
+    }
+
     pub fn usb_send(&mut self, data: &[u8]) {
         if let Some(u) = self.usb.as_mut() {
             for chunk in data.chunks(64) {

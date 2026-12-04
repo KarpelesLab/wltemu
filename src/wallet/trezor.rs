@@ -32,6 +32,7 @@ pub(crate) fn open(
     image: Image,
     bytes: &[u8],
     bootloader: Option<&[u8]>,
+    seed: Option<u64>,
 ) -> Result<Box<dyn Wallet>> {
     let Image::Trezor(img) = image else {
         return Err(Error::WrongModel);
@@ -48,8 +49,8 @@ pub(crate) fn open(
         return Err(Error::WrongModel);
     }
     match model.internal {
-        "T1B1" => t1::open(model, bytes, &img, bootloader),
-        "T2T1" => t2::open(model, bytes, &img, bootloader),
+        "T1B1" => t1::open(model, bytes, &img, bootloader, seed),
+        "T2T1" => t2::open(model, bytes, &img, bootloader, seed),
         _ => Err(Error::Unimplemented("Trezor board")),
     }
 }

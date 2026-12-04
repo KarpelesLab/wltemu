@@ -213,18 +213,41 @@ pub fn open(id: &str, image: &[u8]) -> Result<Box<dyn Wallet>> {
 /// choose (the image's own, or a documented fallback); an empty slice asks
 /// for no bootloader at all, where the board has a direct-boot mode.
 pub fn open_with(id: &str, image: &[u8], boot: Option<&[u8]>) -> Result<Box<dyn Wallet>> {
+    open_opts(id, image, OpenOptions { boot, seed: None })
+}
+
+/// How to build a wallet, beyond its model and image.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OpenOptions<'a> {
+    /// Boot code, as in [`open_with`].
+    pub boot: Option<&'a [u8]>,
+    /// The machine seed: the initial state every on-board generator (the
+    /// MCU's TRNG, the chip UID) derives its numbers from, rsemu's `seed`
+    /// machine parameter. `None` keeps the board's default. Boards that do
+    /// not take one yet refuse it with [`Error::Unimplemented`].
+    pub seed: Option<u64>,
+}
+
+/// [`open`] with [`OpenOptions`].
+pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dyn Wallet>> {
+    let OpenOptions { boot, seed } = opts;
     let model = catalog::model(id).ok_or(Error::UnknownModel)?;
+    if seed.is_some() && model.vendor != catalog::Vendor::SatoshiLabs {
+        return Err(Error::Unimplemented(
+            "a machine seed on this board (only the Trezor boards take one yet)",
+        ));
+    }
     #[cfg(feature = "onekey")]
     let raw = image;
     let bytes = image;
     let image = firmware::identify(image)?;
     #[cfg(not(feature = "trezor"))]
-    let _ = (bytes, boot);
+    let _ = (bytes, boot, seed);
     match model.vendor {
         #[cfg(feature = "coldcard")]
         catalog::Vendor::Coinkite => coldcard::open(model, image, boot),
         #[cfg(feature = "trezor")]
-        catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot),
+        catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot, seed),
         #[cfg(feature = "onekey")]
         catalog::Vendor::OneKey => onekey::open(model, image, raw),
         #[allow(unreachable_patterns)]
