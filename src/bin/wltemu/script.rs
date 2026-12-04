@@ -113,13 +113,23 @@ pub fn image(
         .map_err(|e| format!("{}: {e}", p.display()))
 }
 
-/// Saves `png` outputs under a directory.
+/// Saves `png` outputs under a directory, and reads the files a scenario
+/// names (`card insert`, `card put`) relative to the scenario's own.
 pub struct DirHost {
     pub dir: PathBuf,
     pub echo: bool,
+    pub inputs: PathBuf,
 }
 
 impl Host for DirHost {
+    fn load(&mut self, name: &str) -> Result<Vec<u8>, String> {
+        let p = if Path::new(name).is_absolute() {
+            PathBuf::from(name)
+        } else {
+            self.inputs.join(name)
+        };
+        std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))
+    }
     fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         if name.contains("..") {
             return Err("file names may not contain `..`".into());
@@ -142,7 +152,14 @@ pub fn run_one(
     font: Option<Font>,
     host: &mut dyn Host,
 ) -> Result<(Outcome, Driver), String> {
-    let w = wltemu::wallet::open(model, image).map_err(|e| format!("{model}: {e}"))?;
+    // `WLTEMU_BOOTLOADER=<file>`, as for `wltemu run`: boot code for an
+    // image that carries none (CatCard on a stock Coldcard bootloader).
+    let boot = match std::env::var_os("WLTEMU_BOOTLOADER") {
+        Some(p) => Some(std::fs::read(&p).map_err(|e| format!("WLTEMU_BOOTLOADER: {e}"))?),
+        None => None,
+    };
+    let w = wltemu::wallet::open_with(model, image, boot.as_deref())
+        .map_err(|e| format!("{model}: {e}"))?;
     let mut d = Driver::new(w);
     d.set_font(font);
     let o = script::run(s, &mut d, host);
@@ -191,6 +208,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     let mut host = DirHost {
         dir: PathBuf::from(out),
         echo: !quiet,
+        inputs: l.dir.clone(),
     };
     eprintln!("{}: {model}, image {label}", l.name);
     let started = Instant::now();

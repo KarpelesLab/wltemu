@@ -130,6 +130,34 @@ pub enum Command {
     UsbSend(Vec<u8>),
     /// `usb expect <hex>`: the next bytes the device sends start with this.
     UsbExpect(Vec<u8>, u64),
+    /// `card ...`: the microSD card (slot 0), see [`CardOp`].
+    Card(CardOp),
+}
+
+/// What a `card` step does. Images and files are named as the front end
+/// resolves them ([`Host::load`], [`Host::save`]); names on the card are
+/// paths in its FAT filesystem ([`crate::fat`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardOp {
+    /// `card insert <image>` (or `card insert blank`: a freshly formatted
+    /// card): push a card in.
+    Insert(String),
+    /// `card eject`: take it out.
+    Eject,
+    /// `card put <name> <file>`: what a person does at a PC: take the card
+    /// out (or take a blank one if the slot is empty), write `file` onto it
+    /// as `name`, and push it back in.
+    Put(String, String),
+    /// `card get <name-or-glob> <file>`: read the card in the slot as it
+    /// stands and save the one file matching the name (`*` and `?` work:
+    /// `*-signed.psbt`) as `file`.
+    Get(String, String),
+    /// `card expect <name-or-glob> [within <time>]`: exactly one file on the
+    /// card matches; with a time, keep looking (every 500 ms of virtual time)
+    /// until one does.
+    Expect(String, u64),
+    /// `card save <file>`: save the whole card image.
+    Save(String),
 }
 
 /// A step and where it came from.
@@ -408,6 +436,23 @@ fn command(w: &[String]) -> Result<Command, String> {
             ),
             _ => return Err("usb send <hex> | usb expect <hex> [within <time>]".into()),
         },
+        "card" => Command::Card(match w {
+            [_, op, a] if op == "insert" => CardOp::Insert(a.clone()),
+            [_, op] if op == "eject" => CardOp::Eject,
+            [_, op, n, f] if op == "put" => CardOp::Put(n.clone(), f.clone()),
+            [_, op, n, f] if op == "get" => CardOp::Get(n.clone(), f.clone()),
+            [_, op, n, rest @ ..] if op == "expect" => {
+                CardOp::Expect(n.clone(), within(rest)?.unwrap_or(0))
+            }
+            [_, op, f] if op == "save" => CardOp::Save(f.clone()),
+            _ => {
+                return Err(
+                    "card insert <image>|blank | card eject | card put <name> <file> | \
+                     card get <name> <file> | card expect <name> [within <time>] | card save <file>"
+                        .into(),
+                );
+            }
+        }),
         other => return Err(format!("unknown command {other:?}")),
     })
 }
@@ -460,8 +505,13 @@ pub fn parse(text: &str) -> Result<Scenario, Vec<ParseError>> {
 
 /// Side effects a scenario asks of the front end (the library does no I/O).
 pub trait Host {
-    /// Save a file the scenario produced (`png`).
+    /// Save a file the scenario produced (`png`, `card get`).
     fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
+    /// Read a file the scenario names (`card insert`, `card put`). A front
+    /// end that has no files says so.
+    fn load(&mut self, name: &str) -> Result<Vec<u8>, String> {
+        Err(format!("cannot read {name:?}: this front end has no files"))
+    }
     /// A line for the log (`show`, warnings).
     fn log(&mut self, line: &str) {
         let _ = line;
@@ -476,12 +526,21 @@ pub struct MemoryHost {
     pub files: Vec<(String, Vec<u8>)>,
     /// Log lines.
     pub log: Vec<String>,
+    /// Files a scenario may read ([`Host::load`]), by name.
+    pub inputs: Vec<(String, Vec<u8>)>,
 }
 
 impl Host for MemoryHost {
     fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.push((name.into(), bytes.into()));
         Ok(())
+    }
+    fn load(&mut self, name: &str) -> Result<Vec<u8>, String> {
+        self.inputs
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, b)| b.clone())
+            .ok_or_else(|| format!("no input {name:?}"))
     }
     fn log(&mut self, line: &str) {
         self.log.push(line.into());
@@ -630,6 +689,101 @@ fn step(
                 })
             }
         }
+        Command::Card(op) => card(d, op, host),
+    }
+}
+
+fn card_err(e: impl core::fmt::Display) -> DriveError {
+    DriveError::Unsupported(format!("card: {e}"))
+}
+
+/// A `card` step on slot 0.
+fn card(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), DriveError> {
+    match op {
+        CardOp::Insert(f) if f != "blank" => {
+            let img = host.load(f).map_err(card_err)?;
+            d.wallet_mut()
+                .insert_card(0, &img)
+                .map_err(DriveError::Wallet)
+        }
+        CardOp::Eject => d
+            .wallet_mut()
+            .eject_card(0)
+            .map(drop)
+            .map_err(DriveError::Wallet),
+        CardOp::Save(f) => {
+            let img = d
+                .wallet()
+                .card(0)
+                .ok_or_else(|| card_err("the slot is empty"))?;
+            host.save(f, &img).map_err(card_err)
+        }
+        _ => card_files(d, op, host),
+    }
+}
+
+/// The `card` steps that read or write files on the card. The FAT layer
+/// ([`crate::fat`]) is not in the browser build.
+#[cfg(target_arch = "wasm32")]
+fn card_files(_: &mut Driver, _: &CardOp, _: &mut dyn Host) -> Result<(), DriveError> {
+    Err(card_err("files on a card are not in the browser build"))
+}
+
+/// The `card` steps that read or write files on the card.
+#[cfg(not(target_arch = "wasm32"))]
+fn card_files(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), DriveError> {
+    use crate::fat;
+    let blank = || fat::format(fat::DEFAULT_CARD, "").map_err(card_err);
+    match op {
+        CardOp::Put(name, f) => {
+            let data = host.load(f).map_err(card_err)?;
+            let mut img = match d.wallet().card(0) {
+                Some(_) => d.wallet_mut().eject_card(0).map_err(DriveError::Wallet)?,
+                None => blank()?,
+            };
+            fat::write(&mut img, name, &data).map_err(card_err)?;
+            d.wallet_mut()
+                .insert_card(0, &img)
+                .map_err(DriveError::Wallet)
+        }
+        CardOp::Get(pattern, f) => {
+            let img = d
+                .wallet()
+                .card(0)
+                .ok_or_else(|| card_err("the slot is empty"))?;
+            let name = fat::find(&img, pattern).map_err(card_err)?;
+            let data = fat::read(&img, &name).map_err(card_err)?;
+            host.log(&format!("card: {name} ({} bytes) -> {f}", data.len()));
+            host.save(f, &data).map_err(card_err)
+        }
+        CardOp::Expect(pattern, t) => {
+            const POLL: u64 = super::ms(500);
+            let start = d.now_ns();
+            loop {
+                let seen = match d.wallet().card(0) {
+                    None => String::from("the slot is empty"),
+                    Some(img) => match fat::find(&img, pattern) {
+                        Ok(_) => return Ok(()),
+                        Err(e) => e.0,
+                    },
+                };
+                let waited = d.now_ns() - start;
+                if waited >= *t {
+                    return Err(DriveError::Failed {
+                        what: format!("card {pattern}"),
+                        seen,
+                    });
+                }
+                d.run(POLL.min(*t - waited))?;
+            }
+        }
+        // `insert blank`; the others are handled by `card`.
+        _ => {
+            let img = blank()?;
+            d.wallet_mut()
+                .insert_card(0, &img)
+                .map_err(DriveError::Wallet)
+        }
     }
 }
 
@@ -748,5 +902,103 @@ mod tests {
             host.log
         );
         assert!(o.virtual_ns >= 500_000_000);
+    }
+
+    /// A wallet with a card slot that "signs" a PSBT: two seconds after a
+    /// card with `unsigned.psbt` goes in, `unsigned-signed.psbt` appears on
+    /// it, as a Coldcard writes it.
+    #[derive(Debug)]
+    struct Signer {
+        fake: Fake,
+        card: Option<Vec<u8>>,
+        since: u64,
+    }
+
+    impl crate::wallet::Wallet for Signer {
+        fn model(&self) -> &'static crate::catalog::Model {
+            self.fake.model()
+        }
+        fn run_for(&mut self, ns: u64) -> crate::Result<()> {
+            self.since += ns;
+            if self.since >= 2_000_000_000
+                && let Some(img) = self.card.as_mut()
+                && let Ok(tx) = crate::fat::read(img, "unsigned.psbt")
+                && crate::fat::read(img, "unsigned-signed.psbt").is_err()
+            {
+                let mut signed = tx;
+                signed.extend_from_slice(b"+sig");
+                crate::fat::write(img, "unsigned-signed.psbt", &signed).unwrap();
+            }
+            self.fake.run_for(ns)
+        }
+        fn frame(&self) -> crate::wallet::Frame<'_> {
+            self.fake.frame()
+        }
+        fn input(&mut self, ev: crate::wallet::InputEvent) {
+            self.fake.input(ev);
+        }
+        fn entropy(&self) -> Vec<crate::wallet::EntropyCount> {
+            self.fake.entropy()
+        }
+        fn usb_take(&mut self) -> Box<[u8]> {
+            Box::new([])
+        }
+        fn usb_send(&mut self, _: &[u8]) {}
+        fn card_slots(&self) -> usize {
+            1
+        }
+        fn insert_card(&mut self, _: usize, image: &[u8]) -> crate::Result<()> {
+            self.card = Some(image.to_vec());
+            self.since = 0;
+            Ok(())
+        }
+        fn card(&self, _: usize) -> Option<Vec<u8>> {
+            self.card.clone()
+        }
+        fn eject_card(&mut self, _: usize) -> crate::Result<Vec<u8>> {
+            self.card.take().ok_or(crate::Error::Unimplemented("empty"))
+        }
+    }
+
+    #[test]
+    fn card_steps_put_a_psbt_on_and_take_the_signed_one_off() {
+        let s = parse(
+            "card put unsigned.psbt tx.psbt\n\
+             card expect *-signed.psbt within 5s\n\
+             card get *-signed.psbt out.psbt\n\
+             card save card.img\n\
+             card eject\n\
+             card get *-signed.psbt again.psbt\n",
+        )
+        .unwrap();
+        assert_eq!(
+            s.steps[0].command,
+            Command::Card(CardOp::Put("unsigned.psbt".into(), "tx.psbt".into()))
+        );
+        assert_eq!(
+            s.steps[1].command,
+            Command::Card(CardOp::Expect("*-signed.psbt".into(), 5_000_000_000))
+        );
+        let mut d = Driver::new(Box::new(Signer {
+            fake: Fake::new(),
+            card: None,
+            since: 0,
+        }));
+        let mut host = MemoryHost {
+            inputs: alloc::vec![("tx.psbt".into(), b"psbt-bytes".to_vec())],
+            ..MemoryHost::default()
+        };
+        let o = run(&s, &mut d, &mut host);
+        // The last step fails: the card is out.
+        assert_eq!(o.failure().map(|f| f.line), Some(6), "{:?}", o.steps);
+        assert!(o.steps[1].at_ns >= 2_000_000_000, "{:?}", o.steps);
+        assert_eq!(
+            host.files[0],
+            ("out.psbt".into(), b"psbt-bytes+sig".to_vec())
+        );
+        assert_eq!(host.files[1].0, "card.img");
+        assert_eq!(host.files[1].1.len(), crate::fat::DEFAULT_CARD);
+        assert!(parse("card frob\n").is_err());
+        assert!(parse("card insert\n").is_err());
     }
 }

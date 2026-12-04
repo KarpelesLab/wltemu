@@ -130,6 +130,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                     let mut host = DirHost {
                         dir: dir.clone(),
                         echo: false,
+                        inputs: l.dir.clone(),
                     };
                     let outcome = img.as_ref().map_err(Clone::clone).and_then(|b| {
                         cli_script::run_one(&l.scenario, &model, b, font.clone(), &mut host)
