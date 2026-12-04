@@ -100,6 +100,10 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn frame(&self) -> Frame<'_>;
     /// Queue an input at the current virtual instant.
     fn input(&mut self, ev: InputEvent);
+    /// A one-line state summary for bring-up and bug reports (PC, faults...).
+    fn diag(&self) -> alloc::string::String {
+        alloc::string::String::new()
+    }
     /// One counter per [`Model::entropy_sources`] entry, in that order.
     fn entropy(&self) -> alloc::vec::Vec<EntropyCount>;
     /// Bytes the device sent over USB since the last call (HID/CDC payloads,

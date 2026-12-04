@@ -35,6 +35,29 @@ wltemu mints that secret and provisions SE1/SE2 to match, then resets into
 the real bootloader. The bootloader owns the clock tree (120 MHz on L4S5) and
 the firewall-protected callgate the firmware calls into.
 
+## Bring-up status
+
+**Mk3** (`machines/coldcard-mk3.board`, `src/wallet/coldcard.rs`), as of
+2026-12-05:
+
+- The board is rsemu's `stm32l476` (standing in for the STM32L496, rsemu#62)
+  plus our wiring: firewall in the core's bus path, SSD1306 on SPI1 with
+  software CS/DC/RESET, the numpad matrix, the MX25L8006E on SPI2, SE1 on an
+  SWI link, the microSD slot.
+- **A stock v3.0.6 release boots its real bootloader** (flash programmed from
+  both `.dfu` elements), which configures the firewall and draws its first
+  screen, **"Replug"**, upright: its answer to an SE1 that does not respond.
+  SE1 cannot answer yet: no USART drives the SWI link (rsemu#75), and the
+  ATECC model lacks what this bootloader needs (rsemu#76).
+- Speed: about 15x slower than real time on the interpreter (5 s of virtual
+  time in 76 s). The bootloader spends it polling for SE1.
+- `tests/coldcard_mk3.rs` builds and runs the board on a synthetic image in
+  CI; with `WLTEMU_MK3_DFU=<release.dfu>` it also checks the stock first
+  screen.
+- Next, once #75/#76 land: mint the pairing secret into the bootloader's
+  secret page and SE1's slots, then the stock firmware's own UI; CatCard Mk3
+  builds through the same path.
+
 ## rsemu work
 
 - STM32L496 and STM32L4S5 machines (RM0351 / RM0432).

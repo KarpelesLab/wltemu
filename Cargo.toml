@@ -50,6 +50,7 @@ cli = ["std"]
 # (rsemu#62); the L4 peripherals are the same family (RM0351).
 coldcard = [
     "rsemu/machine-stm32l476",
+    "rsemu/dev-stm32-firewall",
     "rsemu/cpu-arm-v7m-fp",
     "rsemu/bus-swi",
     "rsemu/dev-atecc",

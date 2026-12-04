@@ -249,7 +249,7 @@ pub static MODELS: &[Model] = &[
             FirmwareSource::ColdcardArchive { dir: "mk", tag: "" },
             catcard("catcard-mk3-"),
         ],
-        status: Status::Planned,
+        status: Status::Boots,
     },
     Model {
         id: "coldcard-mk4",

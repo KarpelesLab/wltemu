@@ -1,0 +1,110 @@
+  # Coldcard Mk3: the board around the MCU.
+  #
+  # Spliced into rsemu's MCU machine by src/board (board::compose). Every name
+  # below that is not declared here (spi1, spi2, gpioa..., sdmmc1, sd-slot)
+  # is the MCU file's. The MCU is rsemu's `stm32l476` standing in for the
+  # STM32L496RG the board really carries, until rsemu#62 ships it: the same
+  # RM0351 peripherals, but 128 KiB of SRAM where the L496 has 320 KiB, so a
+  # stock image will not get far on the stand-in.
+  #
+  # Sources, all clean-room (CLAUDE.md): ../coldcard/hw-reference gpio.md
+  # (Mk3 pin map, bus summary), display.md (the SSD1306 bring-up), input.md
+  # (the numpad matrix and its decode), storage.md (the SPI NOR), and
+  # secure-elements.md / se1-driver-spec.md (SE1 on UART4). The SPI NOR's JEDEC
+  # ID is the Macronix MX25L8006E datasheet's (RDID: C2h, 20h, 14h).
+  #
+  # Not here yet:
+  #   * SE1's line. The ATECC608A is on UART4, PA0, single-wire half-duplex;
+  #     rsemu's USART cannot drive an SWI link yet (rsemu#75), so the part sits
+  #     on its link with nobody at the other end. The bootloader's first SE1
+  #     transaction will therefore time out.
+  #   * The genuine light: driven by SE1's own GPIO (rsemu#76), not an MCU pin.
+  #   * SD_SW (PA9), the card-detect switch.
+
+  # -- Firewall (RM0351 §4, base 0x40011C00). The bootloader puts its
+  # callgate and the pairing secret behind it, and configures it first thing,
+  # so the board must have one. It snoops the processor's bus: the core's
+  # space (re-pointed to `cpubus` by the board's edit in src/wallet/coldcard.rs)
+  # is the firewall's filter over `mem`. A violation resets the chip, as on
+  # the part. Placement mirrors rsemu's machines/tests/stm32l4-firewall.machine;
+  # rsemu#62 asks for it in the L4 machines themselves. Not yet fenced: DMA
+  # (the controllers still see `mem` directly, not `fw.dma`).
+  space cpubus { width = 32 }
+  object fw "st.firewall" { space = mem }
+  map mem 0x40011c00 size 0x24 = fw
+  map cpubus 0 size 4G = fw.bus
+  wire syscfg.fwdis -> fw.fwdis
+  wire rcc.apb2en7  -> fw.clken
+  wire fw.reset     -> cpu.reset
+  wire fw.reset     -> rcc.fwrst
+
+  # -- OLED: SSD1306 128x64 on SPI1 (SCK PA5, MOSI PA7), software CS PA4,
+  # D/C PA8, RESET PA6. The panel is mounted rotated in the case; the firmware
+  # sets segment remap A1h and COM scan C8h to put the picture upright.
+  object oled "solomon.ssd1306" {
+    variant   = "ssd1306"
+    interface = "spi4"
+    mount     = "rotated"
+    width     = 128
+    height    = 64
+  }
+  wire spi1.sck  -> oled.sck
+  wire spi1.mosi -> oled.mosi
+  wire gpioa.p4  -> oled.cs  { pull = "up" }
+  wire gpioa.p8  -> oled.dc
+  wire gpioa.p6  -> oled.res { pull = "up" }
+
+  # -- SPI NOR: Macronix MX25L8006E, 8 Mbit, on SPI2 (SCK PB10, MISO PC2,
+  # MOSI PC3) with a software chip-select on PB9. It holds the settings, PSBT
+  # scratch and the staged firmware image for upgrades; its contents are the
+  # `spiflash` medium, so they persist between runs when the host keeps them.
+  object nor "flash.spinor" {
+    size         = 1M
+    manufacturer = 0xc2
+    type         = 0x20
+    capacity     = 0x14
+    image        = "spiflash"
+  }
+  wire spi2.sck  -> nor.sck
+  wire spi2.mosi -> nor.mosi
+  wire nor.miso  -> spi2.miso
+  wire gpiob.p9  -> nor.cs { pull = "up" }
+
+  # -- Numpad: a 4x3 membrane matrix. Rows PB12, PB13, PB14, PC6 are
+  # open-drain outputs; columns PA1, PA3, PA2 are inputs with pull-ups. The
+  # membrane is mounted rotated, so (row, col) decodes through "y0x987654321":
+  # row 0 is OK, 0, X and row 3 is 3, 2, 1. Key names match the catalog
+  # (`ok` for the y/OK key).
+  object keypad "keypad.matrix" {
+    rows   = 4
+    cols   = 3
+    diodes = false
+    layout = "ok,0,x,9,8,7,6,5,4,3,2,1"
+  }
+  wire gpiob.p12   -> keypad.row0 { pull = "up" }
+  wire keypad.row0 -> gpiob.in12
+  wire gpiob.p13   -> keypad.row1 { pull = "up" }
+  wire keypad.row1 -> gpiob.in13
+  wire gpiob.p14   -> keypad.row2 { pull = "up" }
+  wire keypad.row2 -> gpiob.in14
+  wire gpioc.p6    -> keypad.row3 { pull = "up" }
+  wire keypad.row3 -> gpioc.in6
+  wire gpioa.p1    -> keypad.col0 { pull = "up" }
+  wire keypad.col0 -> gpioa.in1
+  wire gpioa.p3    -> keypad.col1 { pull = "up" }
+  wire keypad.col1 -> gpioa.in3
+  wire gpioa.p2    -> keypad.col2 { pull = "up" }
+  wire keypad.col2 -> gpioa.in2
+
+  # -- SE1: ATECC608A, single-wire, on the `se1` SWI link (see above).
+  object se1 "atmel.atecc" {
+    clock     = hse / 8
+    part      = "atecc608a"
+    interface = "swi"
+    swi       = "se1"
+    seed      = seed
+  }
+
+  # -- microSD on SDMMC1 (D0-3 PC8-PC11, CMD PD2, CK PC12): a card only when
+  # the host supplies the `sd` drive; otherwise the slot is empty.
+  object card "sd.card" { drive = "sd", slot = sd-slot }

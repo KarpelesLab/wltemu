@@ -17,12 +17,46 @@ use alloc::string::String;
 
 use crate::{Error, Result};
 
-/// Splice `fragment` into the machine `mcu_source` declares, and name the
-/// result `board`.
+/// One change a board needs inside the MCU's own statements, which a
+/// fragment appended at the end cannot make (re-pointing the CPU at another
+/// space, say). `find` must occur exactly once in the MCU source, so an rsemu
+/// update that changes the text fails loudly instead of composing wrongly.
+#[derive(Debug, Clone, Copy)]
+pub struct Edit {
+    /// Text to replace; must be unique in the MCU source.
+    pub find: &'static str,
+    /// Its replacement.
+    pub replace: &'static str,
+    /// Why the board needs it, for the error message.
+    pub why: &'static str,
+}
+
+/// Splice `fragment` into the machine `mcu_source` declares, after applying
+/// `edits`, and name the result `board`.
 ///
 /// `mcu_source` must hold exactly one `machine "<name>" { ... }` block (what
 /// rsemu's catalog entries are). Comments before the block are kept, and a
 /// header naming the composition is added.
+pub fn compose_with(
+    mcu_source: &str,
+    edits: &[Edit],
+    board: &str,
+    fragment: &str,
+) -> Result<String> {
+    let mut src = String::from(mcu_source);
+    for e in edits {
+        if src.matches(e.find).count() != 1 {
+            return Err(Error::Emulator(format!(
+                "board {board}: the MCU machine no longer matches an edit the board needs ({}): {:?}",
+                e.why, e.find
+            )));
+        }
+        src = src.replacen(e.find, e.replace, 1);
+    }
+    compose(&src, board, fragment)
+}
+
+/// [`compose_with`] without edits.
 pub fn compose(mcu_source: &str, board: &str, fragment: &str) -> Result<String> {
     let start =
         find_machine(mcu_source).ok_or(Error::BadImage("MCU source has no machine block"))?;
@@ -78,6 +112,26 @@ mod tests {
         let b = out.find("object b").unwrap();
         assert!(a < b && b < out.rfind('}').unwrap());
         assert!(out.contains("# the MCU"));
+    }
+
+    #[test]
+    fn edits_must_match_once() {
+        let e = Edit {
+            find: "param x = 1",
+            replace: "param x = 2",
+            why: "t",
+        };
+        assert!(
+            compose_with(MCU, &[e], "b", "")
+                .unwrap()
+                .contains("param x = 2")
+        );
+        let missing = Edit {
+            find: "param y",
+            replace: "",
+            why: "t",
+        };
+        assert!(compose_with(MCU, &[missing], "b", "").is_err());
     }
 
     #[test]

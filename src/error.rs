@@ -14,6 +14,8 @@ pub enum Error {
     WrongModel,
     /// The feature is planned but not built yet; the string names it.
     Unimplemented(&'static str),
+    /// rsemu refused to build or run the machine; the string is its message.
+    Emulator(alloc::string::String),
 }
 
 impl fmt::Display for Error {
@@ -23,6 +25,7 @@ impl fmt::Display for Error {
             Error::BadImage(why) => write!(f, "malformed firmware image: {why}"),
             Error::WrongModel => f.write_str("firmware image is for a different model"),
             Error::Unimplemented(what) => write!(f, "not implemented yet: {what}"),
+            Error::Emulator(msg) => write!(f, "emulator: {msg}"),
         }
     }
 }
