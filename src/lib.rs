@@ -35,7 +35,7 @@ pub mod bridge;
 pub mod catalog;
 pub mod drive;
 pub mod error;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "fat")]
 pub mod fat;
 pub mod firmware;
 pub mod json;

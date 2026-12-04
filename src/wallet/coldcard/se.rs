@@ -95,6 +95,8 @@ struct Decoder {
     /// The last decoded line.
     last: String,
     /// Print as well as keep.
+    /// Echo each line to stderr (`std` builds only; ignored without `std`).
+    #[cfg_attr(not(feature = "std"), allow(dead_code))]
     print: bool,
     /// Exchanges seen, for a test or a status line.
     commands: u64,

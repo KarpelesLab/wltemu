@@ -40,7 +40,7 @@ std = ["rsemu/std"]
 # them, fetch firmware (`fw`), and the automation front ends (`script`,
 # `matrix`, `glyphs`; docs/automation.md). Only the CLI fetches over HTTPS and
 # checks PGP signatures, so purecrypto is pulled in here and nowhere else.
-cli = ["std", "rsemu/trace", "dep:purecrypto"]
+cli = ["std", "rsemu/trace", "dep:purecrypto", "fat"]
 
 # Coinkite Coldcard: Mk3 (STM32L496), Mk4/Mk5/Q1 (STM32L4S5). Gets you the
 # Cortex-M4F core with its FPU, the ATECC608 secure element (SE1), the SSD1306
@@ -101,6 +101,11 @@ onekey = [
     "rsemu/dev-keypad-matrix",
 ]
 
+# FAT card images (`wltemu::fat`): put files on an SD card image and take
+# them off, for the scenario `card` steps and `wltemu run --card`. Native
+# only (see the fstool comment below).
+fat = ["dep:fstool"]
+
 # The browser boundary (src/wasm.rs): plain C-ABI exports, no wasm-bindgen, so
 # the page's whole JavaScript side is one small class (web/src/wltemu.js).
 wasm = ["std"]
@@ -134,11 +139,11 @@ purecrypto = { version = "0.10", optional = true, default-features = false, feat
 # The FAT reader and writer behind `wltemu::fat` (SD card images a scenario
 # puts files on and takes them off). First-party (KarpelesLab, MIT) and the
 # crate rsemu's own disk images use. Only `fat`: its allocator-free driver,
-# no_std. Not on wasm32: there fstool always pulls `uuid` with its `js`
-# backend (getrandom, wasm-bindgen), which the plain C-ABI browser build
-# (src/wasm.rs) must not link.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-fstool = { version = "0.5.4", default-features = false, features = ["fat"] }
+# no_std. Optional, behind the `fat` feature (which `cli` turns on), so the
+# library's baseline tree stays rsemu alone. Not for wasm32: there fstool
+# always pulls `uuid` with its `js` backend (getrandom, wasm-bindgen), which
+# the plain C-ABI browser build (src/wasm.rs) must not link; `web` leaves it out.
+fstool = { version = "0.5.4", default-features = false, features = ["fat"], optional = true }
 
 [lints.rust]
 unsafe_code = "deny"
