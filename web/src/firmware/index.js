@@ -36,7 +36,11 @@ async function cached(url, parse) {
     const hit = JSON.parse(localStorage.getItem(key) ?? "null");
     if (hit && Date.now() - hit.at < HOUR) return hit.data;
   } catch { /* no storage, or a corrupt entry: refetch */ }
-  const res = await fetch(url, { headers: url.includes("api.github.com") ? { Accept: "application/vnd.github+json" } : {} });
+  // Only GitHub's API gets a header. Everything else is a bare GET, a CORS
+  // "simple request" that needs no preflight (Fetch standard §3.2.3).
+  const res = url.includes("api.github.com")
+    ? await fetch(url, { headers: { Accept: "application/vnd.github+json" } })
+    : await fetch(url);
   if (res.status === 403 || res.status === 429) throw new Error("GitHub is rate-limiting this network; try again later");
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
   const data = await parse(res);
