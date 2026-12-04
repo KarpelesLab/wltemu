@@ -16,7 +16,7 @@ export class WasmBackend {
     this.e = instance.exports;
   }
 
-  static async load(url = "./wltemu.wasm") {
+  static async load(url = `./wltemu.wasm?v=${__WLTEMU_WASM_HASH__}`) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
     const { instance } = await WebAssembly.instantiateStreaming(res, {});
