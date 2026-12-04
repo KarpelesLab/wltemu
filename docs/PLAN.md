@@ -1,0 +1,251 @@
+# wltemu — plan
+
+wltemu emulates cryptocurrency hardware wallets at the hardware level, on
+[rsemu](https://github.com/KarpelesLab/rsemu), so that **every current and past
+firmware version of each wallet runs unmodified**, the way it runs on the
+device, for evaluation.
+
+## 1. Goals
+
+1. **Accurate emulation.** The real MCU core and peripherals, the secure
+   element(s), the display controller, the buttons/keypad/touch panel, USB, NFC,
+   storage and power, each modelled from its datasheet. Vendor firmware runs as
+   machine code — bootloader included where we can obtain it — never as a
+   high-level simulation of the wallet's logic.
+2. **On the web and on the computer, same emulator.** Native (`wltemu` CLI,
+   optionally a native window), a **local server** (`wltemu serve`: HTTP +
+   WebSocket) that the web UI connects to, and the **browser** (wasm, on GitHub
+   Pages). One `Wallet` code path, deterministic, so a session recorded in one
+   replays bit-identically in the other.
+3. **Automated driving and testing of firmware versions.** A scripted driver
+   presses keys, taps, types, reads the screen and speaks USB; a matrix runner
+   runs a scenario against every published version of a model and reports
+   what changed.
+
+Non-goals: emulating wallets whose firmware cannot be obtained; shipping vendor
+firmware; making a wallet that holds real funds.
+
+## 2. Targets
+
+| family | models | MCU | source of firmware | notes |
+|---|---|---|---|---|
+| **Coldcard** | Mk3, Mk4, Mk5, Q | STM32L496, STM32L4S5 | [TibaneLabs/coldcard-firmware-archive](https://github.com/TibaneLabs/coldcard-firmware-archive) (139 signed `.dfu`, v3.0.6 →) | release `.dfu` carries the **real bootloader**; best-documented target (`../coldcard/hw-reference`). Also runs **CatCard** (§2.1) |
+| **Trezor** | Model One, Model T, Safe 3 (A/B), Safe 5, Safe 7 | STM32F205, F427, F4/U585, U5 | `data.trezor.io/firmware/<slug>/releases.json` (t1b1: 38 versions from 1.3.6; t2t1: 50 from 2.0.5; ...) | update images carry **no bootloader** (§5.2). Firmware is GPL-3.0: black-box only |
+| **OneKey** | Classic, Classic 1S, Touch, Pro | STM32F2-class, STM32H7-class [?] | GitHub releases of `OneKeyHQ/firmware`, `firmware-classic1s`, `firmware-pro` | open source, licence to be established (treated as GPL meanwhile). SE application ships encrypted → protocol-level SE model |
+
+`src/catalog.rs` is the authoritative per-model table (chips, display, input,
+firmware source, status).
+
+### 2.1 CatCard
+
+`../coldcard/catcard` is our own MIT firmware for Coldcard hardware. It builds
+`.dfu` images in the same DfuSe layout as Coinkite's (`out/catcard-mk3.dfu`,
+`catcard-mk4-mk5.dfu`, `catcard-q1.dfu`; `wltemu inspect` already reads them), so
+it runs on the same boards through the same path. Two consequences:
+
+- wltemu becomes **CatCard's CI**: its drivers (SPI, SSD1306, keypad, SPI-NOR,
+  USB) have never run on a device; on wltemu they run on every commit. Its
+  `docs/VALIDATION.md` checklist is a ready-made scenario list.
+- CatCard is the **first firmware we can debug with source** on these boards,
+  so it is the natural bring-up vehicle: when a peripheral model is wrong,
+  CatCard tells us where, symbolically, before the stock firmware does.
+
+## 3. Architecture
+
+```
+            ┌────────────────────── front ends ───────────────────────┐
+            │  CLI / native window   wltemu serve (HTTP+WS)   browser │
+            │        │                       │                 wasm.rs│
+            │        └──────────── automation driver ──────────┘      │
+            └────────────────────────── │ ──────────────────────────────┘
+                                 wallet::Wallet           (src/wallet)
+                    run_for(ns) · frame() · input() · usb_take/send
+            ┌──────────────────────────────────────────────────────────┐
+            │ board glue (wltemu): machines/*.machine, straps, keypad   │
+            │ matrix, device face, wallet-only parts (Q1 GPU, THD89)    │
+            ├──────────────────────────────────────────────────────────┤
+            │ rsemu: Cortex-M cores, STM32 peripherals, SSD1306/ST77xx, │
+            │ ATECC608, ST25DV, USB, scheduler, snapshots, record/replay│
+            └──────────────────────────────────────────────────────────┘
+```
+
+- **Boards are rsemu machines.** Each wallet board is a `.machine` description
+  in `machines/` built on an rsemu MCU machine, plus device classes registered
+  through rsemu's `Bindings` / `ClassTable` for the wallet-only parts.
+- **Generic chips go upstream** (CLAUDE.md). Most of what we need is already in
+  rsemu; §5.1 is the gap list.
+- **Firmware loading**: `firmware::identify` turns an image into flash contents
+  (DfuSe elements; Trezor/OneKey header + code at the vendor's base address).
+  Per-device secrets are minted by the emulator and written consistently into
+  flash and the SE models (the approach `../coldcard/coldcard-emu` specifies).
+- **Determinism**: rsemu's virtual time; TRNG/SE randomness from a seeded
+  `rsemu::core::rand` stream; every external input stamped through
+  record/replay. A run is a pure function of (model, image, seed, input log).
+
+## 4. Front ends
+
+### 4.1 Browser (GitHub Pages)
+
+Vue 3 + Vite app in `web/`, wltemu compiled to `wasm32-unknown-unknown`
+(non-threaded: Pages cannot send COOP/COEP) behind a hand-written C ABI
+(`src/wasm.rs`), as rsemu's own demo does. It:
+
+- lists models from the catalog, draws a **device face** (screen + keys/touch
+  area) per model;
+- fetches firmware straight from the archive / `data.trezor.io` (both send
+  `Access-Control-Allow-Origin: *`; verified), or takes a local file — the only
+  way for OneKey, whose GitHub release downloads have no CORS;
+- runs the machine in a requestAnimationFrame loop, paced to real time, with
+  snapshot/restore and a session recorder (download the input log; replay it).
+
+### 4.2 Local server — `wltemu serve`
+
+The **same web UI**, served by the native binary, with the emulator running
+natively (full speed, the JIT when rsemu's ARM lift lands, disk access to
+`fw/`, no CORS limits — the server fetches for the page). The page picks its
+transport at start-up: the wasm module, or a WebSocket to the server. Both speak
+one protocol — the `wasm.rs` calls, one-for-one, as JSON messages, plus binary
+frames for screen updates (dirty rectangles) and USB traffic.
+
+It is also the integration point for **real host software**: expose the
+emulated USB device to the host (rsemu's USB stack → a USB/IP server, or a
+UHID / HID bridge on Linux) so Trezor Suite, Sparrow, Electrum, the OneKey app
+or `ckcc` talk to the emulated wallet as to a real one. A socket bridge
+(Trezor's `trezord`-style UDP/HTTP transport, Coldcard's simulator socket) is
+the cheaper first step.
+
+### 4.3 Native
+
+`wltemu run` with rsemu's `window` feature (minifb) for a quick look; headless
+by default. rsemu's `gdb` stub and `monitor` attach to any session.
+
+## 5. Emulation work
+
+### 5.1 rsemu gaps (land upstream)
+
+| need | for | rsemu today |
+|---|---|---|
+| STM32L496 machine | Coldcard Mk3 | `stm32l476` + `gen-stm32l4-machines.py`: add the L496 (more SRAM, SRAM2 size, extra peripherals) |
+| STM32L4S5 (L4+) machine | Coldcard Mk4/Mk5/Q | `octospi`, `hash`, L4 peripherals exist; needs the L4+ memory map/RM0432 deltas, OCTOSPIM, GFXMMU/DMA2D (unused?) |
+| STM32 Firewall placement | Coldcard bootloader callgate | `st.firewall` class exists, not placed on L4 boards |
+| DS28C36B | Coldcard SE2 | missing |
+| STM32F205 / F427 machines | Trezor One / T, OneKey Classic | `stm32f407` exists; F2 is close (no FPU), F427 adds SRAM3/FMC/LTDC |
+| STM32U585 | Trezor T3B1/T3T1 | **exists** (`machine-stm32u585`); needs TrustZone/SAU/GTZC fidelity checks, OCTOSPI, DMA2D?, haptic timer |
+| STM32U5 (T3W1 part) | Trezor Safe 7 | depends on the confirmed part |
+| STM32H7 + Cortex-M7 | OneKey Touch/Pro | missing (M7 caches, TCM, AXI SRAM, MDMA, LTDC/DSI) |
+| OPTIGA Trust M | Trezor Safe 3/5/7 | missing; I²C, shielded connection protocol (Infineon docs public) |
+| TROPIC01 | Trezor Safe 7 | missing; open-architecture SE, public docs |
+| capacitive touch controllers (FT6x06 class) | Trezor T/5/7, OneKey | missing |
+| ARMv7-M → IR lift / JIT | speed | rsemu has ARM M-profile interpreters; lift is a later rsemu phase |
+
+### 5.2 Per-family boot
+
+- **Coldcard**: program both DfuSe elements; mint the pairing secret into the
+  bootloader's secret page and the SE1/SE2 models; reset. The real bootloader
+  verifies the signature, sets up the firewall and clocks, jumps to the app.
+- **Trezor**: update images contain only the firmware. Options, in order of
+  preference: (a) a user-supplied boardloader + bootloader dump of their own
+  device; (b) a published bootloader image if one can be found from a
+  first-party source (open question); (c) a **direct-boot mode** that enters the
+  firmware in the state the bootloader leaves (documented as lower fidelity,
+  marked in every report it produces).
+- **OneKey**: as Trezor, plus the SE: its application is distributed encrypted
+  (`thd89_app_*.enc.bin`), so the THD89 is a protocol-level model whose
+  behaviour is established black-box.
+
+### 5.3 Per-wallet bring-up order
+
+1. **Coldcard Mk4** — the richest spec, the real bootloader in every `.dfu`,
+   CatCard to debug with. Milestones: bootloader runs → firmware reaches the
+   PIN/onboarding screen → keypad drives it → USB enumerates → NFC/microSD.
+2. Coldcard Mk3, Mk5 (strap), Q (LCD, keyboard, GPU co-processor, QR module).
+3. **Trezor Safe 5 / Safe 3 rev. B** on the existing U585 machine; then Model
+   One (F205, simplest board), Model T (F427, TFT, touch), Safe 3 rev. A, Safe 7.
+4. OneKey Classic 1S (Trezor-One-like board), then Touch/Pro (needs the H7).
+
+Each model's status moves `planned → boots → runs → verified` in the catalog.
+
+## 6. Automation and testing
+
+### 6.1 Driver
+
+A Rust API (`wltemu::drive`) and a small scenario format on top, both thin
+layers over `Wallet`:
+
+```text
+model   coldcard-mk4
+image   archive:mk/*-v5.4.5-mk4-coldcard.dfu
+seed    1
+boot    until screen ~ "Choose PIN"   within 30s
+press   ok
+type    12-12
+expect  screen ~ "Confirm PIN"
+usb     ckcc version                 → match /5\.4\.5/
+snapshot after-pin
+```
+
+- **Screen reading**: frame hashes for exact checks; a per-model glyph matcher
+  for text (the fonts are bitmaps in the firmware; templates are collected from
+  emulator renders, not copied from source); golden PNGs via rsemu's
+  `display-png`.
+- **USB**: drive the vendor's **own host tools black-box** against the
+  emulated device (`ckcc`, `trezorctl`, Suite, the OneKey app) through the
+  local server's USB bridge — running a GPL program is fine, reading it is not.
+  A native implementation of a vendor wire protocol in wltemu is written only
+  from sources CLAUDE.md allows (Coinkite's protocol facts are in
+  `../coldcard/hw-reference/install-and-usb-transport.md`).
+- **Snapshots** let a scenario fork from a shared prefix (boot once, test many).
+
+### 6.2 Matrix runner
+
+`wltemu matrix --model trezor-t2t1 --scenario onboard.wlt` runs a scenario
+against every published version (fetched and cached), in parallel processes,
+and writes JSON + JUnit + a contact sheet of screenshots per version. Nightly
+CI runs the matrix for every model at `runs` or above and diffs against the
+previous night: a firmware release that changes behaviour shows up as a diff.
+
+### 6.3 Accuracy evidence
+
+- Peripheral unit tests against datasheet tables (rsemu style).
+- **Device captures** where hardware exists: logic-analyser traces (SPI to the
+  display, I²C/1-wire to the SE, USB) captured on real units, replayed against
+  the emulator's bus trace for the same input. A mismatch is an accuracy bug.
+- Boot-time and timing budgets per firmware version (virtual time to reach a
+  screen), so timing regressions in models are visible.
+
+## 7. Evaluation features
+
+What "for evaluation" needs beyond running:
+
+- **Tracing**: every MMIO access, SE transaction, flash write, USB transfer,
+  RNG read, attributable to code address (rsemu trace + symbol maps where
+  available, e.g. CatCard).
+- **Entropy audit**: track TRNG/SE randomness from source to seed (the
+  Coldcard RNG findings in `../coldcard/work/FINDINGS-RNG.md` motivate this).
+- **Fault injection**: skip/flip at an instruction or a cycle, voltage-glitch
+  style, scripted from the driver, for evaluating glitch resistance.
+- **gdb** and the rsemu monitor on any session; snapshots to bisect.
+
+## 8. Engineering
+
+- One crate, `wltemu`, edition 2024, MSRV 1.95; features per wallet family
+  plus `cli`, `wasm`, `web`. Depends on released `rsemu`.
+- CI (`.github/workflows/ci.yml`): fmt, clippy, tests, `--no-default-features`,
+  the wasm cdylib, the MSRV toolchain, the web build.
+- Pages (`.github/workflows/pages.yml`): builds the wasm and the Vue app,
+  deploys to `https://karpeleslab.github.io/wltemu/`.
+- Firmware cache: `fw/` locally; a keyed Actions cache in CI.
+
+## 9. Phases
+
+| phase | deliverable | done when |
+|---|---|---|
+| 0 | scaffold: crate, catalog, image parsers, wasm boundary, web shell, CI, Pages | **done** |
+| 1 | firmware fetcher + cache (CLI and web), version lists per model | `wltemu fw list/fetch coldcard-mk4` and the web picker list every version |
+| 2 | rsemu: STM32L4S5 + firewall + DS28C36B; Coldcard Mk4 board; CatCard boots | CatCard selftest screen in the emulator |
+| 3 | stock Coldcard Mk4 boots through its bootloader to the UI; keypad | onboarding screen; matrix over all Mk4 versions reaches it |
+| 4 | driver + scenario format + matrix runner; `wltemu serve` + WS transport | a scenario runs identically in CLI, server and browser |
+| 5 | Mk3, Mk5, Q; USB (HID) end to end; host software attaches | `ckcc` talks to the emulated device |
+| 6 | Trezor Safe 5/3B on U585; boot strategy decided (§5.2); OPTIGA | firmware UI reachable; Suite connects |
+| 7 | Trezor One, T, Safe 3A, Safe 7; OneKey | — |
+| 8 | evaluation tooling: entropy audit, fault injection, capture comparison | — |
