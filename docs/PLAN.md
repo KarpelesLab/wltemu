@@ -115,6 +115,23 @@ transport at start-up: the wasm module, or a WebSocket to the server. Both speak
 one protocol — the `wasm.rs` calls, one-for-one, as JSON messages, plus binary
 frames for screen updates (dirty rectangles) and USB traffic.
 
+**Status: serving.** `wltemu serve [--listen 127.0.0.1:8080] [--web-dir
+web/dist] [--allow-origin ORIGIN]...` (`src/serve/`, standard library only:
+HTTP/1.1 and RFC 6455 by hand, SHA-1 and base64 included) hosts the built page
+and injects `window.WLTEMU_SERVER` into `index.html`. Each WebSocket is a
+session with its own wallet. **The server owns the run loop**: the emulator
+runs on the session's thread in 1 ms slices, paced to the wall clock (or flat
+out with `speed {factor: 0}`), and pushes the screen as binary dirty
+rectangles when the frame generation changes (≤ 60 Hz), and the speed and
+entropy counters five times a second. The page sends inputs and `open`,
+`close`, `pause`, `speed`; `run {us}` steps explicitly for scripts. The wire
+format is documented in `src/serve/session.rs`; `tests/serve.rs` drives it
+end to end. Security: localhost by default, `Host` must be `localhost` or an
+IP literal (DNS rebinding), and a WebSocket `Origin` must be the served origin
+or an `--allow-origin`. Not done yet: fetching firmware for the page (the page
+still downloads from CORS-enabled sources itself; the server would need an
+HTTPS client), USB traffic, and the host bridges below.
+
 It is also the integration point for **real host software**: expose the
 emulated USB device to the host (rsemu's USB stack → a USB/IP server, or a
 UHID / HID bridge on Linux) so Trezor Suite, Sparrow, Electrum, the OneKey app

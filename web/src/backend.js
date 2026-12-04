@@ -102,24 +102,34 @@ export class WasmBackend {
   }
 }
 
-// `wltemu serve` speaks JSON requests {id, call, args} and answers {id, ok|error};
-// image bytes travel as a binary message right before the request that uses
-// them. Not implemented server-side yet (docs/PLAN.md phase 4); the client is
-// here so the UI is written against both transports from the start.
+// `wltemu serve` (src/serve/): the same calls as JSON requests {id, call, args},
+// answered {id, ok|error}; image bytes travel as a binary message right before
+// the request that uses them. The server owns the run loop: it runs the
+// emulator natively and pushes the screen (binary dirty rectangles), status
+// ({push: "status", speed, entropy, ...}) and failures ({push: "stopped"}).
+// src/serve/session.rs documents the wire format.
 export class WsBackend {
   kind = "server";
   #seq = 0;
   #pending = new Map();
+  #handlers = {};
+  #frame = null;
 
   constructor(ws) {
     this.ws = ws;
     ws.addEventListener("message", (ev) => {
-      if (typeof ev.data !== "string") return;
+      if (typeof ev.data !== "string") return this.#screen(ev.data);
       const msg = JSON.parse(ev.data);
+      if (msg.push) return this.#handlers[msg.push]?.(msg);
       const p = this.#pending.get(msg.id);
       if (!p) return;
       this.#pending.delete(msg.id);
       "error" in msg ? p.reject(new Error(msg.error)) : p.resolve(msg.ok);
+    });
+    ws.addEventListener("close", () => {
+      for (const p of this.#pending.values()) p.reject(new Error("connection to wltemu serve lost"));
+      this.#pending.clear();
+      this.#handlers.stopped?.({ error: "connection to wltemu serve lost" });
     });
   }
 
@@ -132,6 +142,24 @@ export class WsBackend {
     });
   }
 
+  // A screen update: patch the dirty rectangle into the kept frame, then hand
+  // the page a new frame object (same pixels buffer) so it redraws.
+  #screen(buf) {
+    const v = new DataView(buf);
+    if (v.getUint8(0) !== 1) return;
+    const [width, height, x, y, w, h] = [8, 10, 12, 14, 16, 18].map((o) => v.getUint16(o, true));
+    const old = this.#frame;
+    const rgba = old && old.width === width && old.height === height ? old.rgba : new Uint8ClampedArray(width * height * 4);
+    const src = new Uint8ClampedArray(buf, 20);
+    for (let r = 0; r < h; r++) rgba.set(src.subarray(r * w * 4, (r + 1) * w * 4), ((y + r) * width + x) * 4);
+    this.#frame = { width, height, generation: v.getUint32(4, true), rgba };
+    this.#handlers.frame?.(this.#frame);
+  }
+
+  #send(call, args = {}) {
+    this.ws.send(JSON.stringify({ call, args }));
+  }
+
   #call(call, args = {}, bytes) {
     const id = ++this.#seq;
     if (bytes) this.ws.send(bytes);
@@ -139,10 +167,32 @@ export class WsBackend {
     return new Promise((resolve, reject) => this.#pending.set(id, { resolve, reject }));
   }
 
+  /** Receive pushes: `{ frame(f), status(s), stopped(s) }`. */
+  subscribe(handlers) {
+    this.#handlers = handlers;
+  }
+
   version() { return this.#call("version"); }
   catalog() { return this.#call("catalog"); }
   inspect(bytes) { return this.#call("inspect", {}, bytes); }
   open(modelId, bytes) { return this.#call("open", { model: modelId }, bytes); }
+
+  close() {
+    this.#frame = null;
+    this.#send("close");
+  }
+
+  /** Stop or resume the server's run loop. */
+  pause(paused = true) { this.#send("pause", { paused }); }
+  /** Virtual time per wall time: 1 = the device's own pace, 0 = flat out. */
+  speed(factor) { this.#send("speed", { factor }); }
+  /** Explicit stepping, for scripts; the page leaves the clock to the server. */
+  run(us) { return this.#call("run", { us }); }
+  /** The last pushed frame. */
+  frame() { return this.#frame; }
+  input(ev) { this.#send("input", ev); }
+  entropy() { return this.#call("entropy"); }
+  diag() { return this.#call("diag"); }
 }
 
 // Pick the backend. `wltemu serve` injects `window.WLTEMU_SERVER` (its own

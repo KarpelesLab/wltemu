@@ -8,9 +8,13 @@ A Vue 3 + Vite app that drives wltemu through one of two backends
 - **server** — a native `wltemu serve` on your machine, over a WebSocket: the
   same page, the emulator at native speed, and no CORS limits on firmware
   downloads. Selected when the server injects `window.WLTEMU_SERVER`, or by
-  `?server=ws://host:port/ws`. (The server side is planned: docs/PLAN.md §4.2.)
+  `?server=ws://host:port/ws`.
 
-Both backends answer the same calls, which mirror `src/wasm.rs`.
+Both backends answer the same calls, which mirror `src/wasm.rs`. The run loop
+differs: with wasm the page drives the emulator from `requestAnimationFrame`;
+with the server, the server runs it natively and pushes screen updates (dirty
+rectangles), speed and entropy counters, and the page only renders them
+(`App.vue`'s `start()`, `src/serve/session.rs` for the wire format).
 
 | Path | |
 |---|---|
@@ -32,6 +36,25 @@ cd web
 npm ci
 npm run dev      # http://localhost:8080
 npm run build    # dist/, what Pages publishes
+```
+
+## Local server
+
+```sh
+cd web && npm ci && npm run build && cd ..   # web/dist; no wltemu.wasm needed
+cargo run --release -- serve                 # http://127.0.0.1:8080/
+```
+
+`--listen ADDR` (default `127.0.0.1:8080`; keep it on loopback), `--web-dir DIR`
+(default `web/dist`, looked up in the current directory, then the source tree
+the binary was built from). The server serves `dist/` from disk and adds
+`window.WLTEMU_SERVER` to `index.html`. It accepts `Host: localhost` or an IP
+literal only, and a WebSocket only from the origin it served the page from.
+To work on the UI with Vite's dev server against a native emulator:
+
+```sh
+cargo run --release -- serve --allow-origin http://localhost:5173
+npm run dev -- --port 5173   # open http://localhost:5173/?server=ws://127.0.0.1:8080/ws
 ```
 
 Firmware images are fetched by the browser straight from their publishers

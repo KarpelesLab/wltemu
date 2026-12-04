@@ -14,7 +14,7 @@ const selectedId = ref(new URLSearchParams(location.search).get("model") ?? "");
 const log = ref([]);
 const loadError = ref("");
 // Wallet::entropy counters, one per catalog entropy source; null while no
-// machine runs. Polled once per animation frame by the run loop.
+// machine runs. Polled per animation frame (wasm) or pushed (server).
 const entropy = ref(null);
 // The running machine: its latest frame, and how fast virtual time is going
 // against the wall clock (the interpreter is slower than the devices).
@@ -47,10 +47,28 @@ function tick() {
   loop = requestAnimationFrame(tick);
 }
 
-function stop() {
+// Run the opened machine. In the tab, this page's animation frames drive the
+// emulator; a local server runs its own loop and pushes what changed.
+function start() {
+  running.value = true;
+  speed.value = 0;
+  if (backend.value.kind === "server") {
+    backend.value.subscribe({
+      frame: (f) => running.value && (frame.value = f),
+      status: (s) => {
+        if (running.value) speed.value = s.speed;
+        entropy.value = s.entropy;
+      },
+      stopped: (s) => running.value && (say(`stopped: ${s.error}`, "error"), stop()),
+    });
+  } else loop = requestAnimationFrame(tick);
+}
+
+async function stop() {
   cancelAnimationFrame(loop);
+  backend.value?.pause?.();
   running.value = false;
-  if (backend.value?.kind === "wasm") say(`halted: ${backend.value.diag()}`, "muted");
+  say(`halted: ${await backend.value.diag()}`, "muted");
 }
 
 const model = computed(() => models.value.find((m) => m.id === selectedId.value) ?? null);
@@ -102,9 +120,7 @@ async function onImage({ name, bytes }) {
   if (res.error) say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");
   else {
     say(`${model.value.name}: running ${name}`);
-    running.value = true;
-    speed.value = 0;
-    loop = requestAnimationFrame(tick);
+    start();
   }
   return report;
 }
