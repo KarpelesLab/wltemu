@@ -145,7 +145,8 @@ before the display pipeline stops them.
 - Header version reads `2.99.99` in every application seen; the release version
   is in the asset name.
 - Assets carry a GitHub `digest` from mid-2025 on; older ones (classic-boot
-  2.0.0, bootloader 2.5.2, mini) have none, so those are offered unverified.
+  2.0.0, bootloader 2.5.2, mini) have none, and the web UI does not list an
+  asset it cannot check.
   Tags with a slash (`classic/v3.12.0`) are served by the
   `gh-release.tibane.net` mirror both raw and URL-encoded (checked
   2026-12-05).
