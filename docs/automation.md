@@ -12,8 +12,10 @@ OneKeys as their boards land.
 | glyph matcher | `src/drive/glyph.rs`, `src/bin/wltemu/glyphs.rs` | read text off the screen; `wltemu glyphs` |
 | scenario format | `src/drive/script.rs`, `src/bin/wltemu/script.rs` | `.wlt` files; `wltemu script` |
 | matrix runner | `src/drive/report.rs`, `src/bin/wltemu/matrix.rs` | `wltemu matrix`: JSON, JUnit, contact sheet |
-| examples | `scenarios/*.wlt` | |
-| tests | `tests/drive.rs`, unit tests | a synthetic `Wallet`: no firmware needed |
+| bridges | `src/bridge/` | the emulated USB device offered to vendor host tools (`udp:` for trezorlib) |
+| host steps | `src/drive/script.rs` (`Host`), `src/bin/wltemu/script.rs` (`DirHost`) | host commands beside the wallet, variables, loops |
+| examples | `scenarios/*.wlt`, `scenarios/trezor-t1b1/` | the Model One's end-to-end scenarios; `docs/scenarios.md` is the plan for every wallet |
+| tests | `tests/drive.rs`, `tests/bridge.rs`, unit tests | a synthetic `Wallet`: no firmware needed |
 
 The library part (`wltemu::drive`) is `no_std + alloc` and does no I/O; the
 CLI does the files and the network. The emulator runs at about ×0.05 of real
@@ -107,16 +109,20 @@ wltemu glyphs show  replug.png --font ~/.local/share/wltemu/glyphs/coldcard-mk3.
 ```
 
 `--text` gives every text line of the frame, separated by `|` (or one line
-with `--line N`); spaces do not count as glyphs but teach the space width.
+with `--line N`; `--region X,Y,W,H` reads only that part, for `show` too); spaces do not count as glyphs but teach the space width.
 Learning refuses, and changes nothing, when a line's glyph count does not
 match its label, or when a glyph is already known as another character
 (`--force` relabels).
 
 How a frame is read (details in `src/drive/glyph.rs`): binarise against the
-most common colour (so light-on-dark and dark-on-light both work); split into
-lines at blank rows (a 1-row gap next to a sliver, the dot of an `i`, does not
-split); a line whose box has ink on all four edges is a highlight bar and is
-read inverted; split lines into glyphs at blank columns; place each glyph
+most common colour of the frame's edges (so light-on-dark and dark-on-light
+both work, and a screen mostly covered by light boxes still reads); split
+into lines at blank rows (a 1-row gap next to a sliver, the dot of an `i`,
+does not split, nor a 2-row gap next to a 4-row sliver in a double-size
+font); a line whose box has ink on all four edges is a highlight bar and is
+read inverted; a band holding something solid as tall as itself (an icon
+beside two lines of text, or several bars side by side) is split around it,
+each bar read inverted; split lines into glyphs at blank columns; place each glyph
 against the line's baseline (`-` vs `_`); a gap of at least the learned space
 width is a space. A text condition matches if one line contains the text, or
 the whole screen does once whitespace is removed.
@@ -135,7 +141,7 @@ and then in `$XDG_DATA_HOME/wltemu/glyphs/` (`~/.local/share/wltemu/glyphs/`).
 model   coldcard-mk3
 image   fw:3.0.6                    # or a path, relative to this file
 font    coldcard-mk3.glyphs         # optional; for text conditions
-seed    1                           # recorded (Wallet has no seed input yet)
+seed    1                           # the machine seed (Trezor boards; others note it)
 
 wait    screen changed              within 5s
 boot    until screen ~ "Replug"     within 10s
@@ -150,11 +156,12 @@ png     after-pin.png
 
 | command | meaning |
 |---|---|
-| `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>` | header (any line; applied before the steps) |
+| `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none>` | header (any line; applied before the steps) |
 | `run <time>` | advance virtual time |
 | `press <key>`, `hold <key>`, `release <key>` | keys by label |
 | `type <text>` | one key per character |
 | `touch <x> <y>` | tap the touch panel |
+| `swipe <x0> <y0> <x1> <y1> [<time>]` | drag across it (default 300 ms, 16 steps), then lift |
 | `wait <cond> within <time>` (`boot until <cond> within <time>`) | run until the condition holds |
 | `expect <cond> [within <time>]` | check now (or wait) |
 | `expect entropy <source> <draws\|delivered\|internal> <op> <n>` | entropy since `mark entropy` (source by part number prefix or index; op `>= > <= < ==`) |
@@ -162,6 +169,7 @@ png     after-pin.png
 | `keytime <down> <gap>` | how long `press` holds a key |
 | `png <file>` | save the screen |
 | `show` | log the screen's hash and text |
+| `diag` | log the wallet's diagnostics line (PC, faults, USB state) |
 | `usb send <hex>`, `usb expect <hex> [within <time>]` | raw USB payloads via `Wallet::usb_send/usb_take` |
 | `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |
 | `card eject` | take it out |
@@ -170,6 +178,20 @@ png     after-pin.png
 | `card expect <name-or-glob> [within <time>]` | exactly one file matches (polls every 500 ms of virtual time) |
 | `card save <file>` | the whole card image |
 | `snapshot <name>` | not supported yet (fails, saying so) |
+| `settle <time> [within <time>]` | run until the screen has not changed for that long (an animation is over; default limit 10 s) |
+| `bridge <spec>` | open a bridge (`udp:0`: a free port) and pump it as virtual time passes; sets `$BRIDGE` (`udp:127.0.0.1:<port>`) |
+| `env NAME value` | a variable, exported to host commands |
+| `capture NAME screen\|region X Y W H [line N] [nospace]` | the text read there into a variable (lines joined by ` \| `); `append NAME ...` adds to it with a space |
+| `capture NAME host [@p] output` | the last non-empty line a host command printed |
+| `host start [@p] <cmd>` | run a shell command line (`sh -c`, verbatim) in the background as process `p` (default `host`) |
+| `host run [@p] <cmd>` | start it, wait for it (within `host timeout`, default 60 s), fail unless it exits 0 |
+| `host wait [@p] [within <time>]` | run the wallet until it exits |
+| `host send [@p] <text>`, `host type [@p] <text>` | a line (with newline), or characters (without), to its standard input |
+| `host kill [@p]`, `host timeout <time>` | stop it; the default wait |
+| `expect host [@p] exit [== N]`, `expect host [@p] output ~\|!~ "text"` | its exit code (default 0); its output |
+| `repeat N` ... `end`, `break if <cond>` | a loop of at most N passes; `<cond>` is a screen condition, `host [@p] exited` or `host [@p] output ~ "text"` |
+| `include <file>` | another scenario's lines here (relative to the top scenario's directory); its header applies where this one has none |
+| `fail <message>` | stop here |
 
 Conditions: `[not] screen|region X Y W H` then `~ "text"`, `!~ "text"`,
 `== HASH`, `!= HASH`, `changed`, `unchanged`, `lit`, `blank`. Times: `30s`,
@@ -184,11 +206,54 @@ wltemu script scenarios/coldcard-mk3-boot.wlt [--image PATH|fw:V] [--font F] [--
 ```
 
 Exit status 0 if every step passed, 1 otherwise. `show` lines and the step
-list go to stderr; `png` and `card get`/`card save` files to `--out`
-(default `.`). Files a scenario reads (`card insert`, `card put`) are found
+list go to stderr; `png`, `card get`/`card save` files and `final.png` (the
+last screen, passed or failed) to `--out` (default `.`). Files a scenario reads (`card insert`, `card put`) are found
 relative to the scenario file. `WLTEMU_BOOTLOADER=<file>` gives boot code to
 an image that carries none, as for `wltemu run` (CatCard on a stock
 Coldcard bootloader).
+
+### Host steps
+
+A scenario can run host software beside the wallet: the vendor's tool
+talking to the emulated device through a bridge, a verifier, a regtest
+node. The library stays I/O-free: it asks its `Host` (the CLI's `DirHost`)
+to start, poll, feed and stop processes, and keeps running the wallet while
+they run, so a scenario presses the device's buttons while `trezorctl` waits
+for them.
+
+- Commands run with `sh -c`, from the scenario's directory, with the
+  scenario's variables in their environment plus `WLT_OUT` (the `--out`
+  directory, absolute). The command line is passed as written, quotes and
+  all; `$NAME` there is the shell's. wltemu itself expands `$NAME` and
+  `${NAME}` in `host send`/`type`, `type`, `png` names and the text of
+  conditions.
+- Output (standard output and error together) is kept per process; it goes
+  to the log when the process is seen to exit, and failures quote its tail.
+- `host wait` and `host run` count **virtual** time: the wallet keeps running
+  while they wait. Processes still running when the scenario ends are
+  killed.
+- A tool that reads keys from a terminal (trezorctl's matrix recovery and
+  passphrase prompts) runs under `script -qfec "<cmd>" /dev/null`, which
+  gives it a pty fed from `host send`/`type`.
+- `seed <n>` sets rsemu's machine `seed` parameter (the TRNG's stream, the
+  chip UID) on the boards that take it (Trezor so far; `wallet::open_opts`);
+  elsewhere the log notes that it was not applied. The host side's own
+  randomness (trezorctl's entropy) is not covered by it.
+
+```text
+bridge  udp:0
+host start @setup ${TREZORCTL:-trezorctl} -p $BRIDGE device setup -t 128
+wait    screen ~ "create a new wallet?" within 60s
+press   right
+repeat  12
+  wait    screen ~ "word is:" within 30s
+  settle  300ms
+  append  WORDS region 24 31 80 20 nospace
+  press   right
+end
+host wait @setup
+host run ${PYTHON:-python3} tools/verify.py mnemonic-valid "$WORDS"
+```
 
 ## Cards: microSD images
 
@@ -226,6 +291,14 @@ state when it changes, and stdin takes keys by label (`ok`, `x`, `1`…),
 | spec | for |
 |---|---|
 | `ckcc` / `ckcc:<path>` | Coinkite's `ckcc` CLI and library (`ckcc-protocol`), through their simulator transport: a Unix datagram socket at `/tmp/ckcc-simulator.sock` (`ckcc -x`) or `<path>` (`ckcc -s <path>`) |
+| `udp:<port>`, `udp:<addr>:<port>`, `udp:0` | trezorlib / `trezorctl -p udp:127.0.0.1:<port>` (Trezor's emulator transport; `udp:0` takes a free port) |
+
+The same bridges serve a scenario (`bridge <spec>`, which sets `$BRIDGE` to
+its endpoint, e.g. `udp:127.0.0.1:40751`; the driver pumps it after every
+millisecond of virtual time, as a `drive::Attachment`) and a `wltemu serve`
+session (the call `{"call":"bridge","args":{"spec":"udp:21324"}}` attaches
+one to the session's wallet and answers its endpoint; `spec: null` closes
+it). `--seed N` sets the machine seed, as a scenario's `seed` does.
 
 ```sh
 WLTEMU_BOOTLOADER=coldcard-mk3-3.0.6.dfu \
@@ -242,6 +315,29 @@ Reports sent before the host side has the device configured are dropped
 reply and the emulator runs at a fraction of real time, so raise
 `CKCC_DEFAULT_TIMEOUT` (ms). `wltemu::bridge::ckcc::{frame, Reassembly}` is
 ckcc's report framing, for tests and scripts that speak it directly.
+
+### `udp:`: trezorlib
+
+trezorlib's UDP transport, as observed by pointing `trezorctl get-features` at
+a socket we controlled (no trezorlib source read): it sends `PINGPING` and
+expects `PONGPONG` before it uses a path, from a fresh source port each
+time; then one 64-byte datagram per USB packet (`?##` + message type and
+length, as on the interrupt endpoint), and takes the answers as 64-byte
+datagrams. The bridge answers pings only while `Wallet::usb_ready` says the
+host side has the device configured, so "found" means plugged in and
+enumerated.
+
+```sh
+# a person at the device, trezorctl in another terminal:
+wltemu run trezor-t1b1 trezor-t1b1-1.14.3.bin --bridge udp:21324
+trezorctl -p udp:127.0.0.1:21324 get-features
+```
+
+Speed: the emulator runs the Model One at about ×0.2 of real time, and
+OLED animations (screen swipes) far slower in host time, since every SPI
+byte is modelled. trezorctl's own timeouts were not a problem in the Model
+One scenarios: it waits on the device without a deadline once connected.
+Give `wait-for-emulator` a timeout (`-t 60`).
 
 ## The matrix: `wltemu matrix`
 
@@ -270,6 +366,10 @@ or a new failure.
 
 ## Tests
 
+`tests/bridge.rs` runs the UDP bridge against a synthetic device that echoes
+packets (pings unanswered until it is configured, packets both ways, the
+driver pumping it) and the host steps through a scripted fake host
+(variables, loops, `host run` failures, verbatim commands, `include`).
 `tests/drive.rs` drives a synthetic `Wallet` (a counter on two buttons or a
 touch panel, drawn in a 3×5 font made up for the test): the scenario runner
 end to end, glyph learning from the fake's own renders, failure reporting,
@@ -287,11 +387,12 @@ No test needs firmware or the network.
 
 ## Open points
 
-- `Wallet` has no `snapshot`/`restore` and no seed input; `snapshot` and
-  `seed` are parsed and reported as unsupported/not applied.
-- `usb` steps are raw payloads; vendor tools go through `run --bridge`
-  (ckcc today). The local server and the web UI have no bridge or card
-  controls yet.
+- `Wallet` has no `snapshot`/`restore`: every Model One scenario that needs
+  a seed restores it first (`include recover-abandon.inc`), a few minutes
+  each.
+- `usb` steps are raw payloads; vendor tools go through bridges (`ckcc`,
+  `udp`). The web UI has no bridge or card controls yet (the local server
+  has the `bridge` call).
 - Trezor's manifest has a `fingerprint` per image; what it hashes is not
   published outside GPL sources, so it is not checked (images are listed as
   unverified).

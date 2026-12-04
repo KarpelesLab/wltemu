@@ -111,14 +111,51 @@ reaches its home screen after ~3 s of virtual time, ~20 s of host time;
 - Frame (SSD1306 on SPI1), the two buttons (`left`, `right`), the RNG's
   entropy meter (`rng`), `diag()` (core registers, boot mode and bootloader
   version, USB state).
-- USB: a small host in `t1.rs` enumerates the OTG FS device (reset, device
-  descriptor, `SET_ADDRESS`, configuration, `SET_CONFIGURATION`) and then
-  moves 64-byte packets on the first IN/OUT endpoints through
-  `usb_send`/`usb_take`. The Trezor wire protocol on top is the caller's; it
-  has not been exercised end to end yet.
+- USB: the shared host (`trezor/usb.rs`) enumerates the OTG FS device
+  (reset, device descriptor, `SET_ADDRESS`, configuration,
+  `SET_CONFIGURATION`) and then moves 64-byte packets on the first IN/OUT
+  endpoints through `usb_send`/`usb_take`; `usb_ready` says when it is
+  configured. The Trezor wire protocol on top runs end to end: trezorctl
+  drives the stock firmware through the UDP bridge (*Scenarios* below).
 - Not modelled: the option bytes beyond a factory-value stand-in (rsemu#94),
   VBUS sensing, the bootloader's write protection as the MPU enforces it
   (rsemu's MPU is used as is, not checked against this firmware).
+
+### Scenarios: real work, end to end
+
+`scenarios/trezor-t1b1/` (README there; plan for every wallet in
+docs/scenarios.md). Stock firmware, its stock bootloader, trezorctl 0.20.2
+over the UDP bridge (`bridge udp:0`), the buttons pressed by the script, the
+OLED read with a learned glyph font, and every result checked by software
+that is not Trezor's (embit, a secp256k1 of our own, Bitcoin Core).
+
+On 1.14.3 (2026-12-05, rsemu 0.0.24, `seed 1`):
+
+| scenario | result | virtual time | what was checked |
+|---|---|---|---|
+| `onboarding.wlt` | **pass** | 17.8 s | `device setup` generated a seed on the device; both passes of the 12 words read off the OLED agree; they are a valid BIP-39 mnemonic and derive the `m/84h/0h/0h/0/0` address the device reports |
+| `restore.wlt` | **pass** | 25.3 s | "abandon ×11 about" through the matrix recovery (about 50 grids read and answered); the BIP-84/BIP-44 vector addresses and the BIP-84 account zpub; embit derives the same |
+| `passphrase.wlt` | **pass** | 28.7 s | "enable passphrase protection?" confirmed on the device; `TREZOR` typed on the host, the device's "Access hidden wallet?" and its display of `TREZOR` read and confirmed; the address is the BIP-39 vector's `1PEha8dk5Me5J1rZWpgqSt5F4BroTBLS5y` (embit agrees), not the empty passphrase's `1LqBGSKu…` |
+| `sign-btc.wlt` | **pass** | 26.5 s | regtest: the payment screen ("1 REGTEST to" and the address) and the fee screen read and confirmed; Bitcoin Core `testmempoolaccept` allowed it and mined it; embit verified the outputs, the fee and the witness signature against the spent key |
+| `sign-message.wlt` | **pass** | 26.1 s | the address screen read and confirmed; the compact signature recovers to `1LqBGSKu…` over the message (tools/verify.py) |
+
+Across releases (`wltemu matrix`, `restore.wlt`, 12 jobs):
+
+| firmware | result | why |
+|---|---|---|
+| 1.9.4 – 1.14.3 (16 releases) | **pass** | the whole restore, vector addresses and zpub |
+| 1.8.0 – 1.9.3 | fail: the device never answers `PINGPING` | the storage failure of rsemu#107 (above) stops the firmware before USB |
+| 1.5.0 – 1.7.3 | fail: no "recover the device?" | the firmware boots, enumerates and answers `Initialize` with `Features` over the bridge, but trezorlib refuses it: "Your Trezor firmware is out of date" (0.20.2, and 0.12.4 too). A host-tool limit, not the emulator |
+| 1.3.6 – 1.4.2 | fail: `wait-for-emulator` times out | USB stays soft-disconnected (the open question above) |
+
+What the scenarios found about the emulation: nothing wrong on the Model
+One. USB enumeration, the interrupt endpoints, the TRNG, flash storage
+(settings, the seed, passphrase protection surviving across commands) and
+the OLED all behaved as the firmware and trezorctl expect, through flows of
+several hundred USB packets. One performance note: screen swipes cost far
+more host time than other screens (every SPI byte to the SSD1306 is
+modelled), about 60× slower than real time during the animation against
+×0.2 on average; virtual time is right (a swipe takes ~250 ms of it).
 
 ### Workarounds in wltemu (each to be removed with its rsemu issue)
 
@@ -156,10 +193,22 @@ board offers what the Model One does: `Wallet::usb_send`/`usb_take` move
 64-byte packets on the firmware's first IN/OUT endpoints (the interface
 trezorlib's transports frame), and `InputEvent::Touch` in display pixels. A
 UDP bridge needs nothing Model-T-specific. Taps must last about 100 ms of
-virtual time (the controller reports every 16 ms). Not checked yet:
-`EntropyRequest`/`EntropyAck` during `ResetDevice` (the device sat at
-"Done" with no further message in 8 s of the cancel-free run), swipes, and
-the passphrase keyboard.
+virtual time (the controller reports every 16 ms).
+
+Through the UDP bridge (2.13.1, bootloader 2.1.16, `bootloader auto` in a
+scenario): trezorctl 0.20.2 connects and `get-features` answers; `device
+setup` runs to the end of wallet creation: after the CREATE WALLET tap the
+device shows "Processing… Done" and **does** send `EntropyRequest`, about
+10 s of virtual time later; with trezorctl's default entropy check, each
+`EntropyCheckReady` round costs another ~35 s of "Processing" (so `-e 0`
+in scenarios). "Wallet created successfully / BACK UP" follows, ~50 s after
+the tap. Black-box profile of that "Processing" (`WLTEMU_PROFILE=1 wltemu
+script`, PC sampled with the `diag` step): 56 of 60 PC samples sit in one
+loop that polls GPIOD (1.57 M reads: PD12, the TE stand-in, `wltemu.square`
+at 60 Hz), while the FMC sees about two full-screen redraws a second. Open
+question: whether the real device spends its "Processing" the same way (it
+is far quicker on hardware), i.e. whether the TE stand-in's timing or the
+panel's frame counter is what the firmware waits on too long.
 
 ### Boot
 
