@@ -5,7 +5,7 @@ edition      = "2024"
 # The floor we hold to. CI pins a job on exactly this toolchain so the claim is
 # checked rather than written down (docs/PLAN.md §8).
 rust-version = "1.95"
-authors      = ["Karpeles Lab Inc."]
+authors      = ["Karpelès Lab Inc."]
 license      = "MIT"
 description  = "Hardware-level emulator for cryptocurrency hardware wallets (Coldcard, Trezor, OneKey), built on rsemu."
 repository   = "https://github.com/KarpelesLab/wltemu"

@@ -40,4 +40,4 @@ loads the user's own.
 
 ## Licence
 
-MIT, © Karpeles Lab Inc. The firmware it runs is under its vendors' own terms.
+MIT, © Karpelès Lab Inc. The firmware it runs is under its vendors' own terms.
