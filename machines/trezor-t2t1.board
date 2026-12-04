@@ -12,7 +12,7 @@
   # FT6x06 datasheet for the touch controller. Facts that are inferred rather
   # than read off a schematic carry [?].
   #
-  # Not here yet: the FT6x06's INT and RESET lines (pins unknown [?]), the
+  # Not here yet: the FT6x06's RESET line (pin unknown [?]), the
   # backlight (no lamp in the panel model), PC5 (an output the firmware
   # drives, function unknown [?]), the SD card-detect switch.
 
@@ -74,6 +74,16 @@
     width    = 240
     height   = 240
   }
+  # /INT on PC4 [?]: the firmware puts the part in polling mode (G_MODE =
+  # 0, /INT low while a finger is down), configures PC4 as an input with a
+  # pull-up, and reads the touch registers only while PC4 is low. Black-box:
+  # with /INT wired here a touch starts the I2C reads, on no other pin.
+  wire tp.int -> gpioc.in4
+  # The two open-drain nets (the MCU file's I2C link is `wired`).
+  wire i2c1.scl -> tp.scl
+  wire tp.scl   -> i2c1.scl
+  wire i2c1.sda -> tp.sda
+  wire tp.sda   -> i2c1.sda
 
   # -- microSD on SDIO (D0-D3 PC8-PC11, CK PC12, CMD PD2, AF12: the pins the
   # firmware configures): a card only when the host supplies the `sd` drive.

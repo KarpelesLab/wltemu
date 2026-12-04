@@ -13,7 +13,10 @@
 //!   header at `0x08040000`, so the vector table, right after the two
 //!   headers, at `0x08041600` for every release seen. Established black-box:
 //!   the literal pools hold absolute pointers to strings at the file offset
-//!   that base implies, and the reset vector falls inside the code;
+//!   that base implies, and the reset vector falls inside the code. Only the
+//!   first 768 KiB go there, up to the end of flash bank 1; the rest of the
+//!   image goes at `0x08120000` ([`FIRMWARE_HIGH`]), as its own pointers
+//!   into bank 2 show;
 //! * sector 0 (`0x08000000`, where the boardloader would be) holds our
 //!   direct-boot stub ([`direct`]) with the Model T's hand-off table
 //!   [`HANDOFF`]: the peripheral state the firmware expects a bootloader to
@@ -47,8 +50,15 @@ const TOUCH: &str = "touch";
 /// The flash array: 2 MiB from `0x08000000`.
 const FLASH_BASE: u32 = 0x0800_0000;
 const FLASH_SIZE: usize = 2 << 20;
-/// Where the vendor header of a firmware image sits (sector 6).
+/// Where the vendor header of a firmware image sits (sector 6), and how much
+/// of the image goes there: sectors 6-11, up to the end of bank 1.
 pub const FIRMWARE_BASE: u32 = 0x0804_0000;
+const FIRMWARE_LOW_LEN: usize = 0xc_0000;
+/// Where the rest of the image goes: sector 17 of bank 2 onwards
+/// (`0x08120000`), not straight after the first part. Black-box: in 2.13.1,
+/// 10048 pointers into bank 2 land on the start of a string with this
+/// layout, 401 with the image contiguous (and with any other gap tried).
+pub const FIRMWARE_HIGH: u32 = 0x0812_0000;
 
 /// The hand-off table (see [`direct`]): what the firmware finds already set
 /// up when a bootloader starts it, as observed black-box (it uses these
@@ -91,6 +101,10 @@ pub const HANDOFF: &[Step] = &[
     Step::Byte(LCD_CMD, 0x3a),
     Step::Byte(LCD_DATA, 0x55),
     Step::Byte(LCD_CMD, 0x29),
+    // The FPU on (CPACR CP10/CP11 full access, ARMv7-M B3.2.20): later
+    // releases execute FP instructions without enabling it (a NOCP UsageFault
+    // otherwise).
+    Step::Word(0xe000_ed88, 0x00f0_0000),
     // SysTick at 1 ms of the 168 MHz core (ARMv7-M B3.3): the firmware's
     // delays count its interrupts and it does not start it itself.
     Step::Word(0xe000_e014, 168_000 - 1),
@@ -106,7 +120,7 @@ const LCD_DATA: u32 = 0x6001_0000;
 
 const RCC: u32 = 0x4002_3800;
 
-/// The flash contents a Model T starts from with  installed.
+/// The flash contents a Model T starts from with `bytes` installed.
 pub fn flash_image(img: &TrezorImage, bytes: &[u8]) -> Result<Vec<u8>> {
     flash_image_with(img, bytes, HANDOFF)
 }
@@ -114,11 +128,17 @@ pub fn flash_image(img: &TrezorImage, bytes: &[u8]) -> Result<Vec<u8>> {
 /// [`flash_image`] with another hand-off table (a bring-up aid).
 pub fn flash_image_with(img: &TrezorImage, bytes: &[u8], handoff: &[Step]) -> Result<Vec<u8>> {
     let mut flash = vec![0xFFu8; FLASH_SIZE];
-    let at = (FIRMWARE_BASE - FLASH_BASE) as usize;
-    let dst = flash.get_mut(at..at + bytes.len()).ok_or(Error::BadImage(
-        "the image does not fit in the Model T flash",
-    ))?;
-    dst.copy_from_slice(bytes);
+    let (low, high) = bytes.split_at(bytes.len().min(FIRMWARE_LOW_LEN));
+    for (base, part) in [(FIRMWARE_BASE, low), (FIRMWARE_HIGH, high)] {
+        let at = (base - FLASH_BASE) as usize;
+        flash
+            .get_mut(at..at + part.len())
+            .filter(|_| base != FIRMWARE_BASE || part.len() <= FIRMWARE_LOW_LEN)
+            .ok_or(Error::BadImage(
+                "the image does not fit in the Model T flash",
+            ))?
+            .copy_from_slice(part);
+    }
     let stub = direct::image(FLASH_BASE, FIRMWARE_BASE + img.code_offset, handoff);
     flash
         .get_mut(..stub.len())

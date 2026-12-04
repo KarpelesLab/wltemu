@@ -457,7 +457,7 @@ pub static MODELS: &[Model] = &[
         },
         input: &[Input::Touch("FT6206 [?]")],
         firmware: &[FirmwareSource::TrezorData { slug: "t2t1" }],
-        status: Status::Planned,
+        status: Status::Boots,
     },
     Model {
         id: "trezor-t2b1",
