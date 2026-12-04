@@ -89,6 +89,10 @@ the rule above the buttons `─`. The seed word sits in the region
 `24 31 80 20`. The bold `l` and the grid's capital `I` are the same bitmap
 (tools/matrix.py reads `l` as `I` in a cell of capitals).
 
+`onboarding.wlt` saves each seed word's screen (`word-<N>thwordis:.png`):
+the words are random, so a rare letter (`j`) may first appear in a run that
+then fails on it; label it from that file.
+
 To build a font from nothing, run the scenarios with `png` steps added
 before each `capture`, and label what they save: `onboarding.wlt` with
 24 words (`device setup -t 256`) shows most lowercase letters, and

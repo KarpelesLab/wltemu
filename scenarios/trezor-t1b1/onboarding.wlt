@@ -32,6 +32,8 @@ repeat  12
   settle  300ms
   expect  screen ~ "Write down the seed"
   append  WORDS region 24 31 80 20 nospace
+  capture ORD region 18 16 110 10 nospace   # "1stwordis:", for the file name
+  png     "word-$ORD.png"                     # to learn a glyph a run did not know
   press   right
 end
 

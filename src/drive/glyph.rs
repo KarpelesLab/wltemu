@@ -274,10 +274,7 @@ fn segment_into(
         if allow_invert && split_beside_tall(bm, &glyphs, top, bottom, out) {
             continue;
         }
-        // Baseline: the most common glyph bottom.
-        let mut bottoms: Vec<usize> = glyphs.iter().map(|g| g.y + g.bitmap.height).collect();
-        bottoms.sort_unstable();
-        let baseline = mode(&bottoms).unwrap_or(bottom);
+        let baseline = baseline_of(&glyphs).unwrap_or(bottom);
         for g in &mut glyphs {
             g.rise = baseline as i32 - (g.y + g.bitmap.height) as i32;
         }
@@ -331,8 +328,9 @@ fn split_beside_tall(
         return false;
     }
     // Column ranges of the glyphs between tall ones, with how many glyphs
-    // each holds: text beside an icon is several glyphs (one glyph in two
-    // pieces, a `:`, is not stacked text).
+    // each holds: text beside an icon is several glyphs, or one wide blob
+    // when its two lines share every column; one narrow glyph in two
+    // pieces, a `:`, is not stacked text.
     let mut ranges: Vec<(usize, usize, usize)> = Vec::new();
     let mut cur: Option<(usize, usize, usize)> = None;
     for g in glyphs {
@@ -346,7 +344,7 @@ fn split_beside_tall(
     ranges.extend(cur);
     let stacked = ranges
         .iter()
-        .any(|&(a, b, n)| n > 1 && bands(bm, a, b, top, bottom).len() > 1);
+        .any(|&(a, b, n)| (n > 1 || b - a >= h) && bands(bm, a, b, top, bottom).len() > 1);
     if !stacked && !glyphs.iter().any(bar) {
         return false;
     }
@@ -377,18 +375,22 @@ fn split_beside_tall(
     true
 }
 
-fn mode(sorted: &[usize]) -> Option<usize> {
-    let mut best = (None, 0usize);
-    let mut i = 0;
-    while i < sorted.len() {
-        let j = sorted[i..].iter().take_while(|&&v| v == sorted[i]).count();
-        // Ties go to the lower row: punctuation sits above the baseline.
-        if j >= best.1 {
-            best = (Some(sorted[i]), j);
-        }
-        i += j;
-    }
-    best.0
+/// A line's baseline: the most common glyph bottom. On a tie ("plug", or
+/// "jump": two descenders, two letters on the line) the descenders are the
+/// glyphs that start no higher than the others yet end lower, so the lowest
+/// top of each group decides: the group whose lowest top is higher is on
+/// the baseline (letters against a `-`); equal lowest tops (the x-height)
+/// mean the lower group hangs below it, and the higher bottom wins.
+fn baseline_of(glyphs: &[GlyphBox]) -> Option<usize> {
+    let mut bottoms: Vec<usize> = glyphs.iter().map(|g| g.y + g.bitmap.height).collect();
+    bottoms.sort_unstable();
+    bottoms.dedup();
+    let ending = |b: usize| glyphs.iter().filter(move |g| g.y + g.bitmap.height == b);
+    let best = bottoms.iter().map(|&b| ending(b).count()).max()?;
+    bottoms
+        .into_iter()
+        .filter(|&b| ending(b).count() == best)
+        .min_by_key(|&b| (ending(b).map(|g| g.y).max().unwrap_or(b), b))
 }
 
 /// A learned glyph.
