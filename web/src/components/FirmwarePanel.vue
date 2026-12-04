@@ -33,7 +33,7 @@ async function fetchVersion(title, v) {
   busy.value = v.url;
   try {
     const bytes = await download(v);
-    emit("log", `${title} ${v.label}: ${v.sha256 ? "SHA-256 verified" : "no published checksum, unverified"}`, v.sha256 ? "info" : "warn");
+    emit("log", `${title} ${v.label}${v.note ? ` (${v.note})` : ""}: ${v.sha256 ? "SHA-256 verified" : "no published checksum, unverified"}`, v.sha256 ? "info" : "warn");
     await use(`${title} ${v.label}`, bytes);
   } catch (e) {
     emit("log", `${v.label}: ${e.message}`, "error");
@@ -103,6 +103,8 @@ function hex(n) {
 .drop .dim { font-size: 11px; }
 .report { margin-top: 10px; padding: 10px; border-radius: 6px; background: var(--raise); font-size: 12px; line-height: 1.6; }
 .versions { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow: auto; }
+.versions .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.versions .note, .versions .dim, .versions .unv { flex: none; white-space: nowrap; }
 .versions button { display: flex; width: 100%; gap: 10px; align-items: baseline; padding: 5px 8px; border-radius: 5px; color: var(--fg); text-align: left; }
 .versions button:hover:not(:disabled) { background: var(--raise); }
 .versions .dim { margin-left: auto; font-size: 11px; }

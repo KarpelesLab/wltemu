@@ -112,13 +112,17 @@ export async function listVersions(model, src) {
         // Tags: `touch/v4.12.0`, `v4.21.0`, `v4.21.0-btc`, `v7.0.0-beta1`.
         const version = r.tag_name.replace(/^.*\//, "").replace(/^v/, "").replace(/-btc$/, "");
         const flavour = a.name.slice(src.prefix.length).replace(/\.(dfu|bin)$/, "");
-        const extra = [/(^|-)bitcoin-|-btc-/.test(flavour) || a.name.includes("-btc-") ? "btc-only" : "", /games/.test(flavour) ? "games" : ""].filter(Boolean);
+        const tags = [
+          /(^|-)bitcoin(-|$)/.test(flavour) || a.name.includes("-btc-") ? "btc" : "",
+          /(^|-)games(-|$)/.test(flavour) ? "games" : "",
+          r.prerelease ? "pre" : "",
+        ].filter(Boolean);
         out.push({
-          label: extra.length ? `${version} (${extra.join(", ")})` : version,
+          label: version,
           date: (r.published_at ?? "").slice(0, 10),
           url: `${PROXY}/${src.repo}/${encodeURIComponent(r.tag_name)}/${encodeURIComponent(a.name)}`,
           sha256: digest[1],
-          note: r.prerelease ? "pre-release" : "",
+          note: tags.join(" · "),
         });
       }
     }

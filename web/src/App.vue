@@ -5,6 +5,7 @@ import ModelList from "./components/ModelList.vue";
 import DeviceFace from "./components/DeviceFace.vue";
 import FirmwarePanel from "./components/FirmwarePanel.vue";
 import HardwareSheet from "./components/HardwareSheet.vue";
+import EntropyLeds from "./components/EntropyLeds.vue";
 
 const backend = shallowRef(null);
 const version = ref("");
@@ -12,6 +13,9 @@ const models = ref([]);
 const selectedId = ref(new URLSearchParams(location.search).get("model") ?? "");
 const log = ref([]);
 const loadError = ref("");
+// Wallet::entropy counters, one per catalog entropy source; null while no
+// machine runs. Polled once per animation frame by the run loop.
+const entropy = ref(null);
 
 const model = computed(() => models.value.find((m) => m.id === selectedId.value) ?? null);
 
@@ -32,7 +36,15 @@ onMounted(async () => {
   }
 });
 
+// Development aid only, stripped from production builds: `?entropy-demo`
+// drives the indicators with synthetic counters so the component can be
+// worked on before any board boots.
+if (import.meta.env.DEV && new URLSearchParams(location.search).has("entropy-demo")) {
+  import("./dev/entropy-demo.js").then((m) => m.start(() => model.value, (c) => (entropy.value = c)));
+}
+
 watch(selectedId, (id) => {
+  entropy.value = null;
   const u = new URL(location.href);
   u.searchParams.set("model", id);
   history.replaceState(null, "", u);
@@ -88,6 +100,7 @@ function onInput(ev) {
             <span class="status" :data-s="model.status">{{ model.status }}</span>
           </div>
           <DeviceFace :model="model" @input="onInput" />
+          <EntropyLeds :key="model.id" :sources="model.entropy" :counts="entropy" />
           <div class="console">
             <div v-for="(l, i) in log" :key="i" class="line" :class="l.kind">
               <span class="t">{{ l.at }}</span>{{ l.text }}

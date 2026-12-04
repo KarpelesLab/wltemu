@@ -48,6 +48,10 @@ pub struct Chip {
     pub part: &'static str,
     /// What the chip does on this board.
     pub role: &'static str,
+    /// The chip has a true random number generator the firmware can draw on
+    /// (an MCU's RNG peripheral, a secure element's TRNG). Every such chip
+    /// gets an entropy indicator in the UI ([`Model::entropy_sources`]).
+    pub trng: bool,
 }
 
 /// How the panel stores a pixel.
@@ -195,10 +199,12 @@ const COLDCARD_KEYPAD: &[&str] = &["1", "2", "3", "4", "5", "6", "7", "8", "9", 
 const ATECC608: Chip = Chip {
     part: "ATECC608A",
     role: "SE1: PIN attempt counter, pairing secret, key slots",
+    trng: true,
 };
 const DS28C36B: Chip = Chip {
     part: "DS28C36B",
     role: "SE2: trick-PIN slots, second half of the seed key",
+    trng: true,
 };
 const SSD1306: Display = Display {
     controller: "SSD1306",
@@ -222,16 +228,19 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32L496RGT6",
             role: "Cortex-M4F @ 80 MHz, 1 MiB flash, 320 KiB SRAM",
+            trng: true,
         },
         secure: &[ATECC608],
         other: &[
             Chip {
                 part: "SPI NOR flash [?]",
                 role: "settings and PSBT staging",
+                trng: false,
             },
             Chip {
                 part: "microSD",
                 role: "removable storage on SDMMC1",
+                trng: false,
             },
         ],
         display: SSD1306,
@@ -251,20 +260,24 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32L4S5VIT6",
             role: "Cortex-M4F @ 120 MHz, 2 MiB flash, 640 KiB SRAM",
+            trng: true,
         },
         secure: &[ATECC608, DS28C36B],
         other: &[
             Chip {
                 part: "8 MiB QSPI PSRAM [?]",
                 role: "on OCTOSPI1, settings and PSBT staging",
+                trng: false,
             },
             Chip {
                 part: "ST25DV64K",
                 role: "NFC tag on I2C",
+                trng: false,
             },
             Chip {
                 part: "microSD",
                 role: "removable storage on SDMMC1",
+                trng: false,
             },
         ],
         display: SSD1306,
@@ -287,20 +300,24 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32L4S5VIT6",
             role: "Cortex-M4F @ 120 MHz; the Mk4 board, STRAP_MK5 (PE0) low",
+            trng: true,
         },
         secure: &[ATECC608, DS28C36B],
         other: &[
             Chip {
                 part: "8 MiB QSPI PSRAM [?]",
                 role: "on OCTOSPI1",
+                trng: false,
             },
             Chip {
                 part: "ST25DV64K",
                 role: "NFC tag on I2C",
+                trng: false,
             },
             Chip {
                 part: "microSD",
                 role: "removable storage on SDMMC1",
+                trng: false,
             },
         ],
         display: SSD1306,
@@ -323,32 +340,39 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32L4S5VIT6",
             role: "Cortex-M4F @ 120 MHz, 2 MiB flash, 640 KiB SRAM",
+            trng: true,
         },
         secure: &[ATECC608, DS28C36B],
         other: &[
             Chip {
                 part: "STM32C011F4",
                 role: "display GPU co-processor on I2C",
+                trng: false,
             },
             Chip {
                 part: "QR scanner module",
                 role: "serial barcode reader on USART2",
+                trng: false,
             },
             Chip {
                 part: "8 MiB QSPI PSRAM [?]",
                 role: "on OCTOSPI1",
+                trng: false,
             },
             Chip {
                 part: "ST25DV64K",
                 role: "NFC tag on I2C",
+                trng: false,
             },
             Chip {
                 part: "microSD x2 [?]",
                 role: "removable storage",
+                trng: false,
             },
             Chip {
                 part: "battery / power path",
                 role: "AAA cells or USB; level sense on ADC",
+                trng: false,
             },
         ],
         display: Display {
@@ -380,6 +404,7 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32F205RE [?]",
             role: "Cortex-M3 @ 120 MHz",
+            trng: true,
         },
         secure: &[],
         other: &[],
@@ -402,11 +427,13 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32F427VI [?]",
             role: "Cortex-M4F @ 168 MHz",
+            trng: true,
         },
         secure: &[],
         other: &[Chip {
             part: "microSD",
             role: "SD protect",
+            trng: false,
         }],
         display: Display {
             controller: "ST7789V [?]",
@@ -427,10 +454,12 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32F4 [?]",
             role: "Cortex-M4F",
+            trng: true,
         },
         secure: &[Chip {
             part: "OPTIGA Trust M [?]",
             role: "PIN-gated secret, attestation",
+            trng: true,
         }],
         other: &[],
         display: Display {
@@ -452,10 +481,12 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32U585 [?]",
             role: "Cortex-M33 with TrustZone @ 160 MHz",
+            trng: true,
         },
         secure: &[Chip {
             part: "OPTIGA Trust M [?]",
             role: "PIN-gated secret, attestation",
+            trng: true,
         }],
         other: &[],
         display: Display {
@@ -477,19 +508,23 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32U585 [?]",
             role: "Cortex-M33 with TrustZone @ 160 MHz",
+            trng: true,
         },
         secure: &[Chip {
             part: "OPTIGA Trust M [?]",
             role: "PIN-gated secret, attestation",
+            trng: true,
         }],
         other: &[
             Chip {
                 part: "haptic driver [?]",
                 role: "vibration feedback",
+                trng: false,
             },
             Chip {
                 part: "microSD",
                 role: "SD protect",
+                trng: false,
             },
         ],
         display: Display {
@@ -511,25 +546,30 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32U5 [?]",
             role: "Cortex-M33 with TrustZone",
+            trng: true,
         },
         secure: &[
             Chip {
                 part: "OPTIGA Trust M [?]",
                 role: "PIN-gated secret, attestation",
+                trng: true,
             },
             Chip {
                 part: "TROPIC01 [?]",
                 role: "open-architecture secure element",
+                trng: true,
             },
         ],
         other: &[
             Chip {
                 part: "nRF52 [?]",
                 role: "Bluetooth LE co-processor",
+                trng: true,
             },
             Chip {
                 part: "battery / charger [?]",
                 role: "Li-ion with wireless charging",
+                trng: false,
             },
         ],
         display: Display {
@@ -558,14 +598,17 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32F205 [?]",
             role: "Cortex-M3",
+            trng: true,
         },
         secure: &[Chip {
             part: "THD89 [?]",
             role: "secure element: seed and PIN",
+            trng: true,
         }],
         other: &[Chip {
             part: "BLE module [?]",
             role: "Bluetooth LE",
+            trng: false,
         }],
         display: Display {
             controller: "OLED [?]",
@@ -590,14 +633,17 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32F205 [?]",
             role: "Cortex-M3",
+            trng: true,
         },
         secure: &[Chip {
             part: "SE [?]",
             role: "secure element",
+            trng: true,
         }],
         other: &[Chip {
             part: "BLE module [?]",
             role: "Bluetooth LE",
+            trng: false,
         }],
         display: Display {
             controller: "OLED [?]",
@@ -622,14 +668,17 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32H7 [?]",
             role: "Cortex-M7",
+            trng: true,
         },
         secure: &[Chip {
             part: "SE [?]",
             role: "secure element",
+            trng: true,
         }],
         other: &[Chip {
             part: "nRF52 [?]",
             role: "Bluetooth LE",
+            trng: true,
         }],
         display: Display {
             controller: "TFT [?]",
@@ -654,23 +703,28 @@ pub static MODELS: &[Model] = &[
         mcu: Chip {
             part: "STM32H7 [?]",
             role: "Cortex-M7",
+            trng: true,
         },
         secure: &[Chip {
             part: "THD89 [?]",
             role: "secure element(s): seed, PIN, fingerprint template",
+            trng: true,
         }],
         other: &[
             Chip {
                 part: "nRF52 [?]",
                 role: "Bluetooth LE",
+                trng: true,
             },
             Chip {
                 part: "fingerprint sensor [?]",
                 role: "unlock",
+                trng: false,
             },
             Chip {
                 part: "battery / charger [?]",
                 role: "Li-ion, wireless charging",
+                trng: false,
             },
         ],
         display: Display {
@@ -688,6 +742,18 @@ pub static MODELS: &[Model] = &[
         status: Status::Planned,
     },
 ];
+
+impl Model {
+    /// Every chip with a TRNG, in a fixed order: the MCU, the secure
+    /// elements, then the rest of the board. [`crate::wallet::Wallet::entropy`]
+    /// reports its counters in this order.
+    pub fn entropy_sources(&'static self) -> impl Iterator<Item = &'static Chip> {
+        core::iter::once(&self.mcu)
+            .chain(self.secure)
+            .chain(self.other)
+            .filter(|c| c.trng)
+    }
+}
 
 /// Look a model up by [`Model::id`].
 pub fn model(id: &str) -> Option<&'static Model> {
@@ -713,6 +779,19 @@ mod tests {
                 m.id
             );
         }
+    }
+
+    #[test]
+    fn every_model_has_an_entropy_source() {
+        for m in MODELS {
+            assert!(m.entropy_sources().count() >= 1, "{}", m.id);
+        }
+        let mk4: alloc::vec::Vec<_> = model("coldcard-mk4")
+            .unwrap()
+            .entropy_sources()
+            .map(|c| c.part)
+            .collect();
+        assert_eq!(mk4, ["STM32L4S5VIT6", "ATECC608A", "DS28C36B"]);
     }
 
     #[test]

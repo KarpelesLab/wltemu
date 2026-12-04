@@ -97,7 +97,14 @@ Vue 3 + Vite app in `web/`, wltemu compiled to `wasm32-unknown-unknown`
   `gh-release.tibane.net` CORS proxy, every file SHA-256-checked; or takes a
   local file;
 - runs the machine in a requestAnimationFrame loop, paced to real time, with
-  snapshot/restore and a session recorder (download the input log; replay it).
+  snapshot/restore and a session recorder (download the input log; replay it);
+- shows an **entropy indicator per TRNG** on the board (the MCU's RNG, each
+  secure element, any co-processor with one): a green LED that flashes when
+  that generator is consumed. A solid flash means bytes were delivered to the
+  firmware; a ring flash means the chip used randomness internally (key
+  generation, a signing nonce). Running byte and draw counts sit beside each
+  LED. The data is `Wallet::entropy()`, read from each device's rsemu
+  entropy meter ([rsemu#73](https://github.com/KarpelesLab/rsemu/issues/73)).
 
 ### 4.2 Local server — `wltemu serve`
 
@@ -143,6 +150,7 @@ STM32L4 firewall class, the keypad matrix, and the DfuSe loader.
 | [#69](https://github.com/KarpelesLab/rsemu/issues/69) | Tropic Square TROPIC01 | Trezor Safe 7 |
 | [#66](https://github.com/KarpelesLab/rsemu/issues/66) | STM32H7 + Cortex-M7 caches/TCM | OneKey Touch/Pro |
 | [#72](https://github.com/KarpelesLab/rsemu/issues/72) | nRF52832/52840 | BLE co-processors (Safe 7, OneKey) |
+| [#73](https://github.com/KarpelesLab/rsemu/issues/73) | per-device entropy meter on every RNG/SE | the entropy indicators and audit |
 
 Not filed: the parts not yet identified (Safe 3 rev. A MCU, Safe 7 MCU, the
 Safe 5 haptic driver) and the wallet-specific parts that stay in wltemu
@@ -234,6 +242,9 @@ What "for evaluation" needs beyond running:
   available, e.g. CatCard).
 - **Entropy audit**: track TRNG/SE randomness from source to seed (the
   Coldcard RNG findings in `../coldcard/work/FINDINGS-RNG.md` motivate this).
+  Live in the UI as the per-TRNG indicators (§4.1); in scenarios as
+  assertions on `Wallet::entropy()` ("generating a seed drew at least 32 bytes
+  from the MCU RNG"), and per firmware version in the matrix report.
 - **Fault injection**: skip/flip at an instruction or a cycle, voltage-glitch
   style, scripted from the driver, for evaluating glitch resistance.
 - **gdb** and the rsemu monitor on any session; snapshots to bisect.

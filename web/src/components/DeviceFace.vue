@@ -30,7 +30,11 @@ function idle() {
   g.fillStyle = mono ? "#e8f4ff" : "#8a93a6";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  const px = Math.max(8, Math.round(h / 8));
+  // Fit the longer line ("load firmware to boot", 21 cells) in 85% of the
+  // width at ~0.6 em per monospace cell, and never more than an eighth of
+  // the height.
+  const cells = Math.max(props.model.name.length, 21);
+  const px = Math.max(8, Math.round(Math.min(h / 8, (w * 0.85) / (cells * 0.6))));
   g.font = `${px}px ui-monospace, monospace`;
   g.fillText(props.model.name, w / 2, h / 2 - px * 0.7);
   g.font = `${Math.max(7, Math.round(px * 0.6))}px ui-monospace, monospace`;

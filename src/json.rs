@@ -41,11 +41,12 @@ fn chip(out: &mut String, c: &crate::catalog::Chip) {
     string(out, c.part);
     out.push_str(",\"role\":");
     string(out, c.role);
+    let _ = write!(out, ",\"trng\":{}", c.trng);
     out.push('}');
 }
 
 /// One model as a JSON object.
-pub fn model(out: &mut String, m: &Model) {
+pub fn model(out: &mut String, m: &'static Model) {
     out.push_str("{\"id\":");
     string(out, m.id);
     out.push_str(",\"vendor\":");
@@ -91,6 +92,9 @@ pub fn model(out: &mut String, m: &Model) {
             out.push('}');
         }
     });
+    out.push_str(",\"entropy\":");
+    let sources: alloc::vec::Vec<_> = m.entropy_sources().collect();
+    list(out, &sources, |out, c| chip(out, c));
     out.push_str(",\"firmware\":");
     list(out, m.firmware, firmware_source);
     out.push('}');
@@ -129,7 +133,14 @@ fn firmware_source(out: &mut String, f: &FirmwareSource) {
 /// The whole catalog as a JSON array.
 pub fn catalog() -> String {
     let mut out = String::new();
-    list(&mut out, MODELS, model);
+    out.push('[');
+    for (i, m) in MODELS.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        model(&mut out, m);
+    }
+    out.push(']');
     out
 }
 

@@ -68,6 +68,28 @@ pub struct Frame<'a> {
     pub generation: u64,
 }
 
+/// How much one TRNG has been drawn on since the machine was built. Counters
+/// only go up; a front end diffs two readings to see activity.
+///
+/// The two counts are kept apart because they answer different questions in
+/// an evaluation. `delivered` is randomness that crossed a bus to the firmware
+/// (an RNG data-register read, an SE's Random/Read RNG response), which the
+/// firmware can then use, or waste, or ignore. `internal` is randomness a chip
+/// used for itself (an SE generating a key or a signing nonce), which the
+/// firmware never sees but did cause.
+///
+/// The counters are observation only: not guest-visible, not in snapshots,
+/// not in the state hash (they come from rsemu's exported device cells).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EntropyCount {
+    /// Accesses that drew on the generator (reads, commands).
+    pub draws: u64,
+    /// Random bytes handed to the firmware.
+    pub delivered: u64,
+    /// Random bytes the chip consumed internally.
+    pub internal: u64,
+}
+
 /// A running wallet.
 pub trait Wallet: Send + core::fmt::Debug {
     /// What is being emulated.
@@ -78,6 +100,8 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn frame(&self) -> Frame<'_>;
     /// Queue an input at the current virtual instant.
     fn input(&mut self, ev: InputEvent);
+    /// One counter per [`Model::entropy_sources`] entry, in that order.
+    fn entropy(&self) -> alloc::vec::Vec<EntropyCount>;
     /// Bytes the device sent over USB since the last call (HID/CDC payloads,
     /// framed per the vendor's transport), for the automation driver.
     fn usb_take(&mut self) -> Box<[u8]>;
