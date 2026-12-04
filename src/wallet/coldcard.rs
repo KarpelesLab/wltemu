@@ -21,7 +21,8 @@
 //! provisions the secure elements, writes the pairing secret and asks for a
 //! replug; SE1's half of that does not complete yet (rsemu#76).
 //!
-//! The Q waits on its STM32C011 GPU path (docs/wallets/coldcard.md).
+//! **Q** is built on the same MCU wiring, with the ST7789 on SPI1 and the
+//! 10x6 keyboard; its GPU co-processor is absent (docs/wallets/coldcard.md).
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -83,6 +84,8 @@ const MK5_PARAMS: &[(&str, &str)] = &[("oled-mount", "normal"), ("strap-mk5", "d
 /// The device paths of the Mk4/Mk5 TRNGs, in [`Model::entropy_sources`]
 /// order: the STM32 RNG, SE1, SE2.
 const MK4_ENTROPY: &[&str] = &["rng", "se1", "se2"];
+/// The Q wiring, on the same MCU and with the same UART4 edit.
+const Q1_BOARD: &str = include_str!("../../machines/coldcard-q1.board");
 /// The L4S5VI's flash: 2 MiB.
 const MK4_FLASH: usize = 2 << 20;
 
@@ -148,10 +151,68 @@ pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet
                 None,
             )?))
         }
-        _ => Err(Error::Unimplemented(
-            "Coldcard Q board (the STM32C011 GPU path; docs/wallets/coldcard.md)",
-        )),
+        "q1" => {
+            let flash = program(&dfu, MK4_FLASH)?;
+            if flash[..8].iter().all(|&b| b == 0xFF) {
+                return Err(Error::BadImage(
+                    "no bootloader at 0x08000000: a plain Q release carries the application only; open the -factory image of the same release",
+                ));
+            }
+            Ok(Box::new(Coldcard::build_with(
+                model,
+                Board {
+                    mcu: MK4_MCU,
+                    edits: MK4_EDITS,
+                    wiring: Q1_BOARD,
+                    params: &[],
+                    entropy: MK4_ENTROPY,
+                },
+                flash,
+                None,
+            )?))
+        }
+        _ => Err(Error::WrongModel),
     }
+}
+
+/// The non-character key codes of [`InputEvent::Key`]: `KEY_BASE` plus a
+/// number per key (the shared `wallet::keys` numbering; switch to that
+/// module's constants once it lands).
+const KEY_BASE: u32 = 0x11_0000;
+
+/// The Q's keyboard key for an [`InputEvent::Key`] code, as a name in the
+/// `layout` of `machines/coldcard-q1.board`. Printable keys come as the
+/// Unicode scalar of their main legend (lower-case letters, digits, `'`, `,`,
+/// `.`, `/`, and space); the rest as `KEY_BASE` + 1 up, 2 down, 3 left,
+/// 4 right, 5 enter, 6 cancel, 7 backspace, 8 tab, 9 shift, 10 symbol,
+/// 12 QR, 13 NFC, 14 lamp. Each code is one physical key. The board applies
+/// no SHIFT or SYMBOL logic: the firmware reads the modifiers from the matrix
+/// itself (hw-reference input.md). POWER (11) is not a matrix key. It is
+/// PWR_BTN on PB12, which the board leaves unpressed.
+fn q1_key(code: u32) -> Option<&'static str> {
+    const LETTERS: [&str; 26] = [
+        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r",
+        "s", "t", "u", "v", "w", "x", "y", "z",
+    ];
+    const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    const SPECIAL: [&str; 14] = [
+        "up", "down", "left", "right", "enter", "cancel", "delete", "tab", "shift", "symbol", "",
+        "qr", "nfc", "lamp",
+    ];
+    if let Some(n) = code.checked_sub(KEY_BASE + 1) {
+        return SPECIAL.get(n as usize).copied().filter(|s| !s.is_empty());
+    }
+    let c = char::from_u32(code)?;
+    Some(match c {
+        'a'..='z' => LETTERS[usize::from(c as u8 - b'a')],
+        '0'..='9' => DIGITS[usize::from(c as u8 - b'0')],
+        '\'' => "quote",
+        ',' => "comma",
+        '.' => "period",
+        '/' => "slash",
+        ' ' => "space",
+        _ => return None,
+    })
 }
 
 /// Program every element of a release into an erased flash array of `size`
@@ -198,6 +259,33 @@ pub struct Coldcard {
     meters: Vec<Option<Arc<EntropyMeter>>>,
     /// Key labels, by the index [`InputEvent::Button`] carries.
     labels: &'static [&'static str],
+    /// The Q's picture as the user sees it (RGBA, landscape), when the panel
+    /// model's own capture is not that: see [`Coldcard::q1_glass`].
+    view: Option<Vec<u8>>,
+}
+
+/// The Q's 320x240 view of its ST7789's 240x320 frame memory.
+///
+/// A workaround, to remove once rsemu's `sitronix.st77xx` can say how its
+/// glass is mounted (rsemu#99, last paragraph). The panel is mounted in
+/// landscape, and the bootloader writes it with `MADCTL = 60h` (MV, MX; hw-
+/// reference display.md), so the picture the firmware draws at window
+/// (x, y) sits in frame memory at (239 - y, x). The panel is also an IPS glass
+/// that needs `INVON` to show true colours (display.md: "display inversion on
+/// — required for this panel"), and the model applies `INVON` as an inversion,
+/// so this inverts it back.
+fn q1_glass(frame: &[u8], fw: usize, out: &mut Vec<u8>) {
+    let fh = frame.len() / 4 / fw.max(1);
+    let (w, h) = (fh, fw);
+    out.clear();
+    out.reserve(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let i = (x * fw + (fw - 1 - y)) * 4;
+            let p = &frame[i..i + 4];
+            out.extend_from_slice(&[255 - p[0], 255 - p[1], 255 - p[2], p[3]]);
+        }
+    }
 }
 
 impl core::fmt::Debug for Coldcard {
@@ -307,6 +395,7 @@ impl Coldcard {
             seen: u64::MAX,
             generation: 0,
             labels,
+            view: (model.internal == "q1").then(Vec::new),
         };
         cc.refresh();
         Ok(cc)
@@ -362,6 +451,9 @@ impl Coldcard {
         if now != self.seen {
             self.seen = now;
             self.panel.capture(&mut self.surface);
+            if let Some(view) = self.view.as_mut() {
+                q1_glass(self.surface.pixels(), self.surface.width() as usize, view);
+            }
             self.generation += 1;
         }
     }
@@ -381,6 +473,14 @@ impl Wallet for Coldcard {
     }
 
     fn frame(&self) -> Frame<'_> {
+        if let Some(view) = &self.view {
+            return Frame {
+                width: self.surface.height() as u16,
+                height: self.surface.width() as u16,
+                rgba: view,
+                generation: self.generation,
+            };
+        }
         Frame {
             width: self.surface.width() as u16,
             height: self.surface.height() as u16,
@@ -390,10 +490,18 @@ impl Wallet for Coldcard {
     }
 
     fn input(&mut self, ev: InputEvent) {
-        if let InputEvent::Button { index, down } = ev
-            && let Some(name) = self.labels.get(usize::from(index))
-        {
-            self.keys.press(name, down);
+        match ev {
+            InputEvent::Button { index, down } => {
+                if let Some(name) = self.labels.get(usize::from(index)) {
+                    self.keys.press(name, down);
+                }
+            }
+            InputEvent::Key { code, down } if self.model.internal == "q1" => {
+                if let Some(name) = q1_key(code) {
+                    self.keys.press(name, down);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -443,5 +551,40 @@ impl Wallet for Coldcard {
         self.machine.reset(rsemu::core::device::ResetKind::Cold);
         self.refresh();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn q1_keys_are_physical_positions() {
+        assert_eq!(q1_key(u32::from('q')), Some("q"));
+        assert_eq!(q1_key(u32::from('7')), Some("7"));
+        assert_eq!(q1_key(u32::from(' ')), Some("space"));
+        assert_eq!(q1_key(u32::from('\'')), Some("quote"));
+        assert_eq!(q1_key(KEY_BASE + 5), Some("enter"));
+        assert_eq!(q1_key(KEY_BASE + 7), Some("delete"));
+        assert_eq!(q1_key(KEY_BASE + 14), Some("lamp"));
+        // No modifier logic: an upper-case letter is not a key, nor is POWER
+        // (off the matrix) or a code past the table.
+        assert_eq!(q1_key(u32::from('Q')), None);
+        assert_eq!(q1_key(KEY_BASE + 11), None);
+        assert_eq!(q1_key(KEY_BASE + 15), None);
+    }
+
+    #[test]
+    fn q1_glass_turns_and_un_inverts_the_frame_memory() {
+        // A 2-wide, 3-tall frame memory; each pixel's value is its index.
+        let frame: Vec<u8> = (0..6u8).flat_map(|i| [i, i, i, 0xff]).collect();
+        let mut out = Vec::new();
+        q1_glass(&frame, 2, &mut out);
+        // The view is 3 wide and 2 tall; view (x, y) = memory (1 - y, x).
+        let at = |x: usize, y: usize| 255 - out[(y * 3 + x) * 4];
+        assert_eq!(at(0, 0), 1);
+        assert_eq!(at(2, 0), 5);
+        assert_eq!(at(0, 1), 0);
+        assert_eq!(out[3], 0xff);
     }
 }

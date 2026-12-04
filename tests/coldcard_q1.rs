@@ -1,0 +1,83 @@
+//! The Coldcard Q board: it composes, realizes and runs.
+//!
+//! Vendor firmware is never committed (CLAUDE.md), so the CI test boots a
+//! synthetic factory-shaped image. A stock Q factory image can be pointed at
+//! with `WLTEMU_Q1_FACTORY_DFU`.
+
+#![cfg(feature = "coldcard")]
+
+use wltemu::wallet::{InputEvent, open};
+
+/// A DfuSe file with these elements in one target (ST UM0391, as the
+/// parser's own tests build it).
+fn dfuse(elements: &[(u32, &[u8])]) -> Vec<u8> {
+    let mut el = Vec::new();
+    for (address, data) in elements {
+        el.extend_from_slice(&address.to_le_bytes());
+        el.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        el.extend_from_slice(data);
+    }
+    let mut t = b"Target".to_vec();
+    t.push(0);
+    t.extend_from_slice(&0u32.to_le_bytes());
+    t.extend_from_slice(&[0u8; 255]);
+    t.extend_from_slice(&(el.len() as u32).to_le_bytes());
+    t.extend_from_slice(&(elements.len() as u32).to_le_bytes());
+    t.extend_from_slice(&el);
+    let mut f = b"DfuSe\x01".to_vec();
+    f.extend_from_slice(&((11 + t.len()) as u32).to_le_bytes());
+    f.push(1);
+    f.extend_from_slice(&t);
+    f.extend_from_slice(&[0, 0, 0x11, 0xdf, 0x83, 0x04, 0x1a, 0x01]);
+    f.extend_from_slice(b"UFD\x10");
+    let mut crc = 0xFFFF_FFFFu32;
+    for &b in &f {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    f.extend_from_slice(&crc.to_le_bytes());
+    f
+}
+
+#[test]
+fn the_q_board_builds_and_runs_a_synthetic_image() {
+    let mut boot = vec![0xFFu8; 0x104];
+    boot[0..4].copy_from_slice(&0x200a_0000u32.to_le_bytes());
+    boot[4..8].copy_from_slice(&0x0800_0101u32.to_le_bytes());
+    boot[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+    let img = dfuse(&[(0x0802_0000, &[0u8; 16]), (0x0800_0000, &boot)]);
+    let mut w = open("coldcard-q1", &img).expect("board builds");
+    w.run_for(5_000_000).expect("runs");
+    // The landscape view of the 240x320 glass.
+    let f = w.frame();
+    assert_eq!((f.width, f.height), (320, 240));
+    assert_eq!(f.rgba.len(), 320 * 240 * 4);
+    w.input(InputEvent::Key {
+        code: u32::from('q'),
+        down: true,
+    });
+    w.run_for(1_000_000).expect("runs with a key held");
+    let d = w.diag();
+    assert!(d.contains("pc=0x08000100"), "{d}");
+    assert!(d.contains("secrets=blank"), "{d}");
+    assert_eq!(w.entropy().len(), 3);
+}
+
+/// A stock Q factory image boots its bootloader, which provisions SE2 and
+/// writes the pairing secret. Runs only with `WLTEMU_Q1_FACTORY_DFU`.
+#[test]
+fn a_stock_q_bootloader_provisions_and_draws() {
+    let Some(path) = std::env::var_os("WLTEMU_Q1_FACTORY_DFU") else {
+        return;
+    };
+    let img = std::fs::read(path).unwrap();
+    let mut w = open("coldcard-q1", &img).unwrap();
+    for _ in 0..20 {
+        w.run_for(100_000_000).unwrap();
+    }
+    let f = w.frame();
+    assert!(f.rgba.chunks(4).any(|p| p[0] > 64), "blank: {}", w.diag());
+    assert!(!w.diag().contains("secrets=blank"), "{}", w.diag());
+}

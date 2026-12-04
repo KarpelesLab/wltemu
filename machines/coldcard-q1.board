@@ -1,0 +1,144 @@
+  # Coldcard Q: the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32l4s5` machine by src/board (board::compose),
+  # as the Mk4 is; UART4 is re-pointed at SE1's link by the same edit in
+  # src/wallet/coldcard.rs. The Q is Mk4-class (SE1, SE2, PSRAM, NFC on the
+  # same buses) with its own front: an ST7789 LCD on SPI1 instead of the OLED,
+  # a 10x6 QWERTY matrix instead of the numpad, a QR scanner, a battery, and an
+  # STM32C011 "GPU" co-processor that draws the cursor and the busy bar.
+  #
+  # Sources, all clean-room (CLAUDE.md): ../coldcard/hw-reference gpio.md (the
+  # Q pin map, the I2C buses), display.md (the ST7789 and its bring-up),
+  # input.md (the keyboard matrix and its decode), gpu.md (the co-processor and
+  # the LCD-bus arbitration), power.md (the straps and the power pins), qr.md,
+  # storage.md and secure-elements.md.
+  #
+  # Not here yet:
+  #   * The GPU co-processor. Its firmware ships inside the Q's main firmware
+  #     and is installed through the C011's ST ROM bootloader (gpu.md), which
+  #     rsemu does not model. With no part at 0x64/0x65 the stock firmware takes
+  #     its documented "co-MCU absent" path: no cursor, no busy bar, the main MCU
+  #     keeps the LCD (gpu.md, "Probe / absent behaviour"). G_BUSY (PE2) reads
+  #     its pull-down, so taking the bus never waits.
+  #   * LCD_TEAR (PB11): rsemu's st77xx does not drive its TE pin, so the
+  #     ~61 Hz tear interrupt the keyboard scan is clocked from never fires.
+  #   * The QR scanner on USART2: the port is a plain character port, nothing
+  #     answers on it.
+  #   * VIN_SENSE (PA1, ADC), PWR_BTN (PB12), TURN_OFF (PC0): the board runs on
+  #     USB power (NOT_BATTERY high), the power button is never pressed, and a
+  #     power-off request does nothing.
+  #   * The second microSD slot (SD_MUX PC13): one card, on slot A.
+  #   * BL_ENABLE (PE3), the activity LEDs, NFC_ED (PD6), NFC_ACTIVE (PE4).
+
+  # -- LCD: ST7789, 320x240 RGB565 in landscape (MADCTL 60h), on SPI1 (SCK
+  # PA5, MOSI PA7), software CS PA4, D/C PA8, RESET PA6 (display.md).
+  object lcd "sitronix.st77xx" {
+    variant   = "st7789"
+    interface = "spi4"
+    width     = 240
+    height    = 320
+  }
+  wire spi1.sck  -> lcd.sck
+  wire spi1.mosi -> lcd.mosi
+  wire gpioa.p4  -> lcd.cs  { pull = "up" }
+  wire gpioa.p8  -> lcd.dc
+  wire gpioa.p6  -> lcd.res { pull = "up" }
+
+  # -- Straps and power-path inputs (power.md, gpu.md). Each net carries its
+  # resistor and nothing but the port drives it; the `wire.not`s are only
+  # sinks to hang the nets on.
+  #   REV_D (PC3): fitted on rev D and later, pulling it low.
+  #   NOT_BATTERY (PE7): high on external/USB power.
+  #   PWR_BTN (PB12): pulled up, not pressed.
+  #   G_BUSY (PE2): the GPU's busy line, pulled down; no GPU drives it.
+  object rev-d     "wire.not" { }
+  object not-batt  "wire.not" { }
+  object pwr-btn   "wire.not" { }
+  object gpu-busy  "wire.not" { }
+  wire gpioc.p3  -> rev-d.in    { pull = "down" }
+  wire gpioe.p7  -> not-batt.in { pull = "up" }
+  wire gpiob.p12 -> pwr-btn.in  { pull = "up" }
+  wire gpioe.p2  -> gpu-busy.in { pull = "down" }
+
+  # -- Keyboard: a 10x6 matrix, rows PD8, PD9, PD10, PD11, PD12, PD7 as
+  # open-drain outputs, columns PB0, PB1, PB2, PB5, PB8, PB9, PB10, PD13,
+  # PD14, PD15 as inputs with pull-ups (input.md). Key n is row n/10, column
+  # n%10, named by its base-layer legend; nine positions are not populated.
+  object keyboard "keypad.matrix" {
+    rows   = 6
+    cols   = 10
+    diodes = false
+    layout = "nfc,tab,qr,left,up,down,right,cancel,enter,n9,1,2,3,4,5,6,7,8,9,0,q,w,e,r,t,y,u,i,o,p,a,s,d,f,g,h,j,k,l,quote,z,x,c,v,b,n,m,comma,period,slash,lamp,shift,space,symbol,delete,n55,n56,n57,n58,n59"
+  }
+  wire gpiod.p8      -> keyboard.row0 { pull = "up" }
+  wire keyboard.row0 -> gpiod.in8
+  wire gpiod.p9      -> keyboard.row1 { pull = "up" }
+  wire keyboard.row1 -> gpiod.in9
+  wire gpiod.p10     -> keyboard.row2 { pull = "up" }
+  wire keyboard.row2 -> gpiod.in10
+  wire gpiod.p11     -> keyboard.row3 { pull = "up" }
+  wire keyboard.row3 -> gpiod.in11
+  wire gpiod.p12     -> keyboard.row4 { pull = "up" }
+  wire keyboard.row4 -> gpiod.in12
+  wire gpiod.p7      -> keyboard.row5 { pull = "up" }
+  wire keyboard.row5 -> gpiod.in7
+  wire gpiob.p0      -> keyboard.col0 { pull = "up" }
+  wire keyboard.col0 -> gpiob.in0
+  wire gpiob.p1      -> keyboard.col1 { pull = "up" }
+  wire keyboard.col1 -> gpiob.in1
+  wire gpiob.p2      -> keyboard.col2 { pull = "up" }
+  wire keyboard.col2 -> gpiob.in2
+  wire gpiob.p5      -> keyboard.col3 { pull = "up" }
+  wire keyboard.col3 -> gpiob.in5
+  wire gpiob.p8      -> keyboard.col4 { pull = "up" }
+  wire keyboard.col4 -> gpiob.in8
+  wire gpiob.p9      -> keyboard.col5 { pull = "up" }
+  wire keyboard.col5 -> gpiob.in9
+  wire gpiob.p10     -> keyboard.col6 { pull = "up" }
+  wire keyboard.col6 -> gpiob.in10
+  wire gpiod.p13     -> keyboard.col7 { pull = "up" }
+  wire keyboard.col7 -> gpiod.in13
+  wire gpiod.p14     -> keyboard.col8 { pull = "up" }
+  wire keyboard.col8 -> gpiod.in14
+  wire gpiod.p15     -> keyboard.col9 { pull = "up" }
+  wire keyboard.col9 -> gpiod.in15
+
+  # -- SE1: ATECC608B, single-wire, on the `se1` SWI link UART4 drives (PA0).
+  object se1 "atmel.atecc" {
+    clock     = hse / 8
+    part      = "atecc608b"
+    interface = "swi"
+    swi       = "se1"
+    seed      = seed
+  }
+
+  # -- SE2: DS28C36B at 0x1B on I2C2 (PB13/PB14), blank, as on the Mk4.
+  object se2 "maxim.ds28c36" {
+    clock = hse / 8
+    seed  = seed
+  }
+  wire i2c2.scl -> se2.scl  { pull = "up" }
+  wire se2.scl  -> i2c2.scl
+  wire i2c2.sda -> se2.sda  { pull = "up" }
+  wire se2.sda  -> i2c2.sda
+
+  # -- NFC: ST25DV64K on the bit-banged I2C1 (PB6 SCL, PB7 SDA), the bus the
+  # GPU would share at 0x64/0x65.
+  object nfc "st.st25dv" {
+    clock   = hse / 8
+    density = "64K"
+  }
+  wire gpiob.p6 -> nfc.scl  { pull = "up" }
+  wire nfc.scl  -> gpiob.in6
+  wire gpiob.p7 -> nfc.sda  { pull = "up" }
+  wire nfc.sda  -> gpiob.in7
+
+  # -- PSRAM: 8 MiB ESP-PSRAM64H on OCTOSPI1's port (storage.md).
+  object psram "psram.qspi" {
+    bus  = ospi-port1
+    cs   = 0
+    size = 8M
+  }
+
+  # -- microSD slot A on SDMMC1.
+  object card "sd.card" { drive = "sd", slot = sd-slot }

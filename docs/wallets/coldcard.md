@@ -108,7 +108,50 @@ rsemu 0.0.24, as of 2026-12-05:
   bootloader on both boards and checks that a screen is drawn and the
   secrets page is written.
 
-**Q** is not built yet.
+**Q** (`machines/coldcard-q1.board`), on rsemu 0.0.24, as of 2026-12-05:
+
+- The board is the Mk4's MCU, SE1, SE2, NFC and PSRAM wiring, plus:
+  - the ST7789 (`sitronix.st77xx`, 240×320 glass) on SPI1, with the same
+    CS/DC/RESET pins;
+  - the 10×6 keyboard matrix: rows PD8–PD12 and PD7, columns PB0, PB1, PB2,
+    PB5, PB8, PB9, PB10, PD13–PD15. Keys are named by their base legend, in
+    input.md's `kn = row*10 + col` order;
+  - straps: REV_D (PC3) low, as on rev D and later; NOT_BATTERY (PE7) high,
+    for USB power; PWR_BTN (PB12) released; G_BUSY (PE2) pulled down.
+- Keys arrive as `InputEvent::Key`, with the shared codes: the Unicode
+  scalar of a printable legend, or `0x110000` + n for the others. Each code
+  is one physical key, and the firmware does its own SHIFT/SYMBOL. POWER is
+  PWR_BTN, not a matrix key, and is not wired yet.
+- **The GPU co-processor is absent.** Its firmware ships inside the Q's main
+  firmware and is installed through the STM32C011's ST ROM I²C bootloader,
+  which rsemu does not model (rsemu#103).
+  With nothing at 0x64/0x65, stock firmware takes its documented "co-MCU
+  absent" path (gpu.md): no cursor and no busy bar, and the main MCU keeps
+  the LCD.
+- **The stock v1.5.3Q factory bootloader runs.** It provisions SE2, writes
+  the pairing secret, and stops for the same SE1 reason as the Mk4
+  (`secrets=no-se1-serial`, rsemu#76). It draws a clock icon and "SE Setup:
+  Wait…", but **the picture is not right yet**:
+  - the icon and text appear about four times across the width;
+  - anti-aliased pixels come out in false colours.
+
+  The cause is not established; the next suspect is how the RGB565 stream
+  reaches the controller.
+- The bootloader polls LCD_TEAR (PB11) before it draws: about 2 M GPIOB
+  reads in its first 0.7 s. rsemu's st77xx drives no TE pin (rsemu#99), and
+  the firmware clocks its keyboard scan from that interrupt, so **the
+  keyboard cannot work until #99 lands**.
+- The capture is turned to landscape and un-inverted in wltemu
+  (`q1_glass`). The panel is mounted landscape and driven with `MADCTL 60h`,
+  and the IPS glass needs `INVON`, which the model shows as an inversion.
+  This is a workaround until the st77xx can describe its glass (#99, last
+  paragraph).
+- Not modelled: the QR scanner (USART2 is a bare port), the battery
+  (VIN_SENSE ADC, TURN_OFF), the second SD slot (SD_MUX), the backlight and
+  the activity LEDs.
+- `tests/coldcard_q1.rs` builds and runs the board on a synthetic image in
+  CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock bootloader and
+  checks that it draws and writes the secrets page.
 
 ## rsemu work
 
@@ -118,6 +161,8 @@ rsemu 0.0.24, as of 2026-12-05:
 - ATECC608 over the UART-1-wire bridge (rsemu has `bus-swi`; check Mk3 wiring).
 - ST25DV is present; check the -64K variant's memory size.
 - PSRAM: `02h` in QPI mode is a quad write (rsemu#95).
+- ST7789: drive TE from a frame clock; describe the glass (rsemu#99).
+- STM32C011: the ST ROM I²C bootloader, for the Q GPU firmware install (rsemu#103).
 
 ## CatCard
 
@@ -128,4 +173,4 @@ bring-up firmware (PLAN §2.1).
 ## Open questions
 
 - Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
-- Q microSD slot count.
+- The Q's two microSD slots share SDMMC1 through SD_MUX (PC13); the board models slot A only.

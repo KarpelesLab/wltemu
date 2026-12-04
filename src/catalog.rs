@@ -373,7 +373,7 @@ pub static MODELS: &[Model] = &[
                 trng: false,
             },
             Chip {
-                part: "microSD x2 [?]",
+                part: "microSD x2",
                 role: "removable storage",
                 trng: false,
             },
@@ -397,7 +397,7 @@ pub static MODELS: &[Model] = &[
             },
             catcard("catcard-q1-"),
         ],
-        status: Status::Planned,
+        status: Status::Boots,
     },
     // ---- SatoshiLabs Trezor -----------------------------------------------
     // Every hardware fact below is pending a datasheet/teardown source in
