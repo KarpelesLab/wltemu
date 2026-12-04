@@ -1,0 +1,666 @@
+//! The automation driver: a Rust API over [`Wallet`] for scripts and tests.
+//!
+//! Everything here goes through the `Wallet` trait and nothing more specific
+//! (CLAUDE.md, "one code path"), so it drives every board the same way: a
+//! Coldcard keypad, a Trezor's two buttons, a touch screen. Time is the
+//! wallet's virtual time; nothing here reads a clock, so a run is a pure
+//! function of the wallet, its image and the calls made.
+//!
+//! ```no_run
+//! # fn demo(image: &[u8]) -> Result<(), wltemu::drive::DriveError> {
+//! use wltemu::drive::{Driver, Predicate, ms};
+//! let mut d = Driver::new(wltemu::wallet::open("coldcard-mk3", image)?);
+//! d.wait_until(&Predicate::Lit, ms(30_000))?;
+//! d.press("ok")?;
+//! d.expect(&Predicate::Changed)?;
+//! # Ok(()) }
+//! ```
+//!
+//! On top: [`script`], the line-based scenario format; [`glyph`], reading
+//! text off the screen with templates learned from emulator renders;
+//! [`png`], screenshots; [`report`], JSON / JUnit / contact sheets for the
+//! matrix runner. `docs/automation.md` is the user guide.
+
+use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
+
+use crate::catalog::Input;
+use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
+
+pub mod glyph;
+pub mod png;
+pub mod report;
+pub mod script;
+
+use glyph::{Bitmap, Font};
+
+/// Nanoseconds in `n` milliseconds.
+pub const fn ms(n: u64) -> u64 {
+    n * 1_000_000
+}
+
+/// What went wrong while driving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DriveError {
+    /// The wallet (the emulator under it) failed.
+    Wallet(crate::Error),
+    /// The model has no key with this label.
+    UnknownKey(String),
+    /// The model has no input that can type this character.
+    CannotType(char),
+    /// A screen condition did not hold within its time.
+    Timeout {
+        /// The condition, as written.
+        what: String,
+        /// Virtual time waited, in nanoseconds.
+        waited_ns: u64,
+        /// What the screen showed at the end (hash, text if a font is set).
+        seen: String,
+    },
+    /// A condition did not hold.
+    Failed {
+        /// The condition, as written.
+        what: String,
+        /// What was seen instead.
+        seen: String,
+    },
+    /// A text condition was used with no glyph font loaded.
+    NoFont,
+    /// Something this wallet or driver cannot do (yet).
+    Unsupported(String),
+}
+
+impl fmt::Display for DriveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DriveError::Wallet(e) => write!(f, "{e}"),
+            DriveError::UnknownKey(k) => write!(f, "this model has no key {k:?}"),
+            DriveError::CannotType(c) => write!(f, "this model has no key that types {c:?}"),
+            DriveError::Timeout {
+                what,
+                waited_ns,
+                seen,
+            } => write!(
+                f,
+                "timed out after {} ms waiting for {what}; screen: {seen}",
+                waited_ns / 1_000_000
+            ),
+            DriveError::Failed { what, seen } => write!(f, "expected {what}; screen: {seen}"),
+            DriveError::NoFont => f.write_str("text matching needs a glyph font (`font <file>`)"),
+            DriveError::Unsupported(w) => write!(f, "unsupported: {w}"),
+        }
+    }
+}
+
+impl core::error::Error for DriveError {}
+
+impl From<crate::Error> for DriveError {
+    fn from(e: crate::Error) -> Self {
+        DriveError::Wallet(e)
+    }
+}
+
+/// A rectangle of the screen, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    /// Left.
+    pub x: u16,
+    /// Top.
+    pub y: u16,
+    /// Width.
+    pub w: u16,
+    /// Height.
+    pub h: u16,
+}
+
+/// A condition on the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Predicate {
+    /// The whole frame hashes to this ([`frame_hash`]).
+    Hash(u64),
+    /// A region hashes to this.
+    RegionHash(Rect, u64),
+    /// The frame differs from the one at the last [`Driver::mark`].
+    Changed,
+    /// A region differs from what it was at the last mark.
+    RegionChanged(Rect),
+    /// Some pixel differs from the background (the screen shows anything).
+    Lit,
+    /// Text read with the loaded font contains this (see
+    /// [`text_matches`]).
+    Text(String),
+    /// Text inside a region contains this.
+    RegionText(Rect, String),
+    /// The opposite.
+    Not(Box<Predicate>),
+}
+
+impl fmt::Display for Predicate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let r = |r: &Rect| format!("region {} {} {} {}", r.x, r.y, r.w, r.h);
+        match self {
+            Predicate::Hash(h) => write!(f, "screen == {h:016x}"),
+            Predicate::RegionHash(rc, h) => write!(f, "{} == {h:016x}", r(rc)),
+            Predicate::Changed => f.write_str("screen changed"),
+            Predicate::RegionChanged(rc) => write!(f, "{} changed", r(rc)),
+            Predicate::Lit => f.write_str("screen lit"),
+            Predicate::Text(t) => write!(f, "screen ~ {t:?}"),
+            Predicate::RegionText(rc, t) => write!(f, "{} ~ {t:?}", r(rc)),
+            Predicate::Not(p) => write!(f, "not {p}"),
+        }
+    }
+}
+
+/// FNV-1a (64-bit) over the frame's size and pixels. A fingerprint for
+/// equality checks, not a cryptographic hash.
+pub fn frame_hash(f: &Frame<'_>) -> u64 {
+    region_hash(
+        f,
+        Rect {
+            x: 0,
+            y: 0,
+            w: f.width,
+            h: f.height,
+        },
+    )
+}
+
+/// FNV-1a (64-bit) over a region's size and pixels (clipped to the frame).
+pub fn region_hash(f: &Frame<'_>, r: Rect) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut eat = |b: u8| {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    for b in r.w.to_le_bytes().into_iter().chain(r.h.to_le_bytes()) {
+        eat(b);
+    }
+    let (fw, fh) = (usize::from(f.width), usize::from(f.height));
+    for y in usize::from(r.y)..(usize::from(r.y) + usize::from(r.h)).min(fh) {
+        for x in usize::from(r.x)..(usize::from(r.x) + usize::from(r.w)).min(fw) {
+            let i = (y * fw + x) * 4;
+            for &b in f.rgba.get(i..i + 3).unwrap_or(&[0; 3]) {
+                eat(b);
+            }
+        }
+    }
+    h
+}
+
+/// Whether text read off the screen contains `needle`: on one line as
+/// read, or, failing that, anywhere in the screen's text with all whitespace
+/// removed (so a phrase broken over two lines, or a space width the font got
+/// wrong, still matches).
+pub fn text_matches(lines: &[String], needle: &str) -> bool {
+    if lines.iter().any(|l| l.contains(needle)) {
+        return true;
+    }
+    let squash = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    let all: String = lines.iter().map(|l| squash(l)).collect();
+    all.contains(&squash(needle))
+}
+
+/// Drives one wallet.
+#[derive(Debug)]
+pub struct Driver {
+    wallet: Box<dyn Wallet>,
+    now_ns: u64,
+    /// How long a key stays down in [`Driver::press`], and the pause after.
+    pub key_down_ns: u64,
+    /// The pause after a key is released.
+    pub key_gap_ns: u64,
+    /// The slice [`Driver::wait_until`] advances by between checks.
+    pub poll_ns: u64,
+    font: Option<Font>,
+    mark_rgba: Vec<u8>,
+    entropy_mark: Vec<EntropyCount>,
+}
+
+impl Driver {
+    /// Take over a wallet. Its screen now is the first mark.
+    pub fn new(wallet: Box<dyn Wallet>) -> Driver {
+        let n = wallet.entropy().len();
+        let mut d = Driver {
+            wallet,
+            now_ns: 0,
+            key_down_ns: ms(80),
+            key_gap_ns: ms(120),
+            poll_ns: ms(10),
+            font: None,
+            mark_rgba: Vec::new(),
+            entropy_mark: alloc::vec![EntropyCount::default(); n],
+        };
+        d.mark();
+        d
+    }
+
+    /// The wallet.
+    pub fn wallet(&self) -> &dyn Wallet {
+        self.wallet.as_ref()
+    }
+
+    /// The wallet, mutably (for what the driver does not wrap, such as USB).
+    pub fn wallet_mut(&mut self) -> &mut dyn Wallet {
+        self.wallet.as_mut()
+    }
+
+    /// Give the wallet back.
+    pub fn into_wallet(self) -> Box<dyn Wallet> {
+        self.wallet
+    }
+
+    /// Virtual time since the driver took over, in nanoseconds.
+    pub fn now_ns(&self) -> u64 {
+        self.now_ns
+    }
+
+    /// Use this font for text conditions.
+    pub fn set_font(&mut self, font: Option<Font>) {
+        self.font = font;
+    }
+
+    /// The font in use.
+    pub fn font(&self) -> Option<&Font> {
+        self.font.as_ref()
+    }
+
+    /// Advance virtual time.
+    pub fn run(&mut self, ns: u64) -> Result<(), DriveError> {
+        self.wallet.run_for(ns)?;
+        self.now_ns += ns;
+        Ok(())
+    }
+
+    /// The current frame.
+    pub fn frame(&self) -> Frame<'_> {
+        self.wallet.frame()
+    }
+
+    /// [`frame_hash`] of the current frame.
+    pub fn frame_hash(&self) -> u64 {
+        frame_hash(&self.wallet.frame())
+    }
+
+    /// [`region_hash`] of a region of the current frame.
+    pub fn region_hash(&self, r: Rect) -> u64 {
+        region_hash(&self.wallet.frame(), r)
+    }
+
+    /// The current frame as a PNG file.
+    pub fn png(&self) -> Vec<u8> {
+        let f = self.wallet.frame();
+        png::encode(u32::from(f.width), u32::from(f.height), f.rgba)
+    }
+
+    /// The current frame as a binary picture.
+    pub fn bitmap(&self) -> Bitmap {
+        let f = self.wallet.frame();
+        Bitmap::from_rgba(usize::from(f.width), usize::from(f.height), f.rgba)
+    }
+
+    /// The text on the screen, line by line, with the loaded font.
+    pub fn text(&self) -> Result<Vec<String>, DriveError> {
+        let font = self.font.as_ref().ok_or(DriveError::NoFont)?;
+        Ok(font.read(&self.bitmap()))
+    }
+
+    /// Remember the current screen (for `changed`) and entropy counters (for
+    /// [`Driver::entropy_since_mark`]). Every input call marks first.
+    pub fn mark(&mut self) {
+        self.mark_rgba.clear();
+        self.mark_rgba.extend_from_slice(self.wallet.frame().rgba);
+    }
+
+    /// Remember the entropy counters now.
+    pub fn mark_entropy(&mut self) {
+        self.entropy_mark = self.wallet.entropy();
+    }
+
+    /// Entropy counters, per [`crate::catalog::Model::entropy_sources`].
+    pub fn entropy(&self) -> Vec<EntropyCount> {
+        self.wallet.entropy()
+    }
+
+    /// Entropy drawn since [`Driver::mark_entropy`] (or the start).
+    pub fn entropy_since_mark(&self) -> Vec<EntropyCount> {
+        self.wallet
+            .entropy()
+            .iter()
+            .zip(
+                self.entropy_mark
+                    .iter()
+                    .chain(core::iter::repeat(&EntropyCount::default())),
+            )
+            .map(|(n, m)| EntropyCount {
+                draws: n.draws - m.draws,
+                delivered: n.delivered - m.delivered,
+                internal: n.internal - m.internal,
+            })
+            .collect()
+    }
+
+    /// The index of a key by its label (case-insensitive), across the
+    /// model's buttons and keypads.
+    pub fn key_index(&self, label: &str) -> Option<u8> {
+        let mut i = 0usize;
+        for inp in self.wallet.model().input {
+            if let Input::Buttons(l) | Input::Keypad(l) = inp {
+                for k in l.iter() {
+                    if k.eq_ignore_ascii_case(label) {
+                        return u8::try_from(i).ok();
+                    }
+                    i += 1;
+                }
+            }
+        }
+        None
+    }
+
+    fn button(&mut self, label: &str, down: bool) -> Result<(), DriveError> {
+        let index = self
+            .key_index(label)
+            .ok_or_else(|| DriveError::UnknownKey(label.into()))?;
+        self.wallet.input(InputEvent::Button { index, down });
+        Ok(())
+    }
+
+    /// Put a key down (and keep it down).
+    pub fn hold(&mut self, label: &str) -> Result<(), DriveError> {
+        self.mark();
+        self.button(label, true)
+    }
+
+    /// Let a key up.
+    pub fn release(&mut self, label: &str) -> Result<(), DriveError> {
+        self.button(label, false)
+    }
+
+    /// Press and release a key: down for [`Driver::key_down_ns`], then a
+    /// pause of [`Driver::key_gap_ns`].
+    pub fn press(&mut self, label: &str) -> Result<(), DriveError> {
+        self.hold(label)?;
+        self.run(self.key_down_ns)?;
+        self.release(label)?;
+        self.run(self.key_gap_ns)
+    }
+
+    /// Tap the touch panel at (x, y).
+    pub fn touch(&mut self, x: u16, y: u16) -> Result<(), DriveError> {
+        if !self
+            .wallet
+            .model()
+            .input
+            .iter()
+            .any(|i| matches!(i, Input::Touch(_)))
+        {
+            return Err(DriveError::Unsupported(
+                "this model has no touch panel".into(),
+            ));
+        }
+        self.mark();
+        self.wallet.input(InputEvent::Touch { x, y, down: true });
+        self.run(self.key_down_ns)?;
+        self.wallet.input(InputEvent::Touch { x, y, down: false });
+        self.run(self.key_gap_ns)
+    }
+
+    /// Type text: each character is a key whose label is that character
+    /// (a keypad digit), or a keyboard key on a model with a keyboard.
+    pub fn type_text(&mut self, text: &str) -> Result<(), DriveError> {
+        let keyboard = self
+            .wallet
+            .model()
+            .input
+            .iter()
+            .any(|i| matches!(i, Input::Keyboard));
+        for c in text.chars() {
+            let mut buf = [0u8; 4];
+            let s = c.encode_utf8(&mut buf);
+            if self.key_index(s).is_some() {
+                self.press(s)?;
+            } else if keyboard {
+                self.mark();
+                let code = c as u32;
+                self.wallet.input(InputEvent::Key { code, down: true });
+                self.run(self.key_down_ns)?;
+                self.wallet.input(InputEvent::Key { code, down: false });
+                self.run(self.key_gap_ns)?;
+            } else {
+                return Err(DriveError::CannotType(c));
+            }
+        }
+        Ok(())
+    }
+
+    fn mark_frame(&self) -> Frame<'_> {
+        let f = self.wallet.frame();
+        Frame {
+            rgba: if self.mark_rgba.len() == f.rgba.len() {
+                &self.mark_rgba
+            } else {
+                &[]
+            },
+            ..f
+        }
+    }
+
+    /// Whether `p` holds now.
+    pub fn check(&self, p: &Predicate) -> Result<bool, DriveError> {
+        let f = self.wallet.frame();
+        Ok(match p {
+            Predicate::Hash(h) => frame_hash(&f) == *h,
+            Predicate::RegionHash(r, h) => region_hash(&f, *r) == *h,
+            Predicate::Changed => f.rgba != self.mark_frame().rgba,
+            Predicate::RegionChanged(r) => {
+                region_hash(&f, *r) != region_hash(&self.mark_frame(), *r)
+            }
+            Predicate::Lit => self.bitmap().ink.iter().any(|&b| b),
+            Predicate::Text(t) => text_matches(&self.text()?, t),
+            Predicate::RegionText(r, t) => {
+                let font = self.font.as_ref().ok_or(DriveError::NoFont)?;
+                let bm = self.bitmap().crop(
+                    usize::from(r.x),
+                    usize::from(r.y),
+                    usize::from(r.w),
+                    usize::from(r.h),
+                );
+                text_matches(&font.read(&bm), t)
+            }
+            Predicate::Not(p) => !self.check(p)?,
+        })
+    }
+
+    /// A one-line description of the screen for error messages: its hash, and
+    /// its text when a font is loaded.
+    pub fn describe(&self) -> String {
+        let mut s = format!("hash {:016x}", self.frame_hash());
+        if let Ok(t) = self.text() {
+            let t: Vec<&str> = t
+                .iter()
+                .map(String::as_str)
+                .filter(|l| !l.is_empty())
+                .collect();
+            s += &format!(", text {:?}", t.join(" | "));
+        }
+        s
+    }
+
+    /// Fail unless `p` holds now.
+    pub fn expect(&self, p: &Predicate) -> Result<(), DriveError> {
+        if self.check(p)? {
+            Ok(())
+        } else {
+            Err(DriveError::Failed {
+                what: format!("{p}"),
+                seen: self.describe(),
+            })
+        }
+    }
+
+    /// Run until `p` holds, checking every [`Driver::poll_ns`] (and only
+    /// when the frame changed, for conditions on the frame alone), for at
+    /// most `timeout_ns` of virtual time. Returns the time it took.
+    pub fn wait_until(&mut self, p: &Predicate, timeout_ns: u64) -> Result<u64, DriveError> {
+        let start = self.now_ns;
+        let mut seen_gen = None;
+        loop {
+            let g = self.wallet.frame().generation;
+            if seen_gen != Some(g) {
+                seen_gen = Some(g);
+                if self.check(p)? {
+                    return Ok(self.now_ns - start);
+                }
+            }
+            let waited = self.now_ns - start;
+            if waited >= timeout_ns {
+                return Err(DriveError::Timeout {
+                    what: format!("{p}"),
+                    waited_ns: waited,
+                    seen: self.describe(),
+                });
+            }
+            self.run(self.poll_ns.min(timeout_ns - waited))?;
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::catalog::{self, Model};
+
+    /// A wallet that draws, in the toy font, the keys pressed so far.
+    #[derive(Debug)]
+    pub(crate) struct Fake {
+        pub model: &'static Model,
+        pub typed: String,
+        pub rgba: Vec<u8>,
+        pub generation: u64,
+        pub t: u64,
+        pub rng: u64,
+        /// Draw "HI" this many ns after start.
+        pub boot_ns: u64,
+    }
+
+    impl Fake {
+        pub(crate) fn new() -> Fake {
+            Fake {
+                model: catalog::model("coldcard-mk3").unwrap(),
+                typed: String::new(),
+                rgba: alloc::vec![0; 128 * 64 * 4],
+                generation: 0,
+                t: 0,
+                rng: 0,
+                boot_ns: ms(500),
+            }
+        }
+        fn redraw(&mut self) {
+            let mut text = String::new();
+            if self.t >= self.boot_ns {
+                text.push_str("HI");
+            }
+            let shown: String = self
+                .typed
+                .chars()
+                .map(|c| match c {
+                    '1' => 'O',
+                    '2' => 'K',
+                    _ => '-',
+                })
+                .collect();
+            self.rgba = glyph::tests::render(128, 64, &[(2, 2, &text), (2, 20, &shown)]);
+            self.generation += 1;
+        }
+    }
+
+    impl Wallet for Fake {
+        fn model(&self) -> &'static Model {
+            self.model
+        }
+        fn run_for(&mut self, ns: u64) -> crate::Result<()> {
+            let before = self.t >= self.boot_ns;
+            self.t += ns;
+            self.rng += ns / 1_000_000;
+            if before != (self.t >= self.boot_ns) {
+                self.redraw();
+            }
+            Ok(())
+        }
+        fn frame(&self) -> Frame<'_> {
+            Frame {
+                width: 128,
+                height: 64,
+                rgba: &self.rgba,
+                generation: self.generation,
+            }
+        }
+        fn input(&mut self, ev: InputEvent) {
+            if let InputEvent::Button { index, down: true } = ev {
+                let l = match self.model.input[0] {
+                    Input::Keypad(l) => l[usize::from(index)],
+                    _ => "?",
+                };
+                self.typed.push(l.chars().next().unwrap_or('?'));
+                self.redraw();
+            }
+        }
+        fn entropy(&self) -> Vec<EntropyCount> {
+            alloc::vec![
+                EntropyCount {
+                    draws: self.rng,
+                    delivered: self.rng * 4,
+                    internal: 0
+                },
+                EntropyCount::default()
+            ]
+        }
+        fn usb_take(&mut self) -> Box<[u8]> {
+            Box::new([])
+        }
+        fn usb_send(&mut self, _: &[u8]) {}
+    }
+
+    pub(crate) fn font() -> Font {
+        let mut f = Font::default();
+        let px = glyph::tests::render(64, 8, &[(1, 1, "HI OK-")]);
+        f.learn(&Bitmap::from_rgba(64, 8, &px), None, &["HI OK-"], false)
+            .unwrap();
+        f
+    }
+
+    #[test]
+    fn waits_presses_and_reads() {
+        let mut d = Driver::new(Box::new(Fake::new()));
+        assert!(!d.check(&Predicate::Lit).unwrap());
+        assert_eq!(d.text(), Err(DriveError::NoFont));
+        d.set_font(Some(font()));
+        let took = d
+            .wait_until(&Predicate::Text("HI".into()), ms(2000))
+            .unwrap();
+        assert_eq!(took, ms(500));
+        d.press("1").unwrap();
+        d.press("OK").unwrap();
+        d.expect(&Predicate::Changed).unwrap();
+        assert_eq!(d.text().unwrap(), ["HI", "O-"]);
+        d.type_text("21").unwrap();
+        assert_eq!(d.text().unwrap(), ["HI", "O-KO"]);
+        assert_eq!(d.type_text("a"), Err(DriveError::CannotType('a')));
+        assert!(matches!(d.press("enter"), Err(DriveError::UnknownKey(_))));
+        let h = d.frame_hash();
+        d.expect(&Predicate::Hash(h)).unwrap();
+        assert!(d.expect(&Predicate::Hash(h ^ 1)).is_err());
+        let e = d
+            .wait_until(&Predicate::Text("nope".into()), ms(100))
+            .unwrap_err();
+        assert!(matches!(e, DriveError::Timeout { .. }), "{e}");
+        assert!(d.entropy()[0].draws > 0);
+        assert!(touch_is_refused(&mut d));
+    }
+
+    fn touch_is_refused(d: &mut Driver) -> bool {
+        matches!(d.touch(1, 1), Err(DriveError::Unsupported(_)))
+    }
+}
