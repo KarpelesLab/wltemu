@@ -119,9 +119,19 @@ fn run(model: &str, path: &str, ms: u64) -> ExitCode {
     if std::env::var_os("WLTEMU_PROFILE").is_some() {
         return profile(w.as_mut(), ms, started);
     }
+    // `WLTEMU_REPLUG=1500,4000`: power-cycle the wallet at those instants (ms).
+    let replug: Vec<u64> = std::env::var("WLTEMU_REPLUG")
+        .ok()
+        .map(|s| s.split(',').filter_map(|t| t.trim().parse().ok()).collect())
+        .unwrap_or_default();
     // In 10 ms slices, so a framework error is reported near where it happened.
     let mut done = 0;
     while done < ms {
+        if replug.contains(&done)
+            && let Err(e) = w.power_cycle()
+        {
+            eprintln!("at {done} ms: {e}");
+        }
         let step = (ms - done).min(10);
         if let Err(e) = w.run_for(step * 1_000_000) {
             eprintln!("at {done} ms: {e}");
@@ -145,7 +155,8 @@ fn run(model: &str, path: &str, ms: u64) -> ExitCode {
 }
 
 /// The screen in the terminal: two pixel rows per character cell, lit where
-/// the pixel is brighter than mid-grey. Enough to read a 128x64 OLED.
+/// the pixel is not near black (a dim OLED contrast, such as the Mk5's, still
+/// shows). Enough to read a 128x64 OLED.
 fn print_frame(f: &wltemu::wallet::Frame<'_>) {
     let (w, h) = (usize::from(f.width), usize::from(f.height));
     let lit = |x: usize, y: usize| {
@@ -153,7 +164,7 @@ fn print_frame(f: &wltemu::wallet::Frame<'_>) {
         y < h
             && f.rgba
                 .get(i..i + 3)
-                .is_some_and(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]) > 384)
+                .is_some_and(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]) > 96)
     };
     println!("+{}+", "-".repeat(w));
     for y in (0..h).step_by(2) {

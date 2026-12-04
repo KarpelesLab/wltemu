@@ -151,6 +151,12 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn usb_take(&mut self) -> Box<[u8]>;
     /// Send bytes to the device over USB.
     fn usb_send(&mut self, data: &[u8]);
+    /// Unplug and replug: a power-on reset that keeps what is non-volatile
+    /// (flash, secure-element EEPROM) and loses the rest. A Coldcard asks for
+    /// it after provisioning its secure elements ("Replug").
+    fn power_cycle(&mut self) -> Result<()> {
+        Err(Error::Unimplemented("power cycle on this board"))
+    }
 }
 
 /// Build a wallet of model `id` and program `image` into it.
