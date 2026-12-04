@@ -160,7 +160,7 @@ png     after-pin.png
 | `run <time>` | advance virtual time |
 | `press <key>`, `hold <key>`, `release <key>` | keys by label |
 | `type <text>` | one key per character |
-| `touch <x> <y>` | tap the touch panel |
+| `touch <x> <y> [<time>]` | tap the touch panel (with a time: hold it that long, e.g. "hold to confirm") |
 | `swipe <x0> <y0> <x1> <y1> [<time>]` | drag across it (default 300 ms, 16 steps), then lift |
 | `wait <cond> within <time>` (`boot until <cond> within <time>`) | run until the condition holds |
 | `expect <cond> [within <time>]` | check now (or wait) |

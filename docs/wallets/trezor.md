@@ -111,7 +111,7 @@ reaches its home screen after ~3 s of virtual time, ~20 s of host time;
 - Frame (SSD1306 on SPI1), the two buttons (`left`, `right`), the RNG's
   entropy meter (`rng`), `diag()` (core registers, boot mode and bootloader
   version, USB state).
-- USB: the shared host (`trezor/usb.rs`) enumerates the OTG FS device
+- USB: the shared host (`wallet/usb.rs`) enumerates the OTG FS device
   (reset, device descriptor, `SET_ADDRESS`, configuration,
   `SET_CONFIGURATION`) and then moves 64-byte packets on the first IN/OUT
   endpoints through `usb_send`/`usb_take`; `usb_ready` says when it is

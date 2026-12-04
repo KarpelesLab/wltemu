@@ -40,7 +40,7 @@ The four scenarios:
 | wallet | onboarding | restore | passphrase | signing | blocked on |
 |---|---|---|---|---|---|
 | Trezor Model One (T1B1) | **runs** | **runs** | **runs** | **runs** | — (see the T1 table for per-release results) |
-| Trezor Model T (T2T1) | next | next | next | next | swipes in the driver; the post-"Done" stall in `ResetDevice` (open, docs/wallets/trezor.md) |
+| Trezor Model T (T2T1) | draft, runs to the backup check | next | next | next | reading anti-aliased text on coloured buttons (glyph matcher); ~35-50 s of virtual "Processing" per seed operation |
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
 | Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | no board: TrustZone U585 (rsemu#117), DMA2D (rsemu#102), OPTIGA |
 | Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |
@@ -70,8 +70,19 @@ Results across releases: docs/wallets/trezor.md, *Scenarios*.
 ## Trezor Model T (T2T1): next
 
 Same bridge and the same host tool: the board's USB enumerates as the T1's
-does (`1209:53c1`, shared host in `trezor/usb.rs`), and trezorctl answers
-over UDP with no change. What differs is the device side:
+does (`1209:53c1`, shared host in `wallet/usb.rs`), and trezorctl answers
+over UDP with no change (`get-features`, `device setup`). A scenario names
+the bootloader with `bootloader auto` (the version releases.json gives,
+fetched from data.trezor.io/bootloader/t2t1/). `scenarios/trezor-t2t1/
+onboarding.wlt` (draft) already runs on 2.13.1 through wallet creation, the
+backup intro, the three word pages (swipes) and "hold to confirm"
+(`touch x y 2500ms`), to the "Check wallet backup" quiz. What stops it is
+reading: the TFT's fonts are anti-aliased, so dark text on the light answer
+buttons breaks into fragments when binarised against the panel's black, and
+the page dots join the word lines unless kept out of the region. The next
+step is in the glyph matcher (binarise a bar against its own colour, which
+needs the frame's luminance kept beside the ink), not in the emulator. What
+differs from the T1 on the device side:
 
 | scenario | how it will be driven | needs (beyond the T1's) |
 |---|---|---|

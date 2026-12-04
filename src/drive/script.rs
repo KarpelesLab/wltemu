@@ -450,7 +450,15 @@ fn command(w: &[String]) -> Result<Command, String> {
                 x.parse().map_err(|_| "touch wants x y")?,
                 y.parse().map_err(|_| "touch wants x y")?,
             ),
-            _ => return Err("touch wants x y".into()),
+            // `touch x y <time>`: a long press (a finger that stays put).
+            [_, x, y, t] => {
+                let (x, y) = (
+                    x.parse().map_err(|_| "touch wants x y [<time>]")?,
+                    y.parse().map_err(|_| "touch wants x y [<time>]")?,
+                );
+                Command::Swipe(x, y, x, y, dur(t)?)
+            }
+            _ => return Err("touch wants x y [<time>]".into()),
         },
         "swipe" => {
             let n = |k: usize| -> Result<u16, String> {
