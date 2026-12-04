@@ -5,6 +5,10 @@
 //! wltemu inspect <image>           identify and take apart a firmware image
 //! wltemu run <model> <image> [ms]  boot a wallet for `ms` of virtual time
 //!                                  (default 2000) and print its screen
+//!   [--card FILE|blank] [--bridge ckcc[:PATH]]
+//!                                  keep running, a microSD card in the
+//!                                  slot, USB bridged for host tools
+//!                                  (src/bin/wltemu/live.rs)
 //! wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...
 //!                                  the web UI with the emulator running
 //!                                  natively (src/serve/)
@@ -31,13 +35,13 @@ use std::process::ExitCode;
 
 #[path = "wltemu/mod.rs"]
 mod cmd;
-use cmd::{fw, glyphs, matrix, script};
+use cmd::{fw, glyphs, live, matrix, script};
 
 use wltemu::catalog::MODELS;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]...\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
+        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]...\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
     );
     ExitCode::from(2)
 }
@@ -62,6 +66,9 @@ fn main() -> ExitCode {
         Some("script") => return done(script::main(rest())),
         Some("matrix") => return done(matrix::main(rest())),
         Some("glyphs") => return done(glyphs::main(rest()).map(|()| true)),
+        Some("run") if args.iter().any(|a| a == "--bridge" || a == "--card") => {
+            return run_live(rest());
+        }
         _ => {}
     }
     match args
@@ -110,12 +117,49 @@ fn main() -> ExitCode {
     }
 }
 
+/// `run` with `--bridge SPEC` and/or `--card FILE`: the wallet keeps running
+/// (for `ms` if given, else until `quit`) with its USB bridged and the card
+/// in its slot (src/bin/wltemu/live.rs).
+fn run_live(mut args: Vec<String>) -> ExitCode {
+    let mut opts = match live::take_options(&mut args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return usage();
+        }
+    };
+    let (model, path) = match args.as_slice() {
+        [m, p] => (m.clone(), p.clone()),
+        [m, p, ms] => match ms.parse() {
+            Ok(ms) => {
+                opts.ms = Some(ms);
+                (m.clone(), p.clone())
+            }
+            Err(_) => return usage(),
+        },
+        _ => return usage(),
+    };
+    match open_cli(&model, &path) {
+        Ok(w) => live::serve(w, &opts),
+        Err(code) => code,
+    }
+}
+
 fn run(model: &str, path: &str, ms: u64) -> ExitCode {
+    let mut w = match open_cli(model, path) {
+        Ok(w) => w,
+        Err(code) => return code,
+    };
+    run_wallet(w.as_mut(), ms)
+}
+
+/// Build the wallet `run` runs: the image from `path`, `WLTEMU_BOOTLOADER`.
+fn open_cli(model: &str, path: &str) -> Result<Box<dyn wltemu::wallet::Wallet>, ExitCode> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("{path}: {e}");
-            return ExitCode::FAILURE;
+            return Err(ExitCode::FAILURE);
         }
     };
     // `WLTEMU_BOOTLOADER=<file>`: boot code for an image that carries none
@@ -129,20 +173,20 @@ fn run(model: &str, path: &str, ms: u64) -> ExitCode {
         Some(Ok(b)) => Some(b),
         Some(Err(e)) => {
             eprintln!("WLTEMU_BOOTLOADER: {e}");
-            return ExitCode::FAILURE;
+            return Err(ExitCode::FAILURE);
         }
         None => None,
     };
-    let mut w = match wltemu::wallet::open_with(model, &bytes, boot.as_deref()) {
-        Ok(w) => w,
-        Err(e) => {
-            eprintln!("{model}: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
+    wltemu::wallet::open_with(model, &bytes, boot.as_deref()).map_err(|e| {
+        eprintln!("{model}: {e}");
+        ExitCode::FAILURE
+    })
+}
+
+fn run_wallet(w: &mut dyn wltemu::wallet::Wallet, ms: u64) -> ExitCode {
     let started = std::time::Instant::now();
     if std::env::var_os("WLTEMU_PROFILE").is_some() {
-        return profile(w.as_mut(), ms, started);
+        return profile(w, ms, started);
     }
     // `WLTEMU_REPLUG=1500,4000`: power-cycle the wallet at those instants (ms).
     let replug: Vec<u64> = std::env::var("WLTEMU_REPLUG")

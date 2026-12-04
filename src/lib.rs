@@ -30,6 +30,8 @@
 extern crate alloc;
 
 pub mod board;
+#[cfg(feature = "cli")]
+pub mod bridge;
 pub mod catalog;
 pub mod drive;
 pub mod error;
