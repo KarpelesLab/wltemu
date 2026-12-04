@@ -11,8 +11,11 @@
 //!   drive (rsemu: see docs/wallets/trezor.md, *rsemu issues*).
 //! * `wltemu.dma2d` — the STM32F42x/F43x Chrom-ART accelerator, see
 //!   [`dma2d`].
+//! * `wltemu.otp` — an STM32 OTP area that programs (bits to zero), see
+//!   [`otp`].
 
 pub mod dma2d;
+pub mod otp;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -47,7 +50,8 @@ pub fn install(
             .prop(PropSchema::new("high", ValueKind::Uint).range(1, u64::from(u32::MAX)))
             .port("out", PortDir::Out),
     );
-    dma2d::install(registry, bindings, classes)
+    dma2d::install(registry, bindings, classes)?;
+    otp::install(registry, bindings, classes)
 }
 
 /// The registry, bindings and class table of rsemu's catalog with the

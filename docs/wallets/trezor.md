@@ -135,11 +135,111 @@ reaches its home screen after ~3 s of virtual time, ~20 s of host time;
   the flash inside that window. One tick is enough for 1.6.2–1.7.3, not for
   1.8.0–1.9.3.
 
+## Model T (T2T1)
+
+`machines/trezor-t2t1.board` on rsemu's `stm32f427`; `src/wallet/trezor/t2.rs`
+(machine builder in `trezor/board.rs`, byte-capable stub in `trezor/direct.rs`).
+
+**Status: boots.** Every release tried reaches its home screen through the
+stock bootloader the manifest names (2.1.8 to 2.13.1; 2.0.5 with bootloader
+2.1.0), draws on the RNG, and reads touches from the FT6x06. What the touch
+screen can drive past the home screen needs a host: an uninitialised
+Model T is set up over USB, and the board's USB has no host yet. `cargo test`
+boots a synthetic image through the stub; `WLTEMU_T2T1_BIN` (and
+`WLTEMU_T2T1_BOOTLOADER`) check a release's home screen.
+
+### Boot
+
+Two paths, chosen by the bootloader given (`WLTEMU_BOOTLOADER`, or
+`wallet::open_with`):
+
+1. **Stock bootloader** (`bootloader-t2t1-<v>.bin`, docs/firmware.md): it
+   goes in sector 5 (`0x08020000`, vectors after its 0x400-byte header) and
+   checks and starts the firmware itself. The boardloader is not published,
+   so sector 0 holds our stub, which leaves the state bootloaders 2.0.2–2.1.16
+   were seen to need (`t2::boardloader_handoff`: clocks, FMC pins and NE1,
+   the panel awake, the FPU on) and enters the bootloader. Lower fidelity in
+   the boardloader only.
+2. **Direct boot** (no bootloader given): the stub enters the firmware with
+   `t2::HANDOFF`, which adds the RNG and SysTick. No signature check, no
+   bootloader screens, and 2.4+ do not survive it (below). `diag` names the
+   path on every line.
+
+The OTP must program: the bootloader and firmware keep monotonic version
+counters there (the bootloader's in block 2), and an unwritable erased OTP
+reads as "Firmware downgrade protection" to the firmware.
+
+### Version matrix (7 s of virtual time each)
+
+| firmware | bootloader (manifest) | result |
+|---|---|---|
+| 2.0.5 | 2.1.0 (2.0.0 not published) | home screen |
+| 2.0.5 | 2.0.2, 2.0.3 | stays in the bootloader, black screen |
+| 2.1.8 | 2.1.0 | home screen |
+| 2.3.6, 2.4.3, 2.5.3, 2.6.4, 2.7.0 | 2.1.4 | home screen |
+| 2.8.10, 2.9.4 | 2.1.8 | home screen |
+| 2.11.1, 2.12.5, 2.13.1 | 2.1.16 | home screen ("NO USB CONNECTION") |
+| 2.0.5 – 2.3.6 | direct | home screen |
+| 2.4 – 2.7 | direct | "drbg_initialized" fatal from the first SysTick tick |
+| 2.6 – 2.13 | direct | "Invalid bootloader header" (sector 5 is erased) |
+
+### Board facts and how each was established
+
+All black-box, from published images running here (MMIO profiles, register
+dumps, the PC and fault registers, and what the firmware draws):
+
+| fact | evidence |
+|---|---|
+| The image goes at `0x08040000` (vendor header), vector table at `+0x1600` | absolute pointers in the code land on strings at the file offset that base implies; the reset vector falls in the code |
+| Only the first 768 KiB go there; the rest at `0x08120000` (bank 2, sector 17) | in 2.13.1, 10048 pointers into bank 2 land on a string start with this split, 401 contiguous or with any other gap; without it 2.3.6 dereferences erased flash and 2.9+ take MemManage faults in bank 2 |
+| Panel: ST7789V-class on FMC NE1, 8-bit, D/CX on A16 | the firmware's `BCR1` (`MWID` = 8 bit), its writes at `0x60000000`/`0x60010000`; the picture is right |
+| Panel TE on **PD12** [?] | the firmware polls GPIOD before each frame; with a 60 Hz pulse on PD12 it draws, on PD3/6/13 it does not |
+| Touch: FT6x06-class at 0x38 on **I2C1** (PB6/PB7, AF4) | the only I2C it sets up; it writes `G_MODE` (0xA4) = 0 (polling) |
+| Touch /INT on **PC4** [?] | input with pull-up; with /INT wired there a touch starts the register reads |
+| microSD on SDIO (PC8–PC12, PD2, AF12) | the pins it configures |
+| USB on OTG HS (PB14/PB15) | it clears the HS core's FIFO RAM and configures PB14/PB15 |
+| DMA2D in use | the bootloader and later firmware draw through it |
+| The core runs at 180 MHz on later releases | 2.13.1 programs SysTick's reload for 180 000 cycles a millisecond (rsemu's board runs at 168 MHz) |
+
+### Not working yet
+
+- **USB** has no host (`usb_send`/`usb_take` are empty), so the touch UI past
+  the home screen cannot be reached; rsemu#98 applies here as on the Model One.
+- Direct boot of 2.4+ (above). With a bootloader these boot.
+- No backlight model; the FT6x06's reset line and PC5's function are unknown.
+
+### Stop-gaps in wltemu (remove when rsemu has them)
+
+| what | where | rsemu |
+|---|---|---|
+| OTP area (programmable), device signature, USB OTG HS | `machines/trezor-t2t1.board`, `wltemu.otp` | #101 |
+| DMA2D (Chrom-ART) | `wltemu.dma2d`, `src/board/stopgap/dma2d.rs` (RM0090 §11) | #101, #102 |
+| The panel's TE output | `wltemu.square` on PD12 | #99 |
+
+## Safe 5 (T3T1) and Safe 3 rev. B (T3B1): first look
+
+Not built. What was established black-box (no `.board` yet):
+
+- Images run from `0x0C050000`, the STM32U5's **secure** flash alias (vector
+  table at +0x800 on the Safe 5, +0x600 on the Safe 3 rev. B; initial SP
+  `0x30038000`, secure SRAM). So the firmware runs with TrustZone enabled
+  (`TZEN = 1`), which rsemu's `stm32u585` does not model (it is `TZEN = 0`,
+  secure aliases unmapped).
+- With the secure aliases mapped by hand, a `secure-only` core and a stub
+  starting the RNG, Safe 5 2.7.2 runs and then touches, unmapped: the OTP at
+  `0x0BFA0000`, **GPDMA1** (`0x50020000`), **DMA2D** (`0x5002B000`), the
+  **FMC** registers (`0x520D0400`) and **FMC bank 1** (`0x60000000`,
+  `0x60010000`): the display is an 8080 panel on the FMC with D/CX on A16, as
+  on the Model T.
+- Bootloaders are published for both (docs/firmware.md).
+
 ## rsemu work
 
 - STM32U585 exists: audit TrustZone (SAU, GTZC), OCTOSPI, the display path.
 - Model One: rsemu#94 (option bytes), #96 (ground / push-button), #98
   (`dwc2` `SET_ADDRESS`), #107 (flash stall).
+- Model T: rsemu#101 (OTP, device signature, OTG HS/FS and DMA2D not mapped
+  on the F427, OTP programming), #102 (DMA2D), #99 (ST7789 TE pin).
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
   (Tropic Square's public docs), FT6x06-class touch.
 
@@ -152,5 +252,11 @@ reaches its home screen after ~3 s of virtual time, ~20 s of host time;
 - Model One releases before 1.6.1 carry no bootloader, and the bootloaders
   they shipped with (1.2.x/1.3.x) are not published; 1.4.0 (carried by 1.6.1)
   is the oldest one available.
+- Model T: what its boardloader really hands over (the stand-in's table is
+  what bootloaders 2.0.2–2.1.16 were seen to need); why bootloaders 2.0.2 and
+  2.0.3 stay on a black screen; what a bootloader leaves in SysTick for
+  direct boot of 2.4+; PD12 (TE), PC4 (touch /INT) and PC5 against a
+  schematic or teardown; the crystal (8 MHz assumed); the touch panel's
+  mounting transform.
 - Safe 3 rev. A MCU part.
 - Safe 7 MCU part, display resolution, BLE part.

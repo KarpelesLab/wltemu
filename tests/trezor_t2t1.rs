@@ -4,11 +4,13 @@
 //! Vendor firmware is never committed (CLAUDE.md), so the CI test boots a
 //! synthetic image: a `TRZV` vendor header and a `TRZF` firmware header around
 //! a vector table and a loop. A published image can be pointed at with
-//! `WLTEMU_T2T1_BIN` (any release from `data.trezor.io/firmware/t2t1/`).
+//! `WLTEMU_T2T1_BIN` (any release from `data.trezor.io/firmware/t2t1/`), and
+//! a stock bootloader to run it through with `WLTEMU_T2T1_BOOTLOADER`
+//! (`data.trezor.io/bootloader/t2t1/bootloader-t2t1-<v>.bin`).
 
 #![cfg(feature = "trezor")]
 
-use wltemu::wallet::{InputEvent, open};
+use wltemu::wallet::{InputEvent, open, open_with};
 
 /// A minimal Model T image: vendor header of `vlen` bytes, a 1024-byte
 /// firmware header, then `code`.
@@ -56,6 +58,12 @@ fn the_stub_hands_over_to_the_firmware_reset_vector() {
 }
 
 #[test]
+fn a_bootloader_that_is_not_a_model_t_one_is_refused() {
+    let code = vec![0u8; 16];
+    assert!(open_with("trezor-t2t1", &image(&code), Some(b"TRZR\0\0\0\0")).is_err());
+}
+
+#[test]
 fn a_model_one_image_is_refused() {
     let mut f = vec![0u8; 256 + 4];
     f[..4].copy_from_slice(b"TRZR");
@@ -71,8 +79,9 @@ fn a_release_draws_its_home_screen() {
         return;
     };
     let img = std::fs::read(path).unwrap();
-    let mut w = open("trezor-t2t1", &img).unwrap();
-    for _ in 0..20 {
+    let bl = std::env::var_os("WLTEMU_T2T1_BOOTLOADER").map(|p| std::fs::read(p).unwrap());
+    let mut w = open_with("trezor-t2t1", &img, bl.as_deref()).unwrap();
+    for _ in 0..if bl.is_some() { 60 } else { 20 } {
         w.run_for(100_000_000).unwrap();
     }
     let f = w.frame();

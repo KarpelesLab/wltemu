@@ -108,9 +108,39 @@ Two first-party sources, both on `data.trezor.io`:
 So a Model One image of 1.6.1 or later boots through its own stock
 bootloader with no extra download; earlier ones take a bootloader from
 another release (1.4.0, carried by 1.6.1, is the oldest available) or boot
-directly (docs/wallets/trezor.md). The Model T and later: not investigated
-here (the update images carry neither boardloader nor bootloader); see
-`docs/PLAN.md` §5.2.
+directly (docs/wallets/trezor.md).
+
+### Model T, Safe 5 and Safe 3 rev. B bootloaders (found 2026-12-05)
+
+`trezor/trezor-firmware` has no GitHub release assets (the releases API
+returns an empty list). The Model One path pattern works for the later models
+too, for the `bootloader_version` values their manifests name:
+`https://data.trezor.io/bootloader/<slug>/bootloader-<slug>-<version>.bin`.
+
+| slug | answered | 404 |
+|---|---|---|
+| `t2t1` | 2.0.2, 2.0.3, 2.1.0, 2.1.4, 2.1.8, 2.1.16 | 2.0.0, 2.1.6 |
+| `t3t1` | 2.1.16 | 2.1.6, 2.1.8, 2.1.9, 2.1.10 |
+| `t3b1` | 2.1.10, 2.1.16, 2.1.18 | 2.1.8 |
+
+Each starts with a `TRZB` header: its length at +4 (0x400; the vector table
+follows), the version at +16 and, from 2.1.x, the model tag at +24 (`T2T1`).
+**Not verified against a manifest hash**: the `t2t1`, `t3t1` and `t3b1`
+manifests carry no `bootloader_hash` field. Their provenance is the
+first-party host and the path pattern the Model One files verify on.
+
+No boardloader is published for any model, and the update images carry their
+bootloader only in a form that cannot be lifted out (`TRZB` occurs once per
+image, inside the code). So a Model T runs its stock bootloader behind a
+boardloader stand-in of ours, or boots the firmware directly
+(docs/wallets/trezor.md, *Model T*).
+
+A Model T firmware image is not programmed contiguously: the first 768 KiB
+go at `0x08040000` and the rest at `0x08120000` (flash bank 2), as the
+image's own pointers show (`src/wallet/trezor/t2.rs`). Safe 5 and Safe 3
+rev. B images run from `0x0C050000` (the STM32U5's secure flash alias): 1416
+pointers land on string starts at that base in Safe 5 2.13.1, at most 143 at
+any other.
 
 ## OneKey
 
@@ -136,7 +166,9 @@ Coinkite's own.
 ## Open questions
 
 - Trezor boardloader/bootloader images from a first-party source: found for
-  the Model One (above); open for the Model T and later.
+  the Model One and, bootloaders only, the Model T, Safe 5 and Safe 3 rev. B
+  (above). No boardloader for any model; no hash to check the later models'
+  bootloaders against.
 - The Model One bootloaders shipped with 1.3.6–1.6.0 (1.2.x/1.3.x).
 - How the `fingerprint` of a `TRZF` Trezor image is computed.
 - OneKey firmware licence (the GitHub API reports "Other"; no `LICENSE` at the

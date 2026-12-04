@@ -8,6 +8,8 @@
 //! - [`boot`]: what every Trezor board shares (placing images in flash,
 //!   finding a bootloader an image carries, the direct-boot stub).
 //! - [`t1`]: the Model One (T1B1), built.
+//! - [`t2`]: the Model T (T2T1), built; [`board`] and [`direct`] are its
+//!   machine builder and byte-capable direct-boot stub.
 //!
 //! The Trezor firmware is GPL-3.0: never read its source (CLAUDE.md).
 
@@ -23,7 +25,7 @@ pub(crate) mod board;
 pub(crate) mod boot;
 pub mod direct;
 pub mod t1;
-pub mod t2t1;
+pub mod t2;
 
 pub(crate) fn open(
     model: &'static Model,
@@ -47,7 +49,7 @@ pub(crate) fn open(
     }
     match model.internal {
         "T1B1" => t1::open(model, bytes, &img, bootloader),
-        "T2T1" => t2t1::open(model, &img, bytes),
+        "T2T1" => t2::open(model, bytes, &img, bootloader),
         _ => Err(Error::Unimplemented("Trezor board")),
     }
 }

@@ -32,6 +32,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::board::{Board, Spec};
+use super::boot;
 use super::direct::{self, Step};
 use crate::catalog::Model;
 use crate::firmware::trezor::TrezorImage;
@@ -120,42 +121,114 @@ const LCD_DATA: u32 = 0x6001_0000;
 
 const RCC: u32 = 0x4002_3800;
 
-/// The flash contents a Model T starts from with `bytes` installed.
+/// What the stock bootloader finds when the boardloader starts it, in the
+/// boot path with a bootloader. The boardloader is not published either, so
+/// our stub ([`direct`]) stands in for it. Black-box: with this, bootloaders
+/// 2.0.2 to 2.1.16 draw and start the firmware; 2.1.16 needs only the clock
+/// tree and NE1, the older ones also the panel awake and the FPU on. It is
+/// [`HANDOFF`] without SysTick, which a bootloader starts itself.
+pub fn boardloader_handoff() -> Vec<Step> {
+    HANDOFF
+        .iter()
+        .copied()
+        .filter(|s| !matches!(s, Step::Word(a, _) if (0xe000_e010..0xe000_e020).contains(a)))
+        .collect()
+}
+
+/// Where a Model T bootloader goes (sector 5), and the most it may take.
+pub const BOOTLOADER_BASE: u32 = 0x0802_0000;
+const BOOTLOADER_MAX: usize = 0x2_0000;
+/// The bootloader image's header magic.
+const TRZB: &[u8; 4] = b"TRZB";
+
+/// How the board was started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Boot {
+    /// A stock bootloader runs (behind our boardloader stand-in) and checks
+    /// and starts the firmware.
+    Stock {
+        /// Its version, from its header.
+        version: [u8; 3],
+    },
+    /// Direct boot: no bootloader, our stub enters the firmware.
+    Direct,
+}
+
+/// A Model T bootloader image: `TRZB`, its header length at +4 (the vector
+/// table follows the header), its version at +16, and a model tag at +24
+/// that is `T2T1` or zero (older ones). Established from the files
+/// `data.trezor.io/bootloader/t2t1/` serves (docs/firmware.md).
+pub fn bootloader(bytes: &[u8]) -> Option<(u32, [u8; 3])> {
+    if !bytes.starts_with(TRZB) || bytes.len() > BOOTLOADER_MAX {
+        return None;
+    }
+    let tag = bytes.get(24..28)?;
+    if tag != b"T2T1" && tag != [0; 4] {
+        return None;
+    }
+    let hdr = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
+    let v = bytes.get(16..19)?;
+    ((hdr as usize) < bytes.len()).then_some((hdr, [v[0], v[1], v[2]]))
+}
+
+/// The flash contents a Model T starts from with `bytes` installed and
+/// direct boot.
 pub fn flash_image(img: &TrezorImage, bytes: &[u8]) -> Result<Vec<u8>> {
     flash_image_with(img, bytes, HANDOFF)
 }
 
-/// [`flash_image`] with another hand-off table (a bring-up aid).
-pub fn flash_image_with(img: &TrezorImage, bytes: &[u8], handoff: &[Step]) -> Result<Vec<u8>> {
+/// The firmware placed in a blank array (both halves; see [`FIRMWARE_HIGH`]).
+fn firmware_flash(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut flash = vec![0xFFu8; FLASH_SIZE];
     let (low, high) = bytes.split_at(bytes.len().min(FIRMWARE_LOW_LEN));
-    for (base, part) in [(FIRMWARE_BASE, low), (FIRMWARE_HIGH, high)] {
-        let at = (base - FLASH_BASE) as usize;
-        flash
-            .get_mut(at..at + part.len())
-            .filter(|_| base != FIRMWARE_BASE || part.len() <= FIRMWARE_LOW_LEN)
-            .ok_or(Error::BadImage(
-                "the image does not fit in the Model T flash",
-            ))?
-            .copy_from_slice(part);
-    }
-    let stub = direct::image(FLASH_BASE, FIRMWARE_BASE + img.code_offset, handoff);
-    flash
-        .get_mut(..stub.len())
-        .filter(|_| stub.len() <= 0x4000)
-        .ok_or(Error::BadImage(
-            "the hand-off table does not fit in sector 0",
-        ))?
-        .copy_from_slice(&stub);
+    boot::place(&mut flash, FLASH_BASE, FIRMWARE_BASE, low)?;
+    boot::place(&mut flash, FLASH_BASE, FIRMWARE_HIGH, high)?;
     Ok(flash)
 }
 
+/// [`flash_image`] with another hand-off table (a bring-up aid).
+pub fn flash_image_with(img: &TrezorImage, bytes: &[u8], handoff: &[Step]) -> Result<Vec<u8>> {
+    let mut flash = firmware_flash(bytes)?;
+    let stub = direct::image(FLASH_BASE, FIRMWARE_BASE + img.code_offset, handoff);
+    if stub.len() > 0x4000 {
+        return Err(Error::BadImage(
+            "the hand-off table does not fit in sector 0",
+        ));
+    }
+    boot::place(&mut flash, FLASH_BASE, FLASH_BASE, &stub)?;
+    Ok(flash)
+}
+
+/// The flash contents with a stock bootloader in sector 5 and our
+/// boardloader stand-in in sector 0.
+pub fn flash_image_stock(bytes: &[u8], bootloader_image: &[u8]) -> Result<Vec<u8>> {
+    let (hdr, _) = bootloader(bootloader_image)
+        .ok_or(Error::BadImage("not a Model T bootloader (TRZB, tag T2T1)"))?;
+    let mut flash = firmware_flash(bytes)?;
+    boot::place(&mut flash, FLASH_BASE, BOOTLOADER_BASE, bootloader_image)?;
+    let vectors = BOOTLOADER_BASE + hdr;
+    let stub = direct::image(FLASH_BASE, vectors, &boardloader_handoff());
+    boot::place(&mut flash, FLASH_BASE, FLASH_BASE, &stub)?;
+    Ok(flash)
+}
+
+/// Build a Model T. `bootloader`: `None` or an empty slice boots directly
+/// (no Model T image carries its bootloader in a form we can lift out);
+/// otherwise a bootloader file (`bootloader-t2t1-<v>.bin`).
 pub(crate) fn open(
     model: &'static Model,
-    img: &TrezorImage,
     bytes: &[u8],
+    img: &TrezorImage,
+    bootloader_image: Option<&[u8]>,
 ) -> Result<Box<dyn Wallet>> {
-    let flash = flash_image(img, bytes)?;
+    let (flash, how) = match bootloader_image {
+        Some(bl) if !bl.is_empty() => {
+            let (_, version) = bootloader(bl)
+                .ok_or(Error::BadImage("not a Model T bootloader (TRZB, tag T2T1)"))?;
+            (flash_image_stock(bytes, bl)?, Boot::Stock { version })
+        }
+        _ => (flash_image(img, bytes)?, Boot::Direct),
+    };
     let board = Board::build(Spec {
         name: model.id,
         mcu: MCU,
@@ -165,7 +238,7 @@ pub(crate) fn open(
         entropy: ENTROPY,
         touch: Some(TOUCH),
     })?;
-    Ok(Box::new(ModelT { model, board }))
+    Ok(Box::new(ModelT { model, board, how }))
 }
 
 /// A running Model T.
@@ -173,6 +246,14 @@ pub(crate) fn open(
 pub struct ModelT {
     model: &'static Model,
     board: Board,
+    how: Boot,
+}
+
+impl ModelT {
+    /// How it was started.
+    pub fn boot(&self) -> &Boot {
+        &self.how
+    }
 }
 
 impl Wallet for ModelT {
@@ -199,7 +280,13 @@ impl Wallet for ModelT {
     }
 
     fn diag(&self) -> alloc::string::String {
-        self.board.diag()
+        let how = match &self.how {
+            Boot::Stock { version: [a, b, c] } => {
+                alloc::format!("boot=stock-bootloader-{a}.{b}.{c}")
+            }
+            Boot::Direct => alloc::string::String::from("boot=direct (lower fidelity)"),
+        };
+        alloc::format!("{} {how}", self.board.diag())
     }
 
     fn usb_take(&mut self) -> Box<[u8]> {
