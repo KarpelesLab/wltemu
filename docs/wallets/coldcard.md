@@ -37,26 +37,25 @@ the firewall-protected callgate the firmware calls into.
 
 ## Bring-up status
 
-**Mk3** (`machines/coldcard-mk3.board`, `src/wallet/coldcard.rs`), as of
-2026-12-05:
+**Mk3** (`machines/coldcard-mk3.board`, `src/wallet/coldcard.rs`), on
+rsemu 0.0.24, as of 2026-12-05:
 
-- The board is rsemu's `stm32l476` (standing in for the STM32L496, rsemu#62)
-  plus our wiring: firewall in the core's bus path, SSD1306 on SPI1 with
-  software CS/DC/RESET, the numpad matrix, the MX25L8006E on SPI2, SE1 on an
-  SWI link, the microSD slot.
+- The board is rsemu's `stm32l496` (STM32L496RG, firewall enforced, rsemu#62)
+  plus our wiring: SSD1306 on SPI1 with software CS/DC/RESET, the numpad
+  matrix, the MX25L8006E on SPI2, SE1 on UART4's single-wire link (rsemu#75,
+  `timing = "brr"`, kernel clock 80 MHz), the microSD slot.
 - **A stock v3.0.6 release boots its real bootloader** (flash programmed from
-  both `.dfu` elements), which configures the firewall and draws its first
-  screen, **"Replug"**, upright: its answer to an SE1 that does not respond.
-  SE1 cannot answer yet: no USART drives the SWI link (rsemu#75), and the
-  ATECC model lacks what this bootloader needs (rsemu#76).
-- Speed: about 15x slower than real time on the interpreter (5 s of virtual
-  time in 76 s). The bootloader spends it polling for SE1.
+  both `.dfu` elements), which configures the firewall, talks to SE1 over the
+  single wire, and draws its first screen, **"Replug"**, upright. It does not
+  get past SE1 yet: the remaining ATECC model gaps (rsemu#76) and the
+  per-device pairing secret, which wltemu does not mint yet, are the
+  suspects. That bring-up is next.
+- Entropy meters (rsemu#73) are live: in its first 1.5 s the bootloader reads
+  ~491 KB from the STM32 RNG (122,882 draws) and nothing from SE1.
+- Speed: about x0.05 of real time (rsemu#87).
 - `tests/coldcard_mk3.rs` builds and runs the board on a synthetic image in
   CI; with `WLTEMU_MK3_DFU=<release.dfu>` it also checks the stock first
   screen.
-- Next, once #75/#76 land: mint the pairing secret into the bootloader's
-  secret page and SE1's slots, then the stock firmware's own UI; CatCard Mk3
-  builds through the same path.
 
 ## rsemu work
 

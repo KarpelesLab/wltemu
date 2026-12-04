@@ -3,16 +3,15 @@
 //! One rsemu machine per board generation, composed by [`crate::board`] from
 //! rsemu's MCU machine and our wiring in `machines/coldcard-<gen>.board`.
 //!
-//! **Mk3** is built: the STM32L4 (on rsemu's L476 until the L496 lands,
-//! rsemu#62), the SSD1306 on SPI1, the numpad matrix, the SPI NOR on SPI2, the
-//! ATECC608A on its single-wire link, and the microSD slot. The release `.dfu`
-//! carries both the application and the real bootloader, and both are
-//! programmed into flash, so the stock boot chain runs from reset.
+//! **Mk3** is built: rsemu's STM32L496RG (firewall enforced), the SSD1306
+//! on SPI1, the numpad matrix, the SPI NOR on SPI2, the ATECC608A on UART4's
+//! single-wire link, and the microSD slot. The release `.dfu` carries both the
+//! application and the real bootloader, and both are programmed into flash,
+//! so the stock boot chain runs from reset.
 //!
-//! What it cannot do yet, and why: SE1's line is not driven (rsemu#75), and
-//! the ATECC model lacks what a stock bootloader needs from it (rsemu#76), so
-//! a stock image stops at its first SE1 transaction; the per-device pairing
-//! secret is not minted yet (it is only useful once SE1 answers).
+//! What it cannot do yet: the ATECC model lacks parts of what a stock
+//! bootloader needs from it (rsemu#76), and the per-device pairing secret is
+//! not minted yet.
 //!
 //! Mk4, Mk5 and Q wait on the STM32L4S5 (rsemu#63) and the DS28C36B (#28).
 
@@ -23,6 +22,7 @@ use alloc::vec::Vec;
 
 use rsemu::core::Captured;
 use rsemu::core::clock::GlobalTime;
+use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::arm::v7m::ArmV7m;
 use rsemu::dev::keypad::{DEFAULT_KEYPAD_PORT, Keys, keys};
 use rsemu::host::display::panel::{PanelScanout, capture};
@@ -34,18 +34,22 @@ use crate::catalog::{Input, Model};
 use crate::firmware::Image;
 use crate::{Error, Result};
 
-/// The rsemu machine the Mk3 stands on until rsemu#62 ships the STM32L496.
-const MK3_MCU: &str = "stm32l476";
+/// The Mk3's MCU: rsemu's STM32L496RG, firewall enforced.
+const MK3_MCU: &str = "stm32l496";
 /// The Mk3 wiring.
 const MK3_BOARD: &str = include_str!("../../machines/coldcard-mk3.board");
-/// What the Mk3 board changes inside the MCU file: the core fetches through
-/// the firewall (placed in the fragment), as on the part, where it snoops the
-/// processor's bus. rsemu#62 asks for this to be the L4 machines' own.
+/// What the Mk3 changes inside the MCU file: UART4 is not a character port
+/// but the host end of SE1's single-wire link (half-duplex, 230.4 kBaud 7N1,
+/// one frame per token). `timing = "brr"` because the part reads its tokens
+/// from pulse widths; `kernel-hz` is PCLK1 as the bootloader sets the clock
+/// tree before it first talks to SE1 (80 MHz, hw-reference platform.md).
 const MK3_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
-    find: "    space         = mem\n    part          = \"cortex-m4f\"",
-    replace: "    space         = cpubus\n    part          = \"cortex-m4f\"",
-    why: "the core's bus goes through the firewall",
+    find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"f7\", port = \"uart4\" }",
+    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"f7\", swi = \"se1\", timing = \"brr\", kernel-hz = 80000000 }",
+    why: "SE1 is on UART4, single-wire",
 }];
+/// The device paths of the Mk3's TRNGs, in [`Model::entropy_sources`] order.
+const MK3_ENTROPY: &[&str] = &["rng", "se1"];
 
 /// Flash: where the array starts, and how big it is on the Mk3 (1 MiB).
 const FLASH_BASE: u32 = 0x0800_0000;
@@ -83,6 +87,7 @@ pub(crate) fn open(model: &'static Model, image: Image) -> Result<Box<dyn Wallet
                 MK3_MCU,
                 MK3_EDITS,
                 MK3_BOARD,
+                MK3_ENTROPY,
                 flash,
                 vec![0xFFu8; MK3_NOR],
             )?))
@@ -103,6 +108,9 @@ pub struct Coldcard {
     surface: Surface,
     seen: u64,
     generation: u64,
+    /// One rsemu entropy meter per catalog entropy source (None where the
+    /// device has none).
+    meters: Vec<Option<Arc<EntropyMeter>>>,
     /// Key labels, by the index [`InputEvent::Button`] carries.
     labels: &'static [&'static str],
 }
@@ -126,6 +134,7 @@ impl Coldcard {
         mcu: &str,
         edits: &[crate::board::Edit],
         board: &str,
+        entropy: &[&str],
         flash: Vec<u8>,
         nor: Vec<u8>,
     ) -> Result<Coldcard> {
@@ -168,7 +177,12 @@ impl Coldcard {
                 _ => None,
             })
             .unwrap_or(&[]);
+        let meters = entropy
+            .iter()
+            .map(|path| machine.entropy_meter(path))
+            .collect();
         let mut cc = Coldcard {
+            meters,
             model,
             machine,
             cpu,
@@ -225,10 +239,16 @@ impl Wallet for Coldcard {
     }
 
     fn entropy(&self) -> Vec<EntropyCount> {
-        // Per-device meters arrive with rsemu#73; until then, nothing moves.
-        self.model
-            .entropy_sources()
-            .map(|_| EntropyCount::default())
+        self.meters
+            .iter()
+            .map(|m| {
+                m.as_ref()
+                    .map_or_else(EntropyCount::default, |m| EntropyCount {
+                        draws: m.draws(),
+                        delivered: m.delivered(),
+                        internal: m.internal(),
+                    })
+            })
             .collect()
     }
 

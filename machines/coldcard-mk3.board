@@ -1,11 +1,9 @@
   # Coldcard Mk3: the board around the MCU.
   #
-  # Spliced into rsemu's MCU machine by src/board (board::compose). Every name
-  # below that is not declared here (spi1, spi2, gpioa..., sdmmc1, sd-slot)
-  # is the MCU file's. The MCU is rsemu's `stm32l476` standing in for the
-  # STM32L496RG the board really carries, until rsemu#62 ships it: the same
-  # RM0351 peripherals, but 128 KiB of SRAM where the L496 has 320 KiB, so a
-  # stock image will not get far on the stand-in.
+  # Spliced into rsemu's `stm32l496` machine (the STM32L496RG, firewall
+  # enforced) by src/board (board::compose). Every name below that is not
+  # declared here (spi1, spi2, gpioa..., sdmmc1, sd-slot) is the MCU file's;
+  # UART4 is re-pointed at SE1's link by an edit in src/wallet/coldcard.rs.
   #
   # Sources, all clean-room (CLAUDE.md): ../coldcard/hw-reference gpio.md
   # (Mk3 pin map, bus summary), display.md (the SSD1306 bring-up), input.md
@@ -14,29 +12,9 @@
   # ID is the Macronix MX25L8006E datasheet's (RDID: C2h, 20h, 14h).
   #
   # Not here yet:
-  #   * SE1's line. The ATECC608A is on UART4, PA0, single-wire half-duplex;
-  #     rsemu's USART cannot drive an SWI link yet (rsemu#75), so the part sits
-  #     on its link with nobody at the other end. The bootloader's first SE1
-  #     transaction will therefore time out.
+  #   * Everything a stock bootloader needs from the ATECC model (rsemu#76).
   #   * The genuine light: driven by SE1's own GPIO (rsemu#76), not an MCU pin.
   #   * SD_SW (PA9), the card-detect switch.
-
-  # -- Firewall (RM0351 §4, base 0x40011C00). The bootloader puts its
-  # callgate and the pairing secret behind it, and configures it first thing,
-  # so the board must have one. It snoops the processor's bus: the core's
-  # space (re-pointed to `cpubus` by the board's edit in src/wallet/coldcard.rs)
-  # is the firewall's filter over `mem`. A violation resets the chip, as on
-  # the part. Placement mirrors rsemu's machines/tests/stm32l4-firewall.machine;
-  # rsemu#62 asks for it in the L4 machines themselves. Not yet fenced: DMA
-  # (the controllers still see `mem` directly, not `fw.dma`).
-  space cpubus { width = 32 }
-  object fw "st.firewall" { space = mem }
-  map mem 0x40011c00 size 0x24 = fw
-  map cpubus 0 size 4G = fw.bus
-  wire syscfg.fwdis -> fw.fwdis
-  wire rcc.apb2en7  -> fw.clken
-  wire fw.reset     -> cpu.reset
-  wire fw.reset     -> rcc.fwrst
 
   # -- OLED: SSD1306 128x64 on SPI1 (SCK PA5, MOSI PA7), software CS PA4,
   # D/C PA8, RESET PA6. The panel is mounted rotated in the case; the firmware
@@ -96,7 +74,8 @@
   wire gpioa.p2    -> keypad.col2 { pull = "up" }
   wire keypad.col2 -> gpioa.in2
 
-  # -- SE1: ATECC608A, single-wire, on the `se1` SWI link (see above).
+  # -- SE1: ATECC608A, single-wire, on the `se1` SWI link that UART4 drives
+  # (PA0, half-duplex).
   object se1 "atmel.atecc" {
     clock     = hse / 8
     part      = "atecc608a"

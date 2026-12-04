@@ -45,12 +45,10 @@ cli = ["std", "rsemu/trace"]
 # OLED of the numpad models and the ST7789 LCD of the Q1, and the ST25DV NFC
 # tag of the Mk4 and later. docs/wallets/coldcard.md lists what is still
 # missing from rsemu.
-#
-# The Mk3 board stands on rsemu's `stm32l476` until its STM32L496 lands
-# (rsemu#62); the L4 peripherals are the same family (RM0351).
 coldcard = [
-    "rsemu/machine-stm32l476",
-    "rsemu/dev-stm32-firewall",
+    "rsemu/machine-stm32l496",
+    "rsemu/machine-stm32l4s5",
+    "rsemu/dev-ds28c36",
     "rsemu/cpu-arm-v7m-fp",
     "rsemu/bus-swi",
     "rsemu/dev-atecc",
@@ -95,7 +93,7 @@ web = ["wasm", "coldcard", "trezor", "onekey"]
 # the scheduler, snapshots, record/replay. wltemu builds wallet boards on top of
 # it; generic chips (an MCU family, a display controller, a secure element sold
 # to anyone) belong upstream in rsemu, board glue belongs here (CLAUDE.md).
-rsemu = { version = "0.0.23", default-features = false }
+rsemu = { version = "0.0.24", default-features = false }
 
 [lints.rust]
 unsafe_code = "deny"

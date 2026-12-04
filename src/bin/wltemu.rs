@@ -103,6 +103,12 @@ fn run(model: &str, path: &str, ms: u64) -> ExitCode {
     }
     eprintln!("{done} ms of virtual time in {:.2?}", started.elapsed());
     eprintln!("{}", w.diag());
+    for (src, c) in w.model().entropy_sources().zip(w.entropy()) {
+        eprintln!(
+            "entropy {:<18} {:>8} draws {:>10} B delivered {:>8} B internal",
+            src.part, c.draws, c.delivered, c.internal
+        );
+    }
     print_frame(&w.frame());
     ExitCode::SUCCESS
 }
