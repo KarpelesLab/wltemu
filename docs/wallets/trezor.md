@@ -246,6 +246,9 @@ Not built. What was established black-box (no `.board` yet):
   `0x60010000`): the display is an 8080 panel on the FMC with D/CX on A16, as
   on the Model T.
 - Bootloaders are published for both (docs/firmware.md).
+- rsemu#117 asks for the TrustZone-enabled U585 with these blocks; #102
+  (DMA2D) applies too. Once those land, a `.board` per model can follow the
+  Model T's.
 
 ## rsemu work
 
