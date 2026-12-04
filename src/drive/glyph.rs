@@ -313,25 +313,40 @@ fn split_beside_tall(
             && h >= 4
             && (0..g.bitmap.height).all(|y| g.bitmap.row_has_ink(y, 0, g.bitmap.width))
     };
-    let bar = |g: &GlyphBox| tall(g) && g.bitmap.width >= 2 * h;
+    // A bar: wide, and its four edges ink (a button, a highlight), not two
+    // capitals of a heading that touch.
+    let bar = |g: &GlyphBox| {
+        let b = &g.bitmap;
+        let full_row = |y: usize| (0..b.width).filter(|&x| b.get(x, y)).count() * 10 >= b.width * 9;
+        let full_col =
+            |x: usize| (0..b.height).filter(|&y| b.get(x, y)).count() * 10 >= b.height * 9;
+        tall(g)
+            && b.width >= 2 * h
+            && full_row(0)
+            && full_row(b.height - 1)
+            && full_col(0)
+            && full_col(b.width - 1)
+    };
     if glyphs.len() < 2 || !glyphs.iter().any(tall) {
         return false;
     }
-    // Column ranges of the glyphs between tall ones.
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let mut cur: Option<(usize, usize)> = None;
+    // Column ranges of the glyphs between tall ones, with how many glyphs
+    // each holds: text beside an icon is several glyphs (one glyph in two
+    // pieces, a `:`, is not stacked text).
+    let mut ranges: Vec<(usize, usize, usize)> = Vec::new();
+    let mut cur: Option<(usize, usize, usize)> = None;
     for g in glyphs {
         if tall(g) {
             ranges.extend(cur.take());
         } else {
             let e = g.x + g.bitmap.width;
-            cur = Some(cur.map_or((g.x, e), |(s, _)| (s, e)));
+            cur = Some(cur.map_or((g.x, e, 1), |(s, _, n)| (s, e, n + 1)));
         }
     }
     ranges.extend(cur);
     let stacked = ranges
         .iter()
-        .any(|&(a, b)| bands(bm, a, b, top, bottom).len() > 1);
+        .any(|&(a, b, n)| n > 1 && bands(bm, a, b, top, bottom).len() > 1);
     if !stacked && !glyphs.iter().any(bar) {
         return false;
     }
@@ -342,17 +357,17 @@ fn split_beside_tall(
         }
     };
     for g in glyphs {
-        if tall(g) {
+        if bar(g) {
             flush(&mut cur, out);
-            if bar(g) {
-                segment_into(bm, g.x, g.x + g.bitmap.width, top, bottom, true, out);
-            } else {
-                out.push(Line {
-                    top,
-                    bottom,
-                    glyphs: alloc::vec![g.clone()],
-                });
-            }
+            segment_into(bm, g.x, g.x + g.bitmap.width, top, bottom, true, out);
+        } else if stacked && tall(g) {
+            // An icon beside stacked text: a line of its own.
+            flush(&mut cur, out);
+            out.push(Line {
+                top,
+                bottom,
+                glyphs: alloc::vec![g.clone()],
+            });
         } else {
             let e = g.x + g.bitmap.width;
             cur = Some(cur.map_or((g.x, e), |(s, _)| (s, e)));
@@ -730,5 +745,49 @@ pub(crate) mod tests {
         f.learn(&Bitmap::from_rgba(40, 12, &normal), None, &["OK"], false)
             .unwrap();
         assert_eq!(f.read(&Bitmap::from_rgba(40, 12, &px)), ["OK"]);
+    }
+
+    fn invert_box(px: &mut [u8], w: usize, x0: usize, y0: usize, x1: usize, y1: usize) {
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let i = (y * w + x) * 4;
+                let v = 255 - px[i];
+                px[i..i + 3].copy_from_slice(&[v, v, v]);
+            }
+        }
+    }
+
+    #[test]
+    fn an_icon_beside_two_lines_and_bars_on_one_row() {
+        // A solid 6x12 "icon" at the left, two text lines beside it, and two
+        // inverted bars on one row below; the bars cover most of the frame,
+        // so the background must come from the edges.
+        let (w, h) = (40, 30);
+        let mut px = render(
+            w,
+            h,
+            &[(9, 1, "HI"), (9, 8, "OK"), (3, 21, "OK"), (24, 21, "HI")],
+        );
+        for y in 1..13 {
+            for x in 1..7 {
+                let i = (y * w + x) * 4;
+                px[i..i + 3].copy_from_slice(&[255, 255, 255]);
+            }
+        }
+        invert_box(&mut px, w, 1, 19, 18, 28);
+        invert_box(&mut px, w, 21, 19, 38, 28);
+        let plain = render(w, 8, &[(1, 1, "HI OK")]);
+        let mut f = Font::default();
+        f.learn(&Bitmap::from_rgba(w, 8, &plain), None, &["HI OK"], false)
+            .unwrap();
+        let read = f.read(&Bitmap::from_rgba(w, h, &px));
+        // The icon is its own (unknown) glyph; the text beside it reads as
+        // two lines; the two bars, close together, read as one inverted bar
+        // whose gap is a glyph of its own (a Trezor One grid's `│`).
+        assert_eq!(read[..3], ["?", "HI", "OK"], "{read:?}");
+        assert!(
+            read[3].starts_with("OK") && read[3].ends_with("HI"),
+            "{read:?}"
+        );
     }
 }
