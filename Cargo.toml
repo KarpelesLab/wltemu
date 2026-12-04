@@ -38,7 +38,7 @@ std = ["rsemu/std"]
 
 # The `wltemu` command-line tool: list models, inspect firmware images, and
 # (once the boards exist) run them.
-cli = ["std"]
+cli = ["std", "rsemu/trace"]
 
 # Coinkite Coldcard: Mk3 (STM32L496), Mk4/Mk5/Q1 (STM32L4S5). Gets you the
 # Cortex-M4F core with its FPU, the ATECC608 secure element (SE1), the SSD1306

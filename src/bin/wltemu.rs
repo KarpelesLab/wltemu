@@ -85,6 +85,9 @@ fn run(model: &str, path: &str, ms: u64) -> ExitCode {
         }
     };
     let started = std::time::Instant::now();
+    if std::env::var_os("WLTEMU_PROFILE").is_some() {
+        return profile(w.as_mut(), ms, started);
+    }
     // In 10 ms slices, so a framework error is reported near where it happened.
     let mut done = 0;
     while done < ms {
@@ -128,4 +131,61 @@ fn print_frame(f: &wltemu::wallet::Frame<'_>) {
         println!("|{row}|");
     }
     println!("+{}+ frame {}", "-".repeat(w), f.generation);
+}
+
+/// `WLTEMU_PROFILE=1`: sample the guest PC every 100 µs of virtual time and
+/// print where the firmware spends it, and how much host time each region of
+/// virtual time cost. A bring-up aid, not a profiler of the host.
+fn profile(w: &mut dyn wltemu::wallet::Wallet, ms: u64, started: std::time::Instant) -> ExitCode {
+    use std::collections::BTreeMap;
+    use wltemu::rsemu::core::trace;
+    trace::enable(trace::Channel::MMIO);
+    let mut pcs: BTreeMap<String, u64> = BTreeMap::new();
+    for _ in 0..ms * 10 {
+        if let Err(e) = w.run_for(100_000) {
+            eprintln!("{e}");
+            break;
+        }
+        let d = w.diag();
+        let pc = d
+            .split_whitespace()
+            .next()
+            .unwrap_or("?")
+            .trim_start_matches("pc=");
+        // Bucket by 64-byte block: a loop shows as one line.
+        let pc = u32::from_str_radix(pc.trim_start_matches("0x"), 16)
+            .map_or(String::from("?"), |p| format!("{:#010x}", p & !63));
+        *pcs.entry(pc).or_default() += 1;
+    }
+    let mut v: Vec<_> = pcs.into_iter().collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1));
+    let total: u64 = v.iter().map(|x| x.1).sum();
+    eprintln!(
+        "{ms} ms of virtual time in {:.2?}; PC samples by 64-byte block:",
+        started.elapsed()
+    );
+    for (pc, n) in v.iter().take(15) {
+        eprintln!("  {pc}  {:5.1}%", *n as f64 * 100.0 / total as f64);
+    }
+    // What the firmware touched, by MMIO region: a black-box view of the hot
+    // code, like a logic analyser on the bus.
+    let (names, _) = trace::mmio_regions();
+    let mut io: Vec<(u64, u64, &String)> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            (
+                trace::mmio_get(i as u16, false),
+                trace::mmio_get(i as u16, true),
+                n,
+            )
+        })
+        .filter(|(r, w, _)| r + w > 0)
+        .collect();
+    io.sort_by(|a, b| (b.0 + b.1).cmp(&(a.0 + a.1)));
+    eprintln!("MMIO accesses by region (reads, writes):");
+    for (r, w, n) in io.iter().take(15) {
+        eprintln!("  {n:<24} {r:>12} {w:>12}");
+    }
+    ExitCode::SUCCESS
 }

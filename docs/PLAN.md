@@ -153,6 +153,7 @@ STM32L4 firewall class, the keypad matrix, and the DfuSe loader.
 | [#66](https://github.com/KarpelesLab/rsemu/issues/66) | STM32H7 + Cortex-M7 caches/TCM | OneKey Touch/Pro |
 | [#72](https://github.com/KarpelesLab/rsemu/issues/72) | nRF52832/52840 | BLE co-processors (Safe 7, OneKey) |
 | [#73](https://github.com/KarpelesLab/rsemu/issues/73) | per-device entropy meter on every RNG/SE | the entropy indicators and audit |
+| [#87](https://github.com/KarpelesLab/rsemu/issues/87) | speed: the Mk3 bootloader runs at x0.05 (interpreter, status polls, firewall filter) | usable UI and the version matrix |
 
 Not filed: the parts not yet identified (Safe 3 rev. A MCU, Safe 7 MCU, the
 Safe 5 haptic driver) and the wallet-specific parts that stay in wltemu
