@@ -16,6 +16,42 @@ const loadError = ref("");
 // Wallet::entropy counters, one per catalog entropy source; null while no
 // machine runs. Polled once per animation frame by the run loop.
 const entropy = ref(null);
+// The running machine: its latest frame, and how fast virtual time is going
+// against the wall clock (the interpreter is slower than the devices).
+const frame = shallowRef(null);
+const running = ref(false);
+const speed = ref(0);
+let loop = 0;
+
+// One animation frame's worth of emulation: run in 1 ms slices of virtual
+// time until ~12 ms of wall time is spent, then show what changed.
+function tick() {
+  const b = backend.value;
+  const t0 = performance.now();
+  let ran = 0;
+  try {
+    do {
+      b.run(1000);
+      ran += 1;
+    } while (performance.now() - t0 < 12 && ran < 200);
+  } catch (e) {
+    say(`stopped: ${e.message}`, "error");
+    stop();
+    return;
+  }
+  const wall = performance.now() - t0;
+  speed.value = speed.value * 0.9 + (ran / wall) * 0.1;
+  const f = b.frame();
+  if (!frame.value || f.generation !== frame.value.generation) frame.value = f;
+  entropy.value = b.entropy();
+  loop = requestAnimationFrame(tick);
+}
+
+function stop() {
+  cancelAnimationFrame(loop);
+  running.value = false;
+  if (backend.value?.kind === "wasm") say(`halted: ${backend.value.diag()}`, "muted");
+}
 
 const model = computed(() => models.value.find((m) => m.id === selectedId.value) ?? null);
 
@@ -44,6 +80,9 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has("entropy-dem
 }
 
 watch(selectedId, (id) => {
+  if (running.value) stop();
+  backend.value?.close?.();
+  frame.value = null;
   entropy.value = null;
   const u = new URL(location.href);
   u.searchParams.set("model", id);
@@ -58,14 +97,20 @@ async function onImage({ name, bytes }) {
     say(`${name}: ${report.error}`, "error");
     return report;
   }
+  if (running.value) stop();
   const res = await backend.value.open(model.value.id, bytes);
   if (res.error) say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");
-  else say(`${model.value.name}: running`);
+  else {
+    say(`${model.value.name}: running ${name}`);
+    running.value = true;
+    speed.value = 0;
+    loop = requestAnimationFrame(tick);
+  }
   return report;
 }
 
 function onInput(ev) {
-  say(`input ${ev} — no machine running yet`, "muted");
+  if (running.value) backend.value.input(ev);
 }
 </script>
 
@@ -97,9 +142,11 @@ function onInput(ev) {
           <div class="stage-head">
             <h1>{{ model.name }}</h1>
             <span class="dim mono">{{ model.internal }} · {{ model.year }}</span>
+            <span v-if="running" class="speed mono" title="virtual time per wall-clock time">×{{ speed.toFixed(2) }}</span>
+            <button v-if="running" class="stop" @click="stop">stop</button>
             <span class="status" :data-s="model.status">{{ model.status }}</span>
           </div>
-          <DeviceFace :model="model" @input="onInput" />
+          <DeviceFace :model="model" :frame="frame" @input="onInput" />
           <EntropyLeds :key="model.id" :sources="model.entropy" :counts="entropy" />
           <div class="console">
             <div v-for="(l, i) in log" :key="i" class="line" :class="l.kind">

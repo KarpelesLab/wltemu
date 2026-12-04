@@ -59,6 +59,47 @@ export class WasmBackend {
     );
     return JSON.parse(this.#result(len));
   }
+
+  // -- the running session (one at a time) ----------------------------------
+
+  close() {
+    this.e.wltemu_close();
+  }
+
+  /** Run for `us` of virtual time; throws with the emulator's message. */
+  run(us) {
+    if (!this.e.wltemu_run(us)) {
+      const n = this.e.wltemu_result_len();
+      throw new Error(n ? JSON.parse(this.#result(n)).error : "no session");
+    }
+  }
+
+  /** `{ width, height, generation, rgba }`, rgba copied out of the module. */
+  frame() {
+    const generation = this.e.wltemu_frame();
+    const size = this.e.wltemu_frame_size();
+    const width = size >>> 16;
+    const height = size & 0xffff;
+    const ptr = this.e.wltemu_result_ptr();
+    const rgba = new Uint8ClampedArray(this.e.memory.buffer.slice(ptr, ptr + width * height * 4));
+    return { width, height, generation, rgba };
+  }
+
+  /** `{ kind: "button", index, down }` | `{ kind: "key", code, down }` | `{ kind: "touch", x, y, down }` */
+  input(ev) {
+    const d = ev.down ? 1 : 0;
+    if (ev.kind === "button") this.e.wltemu_input(0, ev.index, 0, d);
+    else if (ev.kind === "key") this.e.wltemu_input(1, ev.code, 0, d);
+    else this.e.wltemu_input(2, ev.x, ev.y, d);
+  }
+
+  entropy() {
+    return JSON.parse(this.#result(this.e.wltemu_entropy()));
+  }
+
+  diag() {
+    return this.#result(this.e.wltemu_diag());
+  }
 }
 
 // `wltemu serve` speaks JSON requests {id, call, args} and answers {id, ok|error};

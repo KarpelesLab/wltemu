@@ -11,8 +11,8 @@ const busy = ref("");
 const report = ref(null);
 const dragging = ref(false);
 
-onMounted(() =>
-  Promise.all(
+onMounted(async () => {
+  await Promise.all(
     sources.value.map(async (s) => {
       try {
         s.versions = await listVersions(props.model, s.src);
@@ -22,8 +22,18 @@ onMounted(() =>
         s.loading = false;
       }
     }),
-  ),
-);
+  );
+  // `?version=4.1.9` boots that published version (the first source that has
+  // it, so the vendor's own before CatCard), so a link can open a running
+  // device. Only listed, checksummed versions: never an arbitrary URL.
+  const want = new URLSearchParams(location.search).get("version");
+  if (!want) return;
+  for (const s of sources.value) {
+    const v = s.versions.find((x) => x.label === want);
+    if (v) return fetchVersion(s.title, v);
+  }
+  emit("log", `version ${want} is not published for ${props.model.name}`, "warn");
+});
 
 async function use(name, bytes) {
   report.value = (await props.onImage({ name, bytes })) ?? null;

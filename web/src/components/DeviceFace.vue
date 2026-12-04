@@ -5,7 +5,7 @@ import { computed, onMounted, ref, watch } from "vue";
 // (scaled by whole pixels, never smoothed) and the controls the catalog lists.
 // Until a board runs, the screen shows an idle card drawn here.
 
-const props = defineProps({ model: Object });
+const props = defineProps({ model: Object, frame: Object });
 const emit = defineEmits(["input"]);
 const canvas = ref(null);
 
@@ -56,12 +56,33 @@ function idle() {
 onMounted(idle);
 watch(() => props.model.id, idle, { flush: "post" });
 
-function touch(ev) {
+// A running machine's frame replaces the idle card.
+watch(
+  () => props.frame,
+  (f) => {
+    const c = canvas.value;
+    if (!c) return;
+    if (!f) return idle();
+    if (c.width !== f.width || c.height !== f.height) {
+      c.width = f.width;
+      c.height = f.height;
+    }
+    c.getContext("2d").putImageData(new ImageData(f.rgba, f.width, f.height), 0, 0);
+  },
+  { flush: "post" },
+);
+
+// Keys are held while the pointer is down, so a long press is a long press.
+function key(index, down) {
+  emit("input", { kind: "button", index, down });
+}
+
+function touch(ev, down) {
   if (!props.model.input.some((i) => i.kind === "touch")) return;
   const r = canvas.value.getBoundingClientRect();
   const x = Math.floor(((ev.clientX - r.left) / r.width) * d.value.width);
   const y = Math.floor(((ev.clientY - r.top) / r.height) * d.value.height);
-  emit("input", `touch ${x},${y}`);
+  emit("input", { kind: "touch", x, y, down });
 }
 </script>
 
@@ -73,25 +94,26 @@ function touch(ev) {
         class="screen"
         :class="{ touch: model.input.some((i) => i.kind === 'touch') }"
         :style="{ width: d.width * scale + 'px', height: d.height * scale + 'px' }"
-        @pointerdown="touch"
+        @pointerdown="touch($event, true)"
+        @pointerup="touch($event, false)"
       ></canvas>
     </div>
 
     <template v-for="(inp, n) in model.input" :key="n">
       <div v-if="inp.kind === 'keypad'" class="keypad">
-        <button v-for="(k, i) in inp.labels" :key="i" class="key" :class="{ wide: k === 'ok' || k === 'x' }" @click="emit('input', `key ${k}`)">{{ k === "x" ? "✕" : k === "ok" ? "✓" : k }}</button>
+        <button v-for="(k, i) in inp.labels" :key="i" class="key" :class="{ wide: k === 'ok' || k === 'x' }" @pointerdown="key(i, true)" @pointerup="key(i, false)" @pointerleave="key(i, false)">{{ k === "x" ? "✕" : k === "ok" ? "✓" : k }}</button>
       </div>
       <div v-else-if="inp.kind === 'buttons'" class="buttons">
-        <button v-for="(k, i) in inp.labels" :key="i" class="key" @click="emit('input', `button ${k}`)">{{ k }}</button>
+        <button v-for="(k, i) in inp.labels" :key="i" class="key" @pointerdown="key(i, true)" @pointerup="key(i, false)" @pointerleave="key(i, false)">{{ k }}</button>
       </div>
       <div v-else-if="inp.kind === 'keyboard'" class="keyboard">
         <div v-for="row in QWERTY" :key="row" class="row">
-          <button v-for="ch in row" :key="ch" class="key sm" @click="emit('input', `key ${ch}`)">{{ ch }}</button>
+          <button v-for="ch in row" :key="ch" class="key sm" @pointerdown="emit('input', { kind: 'key', code: ch.codePointAt(0), down: true })" @pointerup="emit('input', { kind: 'key', code: ch.codePointAt(0), down: false })">{{ ch }}</button>
         </div>
         <div class="row">
-          <button class="key sm wide" @click="emit('input', 'key cancel')">cancel</button>
-          <button class="key sm space" @click="emit('input', 'key space')">space</button>
-          <button class="key sm wide" @click="emit('input', 'key enter')">enter</button>
+          <button class="key sm wide" @pointerdown="emit('input', { kind: 'key', code: 0x1b, down: true })" @pointerup="emit('input', { kind: 'key', code: 0x1b, down: false })">cancel</button>
+          <button class="key sm space" @pointerdown="emit('input', { kind: 'key', code: 0x20, down: true })" @pointerup="emit('input', { kind: 'key', code: 0x20, down: false })">space</button>
+          <button class="key sm wide" @pointerdown="emit('input', { kind: 'key', code: 0x0d, down: true })" @pointerup="emit('input', { kind: 'key', code: 0x0d, down: false })">enter</button>
         </div>
       </div>
       <div v-else-if="inp.kind === 'touch'" class="hint dim">touch panel: click the screen</div>
