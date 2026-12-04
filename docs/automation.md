@@ -163,6 +163,12 @@ png     after-pin.png
 | `png <file>` | save the screen |
 | `show` | log the screen's hash and text |
 | `usb send <hex>`, `usb expect <hex> [within <time>]` | raw USB payloads via `Wallet::usb_send/usb_take` |
+| `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |
+| `card eject` | take it out |
+| `card put <name> <file>` | card out (a blank one if the slot is empty), `file` written onto it as `name`, card back in |
+| `card get <name-or-glob> <file>` | save the one file on the card matching (`*-signed.psbt`) as `file` |
+| `card expect <name-or-glob> [within <time>]` | exactly one file matches (polls every 500 ms of virtual time) |
+| `card save <file>` | the whole card image |
 | `snapshot <name>` | not supported yet (fails, saying so) |
 
 Conditions: `[not] screen|region X Y W H` then `~ "text"`, `!~ "text"`,
@@ -178,7 +184,64 @@ wltemu script scenarios/coldcard-mk3-boot.wlt [--image PATH|fw:V] [--font F] [--
 ```
 
 Exit status 0 if every step passed, 1 otherwise. `show` lines and the step
-list go to stderr; `png` files to `--out` (default `.`).
+list go to stderr; `png` and `card get`/`card save` files to `--out`
+(default `.`). Files a scenario reads (`card insert`, `card put`) are found
+relative to the scenario file. `WLTEMU_BOOTLOADER=<file>` gives boot code to
+an image that carries none, as for `wltemu run` (CatCard on a stock
+Coldcard bootloader).
+
+## Cards: microSD images
+
+`Wallet::insert_card(slot, image)`, `card(slot)`, `eject_card(slot)` and
+`card_slots()` (src/wallet/mod.rs) are a board's removable media: a card is
+a whole image, as `dd` reads it off a real one, and inserting it is a hot
+plug at the current virtual instant (the card powers up and the board's
+card-detect pin says so). Boards with a socket: every Coldcard (one 32 MiB
+SDSC card; on the Q, slot A). `wltemu::fat` (src/fat.rs, on fstool's FAT
+driver) makes a blank card the way an SD card ships (MBR, FAT16 at this
+size) and reads, writes, lists and globs files on any FAT image, long names
+included; it is what the `card put/get/expect` steps use. It is not in the
+browser build.
+
+From the command line, `--card` starts `wltemu run` in live mode with a card
+in, and stdin takes `card ...` lines (below):
+
+```sh
+wltemu run coldcard-mk3 fw.dfu --card blank          # or --card card.img
+  card put unsigned.psbt tx.psbt     # card out, file on, card in
+  card get *-signed.psbt signed.psbt
+  card ls
+  card save card.img
+```
+
+## Bridges: host tools on the emulated USB
+
+`wltemu run <model> <image> [ms] --bridge <spec>` keeps the wallet running
+(for `ms` if given, else until `quit` on stdin) with its USB link offered to
+host software (src/bridge/, a small `Bridge` trait pumped between 1 ms
+slices of virtual time). The screen is printed when it changes, the USB
+state when it changes, and stdin takes keys by label (`ok`, `x`, `1`…),
+`hold`/`release`, `card ...`, `show`, `png <file>` and `quit`.
+
+| spec | for |
+|---|---|
+| `ckcc` / `ckcc:<path>` | Coinkite's `ckcc` CLI and library (`ckcc-protocol`), through their simulator transport: a Unix datagram socket at `/tmp/ckcc-simulator.sock` (`ckcc -x`) or `<path>` (`ckcc -s <path>`) |
+
+```sh
+WLTEMU_BOOTLOADER=coldcard-mk3-3.0.6.dfu \
+  wltemu run coldcard-mk3 catcard-mk3-7.0.0-beta1.dfu --bridge ckcc
+# elsewhere, once the device is configured (`usb=... configured`):
+CKCC_DEFAULT_TIMEOUT=600000 ckcc -x version
+```
+
+The bridge is a cable: one datagram is one 64-byte HID report each way, as
+ckcc's `UnixSimulatorPipe` sends them (its HID report number dropped), so
+stock ckcc works unmodified and nothing in wltemu parses the protocol.
+Reports sent before the host side has the device configured are dropped
+(and counted), as there is no device yet. ckcc waits 3 s of wall time for a
+reply and the emulator runs at a fraction of real time, so raise
+`CKCC_DEFAULT_TIMEOUT` (ms). `wltemu::bridge::ckcc::{frame, Reassembly}` is
+ckcc's report framing, for tests and scripts that speak it directly.
 
 ## The matrix: `wltemu matrix`
 
@@ -214,14 +277,21 @@ touch, hashes, and the reports. `src/drive/*` and `src/bin/wltemu/*` carry
 unit tests: PNG round trip, segmentation and learning, parsing, the PGP
 verifier against a freshly made key and message (and a tampered copy), the
 pinned key's fingerprint, the JSON reader, and the cache's SHA-256 checks.
+`src/fat.rs` tests the FAT helper (layout, long names, globs, a
+whole-device volume); `src/drive/script.rs` runs the `card` steps against a
+fake wallet that "signs" a PSBT on its card; `src/bridge/ckcc.rs` checks
+ckcc's report framing and drives the bridge with a client socket bound as
+ckcc binds one; `tests/coldcard_io.rs` puts a card in a Mk3 running a
+hand-assembled loop that watches the card-detect pin.
 No test needs firmware or the network.
 
 ## Open points
 
 - `Wallet` has no `snapshot`/`restore` and no seed input; `snapshot` and
   `seed` are parsed and reported as unsupported/not applied.
-- `usb` is raw payloads only; vendor protocols (ckcc, trezorctl) go through
-  the local server's USB bridge (PLAN §4.2, §6.1) when it exists.
+- `usb` steps are raw payloads; vendor tools go through `run --bridge`
+  (ckcc today). The local server and the web UI have no bridge or card
+  controls yet.
 - Trezor's manifest has a `fingerprint` per image; what it hashes is not
   published outside GPL sources, so it is not checked (images are listed as
   unverified).

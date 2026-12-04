@@ -256,12 +256,15 @@ pub fn serve(mut w: Box<dyn Wallet>, opts: &Options) -> ExitCode {
             eprintln!("t={} ms", virt / 1_000_000);
             crate::print_frame(&w.frame());
         }
-        // The USB state, when it changes (enumeration, resets).
-        let d = w.diag();
-        let usb = d.split(" usb=").nth(1).unwrap_or("").to_string();
-        if usb != last_usb {
-            eprintln!("t={} ms usb={usb}", virt / 1_000_000);
-            last_usb = usb;
+        // The USB state, when it changes (enumeration, resets); looked at
+        // every 20 ms, as the diagnostics line is not free.
+        if virt.is_multiple_of(20_000_000) {
+            let d = w.diag();
+            let usb = d.split(" usb=").nth(1).unwrap_or("").to_string();
+            if usb != last_usb {
+                eprintln!("t={} ms usb={usb}", virt / 1_000_000);
+                last_usb = usb;
+            }
         }
         if let Some(b) = &bridge
             && last_report.elapsed() >= Duration::from_secs(30)
