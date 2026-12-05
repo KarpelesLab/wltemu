@@ -32,8 +32,10 @@ use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 
 pub mod glyph;
 pub mod png;
+pub mod proto;
 pub mod report;
 pub mod script;
+pub mod trezor;
 
 use glyph::{Bitmap, Font};
 
@@ -220,6 +222,11 @@ pub trait Attachment: Send + fmt::Debug {
     fn endpoint(&self) -> Option<String> {
         None
     }
+    /// Itself, for a step that needs this attachment's own interface (the
+    /// [`trezor::Session`] a scenario's `trezor` steps talk to).
+    fn as_any(&mut self) -> Option<&mut dyn core::any::Any> {
+        None
+    }
 }
 
 /// Drives one wallet.
@@ -316,6 +323,13 @@ impl Driver {
     /// Service `a` from now on, as virtual time passes.
     pub fn attach(&mut self, a: Box<dyn Attachment>) {
         self.attachments.push(a);
+    }
+
+    /// The first attachment of type `T`.
+    pub fn attachment_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        self.attachments
+            .iter_mut()
+            .find_map(|a| a.as_any().and_then(|x| x.downcast_mut::<T>()))
     }
 
     /// The attachments, described.

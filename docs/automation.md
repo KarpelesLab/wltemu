@@ -192,6 +192,11 @@ png     after-pin.png
 | `repeat N` ... `end`, `break if <cond>` | a loop of at most N passes; `<cond>` is a screen condition, `host [@p] exited` or `host [@p] output ~ "text"` |
 | `include <file>` | another scenario's lines here (relative to the top scenario's directory); its header applies where this one has none |
 | `fail <message>` | stop here |
+| `trezor start` | a native Trezor host session on the device's USB (below) |
+| `trezor send <Message> [name=value ...]` | queue a message |
+| `trezor expect <Message> [name=value ...] [within <time>]` | the next message from the device is that one, with those field values (default limit 60 s) |
+| `trezor passphrase <text>`, `trezor autoack on\|off` | how the session answers `PassphraseRequest` and `ButtonRequest` by itself |
+| `capture NAME trezor <field>` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
 
 Conditions: `[not] screen|region X Y W H` then `~ "text"`, `!~ "text"`,
 `== HASH`, `!= HASH`, `changed`, `unchanged`, `lit`, `blank`. Times: `30s`,
@@ -253,6 +258,36 @@ repeat  12
 end
 host wait @setup
 host run ${PYTHON:-python3} tools/verify.py mnemonic-valid "$WORDS"
+```
+
+### Trezor steps: the wire protocol, natively
+
+`trezor start` attaches a `wltemu::drive::trezor::Session` to the driver: a
+host speaking the Trezor wire protocol over the emulated USB, with nothing
+installed beside wltemu. It is pumped every millisecond of virtual time; it
+sends what `trezor send` queued once the device is configured, reassembles
+the device's 64-byte reports (`?##`, type and length big-endian, then `?`
+per report), and answers `ButtonRequest` with `ButtonAck` by itself (the
+device then waits for its own button, which the scenario presses) and
+`PassphraseRequest` with the `trezor passphrase`, when one is set. Every
+message both ways goes to the log (`trezor -> ResetDevice {strength: 128}`,
+`(auto)` for the session's own answers).
+
+Values in `name=value`: numbers (`0x` for hex), `true`/`false`, an enum
+value's name, text (quote it if it has spaces), `hex:...` for bytes, a
+BIP-32 path (`address_n=m/84h/0h/0h/0/0`) for a repeated integer, and
+`a.b=v` for a field of a sub-message. The schema is
+`wltemu::drive::trezor::schema` (docs/wallets/trezor.md, *Wire protocol*).
+
+```text
+trezor start
+trezor send   Initialize
+trezor expect Features within 10s
+trezor send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS show_display=true
+wait    screen ~ "Confirm"  within 30s
+press   right
+trezor expect Address
+capture ADDR trezor address
 ```
 
 ## Cards: microSD images

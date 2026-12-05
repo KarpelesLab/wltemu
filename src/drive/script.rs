@@ -183,6 +183,17 @@ pub enum Command {
     BreakIf(Cond),
     /// `fail <message>`: stop the scenario here.
     Fail(String),
+    /// `trezor start`: a native Trezor host session on the device's USB.
+    TrezorStart,
+    /// `trezor send <Message> [name=value ...]`.
+    TrezorSend(String, Vec<String>),
+    /// `trezor expect <Message> [name=value ...] [within <time>]`: the next
+    /// message from the device is that one, with those field values.
+    TrezorExpect(String, Vec<String>, u64),
+    /// `trezor passphrase <text>`: answer `PassphraseRequest` with it.
+    TrezorPassphrase(String),
+    /// `trezor autoack on|off`: answer `ButtonRequest` by itself.
+    TrezorAutoAck(bool),
 }
 
 /// Where `capture` takes its text from.
@@ -195,6 +206,9 @@ pub enum Source {
     Screen(Option<Rect>, Option<usize>, bool),
     /// A host command's output: its last non-empty line, trimmed.
     HostOutput(String),
+    /// A field of the last message `trezor expect` took (`address`,
+    /// `node.public_key`, `path[2]`).
+    Trezor(String),
 }
 
 /// What `break if` tests.
@@ -530,6 +544,7 @@ fn command(w: &[String]) -> Result<Command, String> {
             _ => return Err("keytime wants <down> <gap>".into()),
         },
         "snapshot" => Command::Snapshot(one("name")?),
+        "trezor" => trezor_command(w)?,
         "usb" => match w {
             [_, s, hex @ ..] if s == "send" => {
                 Command::UsbSend(hex_bytes(&hex.join("")).ok_or("usb send wants hex bytes")?)
@@ -597,7 +612,13 @@ fn command(w: &[String]) -> Result<Command, String> {
                     let (l, ns) = line_no(&rest[5..])?;
                     Source::Screen(Some(r), l, ns)
                 }
-                _ => return Err("capture NAME screen|region x y w h|host [@name] output".into()),
+                Some("trezor") if rest.len() == 2 => Source::Trezor(rest[1].clone()),
+                _ => {
+                    return Err(
+                        "capture NAME screen|region x y w h|host [@name] output|trezor FIELD"
+                            .into(),
+                    );
+                }
             };
             Command::Capture {
                 name: name.clone(),
@@ -1019,6 +1040,8 @@ struct State {
     host_timeout: u64,
     /// Host processes whose output is in the log already.
     logged: Vec<String>,
+    /// The fields of the last message `trezor expect` took.
+    trezor_last: super::proto::Fields,
 }
 
 impl State {
@@ -1158,7 +1181,7 @@ fn step(
     log: &mut Vec<String>,
     st: &mut State,
 ) -> Result<(), DriveError> {
-    match cmd {
+    let r = match cmd {
         Command::Repeat(_) | Command::End | Command::BreakIf(_) => Ok(()),
         Command::Settle(quiet, t) => d.settle(*quiet, *t).map(|_| ()),
         Command::Fail(m) => Err(DriveError::Failed {
@@ -1189,6 +1212,15 @@ fn step(
                         t
                     }
                 }
+                Source::Trezor(path) => super::proto::get(&st.trezor_last, path)
+                    .map(super::proto::Value::text)
+                    .ok_or_else(|| DriveError::Failed {
+                        what: format!("trezor field {path}"),
+                        seen: format!(
+                            "last message: {}",
+                            super::proto::Value::Msg(st.trezor_last.clone()).text()
+                        ),
+                    })?,
                 Source::HostOutput(p) => host
                     .output(p)
                     .map_err(host_err)?
@@ -1364,6 +1396,128 @@ fn step(
             }
         }
         Command::Card(op) => card(d, op, host),
+        Command::TrezorStart
+        | Command::TrezorSend(..)
+        | Command::TrezorExpect(..)
+        | Command::TrezorPassphrase(_)
+        | Command::TrezorAutoAck(_) => trezor_step(d, cmd, st),
+    };
+    if let Some(s) = d.attachment_mut::<super::trezor::Session>() {
+        for l in core::mem::take(&mut s.log) {
+            host.log(&l);
+        }
+    }
+    r
+}
+
+/// Parse a `trezor` step.
+fn trezor_command(w: &[String]) -> Result<Command, String> {
+    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off";
+    Ok(match w.get(1).map(String::as_str) {
+        Some("start") if w.len() == 2 => Command::TrezorStart,
+        Some("send") if w.len() >= 3 => Command::TrezorSend(w[2].clone(), w[3..].to_vec()),
+        Some("expect") if w.len() >= 3 => {
+            let mut args = w[3..].to_vec();
+            let t = match args.iter().position(|a| a == "within") {
+                Some(i) => {
+                    let t = within(&args[i..])?.ok_or(usage)?;
+                    args.truncate(i);
+                    t
+                }
+                None => 60_000_000_000,
+            };
+            Command::TrezorExpect(w[2].clone(), args, t)
+        }
+        Some("passphrase") if w.len() >= 3 => Command::TrezorPassphrase(w[2..].join(" ")),
+        Some("autoack") => match w.get(2).map(String::as_str) {
+            Some("on") => Command::TrezorAutoAck(true),
+            Some("off") => Command::TrezorAutoAck(false),
+            _ => return Err(usage.into()),
+        },
+        _ => return Err(usage.into()),
+    })
+}
+
+/// Run a `trezor` step.
+fn trezor_step(d: &mut Driver, cmd: &Command, st: &mut State) -> Result<(), DriveError> {
+    use super::trezor::{Session, schema::SCHEMA};
+    let no_session = || DriveError::Failed {
+        what: "a trezor session (`trezor start` first)".into(),
+        seen: "none".into(),
+    };
+    let proto_err = |e: String| DriveError::Failed {
+        what: "a valid trezor message".into(),
+        seen: e,
+    };
+    match cmd {
+        Command::TrezorStart => {
+            if d.attachment_mut::<Session>().is_none() {
+                d.attach(alloc::boxed::Box::new(Session::new(&SCHEMA)));
+            }
+            Ok(())
+        }
+        Command::TrezorPassphrase(p) => {
+            let p = st.expand(p);
+            d.attachment_mut::<Session>()
+                .ok_or_else(no_session)?
+                .passphrase = Some(p);
+            Ok(())
+        }
+        Command::TrezorAutoAck(on) => {
+            d.attachment_mut::<Session>()
+                .ok_or_else(no_session)?
+                .auto_button_ack = *on;
+            Ok(())
+        }
+        Command::TrezorSend(name, args) => {
+            let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
+            let m = s
+                .schema()
+                .message(name)
+                .ok_or_else(|| proto_err(format!("unknown message {name}")))?;
+            let args: Vec<String> = args.iter().map(|a| st.expand(a)).collect();
+            let f = super::proto::parse_fields(s.schema(), m, &args).map_err(proto_err)?;
+            s.send(name, f).map_err(proto_err)
+        }
+        Command::TrezorExpect(name, args, t) => {
+            let start = d.now_ns();
+            let got = loop {
+                if let Some(m) = d.attachment_mut::<Session>().ok_or_else(no_session)?.take() {
+                    break m;
+                }
+                if d.now_ns() - start >= *t {
+                    return Err(DriveError::Timeout {
+                        what: format!("trezor {name}"),
+                        waited_ns: d.now_ns() - start,
+                        seen: d.describe(),
+                    });
+                }
+                d.run(d.poll_ns)?;
+            };
+            let shown = super::proto::Value::Msg(got.fields.clone()).text();
+            if got.name != *name {
+                return Err(DriveError::Failed {
+                    what: format!("trezor {name}"),
+                    seen: format!("{} {shown}", got.name),
+                });
+            }
+            for a in args {
+                let a = st.expand(a);
+                let (k, v) = a
+                    .split_once('=')
+                    .ok_or_else(|| proto_err(format!("{a}: want name=value")))?;
+                let ok = super::proto::get(&got.fields, k).is_some_and(|x| x.text() == v);
+                if !ok {
+                    return Err(DriveError::Failed {
+                        what: format!("trezor {name} {k}={v}"),
+                        seen: format!("{} {shown}", got.name),
+                    });
+                }
+            }
+            st.trezor_last = got.fields;
+            Ok(())
+        }
+        _ => unreachable!(),
     }
 }
 
@@ -1494,6 +1648,7 @@ pub fn run(s: &Scenario, d: &mut Driver, host: &mut dyn Host) -> Outcome {
         vars: Vec::new(),
         host_timeout: 60_000_000_000,
         logged: Vec::new(),
+        trezor_last: Vec::new(),
     };
     // `repeat` blocks: (index of the `repeat`, passes left).
     let mut loops: Vec<(usize, u32)> = Vec::new();
