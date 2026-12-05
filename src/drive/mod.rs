@@ -77,6 +77,9 @@ pub enum DriveError {
     Unsupported(String),
     /// A host-side step failed: a host command, a bridge, a file.
     Host(String),
+    /// The run was stopped from outside: a [`Watch`] asked for it (a front
+    /// end's stop button).
+    Stopped(String),
 }
 
 impl fmt::Display for DriveError {
@@ -98,6 +101,7 @@ impl fmt::Display for DriveError {
             DriveError::NoFont => f.write_str("text matching needs a glyph font (`font <file>`)"),
             DriveError::Unsupported(w) => write!(f, "unsupported: {w}"),
             DriveError::Host(w) => write!(f, "host: {w}"),
+            DriveError::Stopped(w) => write!(f, "stopped: {w}"),
         }
     }
 }
@@ -231,6 +235,20 @@ pub trait Attachment: Send + fmt::Debug {
     }
 }
 
+/// Watches the wallet as virtual time passes, without touching it: a front
+/// end showing the screen live, a stop button. [`Driver::run`] calls
+/// [`Watch::tick`] after every [`Driver::watch_ns`] of virtual time (or every
+/// [`Driver::pump_ns`] when attachments set the pace) while one is set.
+///
+/// A watch only observes: the wallet it is handed is shared, and slicing
+/// [`Wallet::run_for`] finer does not change what the machine does (rsemu's
+/// scheduler is the clock), so a watched run is the same run.
+pub trait Watch: Send + fmt::Debug {
+    /// `now_ns` of virtual time has passed. An error stops the run: the
+    /// step under way fails with [`DriveError::Stopped`] and the message.
+    fn tick(&mut self, wallet: &dyn Wallet, now_ns: u64) -> Result<(), String>;
+}
+
 /// Drives one wallet.
 #[derive(Debug)]
 pub struct Driver {
@@ -245,7 +263,11 @@ pub struct Driver {
     /// The slice [`Driver::run`] advances by between pumps of the
     /// attachments (1 ms: a USB full-speed frame).
     pub pump_ns: u64,
+    /// The slice [`Driver::run`] advances by between calls to the
+    /// [`Watch`] (10 ms), when one is set and no attachment needs less.
+    pub watch_ns: u64,
     attachments: Vec<Box<dyn Attachment>>,
+    watch: Option<Box<dyn Watch>>,
     font: Option<Font>,
     mark_rgba: Vec<u8>,
     entropy_mark: Vec<EntropyCount>,
@@ -262,7 +284,9 @@ impl Driver {
             key_gap_ns: ms(120),
             poll_ns: ms(10),
             pump_ns: ms(1),
+            watch_ns: ms(10),
             attachments: Vec::new(),
+            watch: None,
             font: None,
             mark_rgba: Vec::new(),
             entropy_mark: alloc::vec![EntropyCount::default(); n],
@@ -304,22 +328,37 @@ impl Driver {
     /// Advance virtual time (in [`Driver::pump_ns`] slices, pumping the
     /// attachments after each, when there are any).
     pub fn run(&mut self, ns: u64) -> Result<(), DriveError> {
-        if self.attachments.is_empty() {
+        if self.attachments.is_empty() && self.watch.is_none() {
             self.wallet.run_for(ns)?;
             self.now_ns += ns;
             return Ok(());
         }
+        let slice = if self.attachments.is_empty() {
+            self.watch_ns
+        } else {
+            self.pump_ns
+        };
         let mut left = ns;
         while left > 0 {
-            let step = left.min(self.pump_ns.max(1));
+            let step = left.min(slice.max(1));
             self.wallet.run_for(step)?;
             self.now_ns += step;
             left -= step;
             for a in &mut self.attachments {
                 a.pump(self.wallet.as_mut()).map_err(DriveError::Host)?;
             }
+            if let Some(w) = self.watch.as_mut() {
+                w.tick(self.wallet.as_ref(), self.now_ns)
+                    .map_err(DriveError::Stopped)?;
+            }
         }
         Ok(())
+    }
+
+    /// Have `w` watch the run from now on (`None`: stop watching). Returns
+    /// the one it replaces.
+    pub fn set_watch(&mut self, w: Option<Box<dyn Watch>>) -> Option<Box<dyn Watch>> {
+        core::mem::replace(&mut self.watch, w)
     }
 
     /// Service `a` from now on, as virtual time passes.

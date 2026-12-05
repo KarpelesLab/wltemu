@@ -252,3 +252,110 @@ fn matrix_reports() {
     let p = png::decode(&png::encode(w, h, &px)).unwrap();
     assert_eq!(p.rgba, px);
 }
+
+/// What an observer and a watch see of a run: the web UI's live view.
+#[derive(Debug, Default)]
+struct Seen {
+    events: Vec<String>,
+    stop_after: Option<usize>,
+}
+
+impl script::Observer for Seen {
+    fn step_started(&mut self, index: usize, step: &script::Step, _at_ns: u64) {
+        self.events.push(format!("start {index} {}", step.line));
+    }
+    fn step_finished(&mut self, index: usize, r: &script::StepResult) {
+        self.events.push(format!(
+            "end {index} {}",
+            if r.error.is_none() { "ok" } else { "FAIL" }
+        ));
+    }
+    fn variable(&mut self, name: &str, value: &str) {
+        self.events.push(format!("var {name}={value}"));
+    }
+    fn stop_requested(&mut self) -> bool {
+        self.stop_after
+            .is_some_and(|n| self.events.iter().filter(|e| e.starts_with("end")).count() >= n)
+    }
+}
+
+#[derive(Debug)]
+struct Ticks(std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>, u64);
+
+impl wltemu::drive::Watch for Ticks {
+    fn tick(&mut self, w: &dyn Wallet, now_ns: u64) -> Result<(), String> {
+        self.0.lock().unwrap().push((now_ns, w.frame().generation));
+        if now_ns >= self.1 {
+            Err("enough".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn a_run_can_be_observed_step_by_step_and_stopped() {
+    let font = learn_digits();
+    let s = script::parse(
+        "repeat 2\n  press right\nend\ncapture N screen\nenv X \"n=$N\"\nrun 1s\npress right\n",
+    )
+    .unwrap();
+    let ticks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut d = Driver::new(Box::new(Counter::new("trezor-t1b1", 0)));
+    d.set_font(Some(font.clone()));
+    d.set_watch(Some(Box::new(Ticks(ticks.clone(), ms(5000)))));
+    let mut seen = Seen::default();
+    let o = script::run_observed(&s, &mut d, &mut MemoryHost::default(), &mut seen);
+    assert!(o.passed(), "{:#?}", o.steps);
+    // Every pass of the loop is seen, though the outcome folds them.
+    assert_eq!(
+        seen.events[..8],
+        [
+            "start 0 1",
+            "end 0 ok",
+            "start 1 2",
+            "end 1 ok",
+            "start 2 3",
+            "end 2 ok",
+            "start 1 2",
+            "end 1 ok"
+        ]
+    );
+    assert!(
+        seen.events.contains(&"var N=2".to_string()),
+        "{:?}",
+        seen.events
+    );
+    assert!(
+        seen.events.contains(&"var X=n=2".to_string()),
+        "{:?}",
+        seen.events
+    );
+    assert_eq!(o.steps.len(), 8);
+    // The watch saw time pass in 10 ms slices, the screen change with it.
+    let t = ticks.lock().unwrap().clone();
+    assert!(t.windows(2).all(|w| w[1].0 - w[0].0 <= ms(10)), "{t:?}");
+    assert!(t.last().unwrap().1 > t[0].1);
+
+    // Stopped between steps by the observer ...
+    let mut d = Driver::new(Box::new(Counter::new("trezor-t1b1", 0)));
+    d.set_font(Some(font.clone()));
+    let mut seen = Seen {
+        stop_after: Some(2),
+        ..Seen::default()
+    };
+    let o = script::run_observed(&s, &mut d, &mut MemoryHost::default(), &mut seen);
+    let f = o.failure().unwrap();
+    assert_eq!(f.line, 3);
+    assert!(f.error.as_deref().unwrap().starts_with("stopped"), "{f:?}");
+
+    // ... and inside one by the watch.
+    let mut d = Driver::new(Box::new(Counter::new("trezor-t1b1", 0)));
+    d.set_font(Some(font));
+    d.set_watch(Some(Box::new(Ticks(ticks.clone(), ms(700)))));
+    let o = script::run(&s, &mut d, &mut MemoryHost::default());
+    let f = o.failure().unwrap();
+    assert_eq!(f.source, "run 1s");
+    assert_eq!(f.error.as_deref(), Some("stopped: enough"));
+    assert_eq!(d.now_ns(), ms(700));
+}

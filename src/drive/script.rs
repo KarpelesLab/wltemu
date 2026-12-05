@@ -1704,10 +1704,52 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Follows a run step by step, as it happens: what a front end shows live
+/// (the CLI's step lines, the web UI's step list). Every method has a no-op
+/// default; `()` is the observer that watches nothing.
+///
+/// Screens and host output between steps are not here: a
+/// [`super::Watch`] on the driver sees virtual time pass inside a step, and
+/// the [`Host`] sees what the scenario asks of the front end.
+pub trait Observer {
+    /// Step `index` of [`Scenario::steps`] starts, at `at_ns` of virtual time.
+    /// Inside a `repeat`, once per pass.
+    fn step_started(&mut self, index: usize, step: &Step, at_ns: u64) {
+        let _ = (index, step, at_ns);
+    }
+    /// Step `index` has passed or failed. Called for every pass, also those
+    /// [`Outcome::steps`] folds inside a `repeat`.
+    fn step_finished(&mut self, index: usize, result: &StepResult) {
+        let _ = (index, result);
+    }
+    /// A variable was set or changed (`capture`, `append`, `env`, the
+    /// `BRIDGE` a `bridge` step sets, ...).
+    fn variable(&mut self, name: &str, value: &str) {
+        let _ = (name, value);
+    }
+    /// Asked before each step: `true` stops the run there, the step recorded
+    /// as failed with [`DriveError::Stopped`].
+    fn stop_requested(&mut self) -> bool {
+        false
+    }
+}
+
+impl Observer for () {}
+
 /// Run a scenario's steps on a driver (the header has been applied by the
 /// caller: the wallet built from `model`/`image`, the font set). Stops at the
 /// first failure.
 pub fn run(s: &Scenario, d: &mut Driver, host: &mut dyn Host) -> Outcome {
+    run_observed(s, d, host, &mut ())
+}
+
+/// [`run`], telling `obs` about each step as it starts and ends.
+pub fn run_observed(
+    s: &Scenario,
+    d: &mut Driver,
+    host: &mut dyn Host,
+    obs: &mut dyn Observer,
+) -> Outcome {
     let mut out = Outcome::default();
     let mut state = State {
         vars: Vec::new(),
@@ -1718,9 +1760,15 @@ pub fn run(s: &Scenario, d: &mut Driver, host: &mut dyn Host) -> Outcome {
     // `repeat` blocks: (index of the `repeat`, passes left).
     let mut loops: Vec<(usize, u32)> = Vec::new();
     let mut pc = 0;
+    let mut vars_seen: Vec<(String, String)> = Vec::new();
     while pc < s.steps.len() {
         let st = &s.steps[pc];
-        let mut r = step(d, &st.command, host, &mut out.log, &mut state);
+        obs.step_started(pc, st, d.now_ns());
+        let mut r = if obs.stop_requested() {
+            Err(DriveError::Stopped("by the front end".into()))
+        } else {
+            step(d, &st.command, host, &mut out.log, &mut state)
+        };
         let mut next = pc + 1;
         match &st.command {
             Command::Repeat(n) => {
@@ -1752,15 +1800,25 @@ pub fn run(s: &Scenario, d: &mut Driver, host: &mut dyn Host) -> Outcome {
             _ => {}
         }
         let failed = r.is_err();
+        let result = StepResult {
+            line: st.line,
+            source: st.source.clone(),
+            at_ns: d.now_ns(),
+            error: r.err().map(|e| e.to_string()),
+        };
+        if state.vars != vars_seen {
+            for (n, v) in &state.vars {
+                if !vars_seen.iter().any(|(m, w)| m == n && w == v) {
+                    obs.variable(n, v);
+                }
+            }
+            vars_seen.clone_from(&state.vars);
+        }
+        obs.step_finished(pc, &result);
         // Inside loops, a step's pass is recorded once per line, so a report
         // stays readable; failures are always recorded.
         if failed || loops.is_empty() || !out.steps.iter().any(|x| x.line == st.line) {
-            out.steps.push(StepResult {
-                line: st.line,
-                source: st.source.clone(),
-                at_ns: d.now_ns(),
-                error: r.err().map(|e| e.to_string()),
-            });
+            out.steps.push(result);
         }
         if failed {
             break;

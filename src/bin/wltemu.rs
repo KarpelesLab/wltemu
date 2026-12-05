@@ -10,8 +10,11 @@
 //!                                  slot, USB bridged for host tools
 //!                                  (src/bin/wltemu/live.rs)
 //! wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...
+//!   [--scenarios DIR] [--runs-dir DIR] [--cache DIR]
 //!                                  the web UI with the emulator running
-//!                                  natively (src/serve/)
+//!                                  natively (src/serve/), and the scenarios
+//!                                  under DIR run from it
+//!                                  (src/bin/wltemu/serve.rs)
 //! wltemu fw list|fetch ...         published firmware, fetched and checked
 //! wltemu script <file.wlt> ...     run an automation scenario
 //! wltemu matrix --scenario ...     a scenario across firmware versions
@@ -35,13 +38,13 @@ use std::process::ExitCode;
 
 #[path = "wltemu/mod.rs"]
 mod cmd;
-use cmd::{fw, glyphs, live, matrix, script};
+use cmd::{fw, glyphs, live, matrix, script, serve};
 
 use wltemu::catalog::MODELS;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]|udp:PORT] [--seed N]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]...\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
+        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]|udp:PORT] [--seed N]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]... [--scenarios DIR] [--runs-dir DIR]\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
     );
     ExitCode::from(2)
 }
@@ -66,6 +69,7 @@ fn main() -> ExitCode {
         Some("script") => return done(script::main(rest())),
         Some("matrix") => return done(matrix::main(rest())),
         Some("glyphs") => return done(glyphs::main(rest()).map(|()| true)),
+        Some("serve") => return serve::main(rest()),
         Some("run")
             if args
                 .iter()
@@ -111,7 +115,6 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        ["serve", rest @ ..] => wltemu::serve::main(rest),
         ["run", model, path] => run(model, path, 2000),
         ["run", model, path, ms] => match ms.parse() {
             Ok(ms) => run(model, path, ms),

@@ -13,14 +13,11 @@ use wltemu::serve::{Config, Server};
 
 /// Start a server on a free port with `web_dir`; returns its `host:port`.
 fn start(web_dir: PathBuf) -> String {
-    let s = Server::bind(
-        "127.0.0.1:0",
-        Config {
-            web_dir,
-            allow_origins: vec![],
-        },
-    )
-    .unwrap();
+    start_with(Config::new(web_dir))
+}
+
+fn start_with(cfg: Config) -> String {
+    let s = Server::bind("127.0.0.1:0", cfg).unwrap();
     let addr = s.local_addr().unwrap().to_string();
     std::thread::spawn(move || s.run());
     addr
@@ -287,4 +284,436 @@ fn index_html_learns_where_the_server_is() {
     );
     assert!(status.contains("404"), "{status}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// -- scenario runs ------------------------------------------------------------
+
+mod runs {
+    use super::*;
+    use std::sync::Arc;
+    use wltemu::catalog::{self, Model};
+    use wltemu::drive::Driver;
+    use wltemu::drive::script::{self, Host};
+    use wltemu::serve::run::{ImageChoice, Listing, Prepared, RunRequest, Scenarios};
+    use wltemu::wallet::{EntropyCount, Frame, InputEvent, Wallet};
+
+    /// A 32x16 screen that lights one more pixel every 100 ms of virtual
+    /// time, and inverts its first pixel on each key press.
+    #[derive(Debug)]
+    struct Blinker {
+        model: &'static Model,
+        t: u64,
+        rgba: Vec<u8>,
+        generation: u64,
+    }
+
+    impl Wallet for Blinker {
+        fn model(&self) -> &'static Model {
+            self.model
+        }
+        fn run_for(&mut self, ns: u64) -> wltemu::Result<()> {
+            let before = self.t / 100_000_000;
+            self.t += ns;
+            let after = self.t / 100_000_000;
+            for k in before..after {
+                let i = (1 + k as usize % 500) * 4;
+                if i + 3 < self.rgba.len() {
+                    self.rgba[i..i + 3].copy_from_slice(&[255, 255, 255]);
+                }
+                self.generation += 1;
+            }
+            Ok(())
+        }
+        fn frame(&self) -> Frame<'_> {
+            Frame {
+                width: 32,
+                height: 16,
+                rgba: &self.rgba,
+                generation: self.generation,
+            }
+        }
+        fn input(&mut self, ev: InputEvent) {
+            if let InputEvent::Button { down: true, .. } = ev {
+                self.rgba[0] ^= 0xff;
+                self.generation += 1;
+            }
+        }
+        fn entropy(&self) -> Vec<EntropyCount> {
+            self.model
+                .entropy_sources()
+                .map(|_| EntropyCount::default())
+                .collect()
+        }
+        fn usb_take(&mut self) -> Box<[u8]> {
+            Box::new([])
+        }
+        fn usb_send(&mut self, _: &[u8]) {}
+    }
+
+    /// Saves into the run's directory; `host` commands are a pretend `tool`
+    /// that has written one line and exited 0.
+    struct FileHost {
+        dir: PathBuf,
+        started: Vec<String>,
+    }
+
+    impl Host for FileHost {
+        fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
+            std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+            std::fs::write(self.dir.join(name), bytes).map_err(|e| e.to_string())
+        }
+        fn start(&mut self, name: &str, _: &str, _: &[(String, String)]) -> Result<(), String> {
+            self.started.push(name.into());
+            Ok(())
+        }
+        fn exited(&mut self, _: &str) -> Result<Option<i32>, String> {
+            Ok(Some(0))
+        }
+        fn output(&mut self, name: &str) -> Result<String, String> {
+            if self.started.iter().any(|n| n == name) {
+                Ok("hello world\n".into())
+            } else {
+                Err(format!("no {name}"))
+            }
+        }
+    }
+
+    const TINY: &str = "# A fake that lights a pixel every 100 ms\n\
+        model coldcard-mk3\n\
+        image test.bin\n\
+        wait screen changed within 1s\n\
+        press ok\n\
+        host run @tool say hello\n\
+        capture GREETING host @tool output\n\
+        png shot.png\n\
+        show\n\
+        run 300ms\n\
+        expect screen == 0000000000000000\n";
+
+    const LONG: &str = "model coldcard-mk3\nrun 1s\nrun 60s\n";
+
+    #[derive(Debug, Default)]
+    struct Fakes {
+        uploads: std::sync::Mutex<Vec<usize>>,
+    }
+
+    impl Scenarios for Fakes {
+        fn list(&self) -> Result<Vec<Listing>, String> {
+            Ok([("tiny.wlt", TINY), ("slow/long.wlt", LONG)]
+                .iter()
+                .map(|(p, t)| {
+                    let s = script::parse(t).map_err(|e| format!("{e:?}"));
+                    Listing::of(p, t, s.as_ref().map_err(Clone::clone))
+                })
+                .collect())
+        }
+        fn source(&self, path: &str) -> Result<String, String> {
+            match path {
+                "tiny.wlt" => Ok(TINY.into()),
+                "slow/long.wlt" => Ok(LONG.into()),
+                _ => Err(format!("{path}: no such scenario")),
+            }
+        }
+        fn prepare(&self, req: RunRequest) -> Result<Prepared, String> {
+            let scenario = script::parse(&self.source(&req.path)?).unwrap();
+            if let Some(ImageChoice::Bytes(b)) = &req.image {
+                self.uploads.lock().unwrap().push(b.len());
+            }
+            let model = catalog::model("coldcard-mk3").unwrap();
+            let w = Blinker {
+                model,
+                t: 0,
+                rgba: [0, 0, 0, 255].repeat(32 * 16),
+                generation: 0,
+            };
+            Ok(Prepared {
+                scenario,
+                model: model.id.into(),
+                image: "test.bin".into(),
+                driver: Driver::new(Box::new(w)),
+                host: Box::new(FileHost {
+                    dir: req.out_dir,
+                    started: Vec::new(),
+                }),
+            })
+        }
+    }
+
+    fn server(tag: &str) -> (String, Arc<Fakes>, PathBuf) {
+        let runs =
+            std::env::temp_dir().join(format!("wltemu-serve-test-{}-{tag}", std::process::id()));
+        let fakes = Arc::new(Fakes::default());
+        let mut cfg = Config::new(PathBuf::from("/nonexistent"));
+        cfg.scenarios = Some(fakes.clone());
+        cfg.runs_dir = runs.clone();
+        (start_with(cfg), fakes, runs)
+    }
+
+    /// Run messages (text) until the run's `done`; frames counted.
+    fn until_done(ws: &mut Ws) -> (Vec<String>, usize) {
+        let (mut msgs, mut frames) = (Vec::new(), 0);
+        loop {
+            let (op, p) = ws.recv();
+            if op == 2 {
+                frames += 1;
+                continue;
+            }
+            let s = String::from_utf8(p).unwrap();
+            if s.contains("\"push\":\"run\"") {
+                let done = s.contains("\"event\":\"done\"");
+                msgs.push(s);
+                if done {
+                    return (msgs, frames);
+                }
+            }
+        }
+    }
+
+    fn run_id(reply: &str) -> u64 {
+        reply
+            .split("\"run\":")
+            .nth(1)
+            .and_then(|s| s.trim_end_matches('}').parse().ok())
+            .unwrap_or_else(|| panic!("{reply}"))
+    }
+
+    #[test]
+    fn the_page_lists_runs_and_watches_a_scenario() {
+        let (addr, _, runs) = server("watch");
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+
+        ws.call(1, "scenarios", "{}");
+        let l = ws.reply(1);
+        assert!(
+            l.contains("{\"path\":\"tiny.wlt\",\"title\":\"A fake that lights a pixel every 100 ms\",\"model\":\"coldcard-mk3\",\"image\":\"test.bin\",\"steps\":8,\"hostSteps\":true,\"error\":null}"),
+            "{l}"
+        );
+        assert!(l.contains("\"path\":\"slow/long.wlt\""), "{l}");
+        ws.call(2, "scenario", "{\"path\":\"tiny.wlt\"}");
+        assert!(ws.reply(2).contains("press ok\\n"));
+        for (id, args) in [
+            (3, "{\"path\":\"../etc/x.wlt\"}"),
+            (4, "{\"path\":\"tiny.wlt\",\"image\":\"/etc/passwd\"}"),
+            (5, "{\"path\":\"tiny.wlt\",\"upload\":true}"),
+            (6, "{\"path\":\"tiny.wlt\",\"seed\":\"x\"}"),
+        ] {
+            ws.call(id, "runScenario", args);
+            assert!(ws.reply(id).contains("\"error\""), "{args}");
+        }
+
+        ws.call(
+            7,
+            "runScenario",
+            "{\"path\":\"tiny.wlt\",\"seed\":\"18446744073709551615\"}",
+        );
+        let id = run_id(&ws.reply(7));
+        let (msgs, frames) = until_done(&mut ws);
+        let has = |needle: &str| msgs.iter().any(|m| m.contains(needle));
+        let tag = format!("\"run\":{id},");
+        assert!(msgs.iter().all(|m| m.contains(&tag)), "{msgs:#?}");
+        assert!(msgs[0].contains("\"event\":\"preparing\""), "{}", msgs[0]);
+        assert!(
+            msgs[1].contains("\"event\":\"started\"")
+                && msgs[1].contains("\"seed\":\"18446744073709551615\"")
+                && msgs[1].contains(&format!("\"files\":\"/runs/{id}/\""))
+                && msgs[1].contains("{\"index\":1,\"line\":5,\"source\":\"press ok\"}"),
+            "{}",
+            msgs[1]
+        );
+        assert!(frames >= 2, "the first screen, then changes: {frames}");
+        assert!(has(
+            "\"index\":0,\"line\":4,\"state\":\"running\",\"atMs\":0"
+        ));
+        assert!(has(
+            "\"index\":0,\"line\":4,\"state\":\"passed\",\"atMs\":100"
+        ));
+        assert!(has(
+            "\"event\":\"proc\",\"proc\":\"tool\",\"cmd\":\"say hello\""
+        ));
+        assert!(has(
+            "\"event\":\"output\",\"proc\":\"tool\",\"text\":\"hello world\\n\""
+        ));
+        assert!(has("\"event\":\"log\",\"line\":\"[tool] exit 0\""));
+        // Not twice: the runner's echo of the output it already streamed.
+        assert!(!has("\"event\":\"log\",\"line\":\"[tool] hello world\""));
+        assert!(has(
+            "\"event\":\"variable\",\"name\":\"GREETING\",\"value\":\"hello world\""
+        ));
+        assert!(has(&format!(
+            "\"event\":\"file\",\"name\":\"shot.png\",\"url\":\"/runs/{id}/shot.png\""
+        )));
+        assert!(has("(no font)"), "show is logged");
+        assert!(has("\"index\":7,\"line\":11,\"state\":\"failed\""));
+        let done = msgs.last().unwrap();
+        assert!(
+            done.contains("\"passed\":false,\"cancelled\":false")
+                && done.contains(
+                    "\"failure\":{\"line\":11,\"source\":\"expect screen == 0000000000000000\""
+                )
+                && done.contains(
+                    "\"report\":{\"model\":\"coldcard-mk3\",\"scenario\":\"tiny.wlt\",\"passed\":0,\"failed\":1"
+                ),
+            "{done}"
+        );
+
+        // Its files, over HTTP from its own directory.
+        let mut c = TcpStream::connect(&addr).unwrap();
+        write!(
+            c,
+            "GET /runs/{id}/shot.png HTTP/1.1\r\nHost: {addr}\r\n\r\n"
+        )
+        .unwrap();
+        let mut resp = Vec::new();
+        c.read_to_end(&mut resp).unwrap();
+        let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&resp[..split]);
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(head.contains("Content-Type: image/png"), "{head}");
+        let body = &resp[split + 4..];
+        assert_eq!(
+            body,
+            std::fs::read(runs.join(id.to_string()).join("shot.png")).unwrap()
+        );
+        assert!(body.starts_with(b"\x89PNG"));
+        for p in ["final.png", "report.json"] {
+            assert!(runs.join(id.to_string()).join(p).is_file(), "{p}");
+        }
+        let (status, _) = http(
+            &addr,
+            &format!("GET /runs/{id}/%2e%2e/{id}/shot.png HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+        );
+        assert!(status.contains("404"), "{status}");
+        let _ = std::fs::remove_dir_all(&runs);
+    }
+
+    #[test]
+    fn a_run_stops_when_asked_and_takes_uploads() {
+        let (addr, fakes, runs) = server("stop");
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+        ws.send(2, &[0u8; 1234]);
+        // Paced at the device's own speed: a minute of virtual time would
+        // take a minute.
+        ws.call(
+            1,
+            "runScenario",
+            "{\"path\":\"slow/long.wlt\",\"upload\":true,\"speed\":1}",
+        );
+        assert!(ws.reply(1).contains("\"ok\":{\"run\":"));
+        ws.call(2, "runScenario", "{\"path\":\"tiny.wlt\"}");
+        assert!(ws.reply(2).contains("a scenario is running"));
+        // Wait until the minute-long step is under way, then stop.
+        loop {
+            let (op, p) = ws.recv();
+            if op == 1
+                && String::from_utf8_lossy(&p)
+                    .contains("\"index\":1,\"line\":3,\"state\":\"running\"")
+            {
+                break;
+            }
+        }
+        let t = std::time::Instant::now();
+        ws.call(3, "stopScenario", "{}");
+        let (msgs, _) = until_done(&mut ws);
+        assert!(t.elapsed() < Duration::from_secs(10));
+        let done = msgs.last().unwrap();
+        assert!(
+            done.contains("\"cancelled\":true")
+                && done.contains("\"error\":\"stopped: by the front end\""),
+            "{done}"
+        );
+        assert_eq!(*fakes.uploads.lock().unwrap(), [1234]);
+        // The session is free for the next.
+        ws.call(4, "runScenario", "{\"path\":\"tiny.wlt\"}");
+        assert!(ws.reply(4).contains("\"ok\":{\"run\":"));
+        until_done(&mut ws);
+        let _ = std::fs::remove_dir_all(&runs);
+    }
+
+    #[test]
+    fn no_scenarios_no_runs() {
+        let addr = start(PathBuf::from("/nonexistent"));
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+        ws.call(1, "scenarios", "{}");
+        assert!(ws.reply(1).contains("offers no scenarios"));
+    }
+}
+
+/// The binary's own scenarios (`wltemu serve --scenarios DIR`): real files, a
+/// synthetic Mk3 image beside the scenario, a real host command.
+#[cfg(unix)]
+#[test]
+fn the_binary_serves_a_scenario_directory() {
+    use std::process::{Command, Stdio};
+    let dir = std::env::temp_dir().join(format!("wltemu-serve-bin-{}", std::process::id()));
+    let sc = dir.join("scenarios/mk3");
+    std::fs::create_dir_all(&sc).unwrap();
+    std::fs::write(sc.join("synthetic.dfu"), synthetic_mk3()).unwrap();
+    std::fs::write(
+        sc.join("boot.wlt"),
+        "# Synthetic boot\nmodel coldcard-mk3\nimage synthetic.dfu\nrun 20ms\nhost run @t echo \"hi from $WLT_OUT\" | sed s,/.*,/,\ncapture SAID host @t output\npng boot.png\nexpect not screen lit\n",
+    )
+    .unwrap();
+    std::fs::write(sc.join("broken.wlt"), "frobnicate\n").unwrap();
+    std::fs::write(dir.join("scenarios/.hidden.wlt"), "run 1s\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wltemu"))
+        .args([
+            "serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--web-dir",
+            "/nonexistent",
+        ])
+        .arg("--scenarios")
+        .arg(dir.join("scenarios"))
+        .arg("--runs-dir")
+        .arg(dir.join("runs"))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let addr = loop {
+        let mut l = String::new();
+        assert!(err.read_line(&mut l).unwrap() > 0, "the server exited");
+        if let Some(a) = l.trim().strip_prefix("wltemu serving http://") {
+            break a.trim_end_matches('/').to_string();
+        }
+    };
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+    ws.call(1, "scenarios", "{}");
+    let l = ws.reply(1);
+    assert!(
+        l.contains("{\"path\":\"mk3/boot.wlt\",\"title\":\"Synthetic boot\",\"model\":\"coldcard-mk3\",\"image\":\"synthetic.dfu\",\"steps\":5,\"hostSteps\":true,\"error\":null}"),
+        "{l}"
+    );
+    assert!(
+        l.contains("\"path\":\"mk3/broken.wlt\"") && l.contains("frobnicate"),
+        "{l}"
+    );
+    assert!(!l.contains("hidden"), "{l}");
+    ws.call(2, "runScenario", "{\"path\":\"mk3/boot.wlt\"}");
+    let r = ws.reply(2);
+    assert!(r.contains("\"ok\":{\"run\":"), "{r}");
+    let done = loop {
+        let (op, p) = ws.recv();
+        let s = String::from_utf8_lossy(&p).into_owned();
+        if op == 1 && s.contains("\"event\":\"variable\"") {
+            assert!(
+                s.contains("\"name\":\"SAID\",\"value\":\"hi from /\""),
+                "{s}"
+            );
+        }
+        if op == 1 && s.contains("\"event\":\"done\"") {
+            break s;
+        }
+    };
+    assert!(done.contains("\"passed\":true"), "{done}");
+    let _ = child.kill();
+    let _ = child.wait();
+    let runs: Vec<_> = std::fs::read_dir(dir.join("runs"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].path().join("boot.png").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
 }

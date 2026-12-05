@@ -140,6 +140,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                             boot.as_deref(),
                             font.clone(),
                             &mut host,
+                            &mut (),
                         )
                     });
                     let (outcome, screen) = match outcome {

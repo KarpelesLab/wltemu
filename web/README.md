@@ -21,7 +21,8 @@ rectangles), speed and entropy counters, and the page only renders them
 | `src/backend.js` | the two transports; the whole JS side of the wasm ABI |
 | `src/firmware.js` | version listings and downloads per firmware source (docs/firmware.md) |
 | `src/App.vue` | layout, the event console |
-| `src/components/` | `ModelList`, `DeviceFace`, `FirmwarePanel`, `HardwareSheet` |
+| `src/scenarios.js` | scenario runs behind a transport (the server's, for now), and the fold of their events into what the panel shows |
+| `src/components/` | `ModelList`, `DeviceFace`, `FirmwarePanel`, `HardwareSheet`, `ScenarioPanel` (the scenarios tab) |
 | `public/wltemu.wasm` | *not committed*: copy the cargo build product in |
 
 ## Build
@@ -50,6 +51,12 @@ cargo run --release -- serve                 # http://127.0.0.1:8080/
 the binary was built from). The server serves `dist/` from disk and adds
 `window.WLTEMU_SERVER` to `index.html`. It accepts `Host: localhost` or an IP
 literal only, and a WebSocket only from the origin it served the page from.
+
+The **scenarios** tab (`?view=scenarios`) runs the end-to-end scenarios
+under `--scenarios DIR` (default `scenarios/`) on the server and shows them
+live: the screen, the steps, host output, captured variables, screenshots and
+the report (docs/automation.md, "Scenarios from the web UI"). The browser-only
+build lists none: scenarios need the server for now.
 To work on the UI with Vite's dev server against a native emulator:
 
 ```sh

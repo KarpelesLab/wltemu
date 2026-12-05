@@ -15,6 +15,12 @@
 //! `open` take the binary message sent just before them as their bytes.
 //! Without an `id`, a call gets no answer (inputs are sent that way).
 //!
+//! Scenario runs ([`super::run`]): `scenarios` (the list), `scenario {path}`
+//! (its text), `runScenario {path, image?, upload?, seed?, speed?}` and
+//! `stopScenario`; while one runs it owns the session's screen, and its
+//! progress arrives as `{"push":"run",...}` messages. docs/automation.md,
+//! "Scenarios from the web UI", has the details.
+//!
 //! Server → page, text: `{"id":N,"ok":<value>}` or `{"id":N,"error":"..."}`;
 //! and pushes `{"push":"status","running":b,"speed":x,"virtualMs":n,"entropy":[...]}`
 //! about five times a second, and `{"push":"stopped","error":"...","diag":"..."}`
@@ -40,10 +46,12 @@ use std::net::{Shutdown, TcpStream};
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
+use super::Config;
+use super::run::{self, ImageChoice, RunMsg, RunRequest};
 use super::value::{self, Value};
 use super::ws::{self, Message};
 use crate::json;
-use crate::wallet::{InputEvent, Wallet};
+use crate::wallet::{Frame, InputEvent, Wallet};
 
 /// Virtual time per emulator step: small enough that inputs and control
 /// messages are seen promptly, large enough that the per-call cost vanishes.
@@ -55,9 +63,12 @@ const STATUS_EVERY: Duration = Duration::from_millis(200);
 /// Lagging the wall clock by more than this, pacing gives up catching up.
 const MAX_LAG: Duration = Duration::from_millis(250);
 
-enum Event {
+/// What the session thread waits on: the page, and a scenario run.
+#[derive(Debug)]
+pub(super) enum Event {
     Msg(Message),
     Ping(Vec<u8>),
+    Run(RunMsg),
 }
 
 struct Session {
@@ -82,11 +93,21 @@ struct Session {
     last_frame: Instant,
     last_status: Instant,
     status_virt: u64,
+    cfg: std::sync::Arc<Config>,
+    /// For runs to report to this session.
+    tx: mpsc::Sender<Event>,
+    /// The scenario run in progress.
+    run: Option<run::Handle>,
 }
 
 /// Serve a session on an upgraded connection until it closes.
-pub fn run(conn: TcpStream, mut rd: BufReader<TcpStream>) -> io::Result<()> {
+pub(super) fn run(
+    conn: TcpStream,
+    mut rd: BufReader<TcpStream>,
+    cfg: std::sync::Arc<Config>,
+) -> io::Result<()> {
     let (tx, rx) = mpsc::channel();
+    let run_tx = tx.clone();
     // The read side lives on its own thread, so a blocking read never stalls
     // the emulator; everything that writes stays on this one.
     std::thread::spawn(move || {
@@ -119,8 +140,14 @@ pub fn run(conn: TcpStream, mut rd: BufReader<TcpStream>) -> io::Result<()> {
         last_frame: now,
         last_status: now,
         status_virt: 0,
+        cfg,
+        tx: run_tx,
+        run: None,
     };
     let r = s.event_loop(&rx);
+    if let Some(h) = s.run.take() {
+        h.stop();
+    }
     let _ = ws::write_frame(&mut s.out, 0x8, &[]);
     let _ = s.out.shutdown(Shutdown::Both);
     r
@@ -158,6 +185,7 @@ impl Session {
                 Some(Event::Msg(Message::Close)) => return Ok(()),
                 Some(Event::Msg(Message::Binary(b))) => self.bytes = Some(b),
                 Some(Event::Msg(Message::Text(t))) => self.request(&t)?,
+                Some(Event::Run(m)) => self.run_msg(m)?,
                 None if self.running() && self.ahead().is_none() => self.step()?,
                 None => {}
             }
@@ -246,13 +274,22 @@ impl Session {
     /// Send the screen if it changed (or unconditionally with `force`, as a
     /// whole frame).
     fn push_frame(&mut self, force: bool) -> io::Result<()> {
-        let Some(w) = self.wallet.as_ref() else {
+        let Some(w) = self.wallet.take() else {
             return Ok(());
         };
-        if !force && self.last_frame.elapsed() < FRAME_EVERY {
-            return Ok(());
-        }
-        let f = w.frame();
+        let r = if !force && self.last_frame.elapsed() < FRAME_EVERY {
+            Ok(())
+        } else {
+            self.send_frame(&w.frame(), force)
+        };
+        self.wallet = Some(w);
+        r
+    }
+
+    /// Send `f` if it is not the frame sent last (or unconditionally with
+    /// `force`, as a whole frame): its dirty rectangle against what the page
+    /// has.
+    fn send_frame(&mut self, f: &Frame<'_>, force: bool) -> io::Result<()> {
         if !force && self.sent_gen == Some(f.generation) {
             return Ok(());
         }
@@ -303,6 +340,11 @@ impl Session {
             "inspect" => Ok(json::image_report(&self.bytes.take().unwrap_or_default())),
             "open" => {
                 let img = self.bytes.take().unwrap_or_default();
+                // The screen is the wallet's now: a run still going stops,
+                // and its frames are dropped.
+                if let Some(h) = self.run.take() {
+                    h.stop();
+                }
                 self.wallet = None;
                 self.bridge = None;
                 match crate::wallet::open(args.get("model").str().unwrap_or(""), &img) {
@@ -382,6 +424,34 @@ impl Session {
                     })
                 }
             },
+            "scenarios" => self.scenarios().and_then(|lib| {
+                let list = lib.list()?;
+                let mut o = String::from("[");
+                for (i, l) in list.iter().enumerate() {
+                    if i > 0 {
+                        o.push(',');
+                    }
+                    listing(&mut o, l);
+                }
+                o.push(']');
+                Ok(o)
+            }),
+            "scenario" => self.scenarios().and_then(|lib| {
+                let path = args.get("path").str().unwrap_or("");
+                if !run::safe_path(path) {
+                    return Err(format!("not a scenario path: {path:?}"));
+                }
+                let mut o = String::new();
+                json::string(&mut o, &lib.source(path)?);
+                Ok(o)
+            }),
+            "runScenario" => self.run_scenario(args),
+            "stopScenario" => {
+                if let Some(h) = &self.run {
+                    h.stop();
+                }
+                Ok(String::from("null"))
+            }
             "entropy" => Ok(self
                 .wallet
                 .as_ref()
@@ -407,6 +477,96 @@ impl Session {
         Ok(())
     }
 
+    fn scenarios(&self) -> Result<std::sync::Arc<dyn run::Scenarios>, String> {
+        self.cfg.scenarios.clone().ok_or_else(|| {
+            String::from("this server offers no scenarios (wltemu serve --scenarios DIR)")
+        })
+    }
+
+    /// `runScenario {path, image?, upload?, seed?, speed?}`: start a run. The
+    /// interactive wallet, if any, is closed: the run owns the screen.
+    fn run_scenario(&mut self, args: &Value) -> Result<String, String> {
+        let lib = self.scenarios()?;
+        if self.run.is_some() {
+            return Err("a scenario is running; stop it first".into());
+        }
+        let path = args.get("path").str().unwrap_or("");
+        if !run::safe_path(path) {
+            return Err(format!("not a scenario path: {path:?}"));
+        }
+        let image = if args.get("upload").truthy() {
+            Some(ImageChoice::Bytes(
+                self.bytes.take().ok_or("upload: no image was sent")?,
+            ))
+        } else {
+            match args.get("image").str().filter(|s| !s.is_empty()) {
+                // Only published images: a path from the page could name any
+                // file on this machine.
+                Some(s) if s.starts_with("fw:") => Some(ImageChoice::Spec(s.into())),
+                Some(s) => return Err(format!("image {s:?}: only fw:<version>, or an upload")),
+                None => None,
+            }
+        };
+        let seed = match args.get("seed") {
+            Value::Null => None,
+            v => Some(
+                v.str()
+                    .map(|s| s.trim().parse::<u64>())
+                    .or_else(|| v.num().map(|n| Ok(n as u64)))
+                    .and_then(Result::ok)
+                    .ok_or("seed: a whole number")?,
+            ),
+        };
+        let pace = run::Pace {
+            factor: args.get("speed").num().unwrap_or(0.0).max(0.0),
+        };
+        self.wallet = None;
+        self.bridge = None;
+        self.virt = 0;
+        // The run's first frame goes whole.
+        self.sent.clear();
+        let req = RunRequest {
+            path: path.into(),
+            image,
+            seed,
+            out_dir: Default::default(),
+        };
+        let h = run::start(lib, req, &self.cfg.runs_dir, pace, self.tx.clone());
+        let id = h.id;
+        self.run = Some(h);
+        Ok(format!("{{\"run\":{id}}}"))
+    }
+
+    fn run_msg(&mut self, m: RunMsg) -> io::Result<()> {
+        match m {
+            RunMsg::Text(t) => ws::write_text(&mut self.out, &t),
+            RunMsg::Done(t) => {
+                let tag = self.run.as_ref().map(|h| format!("\"run\":{},", h.id));
+                if tag.is_some_and(|tag| t.contains(&tag)) {
+                    self.run = None;
+                }
+                ws::write_text(&mut self.out, &t)
+            }
+            RunMsg::Frame {
+                width,
+                height,
+                generation,
+                rgba,
+            } => {
+                if self.run.is_none() || self.wallet.is_some() {
+                    return Ok(()); // a run let go of: the screen is not its
+                }
+                let f = Frame {
+                    width,
+                    height,
+                    rgba: &rgba,
+                    generation,
+                };
+                self.send_frame(&f, false)
+            }
+        }
+    }
+
     fn reply(&mut self, id: &Value, r: Result<String, String>) -> io::Result<()> {
         let Some(id) = id.num() else {
             return Ok(()); // fire-and-forget
@@ -425,6 +585,28 @@ impl Session {
         o.push('}');
         ws::write_text(&mut self.out, &o)
     }
+}
+
+/// One [`run::Listing`] as JSON.
+fn listing(o: &mut String, l: &run::Listing) {
+    let opt = |o: &mut String, v: &Option<String>| match v {
+        Some(s) => json::string(o, s),
+        None => o.push_str("null"),
+    };
+    o.push_str("{\"path\":");
+    json::string(o, &l.path);
+    o.push_str(",\"title\":");
+    json::string(o, &l.title);
+    o.push_str(",\"model\":");
+    opt(o, &l.model);
+    o.push_str(",\"image\":");
+    opt(o, &l.image);
+    o.push_str(&format!(
+        ",\"steps\":{},\"hostSteps\":{},\"error\":",
+        l.steps, l.host_steps
+    ));
+    opt(o, &l.error);
+    o.push('}');
 }
 
 /// The page's input object, as in `WasmBackend.input`.

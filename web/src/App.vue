@@ -6,6 +6,7 @@ import DeviceFace from "./components/DeviceFace.vue";
 import FirmwarePanel from "./components/FirmwarePanel.vue";
 import HardwareSheet from "./components/HardwareSheet.vue";
 import EntropyLeds from "./components/EntropyLeds.vue";
+import ScenarioPanel from "./components/ScenarioPanel.vue";
 
 const backend = shallowRef(null);
 const version = ref("");
@@ -13,6 +14,8 @@ const models = ref([]);
 const selectedId = ref(new URLSearchParams(location.search).get("model") ?? "");
 const log = ref([]);
 const loadError = ref("");
+// Which view: the interactive device, or end-to-end scenario runs.
+const view = ref(new URLSearchParams(location.search).get("view") === "scenarios" ? "scenarios" : "device");
 // Wallet::entropy counters, one per catalog entropy source; null while no
 // machine runs. Polled per animation frame (wasm) or pushed (server).
 const entropy = ref(null);
@@ -107,6 +110,21 @@ watch(selectedId, (id) => {
   history.replaceState(null, "", u);
 });
 
+// The scenarios view owns the screen while it is shown: the interactive
+// machine stops, as it would for another model.
+watch(view, (v) => {
+  if (v === "scenarios") {
+    if (running.value) stop();
+    backend.value?.close?.();
+    frame.value = null;
+    entropy.value = null;
+  }
+  const u = new URL(location.href);
+  if (v === "scenarios") u.searchParams.set("view", v);
+  else u.searchParams.delete("view");
+  history.replaceState(null, "", u);
+});
+
 async function onImage({ name, bytes }) {
   if (!model.value) return;
   say(`${name}: ${bytes.length.toLocaleString()} bytes`);
@@ -137,6 +155,10 @@ function onInput(ev) {
         <span class="logo">wlt<b>emu</b></span>
         <span class="tag">hardware wallet emulator</span>
       </div>
+      <div class="views">
+        <button :class="{ on: view === 'device' }" @click="view = 'device'">device</button>
+        <button :class="{ on: view === 'scenarios' }" @click="view = 'scenarios'">scenarios</button>
+      </div>
       <div class="meta">
         <span v-if="backend" class="pill" :class="backend.kind">{{ backend.kind === "wasm" ? "in-browser" : "local server" }}</span>
         <span v-if="version" class="dim">v{{ version }}</span>
@@ -149,6 +171,8 @@ function onInput(ev) {
       <p>{{ loadError }}</p>
       <p class="dim">Building locally? <code>wltemu.wasm</code> goes in <code>web/public/</code> — see web/README.md.</p>
     </div>
+
+    <ScenarioPanel v-else-if="view === 'scenarios' && backend" :backend="backend" :models="models" @log="say" />
 
     <main v-else class="grid">
       <ModelList class="rail" :models="models" v-model="selectedId" />

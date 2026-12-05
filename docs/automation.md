@@ -12,6 +12,7 @@ OneKeys as their boards land.
 | glyph matcher | `src/drive/glyph.rs`, `src/bin/wltemu/glyphs.rs` | read text off the screen; `wltemu glyphs` |
 | scenario format | `src/drive/script.rs`, `src/bin/wltemu/script.rs` | `.wlt` files; `wltemu script` |
 | matrix runner | `src/drive/report.rs`, `src/bin/wltemu/matrix.rs` | `wltemu matrix`: JSON, JUnit, contact sheet |
+| web runs | `src/serve/run.rs`, `src/bin/wltemu/serve.rs`, `web/src/scenarios.js` | scenarios run from the web UI, streamed live (below) |
 | bridges | `src/bridge/` | the emulated USB device offered to vendor host tools (`udp:` for trezorlib) |
 | host steps | `src/drive/script.rs` (`Host`), `src/bin/wltemu/script.rs` (`DirHost`) | host commands beside the wallet, variables, loops |
 | Bitcoin checks | `src/drive/btc/` (`btc` feature) | BIP-39/32 derivation, addresses, signed messages, transaction signatures, JSON-RPC to a node: independent of the wallet vendor |
@@ -376,6 +377,77 @@ OLED animations (screen swipes) far slower in host time, since every SPI
 byte is modelled. trezorctl's own timeouts were not a problem in the Model
 One scenarios: it waits on the device without a deadline once connected.
 Give `wait-for-emulator` a timeout (`-t 60`).
+
+## Scenarios from the web UI
+
+`wltemu serve` offers the scenarios under `--scenarios DIR` (default: the
+repository's `scenarios/`) to the page: its **scenarios** tab lists them, runs
+one, and shows it as it goes: the screen live (the same component and binary
+frame stream as an interactive session), each step with its state and
+virtual time, a log (host-process output as it arrives, `show`, `diag`,
+`capture` lines), the variables set so far, the files a run saves (`png`
+screenshots shown inline), and at the end the verdict, the failing step and
+the report.
+
+```sh
+cargo build --release && (cd web && npm ci && npm run build)
+target/release/wltemu serve --scenarios scenarios     # http://127.0.0.1:8080/?view=scenarios
+```
+
+A run goes through the same code as `wltemu script`: the CLI loads the file,
+resolves `image` (`fw:` from the firmware cache), `bootloader` and `font`,
+builds the wallet (`open_driver`) and a `DirHost` for its host commands
+(`src/bin/wltemu/serve.rs`, over `serve::run::Scenarios`); the server runs
+it with `script::run_observed` on a thread of its own and streams what its
+`Observer` (steps, variables), a `Watch` on the driver (the screen, the
+clock, every 10 ms of virtual time) and a proxy of the `Host` (log lines,
+files, process output) see. Host commands run in the scenario's directory,
+and files go to `--runs-dir DIR/<run id>/` (default: `wltemu-runs-<pid>`
+in the system's temporary directory), as `wltemu script --out` would put
+them, plus `final.png` and `report.json`.
+
+What a page may ask is narrow: a scenario by its listed relative path (no
+`..`, no hidden files, `.wlt` only), an image as `fw:<version>` or bytes it
+uploads (never a path on this machine), a seed and a pace. Run files are
+served only from the run's own directory, PNGs as images and the rest as
+downloads. The server listens on 127.0.0.1 and accepts the WebSocket only
+from the page's own origin (src/serve/mod.rs), but a scenario's `host`
+steps are shell commands: offer only directories you would run with
+`wltemu script`.
+
+### Protocol
+
+Requests, on the session's WebSocket (src/serve/session.rs has the rest):
+
+| call | args | answer |
+|---|---|---|
+| `scenarios` | | `[{path, title, model, image, steps, hostSteps, error}]`; `title` is the file's first comment line, `hostSteps` whether it has `host`/`bridge` steps (which only a server can run), `error` why it does not parse |
+| `scenario` | `{path}` | its text |
+| `runScenario` | `{path, image?, upload?, seed?, speed?}` | `{run: <id>}`. `image`: `"fw:<version>[:factory]"` instead of the scenario's; `upload: true`: the binary message sent just before is the image; `seed`: a decimal string (u64) replacing the scenario's `seed`; `speed`: virtual seconds per wall second, 0 (default) = as fast as the host goes. One run per session at a time; it closes the interactive wallet |
+| `stopScenario` | | `null`; the run ends within 10 ms of virtual time (or before its next step) with `done`, its current step failed as `stopped: by the front end` |
+
+While a run is going, the screen arrives as the usual binary frames (a whole
+frame first, then dirty rectangles, at most ~60 a second), and its progress
+as text pushes `{"push":"run","run":<id>,"event":<event>,...}`:
+
+| event | fields | when |
+|---|---|---|
+| `preparing` | `path` | loading, fetching the image, booting the board |
+| `started` | `path, model, image, seed, files, steps: [{index, line, source}]` | ready; `files` is the URL prefix of its files (`/runs/<id>/`), `steps` every step after `include`, by index |
+| `step` | `index, line, state, atMs, error?` | `state` `running` when a step starts, `passed` or `failed` (with `error`) when it ends, at `atMs` of virtual time; inside a `repeat`, each pass |
+| `variable` | `name, value` | a variable set or changed (`capture`, `append`, `env`, `BRIDGE`) |
+| `log` | `line` | a log line: `show`, `diag`, `NAME = "..."`, `[proc] exit N`, notes |
+| `proc` | `proc, cmd` | a host command started |
+| `output` | `proc, text` | what it wrote since the last one (chunks, not lines), at most every 200 ms of wall time and at each step's end |
+| `file` | `name, url, bytes` | a file saved (`png`, `card get`, `card save`, `final.png`); `url` is under `files` |
+| `status` | `virtualMs, speed, entropy` | about five times a second while time runs (`entropy` as the session's status push) |
+| `done` | `passed, cancelled, virtualMs, wallMs, finalHash, failure: {line, source, error} \| null, report` — or `passed: false, error` when it could not start | the end; `report` is the JSON `wltemu matrix` writes (`drive::report::json`), for a matrix of one |
+
+The page's side is `web/src/scenarios.js`: a *transport* (`ServerScenarios`
+over this protocol; the browser-only build has none yet) and `applyEvent`,
+which folds these messages into what the panel shows. Scenarios without host
+steps could run in the tab on the wasm build as another transport with the
+same events; that is not done.
 
 ## The matrix: `wltemu matrix`
 

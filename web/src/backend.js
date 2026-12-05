@@ -113,14 +113,21 @@ export class WsBackend {
   #seq = 0;
   #pending = new Map();
   #handlers = {};
+  #listeners = new Map();
   #frame = null;
 
   constructor(ws) {
     this.ws = ws;
+    // Run files (screenshots a scenario saved) are served over HTTP by the
+    // same server: /runs/<id>/<name>.
+    const u = new URL(ws.url);
+    u.protocol = u.protocol === "wss:" ? "https:" : "http:";
+    u.pathname = "/";
+    this.httpBase = u.href;
     ws.addEventListener("message", (ev) => {
       if (typeof ev.data !== "string") return this.#screen(ev.data);
       const msg = JSON.parse(ev.data);
-      if (msg.push) return this.#handlers[msg.push]?.(msg);
+      if (msg.push) return this.#emit(msg.push, msg);
       const p = this.#pending.get(msg.id);
       if (!p) return;
       this.#pending.delete(msg.id);
@@ -129,8 +136,13 @@ export class WsBackend {
     ws.addEventListener("close", () => {
       for (const p of this.#pending.values()) p.reject(new Error("connection to wltemu serve lost"));
       this.#pending.clear();
-      this.#handlers.stopped?.({ error: "connection to wltemu serve lost" });
+      this.#emit("stopped", { error: "connection to wltemu serve lost" });
     });
+  }
+
+  #emit(push, msg) {
+    this.#handlers[push]?.(msg);
+    for (const fn of this.#listeners.get(push) ?? []) fn(msg);
   }
 
   static connect(url) {
@@ -153,7 +165,7 @@ export class WsBackend {
     const src = new Uint8ClampedArray(buf, 20);
     for (let r = 0; r < h; r++) rgba.set(src.subarray(r * w * 4, (r + 1) * w * 4), ((y + r) * width + x) * 4);
     this.#frame = { width, height, generation: v.getUint32(4, true), rgba };
-    this.#handlers.frame?.(this.#frame);
+    this.#emit("frame", this.#frame);
   }
 
   #send(call, args = {}) {
@@ -171,6 +183,34 @@ export class WsBackend {
   subscribe(handlers) {
     this.#handlers = handlers;
   }
+
+  /** Also receive one kind of push (`frame`, `run`, ...); returns the undo. */
+  on(push, fn) {
+    if (!this.#listeners.has(push)) this.#listeners.set(push, new Set());
+    this.#listeners.get(push).add(fn);
+    return () => this.#listeners.get(push).delete(fn);
+  }
+
+  // -- scenario runs (src/serve/run.rs; docs/automation.md) -----------------
+
+  /** `[{path, title, model, image, steps, hostSteps, error}]` */
+  scenarios() { return this.#call("scenarios"); }
+  /** The scenario's text. */
+  scenarioSource(path) { return this.#call("scenario", { path }); }
+  /**
+   * Start a run: `{run: id}`. Options: `image` ("fw:<version>"), `bytes`
+   * (an image to upload instead), `seed` (a decimal string), `speed`
+   * (0 = flat out, 1 = the device's own pace). Progress arrives as `run`
+   * pushes, the screen as `frame` pushes.
+   */
+  runScenario(path, { image, bytes, seed, speed } = {}) {
+    const args = { path, speed: speed ?? 0 };
+    if (bytes) args.upload = true;
+    else if (image) args.image = image;
+    if (seed !== undefined && seed !== "") args.seed = String(seed);
+    return this.#call("runScenario", args, bytes);
+  }
+  stopScenario() { return this.#call("stopScenario"); }
 
   version() { return this.#call("version"); }
   catalog() { return this.#call("catalog"); }

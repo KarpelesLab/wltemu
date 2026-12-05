@@ -17,7 +17,14 @@
 //!   `--allow-origin`.
 //! - Static files come only from inside the web directory: no `..`, no
 //!   dot-files, no absolute or percent-encoded paths.
+//! - Scenario runs ([`run`]) run only `.wlt` files the [`Scenarios`] given
+//!   at start-up offers (`--scenarios DIR`), by a relative path; an image
+//!   the page names must be a published one (`fw:`), or bytes it uploads.
+//!   Their output files are served under `/runs/<id>/`, from the run's own
+//!   directory under `--runs-dir`, with the same path rules; only PNGs as
+//!   what they are, anything else as a download.
 
+pub mod run;
 mod session;
 pub mod value;
 pub mod ws;
@@ -26,7 +33,10 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
+
+pub use run::Scenarios;
 
 /// Where to look for the built page when `--web-dir` is not given: `web/dist`
 /// under the current directory, then under the source tree this binary was
@@ -52,6 +62,28 @@ pub struct Config {
     /// Extra origins allowed to open the WebSocket, e.g. a Vite dev server
     /// (`http://localhost:5173`).
     pub allow_origins: Vec<String>,
+    /// The scenarios a page may run, if any.
+    pub scenarios: Option<Arc<dyn Scenarios>>,
+    /// Where runs keep their files: `<runs_dir>/<run id>/`.
+    pub runs_dir: PathBuf,
+}
+
+impl Config {
+    /// Serve `web_dir`, no extra origins, no scenarios, runs under
+    /// [`default_runs_dir`].
+    pub fn new(web_dir: PathBuf) -> Config {
+        Config {
+            web_dir,
+            allow_origins: Vec::new(),
+            scenarios: None,
+            runs_dir: default_runs_dir(),
+        }
+    }
+}
+
+/// `wltemu-runs-<pid>` in the system's temporary directory.
+pub fn default_runs_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("wltemu-runs-{}", std::process::id()))
 }
 
 /// A bound, not yet running server.
@@ -77,7 +109,7 @@ impl Server {
 
     /// Accept connections until the listener fails.
     pub fn run(self) -> io::Result<()> {
-        let cfg = std::sync::Arc::new(self.cfg);
+        let cfg = Arc::new(self.cfg);
         for conn in self.listener.incoming() {
             let Ok(conn) = conn else { continue };
             let cfg = cfg.clone();
@@ -89,22 +121,26 @@ impl Server {
     }
 }
 
-/// `wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...`
-pub fn main(args: &[&str]) -> ExitCode {
+/// `wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...
+/// [--runs-dir DIR]`, offering `scenarios` (the CLI builds them from
+/// `--scenarios DIR`).
+pub fn main(args: &[&str], scenarios: Option<Arc<dyn Scenarios>>) -> ExitCode {
     let mut listen = String::from("127.0.0.1:8080");
     let mut web_dir = None;
+    let mut runs_dir = None;
     let mut allow_origins = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match (*a, it.clone().next()) {
             ("--listen", Some(v)) => listen = String::from(*v),
             ("--web-dir", Some(v)) => web_dir = Some(PathBuf::from(v)),
+            ("--runs-dir", Some(v)) => runs_dir = Some(PathBuf::from(v)),
             ("--allow-origin", Some(v)) => {
                 allow_origins.push(v.trim_end_matches('/').to_ascii_lowercase())
             }
             _ => {
                 eprintln!(
-                    "usage: wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]..."
+                    "usage: wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]... [--scenarios DIR] [--runs-dir DIR] [--cache DIR]"
                 );
                 return ExitCode::from(2);
             }
@@ -123,6 +159,8 @@ pub fn main(args: &[&str]) -> ExitCode {
         Config {
             web_dir,
             allow_origins,
+            scenarios,
+            runs_dir: runs_dir.unwrap_or_else(default_runs_dir),
         },
     ) {
         Ok(s) => s,
@@ -231,7 +269,7 @@ fn respond(
     out.flush()
 }
 
-fn handle(mut conn: TcpStream, cfg: &Config) -> io::Result<()> {
+fn handle(mut conn: TcpStream, cfg: &Arc<Config>) -> io::Result<()> {
     conn.set_read_timeout(Some(Duration::from_secs(10)))?;
     let mut rd = BufReader::new(conn.try_clone()?);
     let req = read_head(&mut rd)?;
@@ -257,6 +295,18 @@ fn handle(mut conn: TcpStream, cfg: &Config) -> io::Result<()> {
             b"GET only\n",
             false,
         );
+    }
+    if let Some(rest) = req.path.strip_prefix("/runs/") {
+        return match run_file(&cfg.runs_dir, rest) {
+            Some((body, ctype)) => respond(&mut conn, "200 OK", ctype, &body, head_only),
+            None => respond(
+                &mut conn,
+                "404 Not Found",
+                "text/plain",
+                b"not found\n",
+                head_only,
+            ),
+        };
     }
     let rel = if req.path == "/" {
         "/index.html"
@@ -325,12 +375,56 @@ fn static_file(root: &Path, rel: &str) -> Option<(Vec<u8>, &'static str)> {
     Some((body, ctype))
 }
 
+/// A run's output file, `<id>/<name>` under `root` (percent-escapes decoded,
+/// then the [`static_file`] rules). PNGs are served as images, the rest as
+/// downloads.
+fn run_file(root: &Path, rest: &str) -> Option<(Vec<u8>, &'static str)> {
+    let rest = percent_decode(rest)?;
+    let (id, name) = rest.split_once('/')?;
+    if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    if name
+        .split('/')
+        .any(|seg| seg.is_empty() || seg.starts_with('.') || seg.contains(['\\', '\0', '%']))
+    {
+        return None;
+    }
+    let body = std::fs::read(root.join(id).join(name)).ok()?;
+    let ctype = if name.ends_with(".png") {
+        "image/png"
+    } else if name.ends_with(".json") {
+        "application/json"
+    } else {
+        "application/octet-stream"
+    };
+    Some((body, ctype))
+}
+
+/// `%XX` escapes decoded; `None` for a bad escape or non-UTF-8.
+fn percent_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
 fn upgrade(
     mut conn: TcpStream,
     rd: BufReader<TcpStream>,
     req: &Request,
     host: &str,
-    cfg: &Config,
+    cfg: &Arc<Config>,
 ) -> io::Result<()> {
     let is_ws = req
         .header("upgrade")
@@ -372,7 +466,7 @@ fn upgrade(
     conn.flush()?;
     conn.set_read_timeout(None)?;
     conn.set_nodelay(true)?;
-    session::run(conn, rd)
+    session::run(conn, rd, cfg.clone())
 }
 
 #[cfg(test)]
@@ -414,5 +508,33 @@ mod tests {
         ] {
             assert!(static_file(root, p).is_none(), "{p}");
         }
+    }
+
+    #[test]
+    fn run_files_stay_in_their_run() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        // `src` is not a run id; digits only.
+        assert!(run_file(root, "src/lib.rs").is_none());
+        let tmp = std::env::temp_dir().join(format!("wltemu-runfile-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("7")).unwrap();
+        std::fs::write(tmp.join("7/a b.png"), b"png").unwrap();
+        std::fs::write(tmp.join("secret"), b"no").unwrap();
+        assert_eq!(
+            run_file(&tmp, "7/a%20b.png"),
+            Some((b"png".to_vec(), "image/png"))
+        );
+        for p in [
+            "7/../secret",
+            "7/%2e%2e/secret",
+            "7%2f..%2fsecret",
+            "../secret",
+            "7/.x",
+            "7//a b.png",
+            "7/%zz",
+            "/7/a b.png",
+        ] {
+            assert!(run_file(&tmp, p).is_none(), "{p}");
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
