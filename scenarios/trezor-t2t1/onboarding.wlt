@@ -31,12 +31,13 @@ trezor  expect EntropyRequest within 60s
 trezor  send   EntropyAck entropy=hex:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 settle  500ms within 120s
 png     wallet-created.png
-touch   172 207                 # BACK UP
-settle  500ms within 30s
-touch   172 207                 # CONTINUE ("contains 12 words")
-settle  500ms within 30s
-touch   172 207                 # OK, I UNDERSTAND
-settle  500ms within 30s
+# BACK UP, CONTINUE ("contains 12 words"), OK, I UNDERSTAND (2.6 and 2.7
+# have one screen fewer): until the first page of words ("1. ...").
+repeat  5
+  settle  500ms within 30s
+  break if region 0 45 215 105 ~ "1."
+  touch   172 207
+end
 
 env     WORDS ""
 append  WORDS region 0 45 215 105 words
