@@ -50,6 +50,28 @@ it runs on the same boards through the same path. Two consequences:
   so it is the natural bring-up vehicle: when a peripheral model is wrong,
   CatCard tells us where, symbolically, before the stock firmware does.
 
+### 2.2 Further targets (every open-source wallet)
+
+Researched 2026-12-05 from vendor pages, BOMs, FCC filings and datasheets
+(no firmware source read); hardware not yet confirmed carries `[?]`. What
+each needs from rsemu is filed there; the rest is board glue here.
+
+| wallet | hardware | firmware (licence) | rsemu needs |
+|---|---|---|---|
+| KeepKey | STM32F205RG, 256x64 OLED (SSD1322 on a GPIO 8080 bus [?]), one button | LGPL-3.0: never read | [#130](https://github.com/KarpelesLab/rsemu/issues/130) SSD1322, [#131](https://github.com/KarpelesLab/rsemu/issues/131) GPIO 8080 front end |
+| Specter DIY / Shield | STM32F469I-DISCO: DSI 480x800 (OTM8009A or NT35510), touch, QSPI NOR, SDRAM; GM65 QR scanner; Shield smartcard | MIT; release includes its bootloader | [#132](https://github.com/KarpelesLab/rsemu/issues/132) F469 + DSI + QUADSPI, [#133](https://github.com/KarpelesLab/rsemu/issues/133) DSI panels, [#134](https://github.com/KarpelesLab/rsemu/issues/134) QR scanner |
+| Foundation Passport | STM32H753, ATECC608A (SWI), Sharp memory LCD [?], ADP5587 keypad, OVM7690 camera | MIT + GPL parts, derived from Coldcard: never read | [#135](https://github.com/KarpelesLab/rsemu/issues/135) H7 SPI/QSPI/ADC/USB + H753, [#136](https://github.com/KarpelesLab/rsemu/issues/136) DCMI, [#137](https://github.com/KarpelesLab/rsemu/issues/137) camera sensors, [#138](https://github.com/KarpelesLab/rsemu/issues/138) Sharp LCD, [#139](https://github.com/KarpelesLab/rsemu/issues/139) ADP5587 |
+| BitBox02 / Nova | ATSAMD51J20A, ATECC608B (Nova: OPTIGA Trust M), 128x64 OLED (controller open), touch sliders (PTC); Nova: DA14531 BLE | Apache-2.0 | [#140](https://github.com/KarpelesLab/rsemu/issues/140) SAMD51 (the PTC is the hard part) |
+| Krux | Kendryte K210 boards (M5StickV, Maix Amigo, ...): ST7789/ILI948x, cameras, AXP192/173 | MIT or Apache-2.0 | [#141](https://github.com/KarpelesLab/rsemu/issues/141) K210, [#142](https://github.com/KarpelesLab/rsemu/issues/142) AXP192, #137 |
+| Blockstream Jade / Jade Plus | ESP32 (Plus: ESP32-S3 + STM32G030 co-processor), ST7789, camera, BLE | MIT; app-only images | [#143](https://github.com/KarpelesLab/rsemu/issues/143) Xtensa, [#144](https://github.com/KarpelesLab/rsemu/issues/144) ESP32, [#145](https://github.com/KarpelesLab/rsemu/issues/145) ESP32-S3, #137 |
+| SeedSigner | Raspberry Pi Zero (BCM2835), ST7789 HAT, OV5647 | MIT; whole SD images | [#146](https://github.com/KarpelesLab/rsemu/issues/146) BCM2835 (camera: a named high-level boundary) |
+| Trezor Safe 3B / 5 / 7 | STM32U585 (TrustZone), OPTIGA Trust M; Safe 7: TROPIC01, nRF52840 | GPL-3.0: never read | nothing: all in rsemu 0.0.26; boards here |
+
+Deferred: Keystone 3 (MH1903S [?], DS28S60 under NDA [?], MAX32520), Passport
+Prime (SAMA5D2 [?]), Bitkey, Cypherock X1, Portal, Frostsnap. Out of scope:
+closed firmware (Ledger, Tangem, Ellipal). Open: the BitBox02 OLED
+controller, the Passport Batch 2 display, the Jade v1 PMIC and camera.
+
 ## 3. Architecture
 
 ```
