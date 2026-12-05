@@ -416,6 +416,21 @@ impl Driver {
         Bitmap::from_rgba(usize::from(f.width), usize::from(f.height), f.rgba)
     }
 
+    /// A region of the current frame as a binary picture, binarised
+    /// against the region's own background ([`Bitmap::from_rgba_region`]).
+    pub fn bitmap_in(&self, r: Rect) -> Bitmap {
+        let f = self.wallet.frame();
+        Bitmap::from_rgba_region(
+            usize::from(f.width),
+            usize::from(f.height),
+            f.rgba,
+            usize::from(r.x),
+            usize::from(r.y),
+            usize::from(r.w),
+            usize::from(r.h),
+        )
+    }
+
     /// The text on the screen, line by line, with the loaded font.
     pub fn text(&self) -> Result<Vec<String>, DriveError> {
         let font = self.font.as_ref().ok_or(DriveError::NoFont)?;
@@ -609,13 +624,7 @@ impl Driver {
             Predicate::Text(t) => text_matches(&self.text()?, t),
             Predicate::RegionText(r, t) => {
                 let font = self.font.as_ref().ok_or(DriveError::NoFont)?;
-                let bm = self.bitmap().crop(
-                    usize::from(r.x),
-                    usize::from(r.y),
-                    usize::from(r.w),
-                    usize::from(r.h),
-                );
-                text_matches(&font.read(&bm), t)
+                text_matches(&font.read(&self.bitmap_in(*r)), t)
             }
             Predicate::Not(p) => !self.check(p)?,
         })

@@ -349,7 +349,7 @@ fn shell_commands_are_kept_verbatim_and_includes_splice() {
         &s.steps[3].command,
         script::Command::Capture {
             append: false,
-            from: script::Source::Screen(Some(_), None, true),
+            from: script::Source::Screen(Some(_), None, script::TextMode::NoSpace),
             ..
         }
     ));
@@ -357,7 +357,7 @@ fn shell_commands_are_kept_verbatim_and_includes_splice() {
         &s.steps[4].command,
         script::Command::Capture {
             append: true,
-            from: script::Source::Screen(None, Some(2), false),
+            from: script::Source::Screen(None, Some(2), script::TextMode::Plain),
             ..
         }
     ));

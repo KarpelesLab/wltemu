@@ -190,6 +190,12 @@ pub enum Command {
     /// `$BTC_RPC` (default rpc.modchain.net), its result compared when
     /// `== value` is given, and kept for `capture NAME rpc`.
     Rpc(Vec<String>),
+    /// `nth NAME LIST TEXT`: NAME is item N (from 1) of the space-separated
+    /// LIST, N being the first number in TEXT ("Select word 2 of 12:").
+    Nth(String, String, String),
+    /// `tap-match TEXT region X Y W H [region X Y W H ...]`: touch the
+    /// centre of the region whose text (spaces ignored) is TEXT.
+    TapMatch(String, Vec<Rect>),
     /// `trezor start`: a native Trezor host session on the device's USB.
     TrezorStart,
     /// `trezor send <Message> [name=value ...]`.
@@ -213,14 +219,27 @@ pub enum Command {
     TrezorMatrix(String),
 }
 
+/// How `capture` keeps the text it read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextMode {
+    /// As read.
+    Plain,
+    /// Without whitespace (`nospace`).
+    NoSpace,
+    /// Its words of letters only (`words`).
+    Words,
+}
+
 /// Where `capture` takes its text from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     /// The screen, or a region of it, read with the font: its non-empty
     /// lines joined by ` | ` (or line `n` only, from 0); with `nospace`,
     /// without the spaces read inside it (a word in a large font, whose
-    /// letter gaps can be as wide as the font's space).
-    Screen(Option<Rect>, Option<usize>, bool),
+    /// letter gaps can be as wide as the font's space); with `words`, only
+    /// its words of letters, space-separated (a numbered word list
+    /// "1. live | 2. guess" reads "live guess").
+    Screen(Option<Rect>, Option<usize>, TextMode),
     /// A host command's output: its last non-empty line, trimmed.
     HostOutput(String),
     /// The result of the last `rpc` step, as text.
@@ -567,6 +586,32 @@ fn command(w: &[String]) -> Result<Command, String> {
         },
         "snapshot" => Command::Snapshot(one("name")?),
         "trezor" => trezor_command(w)?,
+        "nth" => match w {
+            [_, n, list, text] if valid_name(n) => {
+                Command::Nth(n.clone(), list.clone(), text.clone())
+            }
+            _ => return Err("nth NAME LIST TEXT".into()),
+        },
+        "tap-match" if w.len() >= 7 => {
+            let mut rects = Vec::new();
+            for c in w[2..].chunks(5) {
+                let n = |k: usize| -> Result<u16, String> {
+                    c.get(k).and_then(|v| v.parse().ok()).ok_or_else(|| {
+                        "tap-match TEXT region X Y W H [region X Y W H ...]".to_string()
+                    })
+                };
+                if c[0] != "region" {
+                    return Err("tap-match TEXT region X Y W H [region X Y W H ...]".into());
+                }
+                rects.push(Rect {
+                    x: n(1)?,
+                    y: n(2)?,
+                    w: n(3)?,
+                    h: n(4)?,
+                });
+            }
+            Command::TapMatch(w[1].clone(), rects)
+        }
         "btc" if w.len() >= 3 => Command::Btc(w[1..].to_vec()),
         "rpc" if w.len() >= 2 => Command::Rpc(w[1..].to_vec()),
         "usb" => match w {
@@ -752,12 +797,13 @@ fn proc_name(w: &[String]) -> (String, &[String]) {
 }
 
 /// An optional `line <n>` and an optional `nospace`.
-fn line_no(w: &[String]) -> Result<(Option<usize>, bool), String> {
-    let (mut line, mut nospace) = (None, false);
+fn line_no(w: &[String]) -> Result<(Option<usize>, TextMode), String> {
+    let (mut line, mut nospace) = (None, TextMode::Plain);
     let mut i = 0;
     while i < w.len() {
         match w[i].as_str() {
-            "nospace" => nospace = true,
+            "nospace" => nospace = TextMode::NoSpace,
+            "words" => nospace = TextMode::Words,
             "line" if i + 1 < w.len() => {
                 line = Some(
                     w[i + 1]
@@ -1190,15 +1236,10 @@ fn host_wait(
 
 fn read_text(d: &Driver, r: Option<Rect>, line: Option<usize>) -> Result<String, DriveError> {
     let font = d.font().ok_or(DriveError::NoFont)?;
-    let mut bm = d.bitmap();
-    if let Some(r) = r {
-        bm = bm.crop(
-            usize::from(r.x),
-            usize::from(r.y),
-            usize::from(r.w),
-            usize::from(r.h),
-        );
-    }
+    let bm = match r {
+        Some(r) => d.bitmap_in(r),
+        None => d.bitmap(),
+    };
     let lines = font.read(&bm);
     let lines: Vec<&str> = lines
         .iter()
@@ -1252,12 +1293,16 @@ fn step(
         }
         Command::Capture { name, append, from } => {
             let text = match from {
-                Source::Screen(r, line, nospace) => {
+                Source::Screen(r, line, mode) => {
                     let t = read_text(d, *r, *line)?;
-                    if *nospace {
-                        t.chars().filter(|c| !c.is_whitespace()).collect()
-                    } else {
-                        t
+                    match mode {
+                        TextMode::Plain => t,
+                        TextMode::NoSpace => t.chars().filter(|c| !c.is_whitespace()).collect(),
+                        TextMode::Words => t
+                            .split(|c: char| !c.is_alphabetic())
+                            .filter(|w| !w.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" "),
                     }
                 }
                 Source::Rpc => st.rpc_last.clone(),
@@ -1454,6 +1499,66 @@ fn step(
             }
         }
         Command::Card(op) => card(d, op, host),
+        Command::Nth(name, list, text) => {
+            let (list, text) = (st.expand(list), st.expand(text));
+            if text.contains(super::glyph::UNKNOWN) {
+                return Err(DriveError::Failed {
+                    what: format!("a number in {text:?} (learn its unknown glyphs)"),
+                    seen: text,
+                });
+            }
+            let n: usize = text
+                .split(|c: char| !c.is_ascii_digit())
+                .find(|t| !t.is_empty())
+                .and_then(|t| t.parse().ok())
+                .ok_or_else(|| DriveError::Failed {
+                    what: format!("a number in {text:?}"),
+                    seen: text.clone(),
+                })?;
+            let item = list
+                .split_whitespace()
+                .nth(n.wrapping_sub(1))
+                .ok_or_else(|| DriveError::Failed {
+                    what: format!("item {n} of {list:?}"),
+                    seen: text.clone(),
+                })?
+                .to_string();
+            let l = format!("{name} = {item:?} (item {n})");
+            host.log(&l);
+            log.push(l);
+            st.set(name, item);
+            Ok(())
+        }
+        Command::TapMatch(want, rects) => {
+            let want: String = st
+                .expand(want)
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let mut seen = Vec::new();
+            let mut hit = None;
+            for r in rects {
+                let t: String = read_text(d, Some(*r), None)?
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect();
+                if t == want {
+                    hit = Some((r.x + r.w / 2, r.y + r.h / 2));
+                    break;
+                }
+                seen.push(t);
+            }
+            match hit {
+                Some((x, y)) => {
+                    host.log(&format!("tap-match: {want:?} at ({x}, {y})"));
+                    d.touch(x, y)
+                }
+                None => Err(DriveError::Failed {
+                    what: format!("a region reading {want:?}"),
+                    seen: format!("{seen:?}"),
+                }),
+            }
+        }
         Command::Btc(args) => btc_step(args, st, host),
         Command::Rpc(args) => rpc_step(args, st, host),
         Command::TrezorStart

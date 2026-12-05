@@ -184,7 +184,7 @@ png     after-pin.png
 | `settle <time> [within <time>]` | run until the screen has not changed for that long (an animation is over; default limit 10 s) |
 | `bridge <spec>` | open a bridge (`udp:0`: a free port) and pump it as virtual time passes; sets `$BRIDGE` (`udp:127.0.0.1:<port>`) |
 | `env NAME value` | a variable, exported to host commands |
-| `capture NAME screen\|region X Y W H [line N] [nospace]` | the text read there into a variable (lines joined by ` \| `); `append NAME ...` adds to it with a space |
+| `capture NAME screen\|region X Y W H [line N] [nospace\|words]` | the text read there into a variable (lines joined by ` \| `); `append NAME ...` adds to it with a space |
 | `capture NAME host [@p] output` | the last non-empty line a host command printed |
 | `host start [@p] <cmd>` | run a shell command line (`sh -c`, verbatim) in the background as process `p` (default `host`) |
 | `host run [@p] <cmd>` | start it, wait for it (within `host timeout`, default 60 s), fail unless it exits 0 |
@@ -208,6 +208,8 @@ png     after-pin.png
 | `btc message ADDRESS SIGNATURE MESSAGE` | a valid signed message (signature in Base64, or the device's 65 bytes in hex) |
 | `rpc METHOD ARGS... [== VALUE]` | a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it |
 | `break if trezor received MESSAGE` | (a loop condition) that message from the device is waiting |
+| `nth NAME LIST TEXT` | NAME is item N (from 1) of the space-separated LIST, N the first number in TEXT ("Select word 8 of 12:"); fails on unread glyphs |
+| `tap-match TEXT region X Y W H [region X Y W H ...]` | touch the centre of the region whose text (spaces ignored) is TEXT (a quiz answer) |
 | `capture NAME trezor <field>[:base64]` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
 
 Conditions: `[not] screen|region X Y W H` then `~ "text"`, `!~ "text"`,

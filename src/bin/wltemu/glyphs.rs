@@ -16,7 +16,7 @@ use wltemu::drive::png;
 
 use super::fw::{take_flag, take_opt};
 
-fn read_frame(path: &str) -> Result<Bitmap, String> {
+fn read_frame(path: &str, region: Option<(usize, usize, usize, usize)>) -> Result<Bitmap, String> {
     let b = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
     if b.starts_with(b"P6") {
         // Binary PPM: P6 <w> <h> <max> then RGB.
@@ -47,14 +47,29 @@ fn read_frame(path: &str) -> Result<Bitmap, String> {
             .get(at + 1..at + 1 + w * h * 3)
             .ok_or(format!("{path}: short PPM"))?;
         let rgba: Vec<u8> = px.chunks(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
-        return Ok(Bitmap::from_rgba(w, h, &rgba));
+        return Ok(binarise(w, h, &rgba, region));
     }
     let p = png::decode(&b).map_err(|e| format!("{path}: {e}"))?;
-    Ok(Bitmap::from_rgba(
+    Ok(binarise(
         p.width as usize,
         p.height as usize,
         &p.rgba,
+        region,
     ))
+}
+
+/// The whole frame, or a region binarised against its own background, as
+/// a scenario reads it.
+fn binarise(
+    w: usize,
+    h: usize,
+    rgba: &[u8],
+    region: Option<(usize, usize, usize, usize)>,
+) -> Bitmap {
+    match region {
+        Some((x, y, rw, rh)) => Bitmap::from_rgba_region(w, h, rgba, x, y, rw, rh),
+        None => Bitmap::from_rgba(w, h, rgba),
+    }
 }
 
 pub fn main(mut args: Vec<String>) -> Result<(), String> {
@@ -77,13 +92,7 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
         }
         None => None,
     };
-    let read_frame = |p: &str| -> Result<Bitmap, String> {
-        let bm = read_frame(p)?;
-        Ok(match region {
-            Some((x, y, w, h)) => bm.crop(x, y, w, h),
-            None => bm,
-        })
-    };
+    let read_frame = |p: &str| read_frame(p, region);
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["show", frame] => {
             let bm = read_frame(frame)?;

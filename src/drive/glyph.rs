@@ -46,9 +46,11 @@
 //! glyph A 5 7 0 .###. #...# #...# ##### #...# #...# #...#
 //! ```
 //!
-//! `glyph <char> <width> <height> <baseline offset> <rows...>`: each row is
-//! `width` characters, `#` ink and `.` background. `<char>` is the character
-//! itself, or `\u{XX}` (hex) for whitespace and `\`.
+//! `glyph <label> <width> <height> <baseline offset> <rows...>`: each row is
+//! `width` characters, `#` ink and `.` background. `<label>` is what the
+//! glyph reads as: one character, or several for letters that touch in a
+//! bold anti-aliased face (learned with `{ab}` in the text); `\u{XX}` (hex)
+//! for whitespace and `\`.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -94,6 +96,33 @@ impl Bitmap {
         let bg = (0..256).max_by_key(|&i| hist[i]).unwrap_or(0) as i32;
         let ink = px.iter().map(|&l| (l as i32 - bg).abs() > 64).collect();
         Bitmap { width, height, ink }
+    }
+
+    /// Binarise a rectangle of an RGBA8888 picture against the rectangle's
+    /// own background (the most common colour along its edges), so dark
+    /// text on a light button reads as ink on a frame whose panel is dark
+    /// (anti-aliased fonts on a colour TFT). Clipped to the picture.
+    pub fn from_rgba_region(
+        width: usize,
+        height: usize,
+        rgba: &[u8],
+        x: usize,
+        y: usize,
+        w: usize,
+        h: usize,
+    ) -> Bitmap {
+        let mut sub = Vec::with_capacity(w * h * 4);
+        for yy in y..y + h {
+            for xx in x..x + w {
+                if xx < width && yy < height {
+                    let i = (yy * width + xx) * 4;
+                    sub.extend_from_slice(rgba.get(i..i + 4).unwrap_or(&[0, 0, 0, 255]));
+                } else {
+                    sub.extend_from_slice(&[0, 0, 0, 255]);
+                }
+            }
+        }
+        Bitmap::from_rgba(w, h, &sub)
     }
 
     /// The pixel at (x, y); outside is background.
@@ -183,14 +212,16 @@ fn bands(bm: &Bitmap, x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<(usize,
             _ => {}
         }
     }
-    // Merge a sliver one blank row from its neighbour (the dot of an `i`),
-    // or two rows in a font drawn at double size (a Trezor One's seed words).
+    // Merge a sliver one blank row from its neighbour (the dot of an `i`,
+    // three rows tall in an anti-aliased face), or two rows in a font drawn
+    // at double size (a Trezor One's seed words).
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for r in runs {
         if let Some(last) = merged.last_mut()
             && let gap = r.0 - last.1
             && (1..=2).contains(&gap)
-            && (r.1 - r.0 <= 2 * gap || last.1 - last.0 <= 2 * gap)
+            && let sliver = (r.1 - r.0).min(last.1 - last.0)
+            && (sliver <= 2 * gap || (gap == 1 && sliver <= 3))
         {
             last.1 = r.1;
             continue;
@@ -305,9 +336,12 @@ fn split_beside_tall(
     let h = bottom - top;
     // As tall as the band and solid top to bottom (no blank row: two
     // letters of stacked lines that share columns have one between them).
+    // An icon or a bar is at least half as wide as it is tall; a letter
+    // that fills the band (an `l` beside lower case) is not.
     let tall = |g: &GlyphBox| {
         g.bitmap.height == h
             && h >= 4
+            && g.bitmap.width * 2 >= h
             && (0..g.bitmap.height).all(|y| g.bitmap.row_has_ink(y, 0, g.bitmap.width))
     };
     // A bar: wide, and its four edges ink (a button, a highlight), not two
@@ -396,8 +430,9 @@ fn baseline_of(glyphs: &[GlyphBox]) -> Option<usize> {
 /// A learned glyph.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
-    /// What it reads as.
-    pub ch: char,
+    /// What it reads as: one character, or several for a blob of letters
+    /// that touch (a bold anti-aliased face: a ligature, as learned).
+    pub ch: String,
     /// Its ink.
     pub bitmap: Bitmap,
     /// Its place relative to the baseline.
@@ -415,6 +450,58 @@ pub struct Font {
     pub glyphs: Vec<Template>,
 }
 
+/// A label's units: one per glyph (a character, or `{...}` for several),
+/// and for each whether a space comes before it.
+fn units(label: &str) -> Result<(Vec<String>, Vec<bool>), String> {
+    let (mut out, mut spaced) = (Vec::new(), Vec::new());
+    let mut pending = false;
+    let mut it = label.trim().chars();
+    while let Some(c) = it.next() {
+        if c.is_whitespace() {
+            pending = true;
+            continue;
+        }
+        let unit = if c == '{' {
+            let mut u = String::new();
+            loop {
+                match it.next() {
+                    Some('}') => break,
+                    Some(x) => u.push(x),
+                    None => return Err(format!("{label:?}: an unclosed {{")),
+                }
+            }
+            if u.is_empty() {
+                return Err(format!("{label:?}: an empty {{}}"));
+            }
+            u
+        } else {
+            c.to_string()
+        };
+        out.push(unit);
+        spaced.push(pending);
+        pending = false;
+    }
+    Ok((out, spaced))
+}
+
+/// A glyph label as the file writes it: characters, `\u{XX}` escapes.
+fn unescape(s: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = s;
+    while !rest.is_empty() {
+        if let Some(r) = rest.strip_prefix("\\u{") {
+            let end = r.find('}')?;
+            out.push(char::from_u32(u32::from_str_radix(&r[..end], 16).ok()?)?);
+            rest = &r[end + 1..];
+        } else {
+            let c = rest.chars().next()?;
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    Some(out)
+}
+
 /// The character a glyph that matches no template reads as.
 pub const UNKNOWN: char = '?';
 
@@ -423,11 +510,11 @@ impl Font {
         if self.space == 0 { 3 } else { self.space }
     }
 
-    fn find(&self, g: &GlyphBox) -> Option<char> {
+    fn find(&self, g: &GlyphBox) -> Option<&str> {
         self.glyphs
             .iter()
             .find(|t| t.rise == g.rise && t.bitmap == g.bitmap)
-            .map(|t| t.ch)
+            .map(|t| t.ch.as_str())
     }
 
     /// Read a segmented line as text.
@@ -440,7 +527,10 @@ impl Font {
             {
                 s.push(' ');
             }
-            s.push(self.find(g).unwrap_or(UNKNOWN));
+            match self.find(g) {
+                Some(t) => s.push_str(t),
+                None => s.push(UNKNOWN),
+            }
             prev_end = Some(g.x + g.bitmap.width);
         }
         s
@@ -484,28 +574,25 @@ impl Font {
         let (mut gap_in_word, mut gap_at_space) = (0usize, usize::MAX);
         let mut added = 0;
         for (line, label) in chosen.iter().zip(text) {
-            let chars: Vec<char> = label.chars().filter(|c| !c.is_whitespace()).collect();
+            // One unit per glyph: a character, or `{...}` for a blob that
+            // reads as several; and which gaps are spaces.
+            let (chars, spaced) = units(label)?;
             if chars.len() != line.glyphs.len() {
+                let widths: Vec<String> = line
+                    .glyphs
+                    .iter()
+                    .map(|g| format!("{}@{}", g.bitmap.width, g.x))
+                    .collect();
                 return Err(format!(
-                    "line at row {} has {} glyphs but {:?} has {} characters",
+                    "line at row {} has {} glyphs but {:?} has {} (glyph widths@x: {}; group touching letters as {{ab}})",
                     line.top,
                     line.glyphs.len(),
                     label,
-                    chars.len()
+                    chars.len(),
+                    widths.join(" ")
                 ));
             }
-            // Which gaps are spaces, from the label.
-            let mut spaced = Vec::new();
-            let mut pending_space = false;
-            for c in label.trim().chars() {
-                if c.is_whitespace() {
-                    pending_space = true;
-                } else {
-                    spaced.push(pending_space);
-                    pending_space = false;
-                }
-            }
-            for (i, (g, &c)) in line.glyphs.iter().zip(&chars).enumerate() {
+            for (i, (g, c)) in line.glyphs.iter().zip(&chars).enumerate() {
                 if i > 0 {
                     let prev = &line.glyphs[i - 1];
                     let gap = g.x - (prev.x + prev.bitmap.width);
@@ -515,8 +602,8 @@ impl Font {
                         gap_in_word = gap_in_word.max(gap);
                     }
                 }
-                match new.find(g) {
-                    Some(k) if k == c => {}
+                match new.find(g).map(str::to_string) {
+                    Some(k) if k == *c => {}
                     Some(k) if !force => {
                         return Err(format!(
                             "the glyph at ({}, {}) is already learned as {k:?}, not {c:?} (identical bitmaps; --force replaces)",
@@ -527,14 +614,14 @@ impl Font {
                         new.glyphs
                             .retain(|t| !(t.rise == g.rise && t.bitmap == g.bitmap));
                         new.glyphs.push(Template {
-                            ch: c,
+                            ch: c.clone(),
                             bitmap: g.bitmap.clone(),
                             rise: g.rise,
                         });
                     }
                     None => {
                         new.glyphs.push(Template {
-                            ch: c,
+                            ch: c.clone(),
                             bitmap: g.bitmap.clone(),
                             rise: g.rise,
                         });
@@ -566,13 +653,18 @@ impl Font {
         let mut s = String::from("# wltemu glyph templates, learned from emulator renders\n");
         s += &format!("font  {}\nspace {}\n", self.name, self.space);
         let mut gl: Vec<&Template> = self.glyphs.iter().collect();
-        gl.sort_by_key(|t| (t.ch, t.rise));
+        gl.sort_by_key(|t| (t.ch.clone(), t.rise));
         for t in gl {
-            let ch = if t.ch.is_whitespace() || t.ch == '\\' || t.ch.is_control() {
-                format!("\\u{{{:x}}}", t.ch as u32)
-            } else {
-                t.ch.to_string()
-            };
+            let ch: String =
+                t.ch.chars()
+                    .map(|c| {
+                        if c.is_whitespace() || c == '\\' || c.is_control() {
+                            format!("\\u{{{:x}}}", c as u32)
+                        } else {
+                            c.to_string()
+                        }
+                    })
+                    .collect();
             s += &format!(
                 "glyph {ch} {} {} {} {}\n",
                 t.bitmap.width,
@@ -604,19 +696,7 @@ impl Font {
                 }
                 Some("glyph") => {
                     let ch = w.next().ok_or_else(|| err("glyph wants a character"))?;
-                    let ch = match ch.strip_prefix("\\u{").and_then(|h| h.strip_suffix('}')) {
-                        Some(h) => u32::from_str_radix(h, 16)
-                            .ok()
-                            .and_then(char::from_u32)
-                            .ok_or_else(|| err("bad \\u{..} escape"))?,
-                        None => {
-                            let mut c = ch.chars();
-                            match (c.next(), c.next()) {
-                                (Some(c), None) => c,
-                                _ => return Err(err("a glyph is one character")),
-                            }
-                        }
-                    };
+                    let ch = unescape(ch).ok_or_else(|| err("bad \\u{..} escape"))?;
                     let num = |v: Option<&str>| v.and_then(|v| v.parse::<i64>().ok());
                     let (Some(wd), Some(ht), Some(rise)) =
                         (num(w.next()), num(w.next()), num(w.next()))
@@ -791,5 +871,55 @@ pub(crate) mod tests {
             read[3].starts_with("OK") && read[3].ends_with("HI"),
             "{read:?}"
         );
+    }
+
+    #[test]
+    fn touching_letters_learn_as_one_glyph() {
+        // "HI" drawn with no gap is one blob: learned as `{HI}`, read back.
+        let (w, h) = (20, 8);
+        let mut px = render(w, h, &[(1, 1, "HI")]);
+        // Close the gap between H and I.
+        for y in 1..6 {
+            let i = (y * w + 4) * 4;
+            px[i..i + 3].copy_from_slice(&[255, 255, 255]);
+        }
+        let bm = Bitmap::from_rgba(w, h, &px);
+        let mut f = Font::default();
+        assert!(f.learn(&bm, None, &["HI"], false).is_err());
+        f.learn(&bm, None, &["{HI}"], false).unwrap();
+        assert_eq!(f.read(&bm), ["HI"]);
+        let back = Font::parse(&f.to_text()).unwrap();
+        assert_eq!(back.read(&bm), ["HI"]);
+    }
+
+    #[test]
+    fn a_region_reads_dark_text_on_a_light_button() {
+        // Light button on a dark panel, dark "OK" inside: binarised against
+        // the region's own background, the letters are ink.
+        let (w, h) = (30, 14);
+        let mut px = render(w, h, &[]);
+        for p in px.chunks_mut(4) {
+            p[..3].copy_from_slice(&[0, 0, 0]);
+        }
+        for y in 2..12 {
+            for x in 2..28 {
+                let i = (y * w + x) * 4;
+                px[i..i + 3].copy_from_slice(&[200, 200, 200]);
+            }
+        }
+        let ok = render(12, 8, &[(1, 1, "OK")]);
+        for y in 0..8 {
+            for x in 0..12 {
+                let s = (y * 12 + x) * 4;
+                if ok[s] > 128 {
+                    let i = ((y + 4) * w + x + 8) * 4;
+                    px[i..i + 3].copy_from_slice(&[20, 20, 20]);
+                }
+            }
+        }
+        let mut f = Font::default();
+        f.learn(&Bitmap::from_rgba(12, 8, &ok), None, &["OK"], false).unwrap();
+        let region = Bitmap::from_rgba_region(w, h, &px, 4, 3, 22, 9);
+        assert_eq!(f.read(&region), ["OK"]);
     }
 }
