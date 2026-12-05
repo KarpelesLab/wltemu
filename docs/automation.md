@@ -113,9 +113,43 @@ wltemu glyphs show  replug.png --font ~/.local/share/wltemu/glyphs/coldcard-mk3.
 
 `--text` gives every text line of the frame, separated by `|` (or one line
 with `--line N`; `--region X,Y,W,H` reads only that part, for `show` too); spaces do not count as glyphs but teach the space width.
-Learning refuses, and changes nothing, when a line's glyph count does not
-match its label, or when a glyph is already known as another character
-(`--force` relabels).
+Learning refuses, and changes nothing, when a line's glyphs cannot be
+matched with its label, or when a glyph is already known as another
+character (`--force` relabels).
+
+### Touching letters
+
+A bold face draws some letters with no blank column between them; they
+segment as one glyph, a *blob*. Reading splits a blob that no template
+equals into templates side by side: on the line's baseline (or, for a word
+that is one blob, on the descender's), each starting where the last ends,
+their ink together **exactly** the blob's. Of the rows of templates that
+do, the one with fewest pieces wins; if two that read differently tie, the
+blob stays `?` rather than a guess. A font may say `overlap N` (by hand,
+in the file) for a face whose letters share up to N columns: pieces may
+then overlap by that much, ink ORed, and when nothing fits exactly a few
+pixels may differ in the shared columns only (one in 40 of the blob's ink),
+for a letter drawn with its background over its neighbour's edge. The
+search is bounded by a count of templates tried, so it reads the same on
+every run.
+
+A blob can be learned three ways in `--text`:
+
+| unit | learns |
+|---|---|
+| `{ab}` | the blob whole, as a ligature reading `ab` (fixed UI strings) |
+| `[a b c]` | its letters: it must split into templates of those letters already learned and at most **one** letter not learned yet, which takes the columns left over |
+| `[a:10 b:12 c]` | its letters, cut at those widths (columns; the last takes the rest). `glyphs show` prints each glyph's `x+width` |
+| plain `abc` | when the line has fewer glyphs than the text has characters, the characters are aligned with the glyphs (a blob takes several, never across a space), each blob split as `[a b c]`; the alignment that learns the fewest new templates is taken, and refused when another learns as few |
+
+`[` and `{` start a group; a literal one is written `{[}`, `{{}`.
+
+So a font can be taught letter by letter: from screens where a letter
+stands alone, then from blobs that add one letter at a time; a blob with
+two new letters is cut by widths. Random words then read whatever their
+letters touch. `tests/glyph_words.rs` checks all of this on real screens
+(backup words), which stay out of the repository: it runs only when
+`WLTEMU_GLYPH_WORDS="/path/a.png=word;..."` names them (see its header).
 
 How a frame is read (details in `src/drive/glyph.rs`): binarise against the
 most common colour of the frame's edges (so light-on-dark and dark-on-light
@@ -130,9 +164,10 @@ against the line's baseline (`-` vs `_`); a gap of at least the learned space
 width is a space. A text condition matches if one line contains the text, or
 the whole screen does once whitespace is removed.
 
-Limits: touching glyphs read as one unknown glyph (`?`); identical bitmaps
-(`l`/`I` in some fonts) cannot be told apart. Fonts are plain text
-(`font`, `space`, `glyph <char> <w> <h> <rise> <rows...>`), one per firmware
+Limits: a blob with a letter not learned yet reads as one unknown glyph
+(`?`); identical bitmaps (`l`/`I` in some fonts) cannot be told apart.
+Fonts are plain text (`font`, `space`, optional `overlap`,
+`glyph <char> <w> <h> <rise> <rows...>`), one per firmware
 font. **Learned fonts are renders of vendor fonts, so they are kept out of
 the repository**: scenarios name them by file, looked up beside the scenario
 and then in `$XDG_DATA_HOME/wltemu/glyphs/` (`~/.local/share/wltemu/glyphs/`).

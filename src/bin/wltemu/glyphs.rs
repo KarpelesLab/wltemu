@@ -4,6 +4,8 @@
 //! wltemu glyphs show  <frame.png|ppm> [--font F]
 //! wltemu glyphs learn <font-file> <frame.png|ppm> --text "line 1|line 2" [--line N] [--force] [--name NAME]
 //!   both: [--region X,Y,W,H]   only that part of the frame
+//!   --text units: a character; {ab} a blob learned whole; [a b] or [a:W b] a blob
+//!   learned letter by letter (split by known letters, or cut at the widths)
 //! ```
 //!
 //! Frames come from a scenario's `png` command (or any PPM). `show` prints how
@@ -111,6 +113,20 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
                 );
                 let x0 = l.glyphs.first().map_or(0, |g| g.x);
                 let x1 = l.glyphs.last().map_or(0, |g| g.x + g.bitmap.width);
+                // Each glyph's columns (from the line's first, as drawn
+                // below), width, and reading: what `[a:W b]` cuts need.
+                let boxes: Vec<String> = l
+                    .glyphs
+                    .iter()
+                    .map(|g| {
+                        let r = font
+                            .as_ref()
+                            .map(|f| format!("={:?}", f.read_glyph(g).unwrap_or_else(|| "?".into())))
+                            .unwrap_or_default();
+                        format!("{}+{}{r}", g.x - x0, g.bitmap.width)
+                    })
+                    .collect();
+                println!("  glyphs (x+width): {}", boxes.join(" "));
                 for row in bm.crop(x0, l.top, x1 - x0, l.bottom - l.top).rows() {
                     println!("  {}", row.replace('.', " "));
                 }

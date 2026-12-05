@@ -28,13 +28,44 @@
 //!    bottom), which tells `-` from `_` and `,` from `'`.
 //! 5. **Spaces**: a gap of at least [`Font::space`] blank columns.
 //!
+//! # Splitting
+//!
+//! Letters that touch (no blank column between them, a bold face) segment
+//! as one blob. A blob no template equals whole is read as a row of
+//! templates side by side ([`Font::split`]), found by a depth-first search
+//! from its left column:
+//!
+//! - each piece sits on the baseline at its template's rise, inside the
+//!   blob; the next starts where it ends, or (in a font with `overlap N`)
+//!   up to N columns earlier, the shared columns' ink ORed;
+//! - the pieces' ink must equal the blob's exactly. Only in a face that
+//!   shares columns, and only after no exact row is found, may pixels of
+//!   the shared columns differ (a letter drawn with its background over
+//!   its neighbour's last column), at most one in [`SPLIT_SLACK`] of the
+//!   blob's ink; a wrong pixel anywhere else is a wrong letter;
+//! - rows are ranked by wrong pixels, then by fewest pieces (a learned
+//!   ligature beats its letters). If two rows that read differently rank
+//!   the same, the blob stays unknown rather than guessed;
+//! - the line's baseline is tried first, then the blob's bottom at each
+//!   other rise the font knows (a word that is one blob is its own line,
+//!   and its descender's bottom was taken for the baseline);
+//! - the search counts the templates it tries and gives up (unknown) past
+//!   [`SPLIT_STEPS`]: bounded, and the same on every run.
+//!
+//! Learning uses the same search to teach letters from a blob: given its
+//! letters (`[a b c]`, or plain text with more letters than the line has
+//! glyphs), the blob must split into templates of those letters and at
+//! most one letter not known yet, whose template is the columns left over;
+//! or it is cut at given widths (`[a:W b:W c]`).
+//!
 //! # Limits
 //!
-//! Glyphs that touch (no blank column between them) read as one unknown
-//! glyph, `?`; so does a character made of two column runs (`"`) unless it was
-//! learned that way. Two characters with identical bitmaps and baselines (`l`
-//! and `I` in some fonts) cannot be told apart: learning refuses the second
-//! label unless forced.
+//! A blob that holds two letters not learned yet, or one the font knows by
+//! a different bitmap, reads as one unknown glyph, `?`; so does a character
+//! made of two column runs (`"`) unless it was learned that way. Two
+//! characters with identical bitmaps and baselines (`l` and `I` in some
+//! fonts) cannot be told apart: learning refuses the second label unless
+//! forced.
 //!
 //! # File format
 //!
@@ -50,7 +81,8 @@
 //! `width` characters, `#` ink and `.` background. `<label>` is what the
 //! glyph reads as: one character, or several for letters that touch in a
 //! bold anti-aliased face (learned with `{ab}` in the text); `\u{XX}` (hex)
-//! for whitespace and `\`.
+//! for whitespace and `\`. `overlap N` (optional, written only when not 0):
+//! the columns two touching letters may share when a blob is split.
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -446,42 +478,136 @@ pub struct Font {
     pub name: String,
     /// Blank columns that make a space (0: not learned yet; 3 is assumed).
     pub space: usize,
+    /// Columns two touching letters may share when a blob is split (a bold
+    /// face that draws a letter over its neighbour's last column); 0, the
+    /// default, splits only letters that touch side by side. Set by hand
+    /// (`overlap N` in the file): more is more ways to misread.
+    pub overlap: usize,
     /// The glyphs.
     pub glyphs: Vec<Template>,
 }
 
-/// A label's units: one per glyph (a character, or `{...}` for several),
-/// and for each whether a space comes before it.
-fn units(label: &str) -> Result<(Vec<String>, Vec<bool>), String> {
-    let (mut out, mut spaced) = (Vec::new(), Vec::new());
+/// One unit of a label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Tok {
+    /// The letters, one per template: one for a character or a `{...}`
+    /// ligature, several for a `[...]` blob.
+    labels: Vec<String>,
+    /// `[a:W b:W c]`: the width of each letter but the last.
+    widths: Vec<usize>,
+    /// A `{...}` or `[...]`: one glyph, never grouped with its neighbours.
+    fixed: bool,
+    /// A space comes before it.
+    spaced: bool,
+}
+
+/// A label's units: a character; `{...}` for a blob learned whole (a
+/// ligature); `[a b c]` for a blob of touching letters learned one by one,
+/// `[a:W b:W c]` cutting it at the widths given.
+fn tokens(label: &str) -> Result<Vec<Tok>, String> {
+    let mut out = Vec::new();
     let mut pending = false;
     let mut it = label.trim().chars();
+    let until = |it: &mut core::str::Chars, close: char| {
+        let mut u = String::new();
+        loop {
+            match it.next() {
+                Some(c) if c == close => break,
+                Some(x) => u.push(x),
+                None => return Err(format!("{label:?}: an unclosed group, wants {close}")),
+            }
+        }
+        if u.trim().is_empty() {
+            return Err(format!("{label:?}: an empty group"));
+        }
+        Ok(u)
+    };
     while let Some(c) = it.next() {
         if c.is_whitespace() {
             pending = true;
             continue;
         }
-        let unit = if c == '{' {
-            let mut u = String::new();
-            loop {
-                match it.next() {
-                    Some('}') => break,
-                    Some(x) => u.push(x),
-                    None => return Err(format!("{label:?}: an unclosed {{")),
+        let tok = match c {
+            '{' => Tok {
+                labels: alloc::vec![until(&mut it, '}')?],
+                widths: Vec::new(),
+                fixed: true,
+                spaced: pending,
+            },
+            '[' => {
+                let body = until(&mut it, ']')?;
+                let (mut labels, mut widths) = (Vec::new(), Vec::new());
+                let items: Vec<&str> = body.split_whitespace().collect();
+                for (i, item) in items.iter().enumerate() {
+                    let mut cs = item.chars();
+                    let letter = cs.next().unwrap_or(' ');
+                    let rest = cs.as_str();
+                    labels.push(letter.to_string());
+                    if let Some(w) = rest.strip_prefix(':') {
+                        let w: usize = w
+                            .parse()
+                            .ok()
+                            .filter(|&w| w > 0)
+                            .ok_or_else(|| format!("{label:?}: {item:?} wants letter:width"))?;
+                        if i + 1 == items.len() {
+                            return Err(format!(
+                                "{label:?}: the last letter of [...] takes the rest, it has no width"
+                            ));
+                        }
+                        widths.push(w);
+                    } else if !rest.is_empty() {
+                        return Err(format!(
+                            "{label:?}: {item:?}: one letter per item in [...], spaces between"
+                        ));
+                    }
+                }
+                if !widths.is_empty() && widths.len() + 1 != labels.len() {
+                    return Err(format!(
+                        "{label:?}: give a width to every letter of [...] but the last, or none"
+                    ));
+                }
+                Tok {
+                    labels,
+                    widths,
+                    fixed: true,
+                    spaced: pending,
                 }
             }
-            if u.is_empty() {
-                return Err(format!("{label:?}: an empty {{}}"));
-            }
-            u
-        } else {
-            c.to_string()
+            c => Tok {
+                labels: alloc::vec![c.to_string()],
+                widths: Vec::new(),
+                fixed: false,
+                spaced: pending,
+            },
         };
-        out.push(unit);
-        spaced.push(pending);
+        out.push(tok);
         pending = false;
     }
-    Ok((out, spaced))
+    Ok(out)
+}
+
+/// A line's glyphs as `width@x`, for messages.
+fn widths_at(line: &Line) -> String {
+    let w: Vec<String> = line
+        .glyphs
+        .iter()
+        .map(|g| format!("{}@{}", g.bitmap.width, g.x))
+        .collect();
+    w.join(" ")
+}
+
+/// Columns `x..x + w` of a blob, cropped to their ink, as a glyph of the
+/// same line (`base`: the baseline's row in the blob).
+fn piece(g: &GlyphBox, x: usize, w: usize, base: isize) -> Option<GlyphBox> {
+    let b = &g.bitmap;
+    let y0 = (0..b.height).find(|&y| b.row_has_ink(y, x, x + w))?;
+    let y1 = (0..b.height).rev().find(|&y| b.row_has_ink(y, x, x + w))? + 1;
+    Some(GlyphBox {
+        x: g.x + x,
+        y: g.y + y0,
+        bitmap: b.crop(x, y0, w, y1 - y0),
+        rise: (base - y1 as isize) as i32,
+    })
 }
 
 /// A glyph label as the file writes it: characters, `\u{XX}` escapes.
@@ -505,6 +631,279 @@ fn unescape(s: &str) -> Option<String> {
 /// The character a glyph that matches no template reads as.
 pub const UNKNOWN: char = '?';
 
+/// A split may leave one pixel in this many of the blob's ink wrong (after
+/// no exact split was found), all in columns two letters share.
+const SPLIT_SLACK: usize = 40;
+/// Templates a split may try before giving up: a count, not a clock, so a
+/// blob nothing explains costs bounded time and reads the same every run.
+const SPLIT_STEPS: usize = 200_000;
+/// Most label characters one blob may take when a label is aligned with a
+/// line's glyphs.
+const MAX_GROUP: usize = 16;
+
+/// One piece of a split blob: a template, or (learning) the one letter not
+/// known yet, which is the blob's own ink over its columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Place {
+    /// The template; `None` for the letter being learned.
+    t: Option<usize>,
+    /// Left column, in the blob.
+    x: usize,
+    /// Top row, in the blob.
+    y: usize,
+    /// Width.
+    w: usize,
+}
+
+/// How good a split is, best first: wrong pixels, letters not known, pieces.
+type Key = (usize, usize, usize);
+
+/// The depth-first search behind [`Font::split`] and label alignment.
+struct Solver<'a> {
+    font: &'a Font,
+    blob: &'a Bitmap,
+    /// The baseline's row in the blob (may lie below it).
+    base: isize,
+    /// Learning: the label of each piece in turn, and one of them may be
+    /// a letter not known yet. Reading: any templates, all known.
+    slots: Option<&'a [&'a str]>,
+    /// Template indices, widest first (fewer pieces are found first).
+    order: Vec<usize>,
+    /// Most wrong pixels allowed.
+    budget: usize,
+    /// Most columns neighbouring pieces may share.
+    overlap: usize,
+    steps: usize,
+    best: Option<(Key, Vec<Place>)>,
+    /// Another split as good as `best` reads differently.
+    tied: bool,
+}
+
+impl<'a> Solver<'a> {
+    /// Search the splits of `g`, its bottom `rise` rows above the baseline.
+    /// `None` when the search ran out of steps.
+    fn run(
+        font: &'a Font,
+        g: &'a GlyphBox,
+        rise: i32,
+        slots: Option<&'a [&'a str]>,
+        budget: usize,
+        overlap: usize,
+    ) -> Option<Solver<'a>> {
+        let mut order: Vec<usize> = (0..font.glyphs.len())
+            .filter(|&i| {
+                let t = &font.glyphs[i];
+                t.bitmap.width > 0
+                    && t.bitmap.height > 0
+                    && slots.is_none_or(|s| s.contains(&t.ch.as_str()))
+            })
+            .collect();
+        order.sort_by_key(|&i| (core::cmp::Reverse(font.glyphs[i].bitmap.width), i));
+        let mut s = Solver {
+            font,
+            blob: &g.bitmap,
+            base: (g.bitmap.height as isize) + rise as isize,
+            slots,
+            order,
+            budget,
+            overlap,
+            steps: 0,
+            best: None,
+            tied: false,
+        };
+        let mut path = Vec::new();
+        s.next(&mut path, 0, 0, 0, 0);
+        (s.steps <= SPLIT_STEPS).then_some(s)
+    }
+
+    /// The best split, unless another reads differently and does as well.
+    fn answer(&self) -> Option<Vec<Place>> {
+        match &self.best {
+            Some((_, p)) if !self.tied => Some(p.clone()),
+            _ => None,
+        }
+    }
+
+    fn text(&self, path: &[Place]) -> String {
+        let mut s = String::new();
+        for (i, p) in path.iter().enumerate() {
+            match (p.t, self.slots) {
+                (Some(t), _) => s += &self.font.glyphs[t].ch,
+                (None, Some(l)) => s += l[i],
+                (None, None) => s.push(UNKNOWN),
+            }
+        }
+        s
+    }
+
+    /// What tells two splits apart: their text, and where the unknown
+    /// letter lies.
+    fn signature(&self, path: &[Place]) -> (String, Vec<(usize, usize)>) {
+        let unknown = path
+            .iter()
+            .filter(|p| p.t.is_none())
+            .map(|p| (p.x, p.w))
+            .collect();
+        (self.text(path), unknown)
+    }
+
+    fn bound(&self) -> usize {
+        match &self.best {
+            Some((k, _)) => k.0.min(self.budget),
+            None => self.budget,
+        }
+    }
+
+    fn ink(&self, p: &Place, cx: usize, cy: usize) -> bool {
+        if cx < p.x || cx >= p.x + p.w {
+            return false;
+        }
+        match p.t {
+            None => self.blob.get(cx, cy),
+            Some(t) => cy >= p.y && self.font.glyphs[t].bitmap.get(cx - p.x, cy - p.y),
+        }
+    }
+
+    /// Wrong pixels in columns `a..b`, which only the last pieces reach:
+    /// their ink ORed, against the blob. Only a column two pieces share may
+    /// be wrong (the firmware may draw the second letter's background over
+    /// the first's ink); anywhere else a wrong pixel is a wrong letter, and
+    /// costs more than any budget.
+    fn cols_cost(&self, path: &[Place], a: usize, b: usize) -> usize {
+        let near = &path[path.len().saturating_sub(3)..];
+        let mut n = 0;
+        for cx in a..b {
+            let shared = near.iter().filter(|p| p.x <= cx && cx < p.x + p.w).count() > 1;
+            for cy in 0..self.blob.height {
+                if near.iter().any(|p| self.ink(p, cx, cy)) != self.blob.get(cx, cy) {
+                    if !shared {
+                        return usize::MAX / 2;
+                    }
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// Template `t` with its left column at `x`, on the baseline: `None` if
+    /// it does not fit in the blob, or puts ink where the blob has none
+    /// outside the columns a neighbour may share, or more than `limit` pixels
+    /// where the blob has none (wrong whatever its neighbours draw).
+    fn place(&mut self, t: usize, x: usize, limit: usize) -> Option<Place> {
+        self.steps += 1;
+        let tm = &self.font.glyphs[t];
+        let (w, h) = (tm.bitmap.width, tm.bitmap.height);
+        let top = self.base - tm.rise as isize - h as isize;
+        if x + w > self.blob.width || top < 0 || top as usize + h > self.blob.height {
+            return None;
+        }
+        let y = top as usize;
+        let mut extra = 0;
+        for tx in 0..w {
+            // Columns a neighbour may share: ink there may be drawn over.
+            let edge = tx < self.overlap || tx + self.overlap >= w;
+            for ty in 0..h {
+                if tm.bitmap.get(tx, ty) && !self.blob.get(x + tx, y + ty) {
+                    extra += 1;
+                    if !edge || extra > limit {
+                        return None;
+                    }
+                }
+            }
+        }
+        Some(Place {
+            t: Some(t),
+            x,
+            y,
+            w,
+        })
+    }
+
+    /// After the last piece of `path`: columns before `done` are scored
+    /// (`cost`), `unknown` pieces are letters being learned.
+    fn go(&mut self, path: &mut Vec<Place>, done: usize, cost: usize, unknown: usize) {
+        let Some(&last) = path.last() else { return };
+        let width = self.blob.width;
+        let end = last.x + last.w;
+        if end == width {
+            if self.slots.is_none_or(|s| s.len() == path.len()) {
+                let c = cost + self.cols_cost(path, done, width);
+                if c <= self.bound() {
+                    self.offer((c, unknown, path.len()), path);
+                }
+            }
+            return;
+        }
+        if self.slots.is_some_and(|s| path.len() >= s.len()) {
+            return;
+        }
+        let max_ov = match last.t {
+            Some(_) => self.overlap.min(last.w - 1),
+            None => 0,
+        };
+        for ov in 0..=max_ov {
+            let nx = end - ov;
+            let c = cost + self.cols_cost(path, done, nx);
+            if c <= self.bound() {
+                self.next(path, nx, ov, c, unknown);
+            }
+        }
+    }
+
+    /// Try every piece that can start at column `nx`.
+    fn next(&mut self, path: &mut Vec<Place>, nx: usize, ov: usize, cost: usize, unknown: usize) {
+        let slot = self.slots.map(|s| s[path.len()]);
+        for i in 0..self.order.len() {
+            if self.steps > SPLIT_STEPS || cost > self.bound() {
+                return;
+            }
+            let t = self.order[i];
+            if slot.is_some_and(|l| self.font.glyphs[t].ch != l) {
+                continue;
+            }
+            if let Some(p) = self.place(t, nx, self.bound() - cost) {
+                path.push(p);
+                self.go(path, nx, cost, unknown);
+                path.pop();
+            }
+        }
+        // Learning: the one letter not known yet, of any width, touching
+        // its neighbours.
+        if slot.is_some() && unknown == 0 && ov == 0 {
+            for w in 1..=self.blob.width - nx {
+                self.steps += 1;
+                if self.steps > SPLIT_STEPS {
+                    return;
+                }
+                path.push(Place {
+                    t: None,
+                    x: nx,
+                    y: 0,
+                    w,
+                });
+                self.go(path, nx, cost, 1);
+                path.pop();
+            }
+        }
+    }
+
+    fn offer(&mut self, key: Key, path: &[Place]) {
+        match &self.best {
+            Some((k, _)) if *k < key => {}
+            Some((k, p)) if *k == key => {
+                if self.signature(p) != self.signature(path) {
+                    self.tied = true;
+                }
+            }
+            _ => {
+                self.best = Some((key, path.to_vec()));
+                self.tied = false;
+            }
+        }
+    }
+}
+
 impl Font {
     fn space_gap(&self) -> usize {
         if self.space == 0 { 3 } else { self.space }
@@ -517,6 +916,27 @@ impl Font {
             .map(|t| t.ch.as_str())
     }
 
+    /// What one segmented glyph reads as: a template equal to it, or else
+    /// the letters it splits into (see [`Font::split`]); `None` if neither.
+    pub fn read_glyph(&self, g: &GlyphBox) -> Option<String> {
+        match self.find(g) {
+            Some(t) => Some(t.to_string()),
+            None => self.split(g),
+        }
+    }
+
+    /// Where a blob's bottom may sit, as a rise: the line's baseline
+    /// first; then each other rise the font knows, nearest first (a word
+    /// that is one blob is its own line, so its bottom, wherever a
+    /// descender ends, was taken for the baseline).
+    fn rises(&self, g: &GlyphBox) -> Vec<i32> {
+        let mut rises: Vec<i32> = self.glyphs.iter().map(|t| t.rise).collect();
+        rises.push(g.rise);
+        rises.sort_unstable_by_key(|&r| ((r - g.rise).unsigned_abs(), r));
+        rises.dedup();
+        rises
+    }
+
     /// Read a segmented line as text.
     pub fn read_line(&self, line: &Line) -> String {
         let mut s = String::new();
@@ -527,13 +947,45 @@ impl Font {
             {
                 s.push(' ');
             }
-            match self.find(g) {
-                Some(t) => s.push_str(t),
+            match self.read_glyph(g) {
+                Some(t) => s.push_str(&t),
                 None => s.push(UNKNOWN),
             }
             prev_end = Some(g.x + g.bitmap.width);
         }
         s
+    }
+
+    /// Read a blob of touching letters that no template equals whole, as a
+    /// row of templates side by side (module documentation, *Splitting*).
+    /// `None` when no row of templates reproduces it, or when two rows that
+    /// read differently do equally well.
+    pub fn split(&self, g: &GlyphBox) -> Option<String> {
+        if self.glyphs.is_empty() || g.bitmap.width < 2 {
+            return None;
+        }
+        let rises = self.rises(g);
+        let text = |s: &Solver, p: &[Place]| s.text(p);
+        let mut overlaps = alloc::vec![0];
+        if self.overlap > 0 {
+            overlaps.push(self.overlap);
+        }
+        for &ov in &overlaps {
+            for &r in &rises {
+                let s = Solver::run(self, g, r, None, 0, ov)?;
+                if let Some(p) = s.answer() {
+                    return Some(text(&s, &p));
+                }
+            }
+        }
+        // Then, in a face whose letters share columns, allowing a few
+        // pixels of those columns to differ; at the line's baseline only.
+        let ink = g.bitmap.ink.iter().filter(|&&p| p).count();
+        if self.overlap == 0 || ink / SPLIT_SLACK == 0 {
+            return None;
+        }
+        let s = Solver::run(self, g, g.rise, None, ink / SPLIT_SLACK, self.overlap)?;
+        s.answer().map(|p| text(&s, &p))
     }
 
     /// Every line of text on a bitmap, top to bottom.
@@ -545,9 +997,17 @@ impl Font {
     /// line, or only line `only` when given). Spaces in `text` do not count as
     /// glyphs, but teach the space width. Returns the number of new templates.
     ///
-    /// Refuses, without changing anything, if a line's glyph count does not
-    /// match its text, or (unless `force`) if a glyph is already known as a
-    /// different character.
+    /// A label has one unit per glyph (a character, `{ab}` for a blob
+    /// learned whole, `[a b]` or `[a:W b]` for a blob learned letter by
+    /// letter), or more characters than the line has glyphs: then they are
+    /// aligned with the glyphs, a blob of touching letters taking several,
+    /// so that every blob splits into known templates and at most one new
+    /// letter. The alignment that learns the fewest new templates is taken,
+    /// and only if no other does as well.
+    ///
+    /// Refuses, without changing anything, if a line's glyphs cannot be
+    /// matched with its text, or (unless `force`) if a glyph is already
+    /// known as a different character.
     pub fn learn(
         &mut self,
         bm: &Bitmap,
@@ -574,57 +1034,35 @@ impl Font {
         let (mut gap_in_word, mut gap_at_space) = (0usize, usize::MAX);
         let mut added = 0;
         for (line, label) in chosen.iter().zip(text) {
-            // One unit per glyph: a character, or `{...}` for a blob that
-            // reads as several; and which gaps are spaces.
-            let (chars, spaced) = units(label)?;
-            if chars.len() != line.glyphs.len() {
-                let widths: Vec<String> = line
-                    .glyphs
-                    .iter()
-                    .map(|g| format!("{}@{}", g.bitmap.width, g.x))
-                    .collect();
+            // Which units of the label each glyph takes; and which gaps
+            // are spaces.
+            let toks = tokens(label)?;
+            let groups: Vec<(usize, usize)> = if toks.len() == line.glyphs.len() {
+                (0..toks.len()).map(|i| (i, i + 1)).collect()
+            } else if toks.len() > line.glyphs.len() {
+                new.align(line, &toks, label, force)?
+            } else {
                 return Err(format!(
-                    "line at row {} has {} glyphs but {:?} has {} (glyph widths@x: {}; group touching letters as {{ab}})",
+                    "line at row {} has {} glyphs but {:?} has {} (glyph widths@x: {}; group touching letters as [ab] or {{ab}})",
                     line.top,
                     line.glyphs.len(),
                     label,
-                    chars.len(),
-                    widths.join(" ")
+                    toks.len(),
+                    widths_at(line)
                 ));
-            }
-            for (i, (g, c)) in line.glyphs.iter().zip(&chars).enumerate() {
+            };
+            for (i, (g, &(a, b))) in line.glyphs.iter().zip(&groups).enumerate() {
                 if i > 0 {
                     let prev = &line.glyphs[i - 1];
                     let gap = g.x - (prev.x + prev.bitmap.width);
-                    if spaced[i] {
+                    if toks[a].spaced {
                         gap_at_space = gap_at_space.min(gap);
                     } else {
                         gap_in_word = gap_in_word.max(gap);
                     }
                 }
-                match new.find(g).map(str::to_string) {
-                    Some(k) if k == *c => {}
-                    Some(k) if !force => {
-                        return Err(format!(
-                            "the glyph at ({}, {}) is already learned as {k:?}, not {c:?} (identical bitmaps; --force replaces)",
-                            g.x, g.y
-                        ));
-                    }
-                    Some(_) => {
-                        new.glyphs
-                            .retain(|t| !(t.rise == g.rise && t.bitmap == g.bitmap));
-                        new.glyphs.push(Template {
-                            ch: c.clone(),
-                            bitmap: g.bitmap.clone(),
-                            rise: g.rise,
-                        });
-                    }
-                    None => {
-                        new.glyphs.push(Template {
-                            ch: c.clone(),
-                            bitmap: g.bitmap.clone(),
-                            rise: g.rise,
-                        });
+                for (c, p) in new.pieces(g, &toks[a..b])? {
+                    if new.insert(&c, &p, force)? {
                         added += 1;
                     }
                 }
@@ -648,10 +1086,206 @@ impl Font {
         Ok(added)
     }
 
+    /// Add `g` as `c`; `Ok(true)` if it is a new template.
+    fn insert(&mut self, c: &str, g: &GlyphBox, force: bool) -> Result<bool, String> {
+        let t = Template {
+            ch: c.to_string(),
+            bitmap: g.bitmap.clone(),
+            rise: g.rise,
+        };
+        match self.find(g).map(str::to_string) {
+            Some(k) if k == c => Ok(false),
+            Some(k) if !force => Err(format!(
+                "the glyph at ({}, {}) is already learned as {k:?}, not {c:?} (identical bitmaps; --force replaces)",
+                g.x, g.y
+            )),
+            Some(_) => {
+                self.glyphs
+                    .retain(|t| !(t.rise == g.rise && t.bitmap == g.bitmap));
+                self.glyphs.push(t);
+                Ok(false)
+            }
+            None => {
+                self.glyphs.push(t);
+                Ok(true)
+            }
+        }
+    }
+
+    /// The glyphs blob `g` teaches when labelled `toks`, each with its
+    /// label: the blob whole for one label; else its pieces, cut at the
+    /// widths given or found by splitting it into the labels' known
+    /// templates and at most one letter not known yet (the columns left).
+    fn pieces(&self, g: &GlyphBox, toks: &[Tok]) -> Result<Vec<(String, GlyphBox)>, String> {
+        let labels: Vec<&str> = toks
+            .iter()
+            .flat_map(|t| t.labels.iter().map(String::as_str))
+            .collect();
+        if let [one] = labels[..] {
+            return Ok(alloc::vec![(one.to_string(), g.clone())]);
+        }
+        let base = |r: i32| g.bitmap.height as isize + r as isize;
+        let at = || format!("the glyph at ({}, {}), {} wide,", g.x, g.y, g.bitmap.width);
+        if let [t] = toks
+            && !t.widths.is_empty()
+        {
+            let cut = |r: i32| -> Result<Vec<(String, GlyphBox)>, String> {
+                let mut out = Vec::new();
+                let mut x = 0;
+                for (i, l) in t.labels.iter().enumerate() {
+                    let w = match t.widths.get(i) {
+                        Some(&w) => w,
+                        None => g.bitmap.width.saturating_sub(x),
+                    };
+                    let p = (w > 0 && x + w <= g.bitmap.width)
+                        .then(|| piece(g, x, w, base(r)))
+                        .flatten()
+                        .ok_or_else(|| format!("{} is narrower than the widths given", at()))?;
+                    out.push((l.clone(), p));
+                    x += w;
+                }
+                Ok(out)
+            };
+            // On the line's baseline, unless a letter already known is
+            // found on another (a line that is one blob).
+            for r in self.rises(g) {
+                let out = cut(r)?;
+                if out.iter().any(|(c, p)| self.find(p) == Some(c.as_str())) {
+                    return Ok(out);
+                }
+            }
+            return cut(g.rise);
+        }
+        // The first baseline any split works on.
+        let mut found = None;
+        for r in self.rises(g) {
+            let s = Solver::run(self, g, r, Some(&labels), 0, self.overlap)
+                .ok_or_else(|| format!("{} took too long to split; cut it with [a:W b]", at()))?;
+            if s.best.is_some() {
+                found = Some((s, r));
+                break;
+            }
+        }
+        let Some((s, r)) = found else {
+            return Err(format!(
+                "{} does not split into {:?} with at most one letter not learned yet; cut it with [a:W b]",
+                at(),
+                labels.concat()
+            ));
+        };
+        match (&s.best, s.tied) {
+            (None, _) => Err(format!(
+                "{} does not split into {:?} with at most one letter not learned yet; cut it with [a:W b]",
+                at(),
+                labels.concat()
+            )),
+            (Some(_), true) => Err(format!(
+                "{} splits into {:?} in several ways; cut it with [a:W b]",
+                at(),
+                labels.concat()
+            )),
+            (Some((_, path)), false) => Ok(path
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.t.is_none())
+                .filter_map(|(i, p)| {
+                    piece(g, p.x, p.w, base(r)).map(|b| (labels[i].to_string(), b))
+                })
+                .collect()),
+        }
+    }
+
+    /// Which units of `toks` each glyph of `line` takes, when there are
+    /// more units than glyphs: the alignment that learns the fewest new
+    /// templates, if no other does as well (see [`Font::learn`]).
+    fn align(
+        &self,
+        line: &Line,
+        toks: &[Tok],
+        label: &str,
+        force: bool,
+    ) -> Result<Vec<(usize, usize)>, String> {
+        let (m, n) = (line.glyphs.len(), toks.len());
+        // best[j][a]: glyphs j.. taking units a..: (new templates, ways to
+        // do as well (at most 2), end of glyph j's units).
+        let mut best: Vec<Vec<Option<(usize, usize, usize)>>> =
+            alloc::vec![alloc::vec![None; n + 1]; m + 1];
+        best[m][n] = Some((0, 1, n));
+        for j in (0..m).rev() {
+            for a in 0..n {
+                let mut cell: Option<(usize, usize, usize)> = None;
+                for b in a + 1..=n.min(a + MAX_GROUP) {
+                    // Several characters share a glyph only when none is a
+                    // group of its own and no space falls between them.
+                    if b > a + 1
+                        && toks[a..b]
+                            .iter()
+                            .enumerate()
+                            .any(|(k, t)| t.fixed || (k > 0 && t.spaced))
+                    {
+                        break;
+                    }
+                    let Some((rest, ways, _)) = best[j + 1][b] else {
+                        continue;
+                    };
+                    let Ok(pieces) = self.pieces(&line.glyphs[j], &toks[a..b]) else {
+                        continue;
+                    };
+                    let mut fresh = 0;
+                    let mut clash = false;
+                    for (c, p) in &pieces {
+                        match self.find(p) {
+                            Some(k) if k == c => {}
+                            Some(_) if !force => clash = true,
+                            _ => fresh += 1,
+                        }
+                    }
+                    if clash {
+                        continue;
+                    }
+                    let cost = rest + fresh;
+                    cell = match cell {
+                        Some((c, w, e)) if c < cost => Some((c, w, e)),
+                        Some((c, w, e)) if c == cost => Some((c, (w + ways).min(2), e)),
+                        _ => Some((cost, ways, b)),
+                    };
+                }
+                best[j][a] = cell;
+            }
+        }
+        let hint = format!(
+            "glyph widths@x: {}; cut touching letters with [a:W b]",
+            widths_at(line)
+        );
+        match best[0][0] {
+            None => Err(format!(
+                "line at row {}: {label:?} does not fit its {m} glyphs, each split into known letters and at most one new one ({hint})",
+                line.top
+            )),
+            Some((_, ways, _)) if ways > 1 => Err(format!(
+                "line at row {}: {label:?} fits its {m} glyphs in several ways ({hint})",
+                line.top
+            )),
+            Some(_) => {
+                let mut out = Vec::new();
+                let mut a = 0;
+                for row in best.iter().take(m) {
+                    let (_, _, b) = row[a].ok_or("alignment lost")?;
+                    out.push((a, b));
+                    a = b;
+                }
+                Ok(out)
+            }
+        }
+    }
+
     /// The font as text (the format in the module documentation).
     pub fn to_text(&self) -> String {
         let mut s = String::from("# wltemu glyph templates, learned from emulator renders\n");
         s += &format!("font  {}\nspace {}\n", self.name, self.space);
+        if self.overlap > 0 {
+            s += &format!("overlap {}\n", self.overlap);
+        }
         let mut gl: Vec<&Template> = self.glyphs.iter().collect();
         gl.sort_by_key(|t| (t.ch.clone(), t.rise));
         for t in gl {
@@ -693,6 +1327,12 @@ impl Font {
                         .next()
                         .and_then(|v| v.parse().ok())
                         .ok_or_else(|| err("space wants a number"))?
+                }
+                Some("overlap") => {
+                    f.overlap = w
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or_else(|| err("overlap wants a number"))?
                 }
                 Some("glyph") => {
                     let ch = w.next().ok_or_else(|| err("glyph wants a character"))?;
@@ -922,5 +1562,210 @@ pub(crate) mod tests {
             .unwrap();
         let region = Bitmap::from_rgba_region(w, h, &px, 4, 3, 22, 9);
         assert_eq!(f.read(&region), ["OK"]);
+    }
+
+    /// `text` in the toy font, letters `advance` columns apart (3: touching,
+    /// 2: sharing a column, ORed), at (1, 1) of a `w`x8 frame, binarised.
+    fn tight(w: usize, text: &str, advance: usize) -> Bitmap {
+        let mut bm = Bitmap {
+            width: w,
+            height: 8,
+            ink: alloc::vec![false; w * 8],
+        };
+        let mut x = 1;
+        for c in text.chars() {
+            if c == ' ' {
+                x += 4;
+                continue;
+            }
+            for (dy, row) in toy(c).iter().enumerate() {
+                for (dx, b) in row.chars().enumerate() {
+                    if b == '#' {
+                        bm.ink[(1 + dy) * w + x + dx] = true;
+                    }
+                }
+            }
+            x += advance;
+        }
+        bm
+    }
+
+    fn toy_font() -> Font {
+        let mut f = Font::default();
+        let px = render(64, 8, &[(1, 1, "HIOK-_")]);
+        f.learn(&Bitmap::from_rgba(64, 8, &px), None, &["HIOK-_"], false)
+            .unwrap();
+        f
+    }
+
+    #[test]
+    fn touching_letters_split_into_learned_ones() {
+        let f = toy_font();
+        // Touching: one blob, read as the letters it is made of.
+        let bm = tight(32, "HIOK", 3);
+        assert_eq!(segment(&bm)[0].glyphs.len(), 1);
+        assert_eq!(f.read(&bm), ["HIOK"]);
+        assert_eq!(f.read(&tight(32, "KOIH OK", 3)), ["KOIH OK"]);
+        // Sharing a column (a bold face): the letters ORed, when the font
+        // allows it.
+        assert_eq!(f.read(&tight(32, "HIK", 2)), ["?"]);
+        let mut bold = toy_font();
+        bold.overlap = 1;
+        assert_eq!(bold.read(&tight(32, "HIK", 2)), ["HIK"]);
+        assert_eq!(Font::parse(&bold.to_text()).unwrap().overlap, 1);
+        // A letter the font does not know keeps the blob unread.
+        let mut g = toy_font();
+        g.glyphs.retain(|t| t.ch != "I");
+        assert_eq!(g.read(&tight(32, "HIO", 3)), ["?"]);
+        // A pixel off where letters only touch: a different letter, unread.
+        let mut bm = tight(48, "HOKHOKH", 3);
+        bm.ink[3 * 48 + 5] = true; // the O's hole
+        assert_eq!(f.read(&bm), ["?"]);
+        // Letters that share a column, each drawn with its background over
+        // the last one's: the shared column is the second letter's, not the
+        // OR of both. Read under the slack, where the face allows sharing.
+        let mut bm = tight(48, "HOKHOKH", 2);
+        for (i, c) in "HOKHOKH".chars().enumerate().skip(1) {
+            for (dy, row) in toy(c).iter().enumerate() {
+                bm.ink[(1 + dy) * 48 + 1 + 2 * i] = row.starts_with('#');
+            }
+        }
+        assert_eq!(f.read(&bm), ["?"]);
+        assert_eq!(bold.read(&bm), ["HOKHOKH"]);
+    }
+
+    #[test]
+    fn a_split_that_reads_two_ways_is_unknown() {
+        // `=` is `-` twice side by side, `+` is `-` and `=`: "---" reads as
+        // "-=" or "=-" (two pieces each) as well as "---" (three): the two
+        // two-piece readings tie, so the blob is unread rather than guessed.
+        let dash = Bitmap {
+            width: 2,
+            height: 1,
+            ink: alloc::vec![true; 2],
+        };
+        let dashes = |n: usize| Bitmap {
+            width: 2 * n,
+            height: 1,
+            ink: alloc::vec![true; 2 * n],
+        };
+        let t = |ch: &str, bitmap: Bitmap| Template {
+            ch: ch.into(),
+            bitmap,
+            rise: 0,
+        };
+        let f = Font {
+            glyphs: alloc::vec![t("-", dash), t("=", dashes(2))],
+            ..Font::default()
+        };
+        let blob = |n: usize| GlyphBox {
+            x: 0,
+            y: 0,
+            bitmap: dashes(n),
+            rise: 0,
+        };
+        assert_eq!(f.read_glyph(&blob(2)).as_deref(), Some("="));
+        assert_eq!(f.split(&blob(4)).as_deref(), Some("=="));
+        assert_eq!(f.split(&blob(3)), None);
+    }
+
+    #[test]
+    fn a_word_that_is_one_blob_finds_its_baseline() {
+        // `p` hangs two rows below `o`: "po" as one blob is the whole line,
+        // so its bottom (the descender's) is taken for the baseline; the
+        // split tries the blob's bottom on the descender's rise.
+        let bm = |w: usize, rows: &[&str]| Bitmap {
+            width: w,
+            height: rows.len(),
+            ink: rows
+                .iter()
+                .flat_map(|r| r.chars().map(|c| c == '#'))
+                .collect(),
+        };
+        let o = bm(3, &["###", "#.#", "###"]);
+        let p = bm(3, &["###", "#.#", "###", "#..", "#.."]);
+        let f = Font {
+            glyphs: alloc::vec![
+                Template {
+                    ch: "o".into(),
+                    bitmap: o,
+                    rise: 0
+                },
+                Template {
+                    ch: "p".into(),
+                    bitmap: p,
+                    rise: -2
+                },
+            ],
+            ..Font::default()
+        };
+        let po = bm(6, &["######", "#.##.#", "######", "#.....", "#....."]);
+        let g = GlyphBox {
+            x: 0,
+            y: 0,
+            bitmap: po,
+            rise: 0,
+        };
+        assert_eq!(f.read_glyph(&g).as_deref(), Some("po"));
+    }
+
+    #[test]
+    fn letters_learn_from_a_blob() {
+        // Cut at the widths given.
+        let mut f = Font::default();
+        f.learn(&tight(32, "HI", 3), None, &["[H:3 I]"], false)
+            .unwrap();
+        assert_eq!(f.glyphs.len(), 2);
+        assert_eq!(f.read(&tight(32, "IH H", 4)), ["IH H"]);
+        // Split by the letters known: H is, I is learned from what is left.
+        let mut g = Font::default();
+        g.learn(&tight(32, "H", 4), None, &["H"], false).unwrap();
+        assert_eq!(g.learn(&tight(32, "HI", 3), None, &["[H I]"], false), Ok(1));
+        assert_eq!(g.glyphs, f.glyphs);
+        // Plain text with more letters than glyphs is aligned: "HI" is one
+        // blob (H known, I learned), O and K stand alone.
+        let mut g = Font::default();
+        g.learn(&tight(32, "H", 4), None, &["H"], false).unwrap();
+        let mut bm = tight(40, "HI", 3);
+        let ok = tight(40, "OK", 4);
+        for (i, p) in ok.ink.iter().enumerate() {
+            if *p && i % 40 < 20 {
+                bm.ink[i + 12] = true;
+            }
+        }
+        assert_eq!(segment(&bm)[0].glyphs.len(), 3);
+        assert_eq!(g.learn(&bm, None, &["HI OK"], false), Ok(3));
+        assert_eq!(g.read(&bm), ["HI OK"]);
+        // Two letters not known yet in one blob: refused, nothing learned.
+        let mut h = Font::default();
+        let before = h.clone();
+        assert!(h.learn(&tight(32, "HI", 3), None, &["HI"], false).is_err());
+        assert!(
+            h.learn(&tight(32, "HI", 3), None, &["[H I]"], false)
+                .is_err()
+        );
+        assert_eq!(h, before);
+        // A label that says the wrong thing is refused too.
+        assert!(
+            g.learn(&tight(32, "HO", 3), None, &["[H I]"], false)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn label_tokens() {
+        let t = tokens("ab {cd} [e:3 f:1 g:2 h] i").unwrap();
+        let labels: Vec<Vec<String>> = t.iter().map(|t| t.labels.clone()).collect();
+        assert_eq!(labels.len(), 5);
+        assert_eq!(t[2].labels, ["cd"]);
+        assert_eq!(t[3].labels, ["e", "f", "g", "h"]);
+        assert_eq!(t[3].widths, [3, 1, 2]);
+        assert!(t[2].fixed && t[3].fixed && !t[4].fixed);
+        assert!(t[2].spaced && t[3].spaced && t[4].spaced && !t[1].spaced);
+        assert!(tokens("[e:3 f]").unwrap()[0].widths == [3]);
+        assert!(tokens("[e:3 f g]").is_err()); // a width missing
+        assert!(tokens("[e f:2]").is_err()); // the last takes the rest
+        assert!(tokens("[ef]").is_err());
+        assert!(tokens("[e f").is_err());
     }
 }
