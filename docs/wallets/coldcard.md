@@ -165,9 +165,9 @@ rsemu 0.0.25, as of 2026-12-05:
   config and data slots and locks two slots (`Lock` p1=0A and p1=12, every
   status `00`). It then sends `Nonce` (pass-through), and `GenDig` on the data
   zone, slot 3, which rsemu's ATECC answers `0F` (execution error). The
-  bootloader draws a short error code and stops, `secrets=pending`. Whether
-  the model or our SE1 configuration is wrong is open (below); it is an
-  rsemu question if the model is. PSRAM setup comes after this step and has
+  bootloader draws a short error code and stops, `secrets=pending`. Same
+  on 0.0.26: the model enforces slot 3's ReqAuth before the data zone is
+  locked (rsemu#126). PSRAM setup comes after this step and has
   not run yet (rsemu#95, `02h` in QPI mode, is fixed in 0.0.25).
 - `wltemu run` prints `secrets=blank|pending|no-se1-serial|ok|zero|corrupt`
   in its diagnostics. These are the bootloader's own acceptance rules
@@ -307,13 +307,17 @@ output (#99, first part), and the ST25DVxxKC series.
 
 Open:
 
-- Speed (#87): a wired SPI ends a scheduler round on every SCK half-period,
-  so every OLED update crawls (#124); the RNG schedules an event per word
-  even when polled with `IE` clear, which slows the Mk3's first boot, about
-  1 MB of RNG draws, to about x0.05 (#125).
-- ATECC608: `GenDig` on data slot 3 during the Mk4/Q bootloader's
-  provisioning answers `0F` (Bring-up status above); to be traced against
-  the datasheet before it is filed.
+- Speed: since 0.0.26 the wired SPI clocks a frame per scheduler event
+  (#124) and the RNG is an event only with `IE` set (#125), so the Mk3 runs
+  faster than real time (30 virtual seconds of stock 4.2.0 in about 23 s of
+  host time, against about x0.05 before). The v7-M JIT that 0.0.26 offers
+  on the L4 boards (`param engine`) reaches the same state but runs at half
+  the interpreter's speed on aarch64 hosts (#128), so the boards keep the
+  interpreter.
+- ATECC608: `GenDig` on data slot 3 (`KeyConfig` `0x01FC`: ReqAuth,
+  AuthKey 1) during the Mk4/Q bootloader's provisioning answers `0F`,
+  because the model enforces ReqAuth while the data zone is still unlocked
+  and no `CheckMac` has run (#126).
 - ST25DV: check the -64K variant's memory size.
 - ST7789: describe the glass (rsemu#99, last paragraph); `q1_glass` until
   then.
@@ -366,9 +370,8 @@ the local #91 fix (both in 0.0.25 since):
 
 ## Open questions
 
-- Why SE1 answers `GenDig` (data zone, slot 3) with `0F` during the Mk4/Q
-  factory provisioning on rsemu 0.0.25: the ATECC model, or the config
-  zone the bootloader wrote. Check against the ATECC608 datasheet's GenDig
-  and slot rules, then file in rsemu if it is the model.
+- Whether the ATECC608 enforces `KeyConfig` (ReqAuth, ReqRandom) before
+  its data zone is locked: the Mk4/Q factory bootloader's `GenDig` on slot
+  3 says it does not (rsemu#126, to be confirmed against DS20005927A).
 - Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
 - The Q's two microSD slots share SDMMC1 through SD_MUX (PC13); the board models slot A only.

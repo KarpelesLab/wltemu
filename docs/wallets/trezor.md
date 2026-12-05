@@ -152,12 +152,12 @@ What the scenarios found about the emulation: nothing wrong on the Model
 One. USB enumeration, the interrupt endpoints, the TRNG, flash storage
 (settings, the seed, passphrase protection surviving across commands) and
 the OLED all behaved as the firmware and trezorctl expect, through flows of
-several hundred USB packets. One performance note: screen swipes cost far
-more host time than other screens (every SPI byte to the SSD1306 is
-modelled), about 60× slower than real time during the animation against
-×0.2 on average; virtual time is right (a swipe takes ~250 ms of it). The
-cause is rsemu's wired SPI scheduling a round per SCK half-period
-(rsemu#124).
+several hundred USB packets. On rsemu 0.0.25 screen swipes ran about 60×
+slower than real time (a scheduler round per SCK half-period, rsemu#124);
+since 0.0.26 a wired SPI frame is one event and swipes cost no more than
+other screens. The Model One now runs at about ×0.46 (1.13.1, 10 virtual
+seconds in 21.9 s), all of it instruction execution, a quarter of that in
+the interpreter's MPU check (rsemu#127).
 
 ### Workarounds in wltemu
 
