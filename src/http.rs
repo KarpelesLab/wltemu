@@ -1,11 +1,16 @@
-//! Just enough HTTPS for the firmware fetcher: `GET`, HTTP/1.1, redirects,
+//! Just enough HTTPS for the firmware fetcher and the JSON-RPC client
+//! ([`crate::drive::btc::rpc`]): `GET` and `POST`, HTTP/1.1, redirects (GET),
 //! `Content-Length` or chunked bodies, `Connection: close`.
 //!
 //! TLS is purecrypto's sans-I/O engine (TLS 1.2/1.3, certificates checked
 //! against its embedded root store, the host name checked by SNI); this file
 //! moves its records over a `TcpStream` and speaks HTTP/1.1 (RFC 9112) on
-//! top. No proxy support, no compression, no keep-alive: each request is one
-//! connection, which is all four GETs need.
+//! top. An `https_proxy` / `HTTPS_PROXY` (`http://host:port`, no
+//! credentials) is used through `CONNECT` (RFC 9110 §9.3.6), except for the
+//! hosts `no_proxy` names; TLS still runs end to end. No compression, no
+//! keep-alive: each request is one connection.
+//!
+//! Host glue, under the `cli` feature: the library's core never does I/O.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -46,6 +51,57 @@ fn parse_url(url: &str) -> Result<Url<'_>, String> {
     Ok(Url { host, port, path })
 }
 
+/// The proxy to reach `host` through, from the environment: `host:port`.
+fn proxy_for(host: &str) -> Option<String> {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let proxy = var("https_proxy").or_else(|| var("HTTPS_PROXY"))?;
+    let skip = var("no_proxy")
+        .or_else(|| var("NO_PROXY"))
+        .unwrap_or_default();
+    let host = host.to_ascii_lowercase();
+    for n in skip.split(',').map(|n| n.trim().to_ascii_lowercase()) {
+        let n = n.trim_start_matches('.');
+        if n == "*" || (!n.is_empty() && (host == n || host.ends_with(&format!(".{n}")))) {
+            return None;
+        }
+    }
+    let p = proxy.strip_prefix("http://").unwrap_or(&proxy);
+    let p = p.split('/').next().unwrap_or(p);
+    Some(if p.contains(':') {
+        p.to_string()
+    } else {
+        format!("{p}:80")
+    })
+}
+
+/// A TCP connection to `host:port`, directly or through the proxy's tunnel.
+fn tcp(host: &str, port: u16) -> Result<TcpStream, String> {
+    let Some(proxy) = proxy_for(host) else {
+        return TcpStream::connect((host, port)).map_err(|e| format!("{host}: {e}"));
+    };
+    let mut sock = TcpStream::connect(proxy.as_str()).map_err(|e| format!("proxy {proxy}: {e}"))?;
+    sock.set_read_timeout(Some(Duration::from_secs(60))).ok();
+    let req = format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n");
+    sock.write_all(req.as_bytes())
+        .map_err(|e| format!("proxy {proxy}: {e}"))?;
+    // The reply's head, a byte at a time so nothing of the tunnel is eaten.
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > 16 * 1024 || sock.read(&mut b).map_err(|e| e.to_string())? == 0 {
+            return Err(format!("proxy {proxy}: bad CONNECT reply"));
+        }
+        head.push(b[0]);
+    }
+    let status = String::from_utf8_lossy(&head);
+    let code = status.split_whitespace().nth(1).unwrap_or("");
+    if code != "200" {
+        let line = status.lines().next().unwrap_or("");
+        return Err(format!("proxy {proxy}: CONNECT {host}:{port}: {line}"));
+    }
+    Ok(sock)
+}
+
 /// A TLS connection over TCP, as a blocking byte stream.
 struct Tls {
     sock: TcpStream,
@@ -56,7 +112,7 @@ struct Tls {
 
 impl Tls {
     fn connect(host: &str, port: u16) -> Result<Tls, String> {
-        let sock = TcpStream::connect((host, port)).map_err(|e| format!("{host}: {e}"))?;
+        let sock = tcp(host, port)?;
         sock.set_read_timeout(Some(Duration::from_secs(60))).ok();
         sock.set_write_timeout(Some(Duration::from_secs(60))).ok();
         let cfg = Config::builder()
@@ -174,13 +230,18 @@ impl Tls {
 }
 
 /// One response.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Response {
+    /// The status code.
     pub status: u16,
+    /// The header fields, in order, as sent.
     pub headers: Vec<(String, String)>,
+    /// The body, de-chunked.
     pub body: Vec<u8>,
 }
 
 impl Response {
+    /// The first header field with this name (case-insensitive).
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -189,18 +250,38 @@ impl Response {
     }
 }
 
-fn once(url: &str, extra: &[(&str, &str)]) -> Result<Response, String> {
+/// A request body and its media type.
+type Body<'a> = Option<(&'a str, &'a [u8])>;
+
+fn once(
+    method: &str,
+    url: &str,
+    extra: &[(&str, &str)],
+    body: Body<'_>,
+) -> Result<Response, String> {
     let u = parse_url(url)?;
     let mut t = Tls::connect(u.host, u.port)?;
+    let host = if u.port == 443 {
+        u.host.to_string()
+    } else {
+        format!("{}:{}", u.host, u.port)
+    };
     let mut req = format!(
-        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {USER_AGENT}\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
-        u.path, u.host
+        "{method} {} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {USER_AGENT}\r\nAccept-Encoding: identity\r\nConnection: close\r\n",
+        u.path
     );
+    if let Some((kind, b)) = body {
+        req += &format!("Content-Type: {kind}\r\nContent-Length: {}\r\n", b.len());
+    }
     for (k, v) in extra {
         req += &format!("{k}: {v}\r\n");
     }
     req += "\r\n";
-    t.send(req.as_bytes())?;
+    let mut req = req.into_bytes();
+    if let Some((_, b)) = body {
+        req.extend_from_slice(b);
+    }
+    t.send(&req)?;
 
     let status_line = String::from_utf8_lossy(&t.line()?).trim().to_string();
     let status: u16 = status_line
@@ -268,12 +349,24 @@ fn once(url: &str, extra: &[(&str, &str)]) -> Result<Response, String> {
     Ok(r)
 }
 
+/// `POST url` with `body` of media type `content_type`. No redirects; the
+/// response comes back whatever its status (a JSON-RPC server answers an
+/// error with HTTP 500 and the error in the body).
+pub fn post(
+    url: &str,
+    content_type: &str,
+    body: &[u8],
+    extra: &[(&str, &str)],
+) -> Result<Response, String> {
+    once("POST", url, extra, Some((content_type, body)))
+}
+
 /// `GET url`, following up to five redirects. Anything but a final 200 is an
 /// error carrying the status.
 pub fn get(url: &str, extra: &[(&str, &str)]) -> Result<Vec<u8>, String> {
     let mut url = url.to_string();
     for _ in 0..6 {
-        let r = once(&url, extra)?;
+        let r = once("GET", &url, extra, None)?;
         match r.status {
             200 => return Ok(r.body),
             301 | 302 | 303 | 307 | 308 => {

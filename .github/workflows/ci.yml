@@ -25,9 +25,10 @@ jobs:
       - run: cargo test
       # The library without the CLI or any wallet: the no_std core must build.
       - run: cargo build --no-default-features
-      # Each wallet family alone, so a feature never leans on another.
+      # Each wallet family alone, so a feature never leans on another; and
+      # the Bitcoin checks, which must stay no_std.
       - run: |
-          for f in coldcard trezor onekey; do
+          for f in coldcard trezor onekey btc; do
             cargo build --no-default-features --features "$f"
           done
 
