@@ -108,8 +108,12 @@ fn udp_bridge_answers_pings_once_configured_and_moves_packets() {
     let mut w = Echo::new();
     let mut buf = [0u8; 128];
 
-    // Not configured yet: a ping goes unanswered.
+    // Not configured yet: a ping goes unanswered. Loopback delivery is not
+    // synchronous (macOS often has not queued the datagram yet), so let the
+    // client's read timeout pass before pumping; otherwise the bridge reads
+    // this ping only after the device is ready and answers it late.
     c.send(b"PINGPING").unwrap();
+    assert!(c.recv(&mut buf).is_err());
     b.pump(&mut w).unwrap();
     assert!(
         c.recv(&mut buf).is_err(),
