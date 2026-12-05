@@ -478,7 +478,18 @@ impl Host for Proxy {
     fn log(&mut self, line: &str) {
         self.with(|s| {
             s.host.log(line);
-            s.out.event("log", &format!(",\"line\":{}", js(line)));
+            // The runner logs a process's output as `[name] <line>` once it
+            // exits; the page has had it already, as `output`, live. Its
+            // `[name] exit <code>` line is news.
+            let echo = s.procs.iter().any(|(n, _)| {
+                line.strip_prefix('[')
+                    .and_then(|l| l.strip_prefix(n.as_str()))
+                    .and_then(|l| l.strip_prefix("] "))
+                    .is_some_and(|rest| !rest.starts_with("exit "))
+            });
+            if !echo {
+                s.out.event("log", &format!(",\"line\":{}", js(line)));
+            }
         })
     }
     fn start(&mut self, name: &str, cmd: &str, env: &[(String, String)]) -> Result<(), String> {

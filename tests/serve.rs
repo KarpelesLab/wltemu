@@ -534,6 +534,8 @@ mod runs {
             "\"event\":\"output\",\"proc\":\"tool\",\"text\":\"hello world\\n\""
         ));
         assert!(has("\"event\":\"log\",\"line\":\"[tool] exit 0\""));
+        // Not twice: the runner's echo of the output it already streamed.
+        assert!(!has("\"event\":\"log\",\"line\":\"[tool] hello world\""));
         assert!(has(
             "\"event\":\"variable\",\"name\":\"GREETING\",\"value\":\"hello world\""
         ));
