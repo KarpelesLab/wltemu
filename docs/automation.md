@@ -231,7 +231,7 @@ png     after-pin.png
 | `include <file>` | another scenario's lines here (relative to the top scenario's directory); its header applies where this one has none |
 | `fail <message>` | stop here |
 | `trezor start` | a native Trezor host session on the device's USB (below) |
-| `trezor send <Message> [name=value ...]` | queue a message |
+| `trezor send <Message> [name=value ...]` | queue a message; `trezor send "#ID" [hex:PAYLOAD]` sends one the schema lacks by wire id (quoted: `#` starts a comment), as older releases use (Model T before 2.3 waits for `#78` after its `#77`); a message from the device the schema lacks is named `#ID`, with its bytes as `raw` |
 | `trezor expect <Message> [name=value ...] [within <time>]` | the next message from the device is that one, with those field values (default limit 60 s) |
 | `trezor passphrase <text>`, `trezor autoack on\|off` | how the session answers `PassphraseRequest` and `ButtonRequest` by itself |
 | `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success` |

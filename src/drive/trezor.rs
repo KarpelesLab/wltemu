@@ -185,6 +185,23 @@ impl Session {
         self.send_as(name, fields, false)
     }
 
+    /// Queue a message the schema does not define, by wire id (`#78`), with
+    /// its payload as is: for messages older releases use that the schema,
+    /// learned from a later image, no longer has.
+    pub fn send_raw(&mut self, id: u16, payload: Vec<u8>) {
+        let l = Logged {
+            dir: Dir::Out,
+            at_ns: self.now_ns,
+            name: format!("#{id}"),
+            wire_id: id,
+            fields: alloc::vec![("raw".to_string(), Value::Bytes(payload.clone()))],
+            auto: false,
+        };
+        self.log.push(l.line());
+        self.history.push(l);
+        self.out.push_back((id, payload));
+    }
+
     fn send_as(&mut self, name: &str, fields: Fields, auto: bool) -> Result<(), String> {
         let m = self
             .schema
@@ -355,6 +372,18 @@ mod tests {
         assert!(got.is_empty());
         got = r.feed(&wire[100..]);
         assert_eq!(got, alloc::vec![(17, payload)]);
+    }
+
+    #[test]
+    fn messages_the_schema_lacks_go_by_wire_id() {
+        let mut s = Session::new(&schema::SCHEMA);
+        s.send_raw(78, alloc::vec![1, 2]);
+        assert_eq!(s.out.pop_front(), Some((78, alloc::vec![1, 2])));
+        assert!(s.log[0].contains("#78"), "{:?}", s.log);
+        s.received(77, &[9; 64]);
+        let m = s.take().expect("an unknown message reaches the inbox");
+        assert_eq!(m.name, "#77");
+        assert_eq!(m.wire_id, 77);
     }
 
     #[test]

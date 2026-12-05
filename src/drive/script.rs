@@ -2175,6 +2175,23 @@ fn trezor_step(
                 .auto_button_ack = *on;
             Ok(())
         }
+        Command::TrezorSend(name, args) if name.starts_with('#') => {
+            let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
+            let id: u16 = name[1..]
+                .parse()
+                .map_err(|_| proto_err(format!("{name}: a wire id after #")))?;
+            let payload = match args.as_slice() {
+                [] => Vec::new(),
+                [h] => match st.expand(h).strip_prefix("hex:") {
+                    Some(h) => super::proto::unhex(h)
+                        .ok_or_else(|| proto_err(format!("{name}: bad hex")))?,
+                    None => return Err(proto_err(format!("{name}: the payload as hex:..."))),
+                },
+                _ => return Err(proto_err(format!("{name}: at most one hex:... payload"))),
+            };
+            s.send_raw(id, payload);
+            Ok(())
+        }
         Command::TrezorSend(name, args) => {
             let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
             let m = s
