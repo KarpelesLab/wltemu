@@ -1588,11 +1588,11 @@ fn step(
                     });
                     break;
                 };
-                if last == Some(k) {
-                    if let Err(e) = d.run(*gap) {
-                        r = Err(e);
-                        break;
-                    }
+                if last == Some(k)
+                    && let Err(e) = d.run(*gap)
+                {
+                    r = Err(e);
+                    break;
                 }
                 let (_, x, y) = keys[k];
                 for _ in 0..=pos {
