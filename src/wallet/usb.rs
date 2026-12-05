@@ -40,9 +40,6 @@ enum Phase {
     Device,
     /// `SET_ADDRESS`.
     Address,
-    /// Collecting `SET_ADDRESS`'s status stage at the new address (the
-    /// rsemu#98 workaround, see [`UsbHost::control`]).
-    AddressStatus,
     /// `SET_ADDRESS` done this many frames ago: the recovery interval.
     AddressRecovery(u8),
     /// Reading the configuration descriptor's first 9 bytes (for its
@@ -171,13 +168,6 @@ impl UsbHost {
             Phase::AddressRecovery(_) => {
                 self.start(Phase::ConfigHead, usbhost::get_descriptor(2, 0, 9), None);
             }
-            Phase::AddressStatus => {
-                // The zero-length status `IN` the firmware queued, read where
-                // the device now answers.
-                if self.bus.read(ADDRESS, 0, &mut []).status == Status::Ack {
-                    self.start(Phase::ConfigHead, usbhost::get_descriptor(2, 0, 9), None);
-                }
-            }
             Phase::Failed(..) => {}
             _ => self.control(),
         }
@@ -222,18 +212,6 @@ impl UsbHost {
         }
         match progress {
             Progress::Done => {}
-            // rsemu's `dwc2` (variant "f4") starts answering at the new
-            // address on the `DCFG.DAD` write, before the status stage, so
-            // the status `IN` to address 0 finds nobody (rsemu#98). The
-            // request did take effect when the device is at its new address:
-            // go on. Remove with rsemu#98.
-            Progress::Failed(Status::NoDevice)
-                if self.phase == Phase::Address && self.bus.find(ADDRESS).is_some() =>
-            {
-                self.xfer = None;
-                self.phase = Phase::AddressStatus;
-                return;
-            }
             Progress::Failed(status) => {
                 let during = match self.phase {
                     Phase::Device => "device descriptor",

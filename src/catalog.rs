@@ -202,8 +202,8 @@ const ATECC608: Chip = Chip {
     trng: true,
 };
 // Mk4 and Q1: ATECC608B; Mk5: 608B or 608C by BOM (hw-reference
-// secure-elements.md). rsemu has no 608C part yet (rsemu#76), so the Mk5 board
-// fits the 608B.
+// secure-elements.md). The Mk5 board fits the 608B; rsemu has the 608C too
+// since 0.0.25, which a Mk5 variant could fit.
 const ATECC608B: Chip = Chip {
     part: "ATECC608B",
     role: "SE1: PIN attempt counter, pairing secret, key slots",

@@ -1,9 +1,8 @@
 # Coldcard Mk3, stock v4.2.0: restore a wallet from its 12 seed words and
 # check the master fingerprint.
 #
-# DRAFT, NOT RUNNABLE YET: waiting for rsemu#114 (the firmware draws through
-# SPI DMA), and for an rsemu release with #76 and #91 (SE1 provisioning).
-# See onboarding.wlt for the factory-mode gate and the font.
+# DRAFT, NOT RUN YET. See onboarding.wlt for the factory-mode gate and the
+# font.
 #
 # Menu map (hw-reference/menu-map-mk3-v4.2.0.md): B2 Empty Wallet ->
 # Import Existing -> 12 Words -> the Seed Word Nest Menu, which picks each

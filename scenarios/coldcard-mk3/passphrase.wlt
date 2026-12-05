@@ -1,8 +1,7 @@
 # Coldcard Mk3, stock v4.2.0: apply a BIP-39 passphrase and see the
 # fingerprint change.
 #
-# DRAFT, NOT RUNNABLE YET: waiting for rsemu#114 (SPI DMA drawing), and for
-# an rsemu release with #76 and #91. See onboarding.wlt.
+# DRAFT, NOT RUN YET. See onboarding.wlt.
 #
 # Menu map (hw-reference/menu-map-mk3-v4.2.0.md) B3: Passphrase (shown on a
 # BIP-39 wallet) -> Passphrase Menu: Edit Phrase, Add Word, Add Numbers,

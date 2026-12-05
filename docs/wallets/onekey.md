@@ -15,9 +15,9 @@ it programs, which buses it drives, what it draws).
 | model | status | what runs | where it stops |
 |---|---|---|---|
 | Classic | boots | the stock **bootloader 2.0.0** (from the `classic-boot` updater) draws its first screen: logo, "Bootloader 2.0.0" | stays in its bootloader screen; does not hand over to the application yet (open question) |
-| Classic 1S | boots | the stock **bootloader the 3.21.0 application carries**: clocks, GPIO, SPI1 OLED init and clear, USB, then its SE | the SE wake-up ping on I2C1 (0x10): a STOP during EV6 that rsemu's I2C never generates, **rsemu#104** |
-| Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published), clocks and RNG | first touch of the display pipeline: DMA2D, **rsemu#102**, then LTDC/SDRAM **rsemu#106** |
-| Touch | boots | the published **bootloader 2.5.2**, clocks, a USART, timers; the application direct-booted reaches DMA2D | the bootloader settles in a wait loop (cause open); the application stops at DMA2D, **rsemu#102** |
+| Classic 1S | boots | the stock **bootloader the 3.21.0 application carries**: clocks, GPIO, SPI1 OLED init and clear, USB, then its SE wake-up ping on I2C1 (0x10) | on rsemu 0.0.24, that ping: a STOP during EV6 that rsemu's I2C never generated (**rsemu#104**, fixed in 0.0.25). On 0.0.25 the OLED is still blank after 5 s; not investigated yet |
+| Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published), clocks and RNG, and since rsemu 0.0.25 past its first DMA2D access without a fault | draws nothing yet; not investigated. rsemu's H743 has DMA2D, LTDC and FMC SDRAM since 0.0.25 (#102, #106); the board fits no SDRAM (its size is open) |
+| Touch | boots | the published **bootloader 2.5.2**, clocks, a USART, timers | the bootloader settles in a wait loop (cause open); the direct-booted application stopped at DMA2D on 0.0.24 (**rsemu#102**, fixed in 0.0.25), not re-tried |
 
 A screen dump of the Classic (`OneKey::open_with_bootloader("onekey-classic",
 classic.3.12.0…, classic-boot.2.0.0…)`, 1.5 s):
@@ -118,17 +118,15 @@ rsemu issue.
 
 ## rsemu issues
 
-- **#104** (filed): `st.i2c` never generates a STOP requested while `ADDR` is
-  pending. Blocks the Classic 1S at its SE.
-- **#105** (filed): `stm32f427` lacks SPI1-6, I2C2/3, GPIOF-K, USARTs. The 1S
-  board places SPI1, I2C2, OTG FS and GPIOF-K in its fragment meanwhile.
-- **#101** (existing): `stm32f427` OTG FS/HS, OTP.
-- **#94** (existing, commented): option bytes at 0x1FFFC000. The Classic board
-  maps a 16-byte ROM with the factory values meanwhile.
-- **#102** (existing, commented): DMA2D, needed on `stm32h743` too.
-- **#106** (filed): `stm32h743` LTDC, FMC SDRAM, DSI.
-- **#96** (existing): a ground net; the boards use a two-input `wire.or` with
-  nothing driving it as ground meanwhile.
+In rsemu 0.0.25, and the boards' stand-ins for them removed: #104 (`st.i2c`
+generates a STOP requested while `ADDR` is pending), #105 (`stm32f427`
+SPI1-6, I2C2/3, GPIOF-K, USARTs), #101 (`stm32f427` OTG FS/HS, OTP), #94
+(F2/F4 option bytes at 0x1FFFC000, the factory values), #102 (DMA2D, on
+`stm32h743` too), #106 (`stm32h743` LTDC and FMC SDRAM) and #96 (the `gnd`
+rail). The H7 boards set the MCU file's `lcd-height` to 800 for the
+catalog's 480 x 800 panel.
+
+Still open: DSI (#106); the Pro and Touch draw nothing yet on 0.0.25.
 
 No display or touch controller issue yet: the OLED is SSD1306-compatible
 (rsemu has it), and the Touch/Pro panels and touch controllers are not reached
@@ -160,6 +158,7 @@ before the display pipeline stops them.
 - The buttons' pins, the power-sense pin, the outputs PA0/PB13/PC4/PC9.
 - Where the Pro's image beyond 2 MiB lives on the device.
 - The exact MCU part numbers; the H7 boards' displays and touch controllers.
+- The Touch and Pro SDRAM: whether fitted, on which bank, and its size.
 - What the Touch bootloader waits for after configuring a USART and a timer.
 - The OneKey Mini (`mini.*`, STM32F2-class like the Classic) has no catalog
   entry.

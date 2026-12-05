@@ -1,8 +1,9 @@
   # OneKey Touch / Pro: the board around the MCU.
   #
   # Spliced into rsemu's `stm32h743` machine by src/board. Nothing is wired
-  # yet: the first peripherals both images need after the clock tree are the
-  # display pipeline's (DMA2D at 0x52001000, LTDC at 0x50001000), which
-  # rsemu's H7 machine does not have (rsemu issue, docs/wallets/onekey.md).
+  # yet. The display pipeline both images need after the clock tree (DMA2D
+  # at 0x52001000, LTDC at 0x50001000, FMC SDRAM) is the MCU file's since
+  # rsemu 0.0.25; src/wallet/onekey.rs sets its panel to 480 x 800. No SDRAM
+  # is fitted: its size is an open question (docs/wallets/onekey.md).
   # Observed so far, black-box: the images use GPIOK (so a 176-pin or larger
   # package [?]); the Touch bootloader configures a USART and a timer.

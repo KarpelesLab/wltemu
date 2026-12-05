@@ -76,16 +76,6 @@ const EDITS: &[Edit] = &[
         replace: "flash-kb = 1024",
         why: "F_SIZE reads 1024 on a 1 MiB part",
     },
-    // Stopgap for rsemu#107: the F2 stalls a flash access while a program is
-    // running, rsemu does not, and firmware 1.6.2 to 1.9.3 read back / store
-    // again inside that window (PGSERR, "Storage failure"). A one-tick
-    // program time closes the window; it is not the part's 16 us. Remove
-    // with rsemu#107.
-    Edit {
-        find: "image   = \"firmware\"",
-        replace: "image   = \"firmware\"\n    program-time = 1",
-        why: "flash program time (rsemu#107 stopgap)",
-    },
 ];
 /// The TRNG's device path, in [`Model::entropy_sources`] order (the MCU's).
 const ENTROPY: &[&str] = &["rng"];
@@ -189,15 +179,6 @@ fn handoff() -> Vec<Step> {
     }
     v.push(Step::Write(GPIOA_BSRR, 1 << 4)); // CS high
     v
-}
-
-/// The option bytes' factory values in the RM0033 §2.5 Table 6 layout, for
-/// the stand-in ROM (rsemu#94): `RDP` 0xAA, `USER` 0xEC; `nWRP` 0xFFF.
-fn option_bytes() -> Vec<u8> {
-    let mut ob = vec![0u8; 16];
-    ob[0..4].copy_from_slice(&0x0000_AAECu32.to_le_bytes());
-    ob[8..12].copy_from_slice(&0x0000_0FFFu32.to_le_bytes());
-    ob
 }
 
 /// How the board was started.
@@ -340,7 +321,6 @@ impl TrezorOne {
             .with_classes(catalog::classes())
             .with_bindings(bindings);
         options.realize.media.insert("firmware", flash);
-        options.realize.media.insert("optbytes", option_bytes());
         // The machine seed (rsemu's `seed` parameter of the MCU file): the
         // TRNG's stream and the UID derive from it.
         if let Some(s) = seed {

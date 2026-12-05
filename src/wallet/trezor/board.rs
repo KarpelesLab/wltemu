@@ -83,8 +83,9 @@ impl Board {
 
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
         let kept = Arc::clone(&cores);
-        // rsemu's catalog plus the stop-gap classes (crate::board::stopgap).
-        let (registry, mut bindings, classes) = crate::board::stopgap::catalog().map_err(rs)?;
+        let registry = rsemu::machine::catalog::registry().map_err(rs)?;
+        let mut bindings = rsemu::machine::catalog::bindings().map_err(rs)?;
+        let classes = rsemu::machine::catalog::classes();
         bindings.replace("cpu.arm.v7m", move |props| {
             let cpu = Arc::new(ArmV7m::from_props(props)?);
             kept.push(&cpu);

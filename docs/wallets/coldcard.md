@@ -60,12 +60,11 @@ keep their contents, everything else resets, and the next boot is a
 provisioned unit's. The diagnostics line says `replugs=1`. On the Mk3 the
 first boot costs about 3 s of virtual time.
 
-(B) is the faster start the web build will want, and is not done yet: it
-needs rsemu's `eeprom` and `serial` properties for the ATECC (on rsemu master
-after #76, not in 0.0.24) to put SE1 in the exact post-provisioning state,
-including `SlotLocked = EA FF`, which the 0.0.24 `lock` property cannot
-express. When it lands, a test should compare (B) against (A) byte for
-byte.
+(B) is the faster start the web build will want, and is not done yet.
+rsemu 0.0.25 has what it needs, the ATECC's `eeprom` and `serial`
+properties (#76), which can put SE1 in the exact post-provisioning state,
+including `SlotLocked = EA FF`. When (B) lands, a test should compare it
+against (A) byte for byte.
 
 ### Watching SE1
 
@@ -88,23 +87,16 @@ part's serial.
 ## Bring-up status
 
 **Mk3** (`machines/coldcard-mk3.board`, `src/wallet/coldcard.rs`), on
-rsemu 0.0.24, as of 2026-12-05:
+rsemu 0.0.25, as of 2026-12-05:
 
 - The board is rsemu's `stm32l496` (STM32L496RG, firewall enforced, rsemu#62)
   plus our wiring: SSD1306 on SPI1 with software CS/DC/RESET, the numpad
   matrix, the MX25L8006E on SPI2, SE1 on UART4's single-wire link (rsemu#75,
-  `timing = "brr"`, kernel clock 80 MHz), the microSD slot.
-- **On rsemu 0.0.24 the stock bootloader stops at "Replug" because every
-  SE1 read fails**, not because of the wake (the 34.7 µs wake is accepted,
-  and SE1 sees `Info` and `Read` commands). The host never gets a whole
-  answer: the `f7` USART ignores `RQR.RXFRQ`, so the bootloader's flush of
-  its own half-duplex echo does nothing, and every response is decoded one
-  token late (**rsemu#91**). It retries each read 8 times and gives up. The
-  ATECC model in 0.0.24 also misdecodes config-zone addresses and lacks the
-  rest of what provisioning needs (rsemu#76).
-- **With rsemu master (#76's fixes, `6219ba61`) plus a one-line local fix
-  for #91, the whole factory flow runs**, from v3.0.6, v4.1.9 and the CatCard
-  combination below alike:
+  `timing = "brr"`, kernel clock 80 MHz), the microSD slot. System memory
+  and both option-byte areas are the MCU file's own (rsemu#97).
+- **The whole factory flow runs on a released rsemu**, from v4.1.9 and
+  v4.2.0 alike (v3.0.6 and the CatCard combination below ran it on rsemu
+  master before 0.0.25, with #76 and a local #91 fix, both now released):
   1. the bootloader self-provisions SE1 (31 config words, config lock, 16
      data slots, three slot locks, data lock, every status `00`), commits
      the pairing secret and draws "Replug";
@@ -115,26 +107,21 @@ rsemu 0.0.24, as of 2026-12-05:
      answers `01`, because slot 14 is still the zeros provisioning wrote:
      the unit has never been blessed. The light stays red, as on a real
      unit at this point, and the bootloader hands over to the firmware.
-- **The verify needed rsemu#97**: the world digest hashes ST's system memory
-  (`0x1FFF0000`, 28 KiB) and both option-byte areas, which rsemu does not
-  map, and the read bus-faults into a lockup at the end of the progress bar.
-  `machines/coldcard-mk3.board` maps three fixed-fill `rom` objects there as
-  a marked stopgap. The fill only changes the digest, so only the genuine
-  light.
-- **The firmware's UI does not appear yet: rsemu#114.** v4.1.9 formats its
-  internal `/flash` (flash programming, then SysTick and the flash IRQ
-  running), then sends its first frame to the SSD1306 with **DMA1 channel 3
-  → SPI1** (`CSELR` = SPI1_TX, 1024 bytes from SRAM2). rsemu's `stm32.spi`
-  raises no DMA requests and the L4 machine wires none, so nothing is drawn,
-  and the firmware idles in its main loop under the bootloader's last screen
-  (". . ."). v3.0.6 also never draws; it is the one Mk3 build that senses its
-  keypad with the TSC (coldcard-emu `OPEN-ITEMS.md`), which rsemu does not
-  model either, so **use v4.1.9 or v4.2.0** as the Mk3 reference image.
-- **After #114, expect the next two gates** (coldcard-emu
+- The world digest hashes ST's system memory (`0x1FFF0000`, 28 KiB) and
+  both option-byte areas. rsemu maps the system memory as a fixed `FF`
+  fill (no ST ROM), so the digest, and so only the genuine light, differs
+  from a real unit's.
+- **The stock firmware draws its UI** (rsemu#114: SPI DMA requests).
+  v4.2.0 sends its frames to the SSD1306 with **DMA1 channel 3 → SPI1**.
+  20 s of virtual time after reset it shows "Coldcard Wallet" with its
+  version and build date. v3.0.6 is the one Mk3 build that senses its keypad
+  with the TSC (coldcard-emu `OPEN-ITEMS.md`), which rsemu does not model,
+  so **use v4.1.9 or v4.2.0** as the Mk3 reference image.
+- **The next two gates** (coldcard-emu
   `FIRMWARE-STARTUP.md`): with the bag number blank (offset 80 of the secrets
   page) and RDP below 2 the firmware is in *factory mode* and starts its
   self-test rather than the PIN screen; and the PIN prompt waits for the
-  keypad interrupts. Neither has been exercised yet.
+  keypad interrupts. Neither has been exercised yet on 0.0.25.
 - Entropy meters (rsemu#73): the first boot reads ~1 MB from the STM32 RNG
   (256,192 draws by the end of the verify); SE1 delivers 64 B (two random
   Nonces on the second boot).
@@ -142,11 +129,10 @@ rsemu 0.0.24, as of 2026-12-05:
   firmware handover is ~8 s of virtual time, 2-3 minutes of host time.
 - `tests/coldcard_mk3.rs` builds and runs the board on a synthetic image in
   CI. With `WLTEMU_MK3_DFU=<release.dfu>` it checks the stock first screen
-  and, on an rsemu with #76 and #91, the whole factory flow to the firmware
-  handover.
+  and the whole factory flow to the firmware handover.
 
 **Mk4 and Mk5** (`machines/coldcard-mk4.board`, `src/wallet/coldcard.rs`), on
-rsemu 0.0.24, as of 2026-12-05:
+rsemu 0.0.25, as of 2026-12-05:
 
 - One board for both. It is rsemu's `stm32l4s5` (STM32L4S5VI, rsemu#63) plus our
   wiring:
@@ -174,32 +160,29 @@ rsemu 0.0.24, as of 2026-12-05:
   `0x0801c000`, and draw **"Replug"**: upright on the Mk4, and upright
   through the other mount on the Mk5. The Mk5 bootloader reads the strap and
   uses the Mk5 panel settings (lower contrast, remaps 0).
-- **It does not get further, because SE1 never answers.** SE1 sees no draws
-  in that run, and the SE1 serial number field of the secrets page (offset
-  64) stays erased. After a replug (`Wallet::power_cycle`; in the CLI,
-  `WLTEMU_REPLUG=<ms>`), the bootloader sees that and re-runs SE1 setup,
-  then shows "Replug" again. The SE1 tap shows why: SE1 wakes and gets its
-  commands, but every read reaches the host with half its tokens lost
-  (`ORE`). The part's tokens are timed at 230 400 Bd and the bootloader's
-  `BRR = 521` at 120 MHz is 230 326 Bd; rsemu's USART holds each received
-  frame until the end of its stop bit, so the next token always overruns
-  (**rsemu#110**; with a local fix the Mk4 provisions SE1). PSRAM setup comes after this step, so it has not run yet. When it
-  does, every write will be lost to rsemu#95 (the model drops `02h` in QPI
-  mode).
+- **SE1 now answers (rsemu#110), and provisioning stops at a `GenDig`.**
+  On 0.0.25 the v5.6.3 factory bootloader reads SE1's serial, writes its
+  config and data slots and locks two slots (`Lock` p1=0A and p1=12, every
+  status `00`). It then sends `Nonce` (pass-through), and `GenDig` on the data
+  zone, slot 3, which rsemu's ATECC answers `0F` (execution error). The
+  bootloader draws a short error code and stops, `secrets=pending`. Whether
+  the model or our SE1 configuration is wrong is open (below); it is an
+  rsemu question if the model is. PSRAM setup comes after this step and has
+  not run yet (rsemu#95, `02h` in QPI mode, is fixed in 0.0.25).
 - `wltemu run` prints `secrets=blank|pending|no-se1-serial|ok|zero|corrupt`
   in its diagnostics. These are the bootloader's own acceptance rules
   (platform.md), read black-box from the flash array.
 - Entropy meters in `Model::entropy_sources` order: `rng`, `se1`, `se2`.
 - Not modelled: V12EN (PC1; the SSD1306 model has no supply pin), the SD
   card-detect and activity LEDs (PC13, PC6, PC7), NFC_ED (PC4), and the
-  genuine light (SE1's GPIO, rsemu#76).
+  genuine light (SE1's GPIO: rsemu 0.0.25 has it, not wired yet).
 - `tests/coldcard_mk4.rs` builds and runs both boards on a synthetic factory
   image in CI, checks that a plain release is refused, and checks a power
   cycle. With `WLTEMU_MK4_FACTORY_DFU=<factory.dfu>` it also boots the stock
   bootloader on both boards and checks that a screen is drawn and the
   secrets page is written.
 
-**Q** (`machines/coldcard-q1.board`), on rsemu 0.0.24, as of 2026-12-05:
+**Q** (`machines/coldcard-q1.board`), on rsemu 0.0.25, as of 2026-12-05:
 
 - The board is the Mk4's MCU, SE1, SE2, NFC and PSRAM wiring, plus:
   - the ST7789 (`sitronix.st77xx`, 240×320 glass) on SPI1, with the same
@@ -220,18 +203,19 @@ rsemu 0.0.24, as of 2026-12-05:
   absent" path (gpu.md): no cursor and no busy bar, and the main MCU keeps
   the LCD.
 - **The stock v1.5.3Q factory bootloader runs.** It provisions SE2, writes
-  the pairing secret, and stops for the same SE1 reason as the Mk4
-  (`secrets=no-se1-serial`, rsemu#76). It draws a clock icon and "SE Setup:
-  Wait…", but **the picture is not right yet**:
+  the pairing secret, and stops at the same SE1 `GenDig` as the Mk4
+  (`secrets=pending`). On 0.0.24 it drew a clock icon and "SE Setup:
+  Wait…", but **the picture was not right**:
   - the icon and text appear about four times across the width;
   - anti-aliased pixels come out in false colours.
 
   The cause is not established; the next suspect is how the RGB565 stream
   reaches the controller.
-- The bootloader polls LCD_TEAR (PB11) before it draws: about 2 M GPIOB
-  reads in its first 0.7 s. rsemu's st77xx drives no TE pin (rsemu#99), and
-  the firmware clocks its keyboard scan from that interrupt, so **the
-  keyboard cannot work until #99 lands**.
+- The bootloader polls LCD_TEAR (PB11) before it draws, and the firmware
+  clocks its keyboard scan from that interrupt. Since 0.0.25 the ST7789
+  drives it from its own scan (rsemu#99; `te = true` on a 10 MHz clock in
+  the board). The keyboard is not exercised yet: the bootloader stops at
+  SE1 first.
 - The capture is turned to landscape and un-inverted in wltemu
   (`q1_glass`). The panel is mounted landscape and driven with `MADCTL 60h`,
   and the IPS glass needs `INVON`, which the model shows as an inversion.
@@ -306,27 +290,35 @@ reset, ~15 min of host time), then Settings → Debug:
   drops ckcc's reports (`dropped` in its log line). CatCard's default USB
   mode is its own protocol (`39F2:0401`); the stock protocol for `ckcc`
   needs Settings → Hardware → USB mode → ckcc (CatCard docs/USB.md).
-- **What runs now** without stock firmware drawing: everything above about
-  the card, the `card` scenario steps, and the ckcc bridge's framing and
-  socket (unit tests). The four stock scenarios wait for rsemu#114.
+- **What runs now**: everything above about the card, the `card` scenario
+  steps, and the ckcc bridge's framing and socket (unit tests). Stock
+  firmware draws on 0.0.25 (rsemu#114). The four stock scenarios are still
+  drafts that have not been run against it.
 
 ## rsemu work
 
-- STM32L496 and STM32L4S5 machines (RM0351 / RM0432).
-- Place `st.firewall` on the L4 boards (the callgate depends on it).
-- DS28C36B device: in 0.0.24 (`dev-ds28c36`, built to the #28 spec).
-- ATECC608: the stock bootloader's needs (rsemu#76) are fixed on rsemu master,
-  not released; wltemu needs a release after 0.0.24.
-- USART host end of SE1: `RQR.RXFRQ` on the `f7` variant (rsemu#91, Mk3), and
-  a received frame landing at mid stop bit (rsemu#110, Mk4/Mk5/Q).
-- STM32L4 system memory and option-byte areas (rsemu#97; stopgap in the Mk3
-  board).
-- SPI DMA requests (rsemu#114): the Mk3 firmware draws through DMA.
-- ST25DV is present; check the -64K variant's memory size.
-- PSRAM: `02h` in QPI mode is a quad write (rsemu#95).
-- ST7789: drive TE from a frame clock; describe the glass (rsemu#99).
-- STM32C011: the ST ROM I²C bootloader, for the Q GPU firmware install (rsemu#103).
-- USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host I/O above); not filed until the cause is traced to the model or the firmware.
+Done, and in 0.0.25: the STM32L496 and STM32L4S5 machines (RM0351 /
+RM0432), `st.firewall` on the L4 boards, the DS28C36B (`dev-ds28c36`), the
+ATECC608's provisioning and login paths and its SWI GPIO (#76), the USART
+host end of SE1 (`RQR.RXFRQ` on `f7`, #91; frames landing where the
+receiver samples them, #110), the L4 system memory and option bytes (#97),
+SPI DMA requests (#114), PSRAM `02h` in QPI mode (#95), the ST7789's TE
+output (#99, first part), and the ST25DVxxKC series.
+
+Open:
+
+- ATECC608: `GenDig` on data slot 3 during the Mk4/Q bootloader's
+  provisioning answers `0F` (Bring-up status above); to be traced against
+  the datasheet before it is filed.
+- ST25DV: check the -64K variant's memory size.
+- ST7789: describe the glass (rsemu#99, last paragraph); `q1_glass` until
+  then.
+- STM32C011: the ST ROM I²C bootloader, for the Q GPU firmware install
+  (rsemu#103). rsemu 0.0.25 has `st.sysboot` on its own `stm32c011` board;
+  not tried here yet.
+- USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
+  I/O above); not filed until the cause is traced to the model or the
+  firmware.
 
 ## CatCard
 
@@ -348,7 +340,7 @@ Neither half is modified. (A DfuSe file holding both elements, CatCard's
 application and the stock bootloader, opens with plain `open` too.)
 
 With `out/catcard-mk3.dfu` and the v3.0.6 bootloader, on rsemu master plus
-the local #91 fix:
+the local #91 fix (both in 0.0.25 since):
 
 - the bootloader self-provisions SE1 exactly as for stock firmware, wltemu
   replugs it, and the second boot verifies CatCard's header and signature:
@@ -358,7 +350,7 @@ the local #91 fix:
   with the progress bar) before handing over;
 - **CatCard then draws its own UI**: its PIN-prefix entry screen ("PIN
   prefix", with the key hints), about 30 s of virtual time after reset.
-  CatCard draws by polling SPI1, so rsemu#114 does not stop it.
+  CatCard draws by polling SPI1, so it never needed rsemu#114.
 - **It is drivable with the keypad**: a `wltemu script` that runs 40 s and
   presses 1, 2, 3, 4 sees the prompt turn into `****` with "✓accept ✗delete"
   (41.8 s of virtual time, ~280 s of host time). The
@@ -367,9 +359,12 @@ the local #91 fix:
   that is CatCard's reading or the model's answer to gate 18 is not
   established yet.
 
-On rsemu 0.0.24 it stops at "Replug" like stock firmware (rsemu#91, #76).
 
 ## Open questions
 
+- Why SE1 answers `GenDig` (data zone, slot 3) with `0F` during the Mk4/Q
+  factory provisioning on rsemu 0.0.25: the ATECC model, or the config
+  zone the bootloader wrote. Check against the ATECC608 datasheet's GenDig
+  and slot rules, then file in rsemu if it is the model.
 - Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
 - The Q's two microSD slots share SDMMC1 through SD_MUX (PC13); the board models slot A only.

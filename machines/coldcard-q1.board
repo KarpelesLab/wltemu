@@ -20,8 +20,6 @@
   #     its documented "co-MCU absent" path: no cursor, no busy bar, the main MCU
   #     keeps the LCD (gpu.md, "Probe / absent behaviour"). G_BUSY (PE2) reads
   #     its pull-down, so taking the bus never waits.
-  #   * LCD_TEAR (PB11): rsemu's st77xx does not drive its TE pin, so the
-  #     ~61 Hz tear interrupt the keyboard scan is clocked from never fires.
   #   * The QR scanner on USART2: the port is a plain character port, nothing
   #     answers on it.
   #   * VIN_SENSE (PA1, ADC), PWR_BTN (PB12), TURN_OFF (PC0): the board runs on
@@ -31,13 +29,19 @@
   #   * BL_ENABLE (PE3), the activity LEDs, NFC_ED (PD6), NFC_ACTIVE (PE4).
 
   # -- LCD: ST7789, 320x240 RGB565 in landscape (MADCTL 60h), on SPI1 (SCK
-  # PA5, MOSI PA7), software CS PA4, D/C PA8, RESET PA6 (display.md).
+  # PA5, MOSI PA7), software CS PA4, D/C PA8, RESET PA6 (display.md). Its
+  # tearing-effect output is LCD_TEAR (PB11), the ~61 Hz interrupt the
+  # keyboard scan is clocked from. The clock is the part's internal
+  # oscillator, 10 MHz nominal (ST7789VW §8.15, §9.2.18 note 1).
   object lcd "sitronix.st77xx" {
     variant   = "st7789"
     interface = "spi4"
     width     = 240
     height    = 320
+    te        = true
+    clock     = hse * 5 / 4
   }
+  wire lcd.te    -> gpiob.in11
   wire spi1.sck  -> lcd.sck
   wire spi1.mosi -> lcd.mosi
   wire gpioa.p4  -> lcd.cs  { pull = "up" }

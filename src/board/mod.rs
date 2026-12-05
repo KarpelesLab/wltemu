@@ -17,8 +17,6 @@ use alloc::string::String;
 
 use crate::{Error, Result};
 
-pub mod stopgap;
-
 /// One change a board needs inside the MCU's own statements, which a
 /// fragment appended at the end cannot make (re-pointing the CPU at another
 /// space, say). `find` must occur exactly once in the MCU source, so an rsemu

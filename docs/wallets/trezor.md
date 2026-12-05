@@ -86,16 +86,16 @@ another and seeing which one they start):
 ### Version matrix
 
 All 38 releases on `data.trezor.io` (`releases.json`, 2026-12-05), 10 s of
-virtual time each, rsemu 0.0.24:
+virtual time each, rsemu 0.0.25 (re-run 2026-12-05; on 0.0.24 the only
+difference was 1.8.0 – 1.9.3, blocked by rsemu#107):
 
 | firmware | bootloader | result |
 |---|---|---|
 | 1.3.6 – 1.4.2 | none carried: direct boot, or 1.4.0 supplied | home screen ("Go to mytrezor.com"); identical picture both ways. USB stays soft-disconnected within 10 s (open question) |
 | 1.5.0 – 1.6.0 | direct boot, or 1.4.0 supplied | home screen, USB `534C:0001` enumerates |
 | 1.6.1 | 1.4.0 (carried) | home screen, USB enumerates |
-| 1.6.2 – 1.7.3 | 1.5.0, 1.5.1, 1.6.0, 1.6.1 (carried) | home screen, USB enumerates. Needs the rsemu#107 stopgap (below) |
-| 1.8.0 – 1.9.3 | 1.8.0 (carried) | **blocked**: fatal error from the firmware's storage layer (`flash_write_word`), rsemu#107 |
-| 1.9.4 – 1.14.3 | 1.8.0, 1.10.0, 1.11.0, 1.12.1 (carried) | home screen ("Go to trezor.io/start"), USB `1209:53C1` enumerates |
+| 1.6.2 – 1.7.3 | 1.5.0, 1.5.1, 1.6.0, 1.6.1 (carried) | home screen, USB enumerates |
+| 1.8.0 – 1.14.3 | 1.8.0, 1.10.0, 1.11.0, 1.12.1 (carried) | home screen ("Go to trezor.io/start"), USB `1209:53C1` enumerates |
 
 Direct boot of 1.6.1 and later stops at the firmware's own "Unknown
 bootloader detected" screen: those releases check the bootloader. That is the
@@ -117,8 +117,8 @@ reaches its home screen after ~3 s of virtual time, ~20 s of host time;
   endpoints through `usb_send`/`usb_take`; `usb_ready` says when it is
   configured. The Trezor wire protocol on top runs end to end: trezorctl
   drives the stock firmware through the UDP bridge (*Scenarios* below).
-- Not modelled: the option bytes beyond a factory-value stand-in (rsemu#94),
-  VBUS sensing, the bootloader's write protection as the MPU enforces it
+- The option bytes are rsemu's (`eflash.options`, the factory values, and
+  what `OPTCR` programs since). Not modelled: VBUS sensing, the bootloader's write protection as the MPU enforces it
   (rsemu's MPU is used as is, not checked against this firmware).
 
 ### Scenarios: real work, end to end
@@ -144,7 +144,7 @@ Across releases (`wltemu matrix`, `restore.wlt`, 12 jobs):
 | firmware | result | why |
 |---|---|---|
 | 1.9.4 – 1.14.3 (16 releases) | **pass** | the whole restore, vector addresses and zpub |
-| 1.8.0 – 1.9.3 | fail: the device never answers `PINGPING` | the storage failure of rsemu#107 (above) stops the firmware before USB |
+| 1.8.0 – 1.9.3 | fail on 0.0.24: the device never answers `PINGPING` | the storage failure of rsemu#107 stopped the firmware before USB. Fixed in 0.0.25 (they boot and enumerate, version matrix above); the scenario not re-run yet |
 | 1.5.0 – 1.7.3 | fail: no "recover the device?" | the firmware boots, enumerates and answers `Initialize` with `Features` over the bridge, but trezorlib refuses it: "Your Trezor firmware is out of date" (0.20.2, and 0.12.4 too). A host-tool limit, not the emulator |
 | 1.3.6 – 1.4.2 | fail: `wait-for-emulator` times out | USB stays soft-disconnected (the open question above) |
 
@@ -157,20 +157,12 @@ more host time than other screens (every SPI byte to the SSD1306 is
 modelled), about 60× slower than real time during the animation against
 ×0.2 on average; virtual time is right (a swipe takes ~250 ms of it).
 
-### Workarounds in wltemu (each to be removed with its rsemu issue)
+### Workarounds in wltemu
 
-- **Option bytes** (rsemu#94): a 16-byte `rom` at `0x1FFF_C000` with the
-  factory values; every bootloader reads it and the unmapped address faults.
-- **Buttons to ground** (rsemu#96): a 1×2 `keypad.matrix` whose row is wired
-  from PI0, a pad the LQFP64 package does not bond, so the net is never
-  driven and reads low.
-- **`SET_ADDRESS`** (rsemu#98): rsemu's `dwc2` (variant `f4`) moves to the
-  new address before the status stage; the host collects the status ZLP at
-  the new address.
-- **Flash program time** (rsemu#107): `program-time = 1` on `eflash`. The F2
-  stalls an access during a program; rsemu does not, and 1.6.2–1.9.3 access
-  the flash inside that window. One tick is enough for 1.6.2–1.7.3, not for
-  1.8.0–1.9.3.
+None since rsemu 0.0.25, which has the option bytes (#94), the `gnd` rail
+the buttons are wired from (#96), `SET_ADDRESS` taking effect after its
+status stage on the `f4` `dwc2` (#98), and the F2 flash stalling an access
+during a program (#107).
 
 ## Model T (T2T1)
 
@@ -207,8 +199,10 @@ script`, PC sampled with the `diag` step): 56 of 60 PC samples sit in one
 loop that polls GPIOD (1.57 M reads: PD12, the TE stand-in, `wltemu.square`
 at 60 Hz), while the FMC sees about two full-screen redraws a second. Open
 question: whether the real device spends its "Processing" the same way (it
-is far quicker on hardware), i.e. whether the TE stand-in's timing or the
-panel's frame counter is what the firmware waits on too long.
+is far quicker on hardware), i.e. whether TE's timing or the panel's frame
+counter is what the firmware waits on too long. Measured with the 60 Hz
+stand-in; since rsemu 0.0.25 TE is the ST7789's own (59.3 Hz at its reset
+timing, ST7789VW §9.2.18), not re-measured.
 
 ### Boot
 
@@ -233,6 +227,14 @@ reads as "Firmware downgrade protection" to the firmware.
 
 ### Version matrix (7 s of virtual time each)
 
+Re-run on rsemu 0.0.25 (2026-12-05), same results. With the bootloader,
+every firmware row also reaches USB configured. The real TE output needed one
+change in the boardloader stand-in: bootloaders 2.1.4 and 2.1.8 wait on TE
+without sending `TEON` themselves, so with no pulse (an ST7789 drives TE
+only after `TEON`, §9.1.27) they stayed on a black screen. The stand-in now
+sends `TEON` (TEM = 0) after `SLPOUT`, as the real boardloader presumably
+does [?].
+
 | firmware | bootloader (manifest) | result |
 |---|---|---|
 | 2.0.5 | 2.1.0 (2.0.0 not published) | home screen |
@@ -255,7 +257,7 @@ dumps, the PC and fault registers, and what the firmware draws):
 | The image goes at `0x08040000` (vendor header), vector table at `+0x1600` | absolute pointers in the code land on strings at the file offset that base implies; the reset vector falls in the code |
 | Only the first 768 KiB go there; the rest at `0x08120000` (bank 2, sector 17) | in 2.13.1, 10048 pointers into bank 2 land on a string start with this split, 401 contiguous or with any other gap; without it 2.3.6 dereferences erased flash and 2.9+ take MemManage faults in bank 2 |
 | Panel: ST7789V-class on FMC NE1, 8-bit, D/CX on A16 | the firmware's `BCR1` (`MWID` = 8 bit), its writes at `0x60000000`/`0x60010000`; the picture is right |
-| Panel TE on **PD12** [?] | the firmware polls GPIOD before each frame; with a 60 Hz pulse on PD12 it draws, on PD3/6/13 it does not |
+| Panel TE on **PD12** [?] | the firmware polls GPIOD before each frame; with a 60 Hz pulse on PD12 it draws, on PD3/6/13 it does not. The pulse is now the ST7789's own TE (rsemu 0.0.25) |
 | Touch: FT6x06-class at 0x38 on **I2C1** (PB6/PB7, AF4) | the only I2C it sets up; it writes `G_MODE` (0xA4) = 0 (polling) |
 | Touch /INT on **PC4** [?] | input with pull-up; with /INT wired there a touch starts the register reads (2.3.6 polls `IDR` in polling mode; 2.13.1 sets trigger mode and takes the rising edges on EXTI4, `EXTICR2` = PC) |
 | microSD on SDIO (PC8–PC12, PD2, AF12) | the pins it configures |
@@ -265,19 +267,16 @@ dumps, the PC and fault registers, and what the firmware draws):
 
 ### Not working yet
 
-- rsemu#98 (`SET_ADDRESS` timing) applies here as on the Model One; the
-  shared host carries its workaround.
 - Direct boot of 2.4+ (above). With a bootloader these boot.
 - No backlight model; the FT6x06's reset line and PC5's function are unknown.
 
-### Stop-gaps in wltemu (remove when rsemu has them)
+### Stop-gaps in wltemu
 
-| what | where | rsemu |
-|---|---|---|
-| OTP area (programmable), device signature, USB OTG HS | `machines/trezor-t2t1.board`, `wltemu.otp` | #101 |
-| DMA2D (Chrom-ART) | `wltemu.dma2d`, `src/board/stopgap/dma2d.rs` (RM0090 §11) | #101, #102 |
-| The panel's TE output | `wltemu.square` on PD12 | #99 |
-| /INT to EXTI4 (the mux taps PC4's output side) | an `Edit` in `t2.rs` re-pointing `syscfg.pc4` | #116 |
+None since rsemu 0.0.25. The OTP area (programmable), the device signature,
+USB OTG HS (bus `usbhs`) and DMA2D are the `stm32f427` machine's (#101,
+#102); TE is the ST7789's own output, given its 10 MHz oscillator by an
+edit in `t2.rs` (#99); and an edge on the touch /INT reaches EXTI4 through
+`gpioc.in4` (#116). The `wltemu.*` stop-gap classes are gone.
 
 ## Safe 5 (T3T1) and Safe 3 rev. B (T3B1): first look
 
@@ -295,18 +294,17 @@ Not built. What was established black-box (no `.board` yet):
   `0x60010000`): the display is an 8080 panel on the FMC with D/CX on A16, as
   on the Model T.
 - Bootloaders are published for both (docs/firmware.md).
-- rsemu#117 asks for the TrustZone-enabled U585 with these blocks; #102
-  (DMA2D) applies too. Once those land, a `.board` per model can follow the
+- rsemu#117 asked for the TrustZone-enabled U585 with these blocks. rsemu
+  0.0.25 has it as `stm32u585-tz`, with GPDMA1, DMA2D, the FSMC, the OTP
+  area and GTZC; not tried here yet. A `.board` per model can now follow the
   Model T's.
 
 ## rsemu work
 
-- STM32U585 exists: audit TrustZone (SAU, GTZC), OCTOSPI, the display path.
-- Model One: rsemu#94 (option bytes), #96 (ground / push-button), #98
-  (`dwc2` `SET_ADDRESS`), #107 (flash stall).
-- Model T: rsemu#101 (OTP, device signature, OTG HS/FS and DMA2D not mapped
-  on the F427, OTP programming), #102 (DMA2D), #99 (ST7789 TE pin), #116
-  (an edge on `gpioX.in{n}` does not reach EXTI).
+- STM32U585 with TrustZone (`stm32u585-tz`, rsemu 0.0.25): try the Safe 5
+  and Safe 3 rev. B on it; audit OCTOSPI and the display path.
+- Done, in 0.0.25: Model One rsemu#94, #96, #98, #107; Model T #101, #102,
+  #99 (TE), #116.
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
   (Tropic Square's public docs), FT6x06-class touch.
 

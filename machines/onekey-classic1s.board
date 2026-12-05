@@ -7,38 +7,8 @@
   # registers the bootloader programs, the buses from the peripherals it
   # touches. Nothing is from OneKey's source. `[?]` marks an assumption.
 
-  # -- Peripherals of the STM32F427 that rsemu's `stm32f427` machine does not
-  # place yet (rsemu issue, see docs). Generic ST blocks at RM0090 Table 1's
-  # addresses and Table 62's vector positions, all of which the bootloader
-  # touches; remove once rsemu has them.
-  object spi1 "stm32.spi" { clock = hse * 21, variant = "f4", link = "wired" }
-  map mem apb2-base + 0x3000 size 0x400 = spi1
-  wire spi1.irq -> cpu.irq35
-  object i2c2 "st.i2c" { clock = hse * 21 / 4, link = "transactional", bus = "i2c2" }
-  map mem apb1-base + 0x5800 size 0x28 = i2c2
-  wire i2c2.ev -> cpu.irq33
-  wire i2c2.er -> cpu.irq34
-  object otgfs "usb.dwc2" {
-    clock     = hse * 6
-    bus       = "usb"
-    variant   = "f4"
-    channels  = 8
-    endpoints = 4
-    fifo      = 320
-    cid       = 0x1200
-  }
-  map mem ahb2-base size 256K = otgfs
-  wire otgfs.irq -> cpu.irq67
-  object gpiof "st.gpio" { }
-  object gpiog "st.gpio" { }
-  object gpioi "st.gpio" { }
-  object gpioj "st.gpio" { }
-  object gpiok "st.gpio" { }
-  map mem ahb1-base + gpio-stride * 5  size 0x28 = gpiof
-  map mem ahb1-base + gpio-stride * 6  size 0x28 = gpiog
-  map mem ahb1-base + gpio-stride * 8  size 0x28 = gpioi
-  map mem ahb1-base + gpio-stride * 9  size 0x28 = gpioj
-  map mem ahb1-base + gpio-stride * 10 size 0x28 = gpiok
+  # SPI1, I2C2, USB OTG FS and GPIOF-K, which the bootloader touches, are
+  # rsemu's `stm32f427` machine's own since 0.0.25.
 
   # -- OLED, 128x64, on SPI1: SCK PA5 and MOSI PA7 (AF5), D/C PB0, reset PB1,
   # as the bootloader programs them; it then streams ~1 KiB (one frame) over
@@ -68,14 +38,13 @@
   # them they read low and the bootloader waits on them for ever. Which of
   # them are the four buttons is still open; no key of this "matrix" is ever
   # pressed, it only carries the pulls.
-  object gnd "wire.or" { inputs = 2 }
   object pullups "keypad.matrix" {
     rows   = 1
     cols   = 12
     diodes = false
     layout = "a1,a4,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
   }
-  wire gnd.out -> pullups.row0
+  wire gnd -> pullups.row0
   wire pullups.col0  -> gpioa.in1  { pull = "up" }
   wire pullups.col1  -> gpioa.in4  { pull = "up" }
   wire pullups.col2  -> gpioa.in6  { pull = "up" }

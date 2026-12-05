@@ -26,7 +26,8 @@
 //! I2C1, the PSRAM on OCTOSPI1 and the microSD slot. Plain Mk4+ releases carry
 //! no bootloader, so these boot from a `-factory` image. Its bootloader
 //! provisions the secure elements, writes the pairing secret and asks for a
-//! replug; SE1's half of that does not complete yet (rsemu#76).
+//! replug; SE1's half of that stops at a `GenDig` the model refuses
+//! (docs/wallets/coldcard.md, open question).
 //!
 //! **Q** is built on the same MCU wiring, with the ST7789 on SPI1 and the
 //! 10x6 keyboard; its GPU co-processor is absent (docs/wallets/coldcard.md).

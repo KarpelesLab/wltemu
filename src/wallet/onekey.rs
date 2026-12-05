@@ -163,11 +163,20 @@ const CLASSIC: Board = Board {
 /// 0x08060000; only what fits is programmed (docs/wallets/onekey.md).
 const H7: Board = Board {
     mcu: "stm32h743",
-    edits: &[Edit {
-        find: "    vtor          = flash-base",
-        replace: "    vtor          = 0x08060c00",
-        why: "direct boot: reset through the application's vector table",
-    }],
+    edits: &[
+        Edit {
+            find: "    vtor          = flash-base",
+            replace: "    vtor          = 0x08060c00",
+            why: "direct boot: reset through the application's vector table",
+        },
+        // The LTDC's panel: the catalog's 480 x 800 portrait glass, not the
+        // MCU file's 480 x 272 default.
+        Edit {
+            find: "  param lcd-height = 272",
+            replace: "  param lcd-height = 800",
+            why: "the Touch and Pro panels are 480 x 800",
+        },
+    ],
     wiring: include_str!("../../machines/onekey-h7.board"),
     flash: 2 << 20,
     image_base: 0x0806_0000,
@@ -335,16 +344,6 @@ impl OneKey {
             .with_classes(classes)
             .with_bindings(bindings);
         options.realize.media.insert("firmware", flash);
-        // The F2/F4 option bytes as they leave the factory (RM0033 §2.7,
-        // RM0090 §3.6.1): USER 0xEC, RDP 0xAA (level 0), nWRP all set. Only
-        // the boards that map an `optbytes` ROM read it.
-        options.realize.media.insert(
-            "optbytes",
-            vec![
-                0xEC, 0xAA, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0xFF, 0xFF, 0xFF, 0xFF,
-                0xFF, 0xFF,
-            ],
-        );
         capture::install(&mut options).map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
         let ports = PORTS

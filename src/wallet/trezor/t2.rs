@@ -47,16 +47,15 @@ const FRAGMENT: &str = include_str!("../../../machines/trezor-t2t1.board");
 const ENTROPY: &[&str] = &["rng"];
 /// The touch port the fragment's FT6x06 opens.
 const TOUCH: &str = "touch";
-/// What the Model T changes inside the MCU file: EXTI line 4's mux input
-/// for port C takes the touch controller's /INT itself rather than PC4's
-/// output side. Later firmware (2.13) takes the touch from a rising edge on
-/// EXTI4 (PC4 selected in `EXTICR2`), and an edge driven onto `gpioc.in4`
-/// changes `IDR` but never reaches the mux through `gpioc.p4`, so EXTI never
-/// latches it (rsemu#116). Remove with that issue.
+/// What the Model T changes inside the MCU file: the ST7789V drives its
+/// tearing-effect output, which the firmware waits on before it draws. The
+/// clock stands for the part's internal oscillator, 10 MHz nominal (ST7789VW
+/// §9.2.18 note 1); it is not derived from the HSE on the board, but the
+/// machine language takes a clock from an oscillator it has.
 const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
-    find: "wire gpioc.p4  -> syscfg.pc4",
-    replace: "wire tp.int -> syscfg.pc4",
-    why: "the touch /INT reaches EXTI4 through the SYSCFG mux",
+    find: "    width     = 240\n    height    = 240\n  }\n  map fmcbus",
+    replace: "    width     = 240\n    height    = 240\n    te        = true\n    clock     = hse * 5 / 4\n  }\n  map fmcbus",
+    why: "the ST7789V's tearing-effect output",
 }];
 
 /// The flash array: 2 MiB from `0x08000000`.
@@ -107,11 +106,15 @@ pub const HANDOFF: &[Step] = &[
     // NE1 as an 8-bit SRAM-type bank with writes enabled (RM0090 37.5.6).
     Step::Word(0xa000_0000, 0x0000_1081),
     Step::Word(0xa000_0004, 0x0010_0602),
-    // The panel awake and on, 16-bit colour (ST7789V datasheet: SLPOUT 11h,
-    // COLMOD 3Ah = 55h, DISPON 29h); the firmware draws without doing this.
+    // The panel awake and on, 16-bit colour, its tearing-effect output on
+    // in V-blank mode (ST7789V datasheet: SLPOUT 11h, COLMOD 3Ah = 55h, TEON
+    // 35h with TEM = 0, DISPON 29h); the firmware draws without doing this,
+    // and bootloaders 2.1.4 and 2.1.8 wait on TE without turning it on.
     Step::Byte(LCD_CMD, 0x11),
     Step::Byte(LCD_CMD, 0x3a),
     Step::Byte(LCD_DATA, 0x55),
+    Step::Byte(LCD_CMD, 0x35),
+    Step::Byte(LCD_DATA, 0x00),
     Step::Byte(LCD_CMD, 0x29),
     // The FPU on (CPACR CP10/CP11 full access, ARMv7-M B3.2.20): later
     // releases execute FP instructions without enabling it (a NOCP UsageFault
@@ -249,7 +252,7 @@ pub(crate) fn open(
         media: vec![("firmware", flash)],
         entropy: ENTROPY,
         touch: Some(TOUCH),
-        usb: Some("usb"),
+        usb: Some("usbhs"),
         seed,
     })?;
     Ok(Box::new(ModelT { model, board, how }))

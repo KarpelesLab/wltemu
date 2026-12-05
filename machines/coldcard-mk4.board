@@ -24,7 +24,8 @@
   #   * SD_DETECT (PC13), USB_ACTIVE (PC6) and SD_ACTIVE (PC7): rsemu has no
   #     LED or switch class to hang on them; they read their pulls.
   #   * NFC_ED (PC4), the ST25DV's GPO: left unconnected.
-  #   * The genuine light: SE1's own GPIO (rsemu#76), not an MCU pin.
+  #   * The genuine light: SE1's own GPIO, not an MCU pin (rsemu's ATECC has
+  #     it since 0.0.25; not wired yet).
 
   # The panel's glass: "rotated" on the Mk4 (segment remap A1h, COM scan C8h
   # put the picture upright), "normal" on the Mk5, whose panel is mounted the

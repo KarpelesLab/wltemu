@@ -2,8 +2,7 @@
 # The unsigned PSBT goes on a card, the person reviews the outputs on the
 # screen and approves, and the signed PSBT comes back off the card.
 #
-# DRAFT, NOT RUNNABLE YET: waiting for rsemu#114 (SPI DMA drawing), and for
-# an rsemu release with #76 and #91. See onboarding.wlt. The card half runs
+# DRAFT, NOT RUN YET. See onboarding.wlt. The card half runs
 # today: the card steps work on any board with a socket (`card ...`,
 # docs/automation.md), and the Mk3's socket and card-detect switch are
 # modelled.

@@ -2,10 +2,9 @@
 # make a new wallet, write the 24 words down (the quiz), and land on the
 # main menu.
 #
-# DRAFT, NOT RUNNABLE YET. Waiting for rsemu#114 (SPI DMA): v4.2.0 draws
-# through DMA1 channel 3 -> SPI1 and nothing reaches the panel until then
-# (docs/wallets/coldcard.md). It also needs an rsemu release with #76 and
-# #91 for the bootloader to provision SE1 at all.
+# DRAFT, NOT RUN YET. Since rsemu 0.0.25 the factory flow runs and v4.2.0
+# draws its UI (through DMA1 channel 3 -> SPI1; docs/wallets/coldcard.md);
+# the steps below have not been checked against it.
 #
 # Written against the stock menus as hw-reference/menu-map-mk3-v4.2.0.md
 # lists them (sections A, B1, B2). Text checks need a glyph font learned

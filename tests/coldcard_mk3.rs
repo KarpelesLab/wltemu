@@ -121,10 +121,8 @@ fn pc(diag: &str) -> u32 {
 /// power-cycles the board, and the provisioned unit verifies its firmware,
 /// passes the pairing check with SE1 and hands over to the firmware.
 ///
-/// Runs only when `WLTEMU_MK3_DFU` names a release `.dfu`, and needs an rsemu
-/// with the #76 ATECC fixes, #91 (the f7 USART's `RQR`) and #97 (worked
-/// around in the board); rsemu 0.0.24 fails every SE1 read
-/// (docs/wallets/coldcard.md).
+/// Runs only when `WLTEMU_MK3_DFU` names a release `.dfu` (v4.1.9 and v4.2.0
+/// pass on rsemu 0.0.25; docs/wallets/coldcard.md).
 #[test]
 fn a_stock_mk3_bootloader_provisions_se1_and_hands_over() {
     let Some(path) = std::env::var_os("WLTEMU_MK3_DFU") else {

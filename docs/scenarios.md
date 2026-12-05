@@ -42,13 +42,13 @@ The four scenarios:
 | Trezor Model One (T1B1) | **runs** | **runs** | **runs** | **runs** | — (see the T1 table for per-release results) |
 | Trezor Model T (T2T1) | draft, runs to the backup check | next | next | next | reading anti-aliased text on coloured buttons (glyph matcher); ~35-50 s of virtual "Processing" per seed operation |
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
-| Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | no board: TrustZone U585 (rsemu#117), DMA2D (rsemu#102), OPTIGA |
+| Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | no board yet (rsemu 0.0.25 has the TrustZone U585, `stm32u585-tz`, and its DMA2D); OPTIGA |
 | Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |
-| Coldcard Mk3 | draft | draft | draft | draft (card half runs) | the bootloader self-provisions SE1 and is replugged; stock 4.2.0 then draws through SPI DMA (rsemu#114), and needs an rsemu release with #76 and #91 |
-| Coldcard Mk4 / Mk5 | — | — | — | — | the factory bootloader provisions and asks for a replug; the main firmware after it; USB host on the L4+ board |
+| Coldcard Mk3 | draft | draft | draft | draft (card half runs) | the factory flow runs and stock 4.2.0 draws its UI (rsemu 0.0.25); the drafts have not been run yet: factory mode, then the keypad |
+| Coldcard Mk4 / Mk5 | — | — | — | — | the factory bootloader's SE1 provisioning stops at a `GenDig` the ATECC model refuses (open); the main firmware after it |
 | Coldcard Q | — | — | — | — | as Mk4, plus the GPU (display path) |
 | OneKey Classic / Classic 1S | — | — | — | — | Classic stays in its bootloader (open); 1S: rsemu#104 (I2C STOP in EV6) |
-| OneKey Touch / Pro | — | — | — | — | DMA2D (rsemu#102), LTDC/SDRAM (rsemu#106) |
+| OneKey Touch / Pro | — | — | — | — | nothing drawn yet on rsemu 0.0.25 (DMA2D, LTDC and SDRAM are there now); SDRAM size open |
 
 "—": not runnable yet, the plan below says how it will be driven.
 
@@ -118,13 +118,14 @@ and regtest tool of `scenarios/trezor-t1b1/tools/` fit them as they are.
 |---|---|---|
 | onboarding | on the device: choose a PIN (prefix and suffix, twice), "New Seed Words", the 24 words read off the OLED (or the Q's LCD), the quiz answered from what was read | the board past SE1 provisioning; a font; the PIN screens' anti-phishing words read and confirmed |
 | restore | "Import Existing → 24 Words": letters chosen with the numpad (Mk3/4/5, scrolled per position) or typed (Q) | the keypad map (have it) |
-| passphrase | on the device (the passphrase menu), or `ckcc pass TREZOR` over `bridge ckcc`, confirmed on the device; check the XFP and xpub (`ckcc xpub`) with embit | the stock firmware drawing (rsemu#114) |
+| passphrase | on the device (the passphrase menu), or `ckcc pass TREZOR` over `bridge ckcc`, confirmed on the device; check the XFP and xpub (`ckcc xpub`) with embit | as above |
 | signing | a PSBT from the regtest node (`tools/regtest.py`, extended to write a PSBT): `ckcc sign` over USB, confirmed on the device; or `card put` it, sign from the menu, `card get *-signed.psbt`; `bitcoin-cli finalizepsbt` + `testmempoolaccept`. `ckcc msg` for a message | as above |
 
 Runnable today: the drafts' card half and the bridge (CatCard on the stock
-bootloader answers ckcc); the stock UI waits for rsemu#114 on the Mk3
-(docs/wallets/coldcard.md). Mk4/Mk5 run the factory bootloader to its
-replug; Q likewise, with its GPU absent.
+bootloader answers ckcc); on rsemu 0.0.25 the Mk3's stock UI draws, so
+the drafts are next (docs/wallets/coldcard.md). Mk4/Mk5 run the factory
+bootloader into SE1 provisioning, where it stops; Q likewise, with its GPU
+absent.
 
 ## OneKey Classic / Classic 1S / Touch / Pro
 
@@ -142,5 +143,4 @@ out black-box when one boots; OneKey's own host tools are the fallback.
 | signing | trezorctl or OneKey's tool, regtest as for the Trezors | as above, plus the SE (THD89) model's signing path |
 
 Runnable today: none (docs/wallets/onekey.md: the Classic stays in its
-bootloader, the 1S stops at its SE ping, rsemu#104; Touch and Pro at
-DMA2D/LTDC, rsemu#102, #106).
+bootloader; the 1S and the Pro draw nothing yet on rsemu 0.0.25).

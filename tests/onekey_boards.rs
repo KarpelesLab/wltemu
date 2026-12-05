@@ -146,8 +146,9 @@ fn a_stock_classic1s_bootloader_runs() {
     );
 }
 
-/// A stock Pro bootloader runs until its display pipeline (DMA2D, rsemu
-/// issue) is needed.
+/// A stock Pro bootloader runs through its first touch of the display
+/// pipeline (DMA2D at 0x52001000, rsemu 0.0.25) without a bus fault. It draws
+/// nothing yet (docs/wallets/onekey.md).
 #[test]
 fn a_stock_pro_bootloader_runs() {
     let (Some(app), Some(boot)) = (
@@ -159,5 +160,5 @@ fn a_stock_pro_bootloader_runs() {
     let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
     let mut w = OneKey::open_with_bootloader("onekey-pro", &app, &boot).unwrap();
     w.run_for(300_000_000).unwrap();
-    assert!(w.diag().contains("(last at 0x52001000)"), "{}", w.diag());
+    assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
 }

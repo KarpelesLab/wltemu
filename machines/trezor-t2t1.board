@@ -16,55 +16,17 @@
   # backlight (no lamp in the panel model), PC5 (an output the firmware
   # drives, function unknown [?]), the SD card-detect switch.
 
-  # -- MCU blocks rsemu's stm32f427 lacks, added here until it has them -----
-  #
-  # The OTP area (512 bytes + 16 lock bytes at 0x1FFF7800, RM0090 3.8),
-  # erased, and the device signature: 96-bit UID at 0x1FFF7A10, flash size in
-  # KiB at 0x1FFF7A22 (RM0090 39.1, 39.2). The firmware reads both at boot.
-  # The OTP must program: the stock bootloader and firmware keep monotonic
-  # version counters there (block 2 for the bootloader's, black-box), and a
-  # read-only erased block reads as "downgrade" to the firmware. A wltemu
-  # stop-gap (src/board/stopgap/otp.rs) until st.flash programs OTP.
-  object otp "wltemu.otp" { size = 0x210 }
-  map mem 0x1fff7800 size 0x210 = otp
-  object devinfo "st.devinfo" {
-    size = 0x14, flash-kb = 2048, seed = seed, uid-offset = 0x0, flash-size-offset = 0x12
-  }
-  map mem 0x1fff7a10 size 0x14 = devinfo
-
-  # USB OTG HS (in full-speed mode, internal PHY) at 0x40040000, 256 KiB
-  # including the direct FIFO-access window the firmware clears at 0x40060000
-  # (RM0090 Table 1, 35.16); OTG_HS is NVIC position 77 (Table 62), its clock
-  # gate AHB1ENR bit 29. 4 KiB of FIFO RAM (1024 words, RM0090 35.2).
-  object otghs "usb.dwc2" {
-    clock     = hse * 6
-    bus       = "usb"
-    variant   = "f4"
-    channels  = 12
-    endpoints = 6
-    fifo      = 1024
-  }
-  map mem 0x40040000 size 256K = otghs
-  wire otghs.irq -> cpu.irq77
-  wire rcc.ahb1en29 -> otghs.enable
-  wire rcc.ahb1rst29 -> otghs.reset
-
-  # The Chrom-ART accelerator (DMA2D, RM0090 11) at 0x4002B000, NVIC
-  # position 90: a wltemu stop-gap model (src/board/stopgap/dma2d.rs). The
-  # firmware enables it and its interrupts at boot.
-  object dma2d "wltemu.dma2d" { clock = hse * 21, space = dmabus }
-  map mem 0x4002b000 size 0xc00 = dma2d
-  map dmabus 0x4002b000 size 0xc00 = dma2d
-  wire dma2d.irq -> cpu.irq90
+  # The OTP area (programmable: the stock bootloader and firmware keep
+  # monotonic version counters there), the device signature, USB OTG HS and
+  # DMA2D are rsemu's `stm32f427` machine's own since 0.0.25 (rsemu#101,
+  # #102). The firmware talks USB on OTG HS, whose bus is `usbhs`.
 
   # -- the panel's tearing-effect line: PD12 [?] ----------------------------
   #
   # The firmware waits on PD12 before it draws a frame; with no edges there
-  # it never draws. `sitronix.st77xx` drives no TE pin, so a free-running
-  # 60 Hz pulse stands in for it (1 ms high per 16.667 ms, in ticks of a
-  # 1 MHz clock): the ST7789V's frame rate at its default porch settings.
-  object te "wltemu.square" { clock = hse / 8, period = 16666, high = 1000 }
-  wire te.out -> gpiod.in12
+  # it never draws. The MCU file's ST7789V drives TE from its own scan once
+  # src/wallet/trezor/t2.rs gives it its oscillator (ST7789VW §8.15).
+  wire lcd.te -> gpiod.in12
 
   # -- touch: a FocalTech FT6x06-class controller on I2C1 [?] ---------------
   #

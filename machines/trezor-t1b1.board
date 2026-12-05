@@ -15,15 +15,6 @@
   #
   # Not here:
   #   * USB VBUS sensing (PA9): the firmware does not configure it (observed).
-  #   * The option bytes are a stand-in ROM (rsemu issue, see below).
-
-  # -- Option bytes at 0x1FFF_C000 (RM0033 §2.5, Table 6). Every bootloader
-  # reads them at start-up; rsemu's stm32f205 does not map them yet, so a
-  # read bus-faults (KarpelesLab/rsemu#94). Stand-in: the factory values
-  # (RDP level 0 = 0xAA, USER 0xEC, nWRP all set). Writes through FLASH_OPTCR
-  # reach st.flash but are not reflected here. Remove when rsemu maps them.
-  object optbytes "rom" { size = 16, image = "optbytes" }
-  map mem 0x1fffc000 size 16 = optbytes
 
   # -- OLED: SSD1306-class 128x64 on SPI1 (SCK PA5, MOSI PA7, AF5), software
   # CS on PA4, D/C on PB0, RESET on PB1. SPI1 is a master, mode 0, PCLK2/8
@@ -42,17 +33,13 @@
 
   # -- Buttons: two switches to ground, on PC5 (left) and PC2 (right), read
   # with the MCU's own pull-ups (PUPDR = 01 on both). Modelled as a 1x2
-  # keypad.matrix whose one row is the ground plane. rsemu has no ground
-  # net or plain push-button device (KarpelesLab/rsemu#96), so the row is
-  # wired from PI0, a pad the LQFP64 package does not bond out: nothing ever
-  # drives that net, and an undriven net reads low, which is ground for the
-  # matrix. Remove when rsemu has a ground or a button class.
+  # keypad.matrix whose one row is the ground rail.
   object buttons "keypad.matrix" {
     rows   = 1
     cols   = 2
     diodes = false
     layout = "left,right"
   }
-  wire gpioi.p0     -> buttons.row0
+  wire gnd          -> buttons.row0
   wire buttons.col0 -> gpioc.in5 { pull = "up" }
   wire buttons.col1 -> gpioc.in2 { pull = "up" }
