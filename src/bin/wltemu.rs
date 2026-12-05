@@ -30,6 +30,7 @@
 //! - `WLTEMU_PROFILE=1`: PC samples and MMIO by region
 //!   (`WLTEMU_PROFILE_FROM=<ms>` skips the start);
 //! - `WLTEMU_FRAMES=<ms>`: the screen every `<ms>`, when it changed;
+//! - `WLTEMU_FAULTS=1`: every address the firmware bus-faults on, once each;
 //! - Coldcard: `WLTEMU_SE1=1` prints every SE1 command and response on the
 //!   single wire, and `WLTEMU_EXC=1` adds VTOR and the exceptions taken to
 //!   the diagnostics.
@@ -204,6 +205,9 @@ fn run_wallet(w: &mut dyn wltemu::wallet::Wallet, ms: u64) -> ExitCode {
     if std::env::var_os("WLTEMU_PROFILE").is_some() {
         return profile(w, ms, started);
     }
+    if std::env::var_os("WLTEMU_FAULTS").is_some() {
+        return faults(w, ms, started);
+    }
     // `WLTEMU_REPLUG=1500,4000`: power-cycle the wallet at those instants (ms).
     let replug: Vec<u64> = std::env::var("WLTEMU_REPLUG")
         .ok()
@@ -279,6 +283,54 @@ fn print_frame(f: &wltemu::wallet::Frame<'_>) {
         println!("|{row}|");
     }
     println!("+{}+ frame {}", "-".repeat(w), f.generation);
+}
+
+/// `WLTEMU_FAULTS=1`: run in 10 µs slices and print each bus fault the
+/// firmware takes, by the address it faulted on (and the PC after it), once
+/// per address: the unmapped blocks an image touches, in one run, even when
+/// its handlers carry on past them. A bring-up aid.
+fn faults(w: &mut dyn wltemu::wallet::Wallet, ms: u64, started: std::time::Instant) -> ExitCode {
+    let field = |d: &str, key: &str| -> Option<String> {
+        d.split_whitespace()
+            .find_map(|t| t.strip_prefix(key).map(String::from))
+    };
+    let mut count = 0u64;
+    let mut seen = std::collections::BTreeSet::new();
+    for slice in 0..ms * 100 {
+        if let Err(e) = w.run_for(10_000) {
+            eprintln!("{e}");
+            break;
+        }
+        let d = w.diag();
+        let n: u64 = field(&d, "bus-faults=")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        if n != count {
+            count = n;
+            let at = d
+                .split("(last at ")
+                .nth(1)
+                .and_then(|r| r.split(')').next())
+                .unwrap_or("?")
+                .to_string();
+            if seen.insert(at.clone()) {
+                let pc = field(&d, "pc=").unwrap_or_default();
+                let lr = field(&d, "lr=").unwrap_or_default();
+                eprintln!(
+                    "{:>9.2} ms  fault #{n} at {at}  pc={pc} lr={lr}",
+                    slice as f64 / 100.0
+                );
+            }
+        }
+    }
+    eprintln!(
+        "{ms} ms in {:.2?}: {count} bus faults, {} addresses",
+        started.elapsed(),
+        seen.len()
+    );
+    eprintln!("{}", w.diag());
+    print_frame(&w.frame());
+    ExitCode::SUCCESS
 }
 
 /// `WLTEMU_PROFILE=1`: sample the guest PC every 100 µs of virtual time and

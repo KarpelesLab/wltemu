@@ -24,7 +24,10 @@ use alloc::vec::Vec;
 pub const TABLE_OFFSET: usize = 0x100;
 
 /// The assembled stub. Word 22 (offset 0x54) is the firmware's vector table
-/// and word 20 (0x50) the hand-off table's address; [`image`] fills both.
+/// and word 20 (0x50) the hand-off table's address; [`image`] fills both, and
+/// word 1 (the reset vector) with the flash base the stub is programmed at:
+/// on a part with TrustZone enabled the core resets Secure and must fetch
+/// from the flash's Secure alias (`0x0C000000` on the STM32U5).
 const CODE: [u8; 88] = [
     0x00, 0x04, 0x00, 0x20, 0x09, 0x00, 0x00, 0x08, 0x11, 0x4c, 0x54, 0xf8, 0x04, 0x0b, 0xa8, 0xb1,
     0x54, 0xf8, 0x04, 0x1b, 0x10, 0xf0, 0x01, 0x0f, 0x04, 0xd1, 0x10, 0xf0, 0x02, 0x0f, 0x05, 0xd1,
@@ -37,7 +40,7 @@ const CODE: [u8; 88] = [
 /// The stub's source.
 pub const SOURCE: &str = "\
     .word 0x20000400        @ initial SP, only until the jump
-    .word 0x08000009        @ reset: entry, Thumb
+    .word 0x08000009        @ reset: entry, Thumb (flash base + 9)
 entry:
     ldr r4, table
 next:
@@ -90,6 +93,7 @@ pub enum Step {
 /// whose vector table is at `vectors`.
 pub fn image(flash_base: u32, vectors: u32, steps: &[Step]) -> Vec<u8> {
     let mut out = Vec::from(CODE);
+    out[4..8].copy_from_slice(&(flash_base + 9).to_le_bytes());
     out[0x50..0x54].copy_from_slice(&(flash_base + TABLE_OFFSET as u32).to_le_bytes());
     out[0x54..0x58].copy_from_slice(&vectors.to_le_bytes());
     out.resize(TABLE_OFFSET, 0xff);
@@ -128,5 +132,8 @@ mod tests {
         assert_eq!(&s[0x100..0x108], &[0x01, 0, 0, 0x60, 0x11, 0, 0, 0]);
         assert_eq!(&s[0x108..0x10c], &0x4002_3802u32.to_le_bytes());
         assert_eq!(&s[s.len() - 4..], &[0; 4]);
+        let s = image(0x0c00_0000, 0x0c05_0800, &[]);
+        assert_eq!(&s[4..8], &0x0c00_0009u32.to_le_bytes());
+        assert_eq!(&s[0x50..0x54], &0x0c00_0100u32.to_le_bytes());
     }
 }
