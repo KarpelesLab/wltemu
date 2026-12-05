@@ -7,13 +7,14 @@ OneKeys as their boards land.
 
 | piece | where | what |
 |---|---|---|
-| firmware fetcher + cache | `src/bin/wltemu/fw.rs`, `pgp.rs`, `http.rs` | `wltemu fw list/fetch` |
+| firmware fetcher + cache | `src/bin/wltemu/fw.rs`, `pgp.rs`, `src/http.rs` | `wltemu fw list/fetch` |
 | driver | `src/drive/mod.rs` | Rust API: keys, touch, typing, waits, hashes, PNGs, entropy |
 | glyph matcher | `src/drive/glyph.rs`, `src/bin/wltemu/glyphs.rs` | read text off the screen; `wltemu glyphs` |
 | scenario format | `src/drive/script.rs`, `src/bin/wltemu/script.rs` | `.wlt` files; `wltemu script` |
 | matrix runner | `src/drive/report.rs`, `src/bin/wltemu/matrix.rs` | `wltemu matrix`: JSON, JUnit, contact sheet |
 | bridges | `src/bridge/` | the emulated USB device offered to vendor host tools (`udp:` for trezorlib) |
 | host steps | `src/drive/script.rs` (`Host`), `src/bin/wltemu/script.rs` (`DirHost`) | host commands beside the wallet, variables, loops |
+| Bitcoin checks | `src/drive/btc/` (`btc` feature) | BIP-39/32 derivation, addresses, signed messages, transaction signatures, JSON-RPC to a node: independent of the wallet vendor |
 | examples | `scenarios/*.wlt`, `scenarios/trezor-t1b1/` | the Model One's end-to-end scenarios; `docs/scenarios.md` is the plan for every wallet |
 | tests | `tests/drive.rs`, `tests/bridge.rs`, unit tests | a synthetic `Wallet`: no firmware needed |
 
@@ -58,7 +59,8 @@ list (or the first-seen record); a mismatch discards the copy and downloads
 again, and a download that does not match is refused.
 
 HTTPS is purecrypto's TLS (certificates checked against its embedded roots)
-under a small HTTP/1.1 GET of ours (`http.rs`); see the `Cargo.toml` comment
+under a small HTTP/1.1 client of ours (`src/http.rs`, which honours
+`https_proxy`); see the `Cargo.toml` comment
 for why not a general HTTP crate.
 
 ## The driver: `wltemu::drive`

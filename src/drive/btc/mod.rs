@@ -75,6 +75,7 @@ pub mod bip32;
 pub mod bip39;
 pub mod encoding;
 pub mod message;
+pub mod rpc;
 pub mod tx;
 
 use address::ScriptType;
