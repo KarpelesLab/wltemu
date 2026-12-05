@@ -16,8 +16,17 @@ trezor  start
 trezor  send   Initialize
 trezor  expect Features initialized=false within 10s
 trezor  send   RecoveryDevice word_count=12 input_method=Matrix label=wltemu enforce_wordlist=true
-wait    screen ~ "recover the device?" within 30s
-press   right
+# 1.6.1 and later ask "recover the device?" first; 1.5.x-1.6.0 go
+# straight to the first grid.
+repeat  60
+  break if screen ~ "recover the device?"
+  break if screen ~ "of your mnemonic"
+  run   500ms
+end
+repeat  1
+  break if screen ~ "of your mnemonic"
+  press right
+end
 trezor  matrix $MNEMONIC
 trezor  send   Initialize
 trezor  expect Features initialized=true label=wltemu within 10s

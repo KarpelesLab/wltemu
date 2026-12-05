@@ -24,8 +24,10 @@ wait    screen ~ "0.0009 BTC to" within 60s
 expect  screen ~ "$TO"
 png     sign-btc-output.png
 press   right
-wait    screen ~ "including fee:" within 60s
-expect  screen ~ "0.00091 BTC"
+# ("Confirm sending: 0.00091 BTC including fee: 0.00001 BTC" since 1.12;
+# "Really send 0.00091 BTC from your wallet? Fee included: 0.00001 BTC"
+# before.)
+wait    screen ~ "0.00091 BTC" within 60s
 expect  screen ~ "0.00001 BTC"
 png     sign-btc-fee.png
 press   right
