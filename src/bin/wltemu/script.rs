@@ -10,7 +10,7 @@ use std::time::Instant;
 use wltemu::drive::Attachment;
 
 use wltemu::drive::glyph::Font;
-use wltemu::drive::script::{self, Host, Outcome, Scenario};
+use wltemu::drive::script::{self, Host, Observer, Outcome, Scenario, StepResult};
 use wltemu::drive::{Driver, frame_hash};
 
 use super::fw::{self, Cache, take_flag, take_opt};
@@ -396,7 +396,7 @@ impl Host for DirHost {
     }
 }
 
-/// Build the wallet and run the steps.
+/// Build the wallet and run the steps, telling `obs` as they go.
 pub fn run_one(
     s: &Scenario,
     model: &str,
@@ -404,7 +404,24 @@ pub fn run_one(
     boot: Option<&[u8]>,
     font: Option<Font>,
     host: &mut dyn Host,
+    obs: &mut dyn Observer,
 ) -> Result<(Outcome, Driver), String> {
+    let mut d = open_driver(s, model, image, boot, font, host)?;
+    let o = script::run_observed(s, &mut d, host, obs);
+    Ok((o, d))
+}
+
+/// Build the wallet a scenario runs on: the model, image and boot code, its
+/// `seed`, the font. `wltemu script`, `wltemu matrix` and `wltemu serve`'s
+/// scenario runs all start here.
+pub fn open_driver(
+    s: &Scenario,
+    model: &str,
+    image: &[u8],
+    boot: Option<&[u8]>,
+    font: Option<Font>,
+    host: &mut dyn Host,
+) -> Result<Driver, String> {
     // `WLTEMU_BOOTLOADER=<file>`, as for `wltemu run`: boot code for an
     // image that carries none (CatCard on a stock Coldcard bootloader), when
     // the scenario names none.
@@ -426,8 +443,7 @@ pub fn run_one(
     .map_err(|e| format!("{model}: {e}"))?;
     let mut d = Driver::new(w);
     d.set_font(font);
-    let o = script::run(s, &mut d, host);
-    Ok((o, d))
+    Ok(d)
 }
 
 /// MMIO accesses by region since tracing was enabled, busiest first.
@@ -453,15 +469,27 @@ fn print_mmio() {
     }
 }
 
-pub fn print_outcome(o: &Outcome) {
-    for st in &o.steps {
+/// Prints each step as it finishes: `ok`/`FAIL`, its line, the virtual time.
+/// Inside a `repeat`, a passing line is printed once (as the outcome keeps
+/// it); failures always.
+#[derive(Default)]
+struct Progress {
+    printed: Vec<usize>,
+}
+
+impl Observer for Progress {
+    fn step_finished(&mut self, _: usize, st: &StepResult) {
         match &st.error {
-            None => eprintln!(
-                "  ok    {:>4}  {:>8} ms  {}",
-                st.line,
-                st.at_ns / 1_000_000,
-                st.source
-            ),
+            None if self.printed.contains(&st.line) => {}
+            None => {
+                self.printed.push(st.line);
+                eprintln!(
+                    "  ok    {:>4}  {:>8} ms  {}",
+                    st.line,
+                    st.at_ns / 1_000_000,
+                    st.source
+                );
+            }
             Some(e) => {
                 eprintln!(
                     "  FAIL  {:>4}  {:>8} ms  {}",
@@ -502,8 +530,15 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     if profile {
         wltemu::rsemu::core::trace::enable(wltemu::rsemu::core::trace::Channel::MMIO);
     }
-    let (o, d) = run_one(&l.scenario, &model, &img, boot.as_deref(), f, &mut host)?;
-    print_outcome(&o);
+    let (o, d) = run_one(
+        &l.scenario,
+        &model,
+        &img,
+        boot.as_deref(),
+        f,
+        &mut host,
+        &mut Progress::default(),
+    )?;
     if profile {
         print_mmio();
     }
