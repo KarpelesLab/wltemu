@@ -6,10 +6,8 @@
 # plain button there). Before 2.6 the title is "Sign BTC message" (2.1:
 # "Sign message"); 2.4.3 shows "Confirm address:" then "Confirm message:",
 # 2.3 and 2.1 only the message, each with its confirm button. The signature
-# is checked twice, neither time by Trezor code: wltemu's own secp256k1
-# recovery and verification over the signed-message digest (`btc
-# message`), and Bitcoin Core's `verifymessage` on the RPC node
-# (`$BTC_RPC`, default rpc.modchain.net).
+# is checked by no Trezor code: key recovery and verification over the
+# signed-message digest (`btc message`, outscript's secp256k1).
 
 include recover-abandon.inc
 
@@ -46,4 +44,3 @@ end
 trezor  expect MessageSignature address=$FROM within 30s
 capture SIG trezor signature:base64
 btc     message $FROM $SIG "$MSG"
-rpc     verifymessage $FROM $SIG "$MSG" == true

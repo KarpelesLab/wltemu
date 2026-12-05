@@ -39,7 +39,7 @@ The four scenarios:
 
 | wallet | onboarding | restore | passphrase | signing | blocked on |
 |---|---|---|---|---|---|
-| Trezor Model One (T1B1) | **runs** (native) | **runs** (native) | **runs** (native) | **runs** (native: transaction and message) | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with its own BIP-39/32/secp256k1 and an RPC node |
+| Trezor Model One (T1B1) | **runs** (native) | **runs** (native) | **runs** (native) | **runs** (native: transaction and message) | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with BIP-39/32/script verification from outscript, offline |
 | Trezor Model T (T2T1) | **runs** (native, 2.6.4 – 2.13.1) | **runs** (native: the device's multi-tap keyboard; 2.1.8 – 2.13.1 but 2.5) | **runs** (native, 2.1.8 – 2.13.1 but 2.5) | **runs** (native: transaction and message, 2.1.8 – 2.13.1 but 2.5) | — (2.5.x draws its colours byte-swapped: open question in docs/wallets/trezor.md) |
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
 | Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | no board yet (rsemu 0.0.25 has the TrustZone U585, `stm32u585-tz`, and its DMA2D); OPTIGA |
@@ -71,8 +71,8 @@ Results across releases: docs/wallets/trezor.md, *Scenarios*.
 
 `scenarios/trezor-t2t1/` (README there: prerequisites, commands, touch and
 timing, how to learn the font). Native: wltemu is the host (`trezor`
-steps), checks with its own BIP-39/32/secp256k1 (`btc`) and an RPC node
-(`rpc`). The stock bootloader each release names (`bootloader auto`); the
+steps), checks with BIP-39/32, addresses and script verification from the
+outscript crate (`btc`), offline. The stock bootloader each release names (`bootloader auto`); the
 touch screen driven by taps, swipes and "hold to confirm" (`touch x y
 2500ms`); the TFT read with a learned font, part by part (`region`, each
 binarised against its own background; letters that touch in the bold
@@ -83,8 +83,8 @@ anti-aliased face learned as one glyph).
 | onboarding | `ResetDevice`; CREATE WALLET, the backup intro (tapped through until the first page of words), the 12 words read off three swiped pages, HOLD TO CONFIRM, then the backup check: the question ("Select word N of 12") and its three answers read, the right one tapped | `btc mnemonic`, `btc address` against the device's `GetAddress` |
 | restore | `RecoveryDevice`; the word count chosen, each "Type word N of 12" read and the word's first four letters typed on the device's multi-tap keyboard (`multitap`), the suggestion taken | the BIP-84/BIP-44 vector addresses and the account key (`btc address`, `btc xpub`) |
 | passphrase | `ApplySettings use_passphrase=true` confirmed by touch; `GetAddress`, the passphrase sent from the host (`PassphraseAck`); the device's display of it ("CONFIRM PASSPHRASE: TREZOR") read and confirmed | `btc address ... passphrase TREZOR` |
-| sign-message | `SignMessage`; the signing address and the message read and confirmed (held) | `btc message`, Bitcoin Core `verifymessage` |
-| sign-btc | `trezor sign-tx` (the session answers every `TxRequest`); the recipient, the amount, the total and the fee read and confirmed (the last held) | `btc tx` (BIP-143 sighash, ECDSA, outputs), Bitcoin Core `decoderawtransaction` |
+| sign-message | `SignMessage`; the signing address and the message read and confirmed (held) | `btc message` (public-key recovery against the address) |
+| sign-btc | `trezor sign-tx` (the session answers every `TxRequest`); the recipient, the amount, the total and the fee read and confirmed (the last held) | `btc tx` (Bitcoin Core's script rules: BIP-143 sighash, ECDSA; outputs) |
 
 Releases before 2.6 have the older UI (other screens, a second tap per
 restored word); releases before 2.3 ask on the device where the passphrase

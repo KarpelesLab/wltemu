@@ -2,10 +2,9 @@
 #
 # With "abandon x11 about" restored, `SignMessage` with the first BIP-44
 # key; the device shows the message and asks to confirm, then shows the
-# address. The signature is checked twice, neither time by Trezor code:
-# wltemu's own secp256k1 recovery and verification over the signed-message
-# digest (`btc message`), and Bitcoin Core's `verifymessage` on the RPC node
-# (`$BTC_RPC`, default rpc.modchain.net).
+# address. The signature is checked by no Trezor code: key recovery and
+# verification over the signed-message digest (`btc message`, outscript's
+# secp256k1).
 
 include recover-abandon.inc
 
@@ -21,4 +20,3 @@ end
 trezor  expect MessageSignature address=1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA within 30s
 capture SIG trezor signature:base64
 btc     message 1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA $SIG "$MSG"
-rpc     verifymessage 1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA $SIG "$MSG" == true

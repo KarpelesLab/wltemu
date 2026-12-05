@@ -128,18 +128,18 @@ docs/scenarios.md). Stock firmware and its stock bootloader, with wltemu as
 the host: the wire protocol spoken natively (`trezor` steps, *Wire
 protocol* below), the buttons pressed by the script, the OLED read with a
 learned glyph font, and every result checked by code that is not Trezor's:
-wltemu's own BIP-39/32, addresses and secp256k1 (`btc` steps) and Bitcoin
-Core over JSON-RPC (`rpc` steps). No host tool is installed.
+the `btc` steps (BIP-39/32, addresses, script verification and secp256k1,
+from the outscript crate), offline. No host tool is installed.
 
 On 1.14.3 (2026-12-06, rsemu 0.0.26, `seed 1`):
 
 | scenario | result | what was checked |
 |---|---|---|
 | `onboarding.wlt` | **pass** | `ResetDevice` generated a seed on the device; both passes of the 12 words read off the OLED agree; a valid BIP-39 mnemonic deriving the `m/44h/0h/0h/0/0` address the device reports |
-| `restore.wlt` | **pass** | "abandon ×11 about" through the matrix recovery (`trezor matrix`, each grid read and answered); the BIP-84/BIP-44 vector addresses shown and confirmed on the OLED; the zpub derived again; the node's `validateaddress` |
+| `restore.wlt` | **pass** | "abandon ×11 about" through the matrix recovery (`trezor matrix`, each grid read and answered); the BIP-84/BIP-44 vector addresses shown and confirmed on the OLED; the zpub derived again |
 | `passphrase.wlt` | **pass** | "enable passphrase protection?" confirmed on the device; `TREZOR` sent on `PassphraseRequest`; the address is the one BIP-39's seed for it derives |
-| `sign-btc.wlt` | **pass** | a P2WPKH spend from a made-up previous transaction (never broadcast); the output address and amount, the total and the fee read on the OLED and confirmed; the signature verified (BIP-143, ECDSA) against the spent output, the outputs compared, `decoderawtransaction` on the node |
-| `sign-message.wlt` | **pass** | the signature verified by wltemu (public-key recovery) and by Bitcoin Core's `verifymessage` |
+| `sign-btc.wlt` | **pass** | a P2WPKH spend from a made-up previous transaction (never broadcast); the output address and amount, the total and the fee read on the OLED and confirmed; the input verified against the spent output (Bitcoin Core's script rules, BIP-143, ECDSA), the outputs compared |
+| `sign-message.wlt` | **pass** | the signature verified by public-key recovery against the address |
 
 Across all 38 releases (`wltemu matrix --versions all`, 2026-12-06):
 
@@ -221,8 +221,8 @@ is the host (`trezor` steps), the stock bootloader each release names
 (`bootloader auto`; for 2.1.1–2.5.3, which name none, the one 2.6.0 names,
 2.1.0), the touch screen tapped, swiped and held, the TFT read with a
 learned font, and every result checked by code that is not Trezor's
-(`btc` steps: wltemu's BIP-39/32, addresses, BIP-143 and secp256k1; `rpc`
-steps: Bitcoin Core on rpc.modchain.net, mainnet, read-only).
+(`btc` steps: BIP-39/32, addresses, Bitcoin Core's script rules with the
+BIP-143 sighash, and secp256k1, from the outscript crate; offline).
 
 On 2.13.1 (2026-12-06, rsemu 0.0.26, `seed 1`):
 
@@ -231,8 +231,8 @@ On 2.13.1 (2026-12-06, rsemu 0.0.26, `seed 1`):
 | `onboarding.wlt` | **pass** | 27.0 s | `ResetDevice`; the 12 words read off three swiped pages; HOLD TO CONFIRM; the three backup-check questions read and answered; the words are a valid BIP-39 mnemonic deriving the `m/84h/0h/0h/0/0` address the device reports |
 | `restore.wlt` | **pass** | 74.5 s | "abandon ×11 about" typed on the device's multi-tap keyboard; the BIP-84/BIP-44 vector addresses and the BIP-84 account key, derived again by wltemu |
 | `passphrase.wlt` | **pass** | 76.8 s | "Turn on passphrase protection?" confirmed by touch; `TREZOR` sent from the host; "PASSPHRASE WALLET: The next screen shows your passphrase", then "CONFIRM PASSPHRASE: TREZOR" read and confirmed; the address is BIP-39's for that passphrase (`bc1qv5rmq0kt9yz3pm36wvzct7p3x6mtgehjul0feu`) |
-| `sign-message.wlt` | **pass** | 77.9 s | "SIGNING ADDRESS" with `1LqBGSKu…` and "CONFIRM MESSAGE" with the message read; HOLD TO CONFIRM; the signature recovers to the address (wltemu) and Bitcoin Core's `verifymessage` says `true` |
-| `sign-btc.wlt` | **pass** | 84.6 s | "RECIPIENT #1" (the address), "AMOUNT #1: 0.0009 BTC", "SUMMARY: Total amount 0.00091 BTC, Including fee 0.00001 BTC" read; HOLD TO CONFIRM; the session answered every `TxRequest`; the signature verifies against the spent output (BIP-143), the outputs match, Bitcoin Core decodes it |
+| `sign-message.wlt` | **pass** | 77.9 s | "SIGNING ADDRESS" with `1LqBGSKu…` and "CONFIRM MESSAGE" with the message read; HOLD TO CONFIRM; the signature recovers to the address |
+| `sign-btc.wlt` | **pass** | 84.6 s | "RECIPIENT #1" (the address), "AMOUNT #1: 0.0009 BTC", "SUMMARY: Total amount 0.00091 BTC, Including fee 0.00001 BTC" read; HOLD TO CONFIRM; the session answered every `TxRequest`; the input verifies against the spent output (Bitcoin Core's script rules, BIP-143), the outputs match |
 
 Across releases (`wltemu matrix --jobs 3`, every scenario on each release
 with its own bootloader):

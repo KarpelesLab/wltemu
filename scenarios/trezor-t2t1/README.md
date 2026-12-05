@@ -6,18 +6,17 @@ as the host: the `trezor` steps speak the Trezor wire protocol natively
 Each scenario boots a stock image on its stock bootloader (`bootloader
 auto`), drives the touch screen (taps, swipes, "hold to confirm"), reads
 the TFT with the glyph matcher, and checks the result with code that is not
-Trezor's: wltemu's own BIP-39/32, addresses and secp256k1 (`btc` steps),
-and a Bitcoin Core node over JSON-RPC (`rpc` steps; `$BTC_RPC`, default
-`https://rpc.modchain.net/chain/bitcoin/rpc`, mainnet, read-only calls
-only).
+Trezor's: the `btc` steps (BIP-39/32, addresses, script verification and
+secp256k1, from the outscript crate). The scenarios are offline and
+deterministic: no step talks to a node.
 
 | scenario | what it proves | independent check |
 |---|---|---|
 | `onboarding.wlt` | `ResetDevice`: the seed is generated on the device; the 12 backup words are read off three swiped pages, "hold to confirm", then the backup check answered by reading the question and the three answers off the screen | the words are a valid BIP-39 mnemonic and derive the address the device then reports |
 | `restore.wlt` | `RecoveryDevice`: "abandon ×11 about" typed on the device's own multi-tap keyboard (`recover-abandon.inc`) | the BIP-84/BIP-44 vector addresses and the BIP-84 account key, derived again by wltemu |
 | `passphrase.wlt` | `ApplySettings use_passphrase` turned on on the device; an address with passphrase `TREZOR`, sent from the host on `PassphraseRequest`; the device shows the passphrase it got ("CONFIRM PASSPHRASE: TREZOR") and it is confirmed there | derived from BIP-39's seed for that passphrase |
-| `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input from a made-up previous transaction, an external output, change); the session answers every `TxRequest`; the recipient's address, the amount, the total and the fee read off the screen and confirmed (the last one held) | the signature verified by wltemu's BIP-143 sighash and ECDSA against the spent output; outputs compared; decoded by Bitcoin Core (`decoderawtransaction`) |
-| `sign-message.wlt` | `SignMessage`: the signing address and the message read off the screen and confirmed (held) | the signature verified by wltemu's secp256k1 (public-key recovery) and by Bitcoin Core's `verifymessage` |
+| `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input from a made-up previous transaction, an external output, change); the session answers every `TxRequest`; the recipient's address, the amount, the total and the fee read off the screen and confirmed (the last one held) | the input's scripts and signature verified against the spent output (BIP-143 sighash, ECDSA, Bitcoin Core's standard script rules); outputs compared |
+| `sign-message.wlt` | `SignMessage`: the signing address and the message read off the screen and confirmed (held) | the signature verified by public-key recovery against the address |
 
 `recover-abandon.inc` is the restore the last four share (`include`).
 
@@ -33,8 +32,6 @@ only).
    the vendor's fonts, so not in the repository. The scenarios look for it
    beside themselves, then in `~/.local/share/wltemu/glyphs/`. See
    *Learning the font*.
-4. Network access to the RPC node for the `rpc` steps (an `https_proxy`
-   is honoured).
 
 ## Running
 

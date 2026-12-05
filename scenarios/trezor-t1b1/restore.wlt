@@ -25,6 +25,4 @@ trezor  send   GetPublicKey address_n=m/84h/0h/0h script_type=SPENDWITNESS
 trezor  expect PublicKey within 30s
 capture XPUB trezor xpub
 btc     xpub "$MNEMONIC" m/84h/0h/0h $XPUB
-rpc     validateaddress bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu
-capture VALID rpc
 png     restored.png

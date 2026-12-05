@@ -7,9 +7,9 @@
 # 1000 sat fee. The session answers every TxRequest from that plan; the
 # output's address, its amount, then the total and the fee are read off the
 # touch screen and confirmed there (the last one held). The signed
-# transaction is then checked by wltemu's own BIP-143 sighash and ECDSA
-# verification against the spent output, its outputs compared, and decoded
-# by Bitcoin Core (`decoderawtransaction`).
+# transaction is then verified against the spent output under Bitcoin
+# Core's script rules (`btc tx`: BIP-143 sighash, ECDSA), and its outputs
+# compared.
 
 include recover-abandon.inc
 
@@ -49,5 +49,3 @@ touch   160 212 2500ms          # HOLD TO CONFIRM
 trezor  expect TxRequest request_type=TXFINISHED within 60s
 capture TX trezor signed_tx
 btc     tx $TX spends $IN 100000 pays $TO 90000
-rpc     decoderawtransaction $TX
-capture DECODED rpc
