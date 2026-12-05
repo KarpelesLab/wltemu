@@ -72,7 +72,17 @@ wltemu glyphs learn $FONT frame.png --region 24,31,80,20 --text "habit"
 
 Conventions: the gaps between the grid's boxes are `│`; the icons `ⓘ`, `⍰`
 and `⊞` (the recovery grid's); the buttons' marks `✓` and `✗`; the rule above
-the buttons `─`. The seed word sits in the region `24 31 80 20`. The bold
+the buttons `─`. The seed word sits in the region `24 31 80 20` (1.10 and
+later, on a bar); before 1.10 it is drawn large on the panel, in the region
+`0 26 128 24` (rows 27..43 with descenders, clear of the "1st word is:" line
+above, which ends at row 25, and of the rule at row 51). A region starting
+higher (`0 24 128 22`) takes in the bottom two rows of that line: they join
+the word's band and its letters into blobs, and the 2–3 pixel fragments
+at its right end are those rows' letters. Templates 17 rows tall whose top
+row is such a fragment (then blank rows) were learned that way and are
+worth deleting from a font. The large face's letters stand two columns apart, so each is learned
+alone; a blob of touching letters is read by splitting it into them, and
+taught letter by letter with `[a b]` or `[a:W b]` (docs/automation.md). The bold
 `l` and the grid's capital `I` are the same bitmap: keep it labelled `l`
 (the matrix step reads it as `I` in a cell of capitals). When rows of text
 touch (descenders), match a row by region instead of the whole screen
