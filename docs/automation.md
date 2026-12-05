@@ -203,6 +203,8 @@ png     after-pin.png
 | `btc mnemonic WORDS [count N]` | a valid BIP-39 mnemonic (of N words), checked by `wltemu::drive::btc` |
 | `btc address WORDS PATH ADDRESS [passphrase P]` | the mnemonic derives that address (script type from the path's purpose: 44, 49, 84, 86) |
 | `btc xpub WORDS PATH XPUB [passphrase P]` | the mnemonic derives that extended key |
+| `trezor sign-tx in PATH ADDRESS AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]` | send `SignTx` and answer every `TxRequest` from that plan (inputs funded by made-up previous transactions paying ADDRESS, never broadcast); `trezor expect TxRequest request_type=TXFINISHED` then has the signed transaction as `signed_tx` |
+| `btc tx HEX spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | every input's signature verifies against the output it spends (legacy, BIP-143, BIP-341 key path), and the outputs include those |
 | `btc message ADDRESS SIGNATURE MESSAGE` | a valid signed message (signature in Base64, or the device's 65 bytes in hex) |
 | `rpc METHOD ARGS... [== VALUE]` | a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it |
 | `break if trezor received MESSAGE` | (a loop condition) that message from the device is waiting |

@@ -15,10 +15,10 @@ mainnet, read-only calls only).
 | `onboarding.wlt` | `ResetDevice`: the seed is generated on the device; both passes of the 12 backup words are read off the OLED and agree | the words are a valid BIP-39 mnemonic and derive the address the device then reports |
 | `restore.wlt` | `RecoveryDevice`, matrix method: "abandon ×11 about" entered by reading each grid off the screen (`trezor matrix`); the BIP-84 and BIP-44 addresses shown on the OLED and confirmed there | the BIP-84/BIP-44 vector addresses, derived again by wltemu; the account zpub; the node's `validateaddress` |
 | `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device; an address with passphrase `TREZOR` (sent on `PassphraseRequest`) | derived from BIP-39's seed for that passphrase |
+| `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input from a made-up previous transaction, an external output, change); the session answers every `TxRequest`; the output address and amount, the total and the fee confirmed on the device, as shown | the signature verified by wltemu's BIP-143 sighash and ECDSA against the spent output; outputs and fee compared; decoded by Bitcoin Core (`decoderawtransaction`) |
 | `sign-message.wlt` | `SignMessage`, the message and address confirmed on the device | the signature verified by wltemu's secp256k1 (public-key recovery, SEC 1) and by Bitcoin Core's `verifymessage` |
 
 `recover-abandon.inc` is the restore part the last three share (`include`).
-Transaction signing (`SignTx` and its `TxRequest` exchange) is next.
 
 ## Prerequisites
 
@@ -40,6 +40,7 @@ cd scenarios/trezor-t1b1
 wltemu script onboarding.wlt   --out /tmp/t1-onboarding
 wltemu script restore.wlt      --out /tmp/t1-restore
 wltemu script passphrase.wlt   --out /tmp/t1-passphrase
+wltemu script sign-btc.wlt     --out /tmp/t1-sign-btc
 wltemu script sign-message.wlt --out /tmp/t1-sign-message
 ```
 

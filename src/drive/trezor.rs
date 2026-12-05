@@ -30,6 +30,8 @@ use crate::wallet::Wallet;
 
 pub mod matrix;
 pub mod schema;
+#[cfg(feature = "btc")]
+pub mod sign;
 
 /// The bytes of one message on the wire: 64-byte reports.
 pub fn frame(wire_id: u16, payload: &[u8]) -> Vec<u8> {
@@ -144,6 +146,9 @@ pub struct Session {
     pub auto_button_ack: bool,
     /// Answer `PassphraseRequest` with this passphrase, when set.
     pub passphrase: Option<String>,
+    /// Answer `TxRequest` from this transaction, when set (`SignTx`).
+    #[cfg(feature = "btc")]
+    pub sign: Option<sign::SignPlan>,
     now_ns: u64,
     /// History entries [`Session::take_new`] has not returned yet.
     reported: usize,
@@ -161,6 +166,8 @@ impl Session {
             log: Vec::new(),
             auto_button_ack: true,
             passphrase: None,
+            #[cfg(feature = "btc")]
+            sign: None,
             now_ns: 0,
             reported: 0,
         }
@@ -212,6 +219,37 @@ impl Session {
         &self.history[from..]
     }
 
+    /// A `TxRequest` while a [`sign::SignPlan`] is set: answered from it;
+    /// `TXFINISHED` goes to the inbox with the signed transaction added as
+    /// its `signed_tx` field. Whether it was handled.
+    #[cfg(feature = "btc")]
+    fn tx_request(&mut self, l: &Logged) -> bool {
+        let Some(plan) = self.sign.as_mut() else {
+            return false;
+        };
+        match plan.answer(&l.fields) {
+            Ok(Some((name, f))) => {
+                if let Err(e) = self.send_as(name, f, true) {
+                    self.log
+                        .push(format!("trezor: cannot answer TxRequest: {e}"));
+                }
+            }
+            Ok(None) => {
+                let mut done = l.clone();
+                done.fields.push((
+                    "signed_tx".to_string(),
+                    Value::Bytes(plan.serialized.clone()),
+                ));
+                self.inbox.push_back(done);
+            }
+            Err(e) => {
+                self.log.push(format!("trezor: TxRequest: {e}"));
+                self.inbox.push_back(l.clone());
+            }
+        }
+        true
+    }
+
     fn received(&mut self, id: u16, payload: &[u8]) {
         let (name, fields) = match self.schema.by_wire_id(id) {
             Some(m) => match proto::decode(self.schema, m, payload) {
@@ -238,16 +276,24 @@ impl Session {
             }),
             _ => None,
         };
+        #[cfg(feature = "btc")]
+        let signing = name == "TxRequest" && self.sign.is_some();
+        #[cfg(not(feature = "btc"))]
+        let signing = false;
         let l = Logged {
             dir: Dir::In,
             at_ns: self.now_ns,
             name,
             wire_id: id,
             fields,
-            auto: auto.is_some(),
+            auto: auto.is_some() || signing,
         };
         self.log.push(l.line());
         self.history.push(l.clone());
+        #[cfg(feature = "btc")]
+        if signing && self.tx_request(&l) {
+            return;
+        }
         match auto {
             Some((reply, f)) => {
                 if let Err(e) = self.send_as(reply, f, true) {

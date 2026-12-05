@@ -201,6 +201,12 @@ pub enum Command {
     TrezorPassphrase(String),
     /// `trezor autoack on|off`: answer `ButtonRequest` by itself.
     TrezorAutoAck(bool),
+    /// `trezor sign-tx in PATH ADDRESS AMOUNT ... out ADDRESS AMOUNT ...
+    /// [change PATH AMOUNT ...]`: send `SignTx` and answer the device's
+    /// `TxRequest`s from that transaction (each input funded by a made-up
+    /// previous transaction paying ADDRESS); `trezor expect TxRequest
+    /// request_type=TXFINISHED` then carries `signed_tx`.
+    TrezorSignTx(Vec<String>),
     /// `trezor matrix <mnemonic>`: read the matrix-recovery grid on the
     /// screen and answer `WordAck` with the key of the cell holding the word
     /// the device asks for.
@@ -1455,7 +1461,8 @@ fn step(
         | Command::TrezorExpect(..)
         | Command::TrezorPassphrase(_)
         | Command::TrezorAutoAck(_)
-        | Command::TrezorMatrix(_) => trezor_step(d, cmd, st, host),
+        | Command::TrezorMatrix(_)
+        | Command::TrezorSignTx(_) => trezor_step(d, cmd, st, host),
     };
     if let Some(s) = d.attachment_mut::<super::trezor::Session>() {
         for l in core::mem::take(&mut s.log) {
@@ -1519,6 +1526,62 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
             btc::check_xpub(words, &opt("passphrase"), path, xpub)
                 .map_err(|e| check_failed(what.clone(), e))?;
             format!("btc: the extended key at {path} is the mnemonic's")
+        }
+        ("tx", [hex, rest @ ..]) => {
+            // spends ADDR AMOUNT ... pays ADDR AMOUNT ...
+            let mut spent = Vec::new();
+            let mut pays: Vec<(String, u64)> = Vec::new();
+            let mut mode = "";
+            let mut k = 0;
+            while k < rest.len() {
+                match rest[k].as_str() {
+                    m @ ("spends" | "pays") => {
+                        mode = m;
+                        k += 1;
+                    }
+                    addr if k + 1 < rest.len() => {
+                        let v: u64 = rest[k + 1]
+                            .parse()
+                            .map_err(|_| check_failed(what.clone(), "an amount in satoshis"))?;
+                        if mode == "spends" {
+                            let script_pubkey =
+                                btc::address::address_to_script(addr, Network::Main)
+                                    .map_err(|e| check_failed(what.clone(), e))?;
+                            spent.push(btc::tx::TxOut {
+                                value: v,
+                                script_pubkey,
+                            });
+                        } else if mode == "pays" {
+                            pays.push((addr.to_string(), v));
+                        } else {
+                            return Err(check_failed(what, "spends ... pays ..."));
+                        }
+                        k += 2;
+                    }
+                    _ => {
+                        return Err(check_failed(
+                            what,
+                            "spends ADDR AMOUNT ... pays ADDR AMOUNT ...",
+                        ));
+                    }
+                }
+            }
+            let (t, fee) =
+                btc::check_transaction(hex, &spent).map_err(|e| check_failed(what.clone(), e))?;
+            let outs = btc::outputs(&t, Network::Main);
+            for p in &pays {
+                if !outs.contains(p) {
+                    return Err(check_failed(
+                        format!("{what}: an output {} {}", p.0, p.1),
+                        format!("{outs:?}"),
+                    ));
+                }
+            }
+            format!(
+                "btc: transaction {} signed for all {} inputs, fee {fee} sat, outputs {outs:?}",
+                t.txid_hex(),
+                t.inputs.len()
+            )
         }
         ("message", [addr, sig, msg]) => {
             let kind = btc::check_message(addr, &sig_base64(sig), msg, Network::Main)
@@ -1684,6 +1747,7 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
         }
         Some("passphrase") if w.len() >= 3 => Command::TrezorPassphrase(w[2..].join(" ")),
         Some("matrix") if w.len() >= 3 => Command::TrezorMatrix(w[2..].join(" ")),
+        Some("sign-tx") if w.len() >= 3 => Command::TrezorSignTx(w[2..].to_vec()),
         Some("autoack") => match w.get(2).map(String::as_str) {
             Some("on") => Command::TrezorAutoAck(true),
             Some("off") => Command::TrezorAutoAck(false),
@@ -1777,6 +1841,80 @@ fn trezor_step(
                 }
             }
         }
+        #[cfg(feature = "btc")]
+        Command::TrezorSignTx(args) => {
+            use super::btc::{Network, tx::funding_tx_to};
+            use super::trezor::sign::{PlanInput, PlanOutput, SignPlan, script_types};
+            let a: Vec<String> = args.iter().map(|x| st.expand(x)).collect();
+            let bad = |m: String| {
+                DriveError::Failed {
+                what: "trezor sign-tx in PATH ADDRESS AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]".into(),
+                seen: m,
+            }
+            };
+            let amount = |x: &String| {
+                x.parse::<u64>()
+                    .map_err(|_| bad(format!("{x}: not satoshis")))
+            };
+            let mut plan = SignPlan::default();
+            let mut i = 0;
+            while i < a.len() {
+                match (a[i].as_str(), a.get(i + 1), a.get(i + 2), a.get(i + 3)) {
+                    ("in", Some(p), Some(addr), Some(v)) => {
+                        let path = super::proto::path(p).map_err(bad)?;
+                        let (spend, _) = script_types(&path).map_err(bad)?;
+                        let nonce = plan.inputs.len() as u32;
+                        let prev = funding_tx_to(addr, amount(v)?, Network::Main, nonce)
+                            .map_err(|e| bad(format!("{e}")))?;
+                        plan.inputs.push(PlanInput {
+                            path,
+                            script_type: spend,
+                            prev,
+                            prev_index: 0,
+                        });
+                        i += 4;
+                    }
+                    ("out", Some(addr), Some(v), _) => {
+                        plan.outputs.push(PlanOutput {
+                            address: Some(addr.clone()),
+                            path: None,
+                            amount: amount(v)?,
+                            script_type: "PAYTOADDRESS",
+                        });
+                        i += 3;
+                    }
+                    ("change", Some(p), Some(v), _) => {
+                        let path = super::proto::path(p).map_err(bad)?;
+                        let (_, pay) = script_types(&path).map_err(bad)?;
+                        plan.outputs.push(PlanOutput {
+                            address: None,
+                            path: Some(path),
+                            amount: amount(v)?,
+                            script_type: pay,
+                        });
+                        i += 3;
+                    }
+                    _ => return Err(bad(format!("at {:?}", a[i..].join(" ")))),
+                }
+            }
+            if plan.inputs.is_empty() || plan.outputs.is_empty() {
+                return Err(bad("no inputs or no outputs".into()));
+            }
+            for (n, inp) in plan.inputs.iter().enumerate() {
+                host.log(&format!(
+                    "sign-tx: input {n} spends made-up {}:0",
+                    inp.prev.txid_hex()
+                ));
+            }
+            let start = plan.sign_tx();
+            let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
+            s.sign = Some(plan);
+            s.send("SignTx", start).map_err(proto_err)
+        }
+        #[cfg(not(feature = "btc"))]
+        Command::TrezorSignTx(_) => Err(DriveError::Unsupported(
+            "trezor sign-tx: built without the `btc` feature".into(),
+        )),
         Command::TrezorAutoAck(on) => {
             d.attachment_mut::<Session>()
                 .ok_or_else(no_session)?
