@@ -3,8 +3,9 @@
 # With "abandon x11 about" restored, `SignMessage` with the first BIP-44
 # key. 2.6 and later show "SIGNING ADDRESS" with the address (CONTINUE),
 # then "CONFIRM MESSAGE" with the message (HOLD TO CONFIRM; 2.8.10 has a
-# plain button there). Before 2.6 the device shows only the message ("Sign
-# BTC message", 2.1: "Sign message") and its confirm button. The signature
+# plain button there). Before 2.6 the title is "Sign BTC message" (2.1:
+# "Sign message"); 2.4.3 shows "Confirm address:" then "Confirm message:",
+# 2.3 and 2.1 only the message, each with its confirm button. The signature
 # is checked twice, neither time by Trezor code: wltemu's own secp256k1
 # recovery and verification over the signed-message digest (`btc
 # message`), and Bitcoin Core's `verifymessage` on the RPC node

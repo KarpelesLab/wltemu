@@ -40,7 +40,7 @@ The four scenarios:
 | wallet | onboarding | restore | passphrase | signing | blocked on |
 |---|---|---|---|---|---|
 | Trezor Model One (T1B1) | **runs** (native) | **runs** (native) | **runs** (native) | **runs** (native: transaction and message) | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with its own BIP-39/32/secp256k1 and an RPC node |
-| Trezor Model T (T2T1) | **runs** (native, 2.13.1) | **runs** (native: the device's multi-tap keyboard) | next | next | — (regions binarised against their own background; touching letters learned as one glyph) |
+| Trezor Model T (T2T1) | **runs** (native, 2.6.4 – 2.13.1) | **runs** (native: the device's multi-tap keyboard; 2.1.8 – 2.13.1 but 2.5) | **runs** (native, 2.1.8 – 2.13.1 but 2.5) | **runs** (native: transaction and message, 2.1.8 – 2.13.1 but 2.5) | — (2.5.x draws its colours byte-swapped: open question in docs/wallets/trezor.md) |
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
 | Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | no board yet (rsemu 0.0.25 has the TrustZone U585, `stm32u585-tz`, and its DMA2D); OPTIGA |
 | Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |
@@ -67,29 +67,31 @@ read with a learned font.
 
 Results across releases: docs/wallets/trezor.md, *Scenarios*.
 
-## Trezor Model T (T2T1): next
+## Trezor Model T (T2T1): runnable
 
-Same bridge and the same host tool: the board's USB enumerates as the T1's
-does (`1209:53c1`, shared host in `wallet/usb.rs`), and trezorctl answers
-over UDP with no change (`get-features`, `device setup`). A scenario names
-the bootloader with `bootloader auto` (the version releases.json gives,
-fetched from data.trezor.io/bootloader/t2t1/). `scenarios/trezor-t2t1/
-onboarding.wlt` (draft) already runs on 2.13.1 through wallet creation, the
-backup intro, the three word pages (swipes) and "hold to confirm"
-(`touch x y 2500ms`), to the "Check wallet backup" quiz. What stops it is
-reading: the TFT's fonts are anti-aliased, so dark text on the light answer
-buttons breaks into fragments when binarised against the panel's black, and
-the page dots join the word lines unless kept out of the region. The next
-step is in the glyph matcher (binarise a bar against its own colour, which
-needs the frame's luminance kept beside the ink), not in the emulator. What
-differs from the T1 on the device side:
+`scenarios/trezor-t2t1/` (README there: prerequisites, commands, touch and
+timing, how to learn the font). Native: wltemu is the host (`trezor`
+steps), checks with its own BIP-39/32/secp256k1 (`btc`) and an RPC node
+(`rpc`). The stock bootloader each release names (`bootloader auto`); the
+touch screen driven by taps, swipes and "hold to confirm" (`touch x y
+2500ms`); the TFT read with a learned font, part by part (`region`, each
+binarised against its own background; letters that touch in the bold
+anti-aliased face learned as one glyph).
 
-| scenario | how it will be driven | needs (beyond the T1's) |
+| scenario | how it is driven | checked by |
 |---|---|---|
-| onboarding | `device setup`; taps on "Create wallet", the backup flow ("Hold to confirm" is a long press: `hold` with a touch, then `release`); the 12/24 words shown in pages; swipe up between pages | `swipe` in the driver (a touch that moves); a glyph font for the colour TFT (binarisation works on it; anti-aliased fonts need checking for exactness); the "Done" stall resolved |
-| restore | `device recover`: the **device** asks for the word count and then each word on its own touch keyboard (no host matrix): taps on the keyboard's keys by position, the word suggestion confirmed | the keyboard's layout read once from the screen (learned positions) |
-| passphrase | `set passphrase on`; the passphrase entered on the device's keyboard, or on the host (`-P`, as on the T1) | as above |
-| signing | as the T1: the outputs and fee pages swiped and confirmed with "Hold to confirm" | `hold`/swipe |
+| onboarding | `ResetDevice`; CREATE WALLET, the backup intro (tapped through until the first page of words), the 12 words read off three swiped pages, HOLD TO CONFIRM, then the backup check: the question ("Select word N of 12") and its three answers read, the right one tapped | `btc mnemonic`, `btc address` against the device's `GetAddress` |
+| restore | `RecoveryDevice`; the word count chosen, each "Type word N of 12" read and the word's first four letters typed on the device's multi-tap keyboard (`multitap`), the suggestion taken | the BIP-84/BIP-44 vector addresses and the account key (`btc address`, `btc xpub`) |
+| passphrase | `ApplySettings use_passphrase=true` confirmed by touch; `GetAddress`, the passphrase sent from the host (`PassphraseAck`); the device's display of it ("CONFIRM PASSPHRASE: TREZOR") read and confirmed | `btc address ... passphrase TREZOR` |
+| sign-message | `SignMessage`; the signing address and the message read and confirmed (held) | `btc message`, Bitcoin Core `verifymessage` |
+| sign-btc | `trezor sign-tx` (the session answers every `TxRequest`); the recipient, the amount, the total and the fee read and confirmed (the last held) | `btc tx` (BIP-143 sighash, ECDSA, outputs), Bitcoin Core `decoderawtransaction` |
+
+Releases before 2.6 have the older UI (other screens, a second tap per
+restored word); releases before 2.3 ask on the device where the passphrase
+is entered and use a passphrase-state exchange (wire ids 77/78) the
+schema lacks; the scenarios follow both (`repeat 1` / `break if not ...`
+as an if). Results across releases: docs/wallets/trezor.md, *Model T
+scenarios*.
 
 ## Trezor Safe 3 / 5 / 7
 

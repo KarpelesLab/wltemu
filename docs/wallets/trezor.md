@@ -214,6 +214,66 @@ counter is what the firmware waits on too long. Measured with the 60 Hz
 stand-in; since rsemu 0.0.25 TE is the ST7789's own (59.3 Hz at its reset
 timing, ST7789VW §9.2.18), not re-measured.
 
+### Model T scenarios
+
+`scenarios/trezor-t2t1/` (README there). Native, as the Model One's: wltemu
+is the host (`trezor` steps), the stock bootloader each release names
+(`bootloader auto`; for 2.1.1–2.5.3, which name none, the one 2.6.0 names,
+2.1.0), the touch screen tapped, swiped and held, the TFT read with a
+learned font, and every result checked by code that is not Trezor's
+(`btc` steps: wltemu's BIP-39/32, addresses, BIP-143 and secp256k1; `rpc`
+steps: Bitcoin Core on rpc.modchain.net, mainnet, read-only).
+
+On 2.13.1 (2026-12-06, rsemu 0.0.26, `seed 1`):
+
+| scenario | result | virtual time | what was checked |
+|---|---|---|---|
+| `onboarding.wlt` | **pass** | 27.0 s | `ResetDevice`; the 12 words read off three swiped pages; HOLD TO CONFIRM; the three backup-check questions read and answered; the words are a valid BIP-39 mnemonic deriving the `m/84h/0h/0h/0/0` address the device reports |
+| `restore.wlt` | **pass** | 74.5 s | "abandon ×11 about" typed on the device's multi-tap keyboard; the BIP-84/BIP-44 vector addresses and the BIP-84 account key, derived again by wltemu |
+| `passphrase.wlt` | **pass** | 76.8 s | "Turn on passphrase protection?" confirmed by touch; `TREZOR` sent from the host; "PASSPHRASE WALLET: The next screen shows your passphrase", then "CONFIRM PASSPHRASE: TREZOR" read and confirmed; the address is BIP-39's for that passphrase (`bc1qv5rmq0kt9yz3pm36wvzct7p3x6mtgehjul0feu`) |
+| `sign-message.wlt` | **pass** | 77.9 s | "SIGNING ADDRESS" with `1LqBGSKu…` and "CONFIRM MESSAGE" with the message read; HOLD TO CONFIRM; the signature recovers to the address (wltemu) and Bitcoin Core's `verifymessage` says `true` |
+| `sign-btc.wlt` | **pass** | 84.6 s | "RECIPIENT #1" (the address), "AMOUNT #1: 0.0009 BTC", "SUMMARY: Total amount 0.00091 BTC, Including fee 0.00001 BTC" read; HOLD TO CONFIRM; the session answered every `TxRequest`; the signature verifies against the spent output (BIP-143), the outputs match, Bitcoin Core decodes it |
+
+Across releases (`wltemu matrix --jobs 3`, every scenario on each release
+with its own bootloader):
+
+| firmware | bootloader | onboarding | restore | passphrase | sign-message | sign-btc |
+|---|---|---|---|---|---|---|
+| 2.8.10, 2.9.4, 2.10.0, 2.11.1, 2.12.5, 2.13.1 | 2.1.8 / 2.1.16 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.6.4, 2.7.2 | 2.1.4 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.5.3 | 2.1.0 | fail | fail | fail | fail | fail |
+| 2.3.6, 2.4.3 | 2.1.0 | fail | **pass** | **pass** | **pass** | **pass** |
+| 2.1.8 | 2.1.0 | fail | **pass** | **pass** | **pass** | **pass** |
+
+What differs, and how the scenarios follow it (each a `repeat 1` /
+`break if not <screen>` block, an if):
+
+- **2.6 and 2.7** draw the same screens as 2.8+ in other renderings of the
+  fonts (learned separately) and have one backup-intro screen fewer.
+- **Before 2.6** (the older UI): recovery asks "Select number of words"
+  with a Select button before the choice, "Enter recovery seed" before the
+  keyboard, and a tapped suggestion completes the word in a green box
+  that takes a second tap; the passphrase is shown as "Hidden wallet: Use
+  this passphrase? TREZOR"; a message is shown as "Sign BTC message" (2.4.3
+  shows "Confirm address:", then "Confirm message:"; 2.3 and 2.1 show
+  only the message);
+  "Confirm sending: 0.0009 BTC to" and the address on one screen, then
+  "Confirm transaction" with the total and the fee (Hold to confirm).
+- **Before 2.3** the device asks "Where do you want to enter your
+  passphrase?" (Device / Host). After a host `PassphraseAck` it sends a
+  message the 2.13.1 schema lacks, wire id 77 with 64 bytes, and waits
+  until the host answers wire id 78 (sent empty: `trezor send "#78"`, by
+  analogy with the request/ack pairs 41/42 and 26/27); then the address.
+- **Onboarding before 2.6**: the backup shows "Recovery seed: Write down
+  these 12 words" with an animated "Swipe" hint, so the screen never
+  settles and the flow differs from 2.6+; not scripted yet.
+- **2.5.3**: every screen is drawn with its colours wrong, consistently
+  with RGB565 pixels byte-swapped (the red cancel button shows blue, the
+  green confirm button dark red: `0xF800` read as `0x00F8`, `0x0560` as
+  `0x6005`), from the first recovery screen on; 2.4.3 and 2.6.4 on the
+  same bootloader are right. The text is then anti-aliased against other
+  colours and does not read with the learned glyphs. Open question below.
+
 ### Boot
 
 Two paths, chosen by the bootloader given (`WLTEMU_BOOTLOADER`, or
@@ -416,6 +476,11 @@ modelled.
 - Model One releases before 1.6.1 carry no bootloader, and the bootloaders
   they shipped with (1.2.x/1.3.x) are not published; 1.4.0 (carried by 1.6.1)
   is the oldest one available.
+- Model T 2.5.x draws with its RGB565 bytes swapped (above, *Model T
+  scenarios*). A guess to check [?]: 2.5 sets the ST7789's `RAMCTRL` (`B0h`)
+  `ENDIAN` bit (little-endian pixel data, ST7789V datasheet `RAMCTRL`) and
+  sends its pixels in that order, while rsemu records `B0h` as inert. If so
+  it is an rsemu `st77xx` fix (a generic part), not board glue.
 - Model T: what its boardloader really hands over (the stand-in's table is
   what bootloaders 2.0.2–2.1.16 were seen to need); why bootloaders 2.0.2 and
   2.0.3 stay on a black screen; what a bootloader leaves in SysTick for
