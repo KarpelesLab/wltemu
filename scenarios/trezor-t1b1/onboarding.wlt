@@ -16,8 +16,17 @@ trezor  start
 trezor  send   Initialize
 trezor  expect Features initialized=false within 10s
 trezor  send   ResetDevice strength=128 label=wltemu
-wait    screen ~ "create a new wallet?" within 30s
-press   right
+# 1.7 and later ask "create a new wallet?"; older releases go straight
+# to EntropyRequest.
+repeat  60
+  break if screen ~ "create a new wallet?"
+  break if trezor received EntropyRequest
+  run   500ms
+end
+repeat  1
+  break if trezor received EntropyRequest
+  press right
+end
 trezor  expect EntropyRequest within 30s
 trezor  send   EntropyAck entropy=hex:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 env     WORDS ""
@@ -42,8 +51,9 @@ btc     mnemonic "$WORDS" count 12
 btc     mnemonic "$CHECK" count 12
 trezor  send   Initialize
 trezor  expect Features initialized=true label=wltemu within 10s
-trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS
+# BIP-44 (legacy): every release can show it (1.5.x has no native segwit).
+trezor  send   GetAddress address_n=m/44h/0h/0h/0/0 script_type=SPENDADDRESS
 trezor  expect Address within 30s
 capture ADDR trezor address
-btc     address "$WORDS" m/84h/0h/0h/0/0 $ADDR
+btc     address "$WORDS" m/44h/0h/0h/0/0 $ADDR
 png     onboarded.png

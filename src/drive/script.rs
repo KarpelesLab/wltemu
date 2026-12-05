@@ -248,8 +248,9 @@ pub enum Source {
     /// its words of letters, space-separated (a numbered word list
     /// "1. live | 2. guess" reads "live guess").
     Screen(Option<Rect>, Option<usize>, TextMode),
-    /// `region A or B ...`: the first of these regions that reads with no
-    /// unknown glyph (and is not empty); else the first's text.
+    /// `region A or B ...`: the first of these regions that reads cleanly
+    /// (no unknown glyph; with `nospace`/`words`, letters and digits only)
+    /// and is not empty; else the first's text.
     FirstOf(Vec<Rect>, Option<usize>, TextMode),
     /// A host command's output: its last non-empty line, trimmed.
     HostOutput(String),
@@ -1360,7 +1361,14 @@ fn step(
                             let mut good = None;
                             for r in rs {
                                 let t = read_text(d, Some(*r), *line)?;
-                                if !t.trim().is_empty() && !t.contains(super::glyph::UNKNOWN) {
+                                // A word capture reads cleanly as letters only.
+                                let clean = match mode {
+                                    TextMode::Plain => !t.contains(super::glyph::UNKNOWN),
+                                    _ => {
+                                        t.chars().all(|c| c.is_alphanumeric() || c.is_whitespace())
+                                    }
+                                };
+                                if !t.trim().is_empty() && clean {
                                     good = Some(t);
                                     break;
                                 }
@@ -1717,7 +1725,24 @@ fn sig_base64(s: &str) -> String {
 /// - `btc message ADDRESS SIGNATURE MESSAGE`: a valid signed message.
 fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), DriveError> {
     use super::btc::{self, Network};
-    let a: Vec<String> = args.iter().map(|x| st.expand(x)).collect();
+    let mut a: Vec<String> = args.iter().map(|x| st.expand(x)).collect();
+    // The mnemonic as read off a screen: lower case (1.5.x Model One
+    // firmware shows words in capitals, whose I is the bitmap of the bold
+    // l, so a word read in capitals means I by l).
+    if matches!(a[0].as_str(), "mnemonic" | "address" | "xpub") && a.len() > 1 {
+        a[1] = a[1]
+            .split_whitespace()
+            .map(|w| {
+                if w.chars().any(char::is_uppercase) {
+                    w.replace('l', "I").to_lowercase()
+                } else {
+                    w.to_string()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    let a = a;
     let opt = |k: &str| -> String {
         a.iter()
             .position(|x| x == k)

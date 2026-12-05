@@ -124,34 +124,42 @@ reaches its home screen after ~3 s of virtual time, ~20 s of host time;
 ### Scenarios: real work, end to end
 
 `scenarios/trezor-t1b1/` (README there; plan for every wallet in
-docs/scenarios.md). Stock firmware, its stock bootloader, trezorctl 0.20.2
-over the UDP bridge (`bridge udp:0`), the buttons pressed by the script, the
-OLED read with a learned glyph font, and every result checked by software
-that is not Trezor's (embit, a secp256k1 of our own, Bitcoin Core).
+docs/scenarios.md). Stock firmware and its stock bootloader, with wltemu as
+the host: the wire protocol spoken natively (`trezor` steps, *Wire
+protocol* below), the buttons pressed by the script, the OLED read with a
+learned glyph font, and every result checked by code that is not Trezor's:
+wltemu's own BIP-39/32, addresses and secp256k1 (`btc` steps) and Bitcoin
+Core over JSON-RPC (`rpc` steps). No host tool is installed.
 
-On 1.14.3 (2026-12-05, rsemu 0.0.24, `seed 1`):
+On 1.14.3 (2026-12-06, rsemu 0.0.26, `seed 1`):
 
-| scenario | result | virtual time | what was checked |
-|---|---|---|---|
-| `onboarding.wlt` | **pass** | 17.8 s | `device setup` generated a seed on the device; both passes of the 12 words read off the OLED agree; they are a valid BIP-39 mnemonic and derive the `m/84h/0h/0h/0/0` address the device reports |
-| `restore.wlt` | **pass** | 25.3 s | "abandon ×11 about" through the matrix recovery (about 50 grids read and answered); the BIP-84/BIP-44 vector addresses and the BIP-84 account zpub; embit derives the same |
-| `passphrase.wlt` | **pass** | 28.7 s | "enable passphrase protection?" confirmed on the device; `TREZOR` typed on the host, the device's "Access hidden wallet?" and its display of `TREZOR` read and confirmed; the address is the BIP-39 vector's `1PEha8dk5Me5J1rZWpgqSt5F4BroTBLS5y` (embit agrees), not the empty passphrase's `1LqBGSKu…` |
-| `sign-btc.wlt` | **pass** | 26.5 s | regtest: the payment screen ("1 REGTEST to" and the address) and the fee screen read and confirmed; Bitcoin Core `testmempoolaccept` allowed it and mined it; embit verified the outputs, the fee and the witness signature against the spent key |
-| `sign-message.wlt` | **pass** | 26.1 s | the address screen read and confirmed; the compact signature recovers to `1LqBGSKu…` over the message (tools/verify.py) |
-
-Across releases (`wltemu matrix`, `restore.wlt`, 12 jobs):
-
-| firmware | result | why |
+| scenario | result | what was checked |
 |---|---|---|
-| 1.9.4 – 1.14.3 (16 releases) | **pass** | the whole restore, vector addresses and zpub |
-| 1.8.0 – 1.9.3 | fail on 0.0.24: the device never answers `PINGPING` | the storage failure of rsemu#107 stopped the firmware before USB. Fixed in 0.0.25 (they boot and enumerate, version matrix above); the scenario not re-run yet |
-| 1.5.0 – 1.7.3 | fail: no "recover the device?" | the firmware boots, enumerates and answers `Initialize` with `Features` over the bridge, but trezorlib refuses it: "Your Trezor firmware is out of date" (0.20.2, and 0.12.4 too). A host-tool limit, not the emulator |
-| 1.3.6 – 1.4.2 | fail: `wait-for-emulator` times out | USB stays soft-disconnected (the open question above) |
+| `onboarding.wlt` | **pass** | `ResetDevice` generated a seed on the device; both passes of the 12 words read off the OLED agree; a valid BIP-39 mnemonic deriving the `m/44h/0h/0h/0/0` address the device reports |
+| `restore.wlt` | **pass** | "abandon ×11 about" through the matrix recovery (`trezor matrix`, each grid read and answered); the BIP-84/BIP-44 vector addresses shown and confirmed on the OLED; the zpub derived again; the node's `validateaddress` |
+| `passphrase.wlt` | **pass** | "enable passphrase protection?" confirmed on the device; `TREZOR` sent on `PassphraseRequest`; the address is the one BIP-39's seed for it derives |
+| `sign-btc.wlt` | **pass** | a P2WPKH spend from a made-up previous transaction (never broadcast); the output address and amount, the total and the fee read on the OLED and confirmed; the signature verified (BIP-143, ECDSA) against the spent output, the outputs compared, `decoderawtransaction` on the node |
+| `sign-message.wlt` | **pass** | the signature verified by wltemu (public-key recovery) and by Bitcoin Core's `verifymessage` |
+
+Across all 38 releases (`wltemu matrix --versions all`, 2026-12-06):
+
+| scenario | passes | fails, and why |
+|---|---|---|
+| `sign-message.wlt` | 1.5.0 – 1.14.3 (34) | 1.3.6 – 1.4.2: USB stays soft-disconnected (the open question above) |
+| `onboarding.wlt` | 1.5.0 – 1.14.3 (34) | 1.3.6 – 1.4.2 |
+| `restore.wlt` | 1.6.1 – 1.14.3 (30) | 1.5.x: no native segwit, so the BIP-84 address screen never comes; 1.6.0: the legacy address screen is laid out differently (not chased); 1.3.6 – 1.4.2 |
+| `passphrase.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: `Failure: Can't encode address` (BIP-84); 1.3.6 – 1.4.2 |
+| `sign-btc.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: no native segwit; 1.3.6 – 1.4.2 |
+
+Screens that differ between releases are handled in the scenarios: the
+recovery's "recover the device?" (1.6.1+), "create a new wallet?" (1.7+),
+the fee screen's wording (1.12+), and the backup word drawn on a bar (1.10+),
+large on the panel (1.6 – 1.9) or in capitals (1.5.x).
 
 What the scenarios found about the emulation: nothing wrong on the Model
 One. USB enumeration, the interrupt endpoints, the TRNG, flash storage
 (settings, the seed, passphrase protection surviving across commands) and
-the OLED all behaved as the firmware and trezorctl expect, through flows of
+the OLED all behaved as the firmware and the host expect, through flows of
 several hundred USB packets. On rsemu 0.0.25 screen swipes ran about 60×
 slower than real time (a scheduler round per SCK half-period, rsemu#124);
 since 0.0.26 a wired SPI frame is one event and swipes cost no more than
