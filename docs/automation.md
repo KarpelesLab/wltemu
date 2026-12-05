@@ -443,12 +443,15 @@ target/release/wltemu serve --scenarios scenarios     # http://127.0.0.1:8080/?v
 
 A run goes through the same code as `wltemu script`: the CLI loads the file,
 resolves `image` (`fw:` from the firmware cache), `bootloader` and `font`,
-builds the wallet (`open_driver`) and a `DirHost` for its host commands
-(`src/bin/wltemu/serve.rs`, over `serve::run::Scenarios`); the server runs
-it with `script::run_observed` on a thread of its own and streams what its
+builds the wallet (`drive::runner::open_driver`) and a `DirHost` for its
+host commands (`src/bin/wltemu/serve.rs`, over `serve::run::Scenarios`); the
+server runs it with `drive::runner::execute` (which calls
+`script::run_observed`) on a thread of its own and streams what its
 `Observer` (steps, variables), a `Watch` on the driver (the screen, the
 clock, every 10 ms of virtual time) and a proxy of the `Host` (log lines,
-files, process output) see. Host commands run in the scenario's directory,
+files, process output) see. The browser-only build runs the same
+`execute` in the tab (below, *In the browser*), so both front ends send the
+same messages. Host commands run in the scenario's directory,
 and files go to `--runs-dir DIR/<run id>/` (default: `wltemu-runs-<pid>`
 in the system's temporary directory), as `wltemu script --out` would put
 them, plus `final.png` and `report.json`.
@@ -468,7 +471,8 @@ Requests, on the session's WebSocket (src/serve/session.rs has the rest):
 
 | call | args | answer |
 |---|---|---|
-| `scenarios` | | `[{path, title, model, image, steps, hostSteps, error}]`; `title` is the file's first comment line, `hostSteps` whether it has `host`/`bridge` steps (which only a server can run), `error` why it does not parse |
+| `scenarios` | | `[{path, title, model, image, font, bootloader, steps, hostSteps, error}]` (`drive::library::Listing`); `title` is the file's first comment line, `hostSteps` whether it has `host`/`bridge` steps (which only a server can run), `error` why it does not parse |
+| `bootloaderAuto` | `{model, note}` | the file of Trezor's data tree (`bootloader/t2t1/bootloader-t2t1-2.1.16.bin`) that `bootloader auto` means for a release whose listing note is `note` (`firmware::sources::trezor_bootloader_auto`); the device view uses it to boot a Model T release on its stock bootloader |
 | `scenario` | `{path}` | its text |
 | `runScenario` | `{path, image?, upload?, seed?, speed?}` | `{run: <id>}`. `image`: `"fw:<version>[:factory]"` instead of the scenario's; `upload: true`: the binary message sent just before is the image; `seed`: a decimal string (u64) replacing the scenario's `seed`; `speed`: virtual seconds per wall second, 0 (default) = as fast as the host goes. One run per session at a time; it closes the interactive wallet |
 | `stopScenario` | | `null`; the run ends within 10 ms of virtual time (or before its next step) with `done`, its current step failed as `stopped: by the front end` |
@@ -497,10 +501,65 @@ caused it, opened into its field tree), and the data pane lists the `btc` /
 `rpc` checks, green when they pass and red with the reason when they fail.
 
 The page's side is `web/src/scenarios.js`: a *transport* (`ServerScenarios`
-over this protocol; the browser-only build has none yet) and `applyEvent`,
-which folds these messages into what the panel shows. Scenarios without host
-steps could run in the tab on the wasm build as another transport with the
-same events; that is not done.
+over this protocol, `WasmScenarios` in the browser-only build) and
+`applyEvent`, which folds these messages into what the panel shows,
+whichever transport produced them.
+
+### In the browser
+
+The browser-only build (GitHub Pages) runs scenarios in the tab, with no
+server: open the **scenarios** tab, pick one, run it. What it runs:
+
+- **The repository's `scenarios/` tree**, bundled into the page at build
+  time (`web/vite.config.js`, the `virtual:wltemu-scenarios` module:
+  `{path: text}` for every `.wlt` and `.inc`). The library's
+  `drive::library::Bundle` lists it and resolves `include` from it, relative
+  to the including file, never outside the tree.
+- **The image** from the same published sources and checks as the firmware
+  panel (`fw:<version>`: Trezor's manifest, Coinkite's signed list, GitHub
+  releases), or a file the user uploads; downloads are kept in the
+  browser's Cache Storage, so a second run fetches nothing. `bootloader
+  auto` fetches the file the library names for the release
+  (`firmware::sources::trezor_bootloader_auto`, the rule `wltemu script`
+  follows: the bootloader the manifest names, or for a release naming none
+  the one the nearest later release names) from Trezor's data tree (the
+  `trezor/data` GitHub mirror, then data.trezor.io). Image and bootloader
+  paths relative to the scenario are not bundled: give `fw:` or upload.
+- **The glyph font**: `font trezor-t1b1.glyphs` names templates learned from
+  renders of the vendor's fonts, which are not in the repository and not in
+  the page. The panel says when the selected scenario needs one, and the
+  user picks the file once (from `~/.local/share/wltemu/glyphs/`, or
+  wherever `wltemu glyphs learn` wrote it); it is kept in the browser's
+  local storage under the scenario's name for it, and never sent anywhere.
+  A run without it fails before booting, saying which font it needs.
+- **The host** is `drive::library::BundleHost`: files the run saves (`png`,
+  `final.png`, `report.json`) stay in memory and are shown inline (object
+  URLs); `host` and `bridge` steps are refused with a message saying where
+  they run (`wltemu script`, or a local `wltemu serve`), and the panel marks
+  such scenarios `host` and does not offer to run them. `rpc` steps work:
+  the request goes out as a synchronous `XMLHttpRequest` from the worker, to
+  a node that allows browsers (`rpc.modchain.net` answers CORS); a node that
+  does not fails the step with "no answer (offline, or ... CORS)".
+
+The runner is synchronous (a step blocks until it is done), so the page runs
+it in a **Web Worker** (`web/src/scenario-worker.js`) with its own instance
+of the module (compiled once, posted to the worker): the tab stays
+responsive and the screen updates live. The worker stages the inputs
+(`wltemu_stage`: bundle files, image, boot code, font) and calls
+`wltemu_scenario_run({id, path, image, seed, speed})`, which runs
+`drive::runner::execute` and returns when the run is over; the messages
+above, the screens and the files leave through the module's `wltemu_host`
+imports (`event`, `done`, `frame`, `file`, `now`, `post`/`take`) and are
+posted to the page. The wall clock (`now`, `performance.now()`) only paces
+and throttles, as on the server. **Stop** terminates the worker: the page
+ends the run itself with `done` (`cancelled: true`), since a blocked worker
+cannot be asked. Listing and the `bootloader auto` question are
+`wltemu_scenario({"call": "list" | "bootloader", ...})` on the page's own
+instance (`src/wasm/scenarios.rs`).
+
+The wasm interpreter is slower than native: the Model One onboarding
+(17.5 s virtual) takes about 80 s in headless Chrome on an Apple M-series
+machine, the Model T's (27 s virtual) about 150 s.
 
 ## The Trezor host panel
 

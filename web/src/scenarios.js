@@ -3,24 +3,30 @@
 //
 //   ServerScenarios  `wltemu serve` runs them natively, with host tools, and
 //                    streams the screen and progress over its WebSocket
-//   Unavailable      the browser-only build: nothing to run yet. Scenarios
-//                    without host steps (`hostSteps: false` in the listing)
-//                    could later run in the tab on the wasm build, as a third
-//                    transport with the same shape.
+//   WasmScenarios    the browser-only build: the scenarios bundled into the
+//                    page (vite.config.js), run in this tab by the same
+//                    runner, in a Web Worker (src/scenario-worker.js);
+//                    `host` and `bridge` steps cannot run here
 //
 // A transport has `kind`, `available`, `reason` (when not available), and
-//   list()                    -> [{path, title, model, image, steps, hostSteps, error}]
+//   list()                    -> [{path, title, model, image, font, bootloader,
+//                                  steps, hostSteps, error}]
 //   source(path)              -> the scenario's text
 //   start(path, opts, sink)   -> the run id; opts {image, bytes, seed, speed};
 //                                then sink.event(msg) for each run message
 //                                and sink.frame(f) for each screen
 //   stop()                    -> ask the run to stop (it ends with `done`)
-//   url(path)                 -> an absolute URL for a run file's `url`
+//   fileUrl(file)             -> a URL to show a run file (`file` message)
+//   needsFont                 -> whether the page must supply glyph fonts
 //
 // The run messages are the server's `{"push":"run",...}` pushes, documented
 // in docs/automation.md (`wire` among them: each Trezor message the run's
 // session sends or receives); `newRun` / `applyEvent` fold them into what the
 // panel shows, whichever transport produced them.
+
+import bundle from "virtual:wltemu-scenarios";
+import { download, listVersions, trezorDataFile } from "./firmware/index.js";
+import { getFont } from "./fonts.js";
 
 export class ServerScenarios {
   kind = "server";
@@ -73,12 +79,174 @@ export class ServerScenarios {
     return this.b.stopScenario();
   }
 
-  url(path) {
-    return new URL(path, this.b.httpBase).href;
+  fileUrl(f) {
+    return `${new URL(f.url, this.b.httpBase).href}${f.v ? `?v=${f.v}` : ""}`;
   }
 
   dispose() {
     for (const off of this.#off) off();
+  }
+}
+
+/**
+ * In-tab runs on the wasm build. Before the worker starts, the page gathers
+ * what the CLI would find on disk: the image (`fw:<version>` from the same
+ * published sources and checks as the firmware panel, or an upload), the
+ * bootloader (`bootloader auto`: the file the library names for the
+ * release, from Trezor's data tree), and the glyph font (stored in this
+ * browser, src/fonts.js).
+ */
+export class WasmScenarios {
+  kind = "wasm";
+  available = true;
+  needsFont = true;
+  #worker = null;
+  #sink = null;
+  #id = 0;
+  #urls = new Map();
+  #list = null;
+
+  /** `models`: a function answering the catalog (it loads after the panel may mount). */
+  constructor(backend, models) {
+    this.b = backend;
+    this.models = models;
+  }
+
+  async list() {
+    this.#list = this.b.scenarioCall({ call: "list", bundle });
+    return this.#list;
+  }
+
+  async source(path) {
+    const t = bundle[path];
+    if (t === undefined) throw new Error(`${path}: not in this page's bundle`);
+    return t;
+  }
+
+  async #listing(path) {
+    const l = (await (this.#list ?? this.list())).find((x) => x.path === path);
+    if (!l) throw new Error(`${path}: not in this page's bundle`);
+    if (l.error) throw new Error(l.error);
+    return l;
+  }
+
+  /** The published version `spec` (`fw:<v>[:factory]`) names, from the model's sources. */
+  async #published(model, spec) {
+    const m = /^fw:(.+?)(:factory)?$/.exec(spec);
+    if (!m) {
+      throw new Error(`image ${JSON.stringify(spec)}: image files are not bundled with the page; give fw:<version>, or upload the image`);
+    }
+    const label = m[2] ? `${m[1]} (factory)` : m[1];
+    const errors = [];
+    for (const src of model.firmware) {
+      try {
+        const v = (await listVersions(model, src)).find((x) => x.label === label);
+        if (v) return v;
+      } catch (e) {
+        errors.push(e.message);
+      }
+    }
+    throw new Error(`${model.id}: no published image ${m[1]}${errors.length ? ` (${errors.join("; ")})` : ""}`);
+  }
+
+  async start(path, opts, sink) {
+    if (this.#worker) throw new Error("a scenario is running; stop it first");
+    const id = ++this.#id;
+    this.#sink = sink;
+    for (const u of this.#urls.values()) URL.revokeObjectURL(u);
+    this.#urls.clear();
+    sink.event({ push: "run", run: id, event: "preparing", path });
+    try {
+      const l = await this.#listing(path);
+      if (l.hostSteps) throw new Error("this scenario has host or bridge steps, which need a local `wltemu serve` (or `wltemu script`)");
+      const model = this.models().find((m) => m.id === l.model);
+      if (!model) throw new Error(`${l.model}: not in this build's catalog`);
+      // The font first: it is the one thing the user may have to supply.
+      let font = null;
+      if (l.font) {
+        font = getFont(l.font);
+        if (font == null) throw new Error(`this scenario reads the screen with the glyph font ${l.font}, which is not in this browser yet: choose the file in the font box (learned with \`wltemu glyphs learn\`; not shipped with the page)`);
+      }
+      let image;
+      let label;
+      let version = null;
+      if (opts.bytes) {
+        image = opts.bytes;
+        label = "uploaded image";
+      } else {
+        const spec = opts.image || l.image;
+        if (!spec) throw new Error("no image: the scenario names none; give fw:<version> or upload one");
+        version = await this.#published(model, spec);
+        image = await download(version);
+        label = version.label;
+      }
+      let boot = null;
+      const b = l.bootloader;
+      if (b === "none" || b === "direct") boot = new Uint8Array(0);
+      else if (b === "auto") {
+        if (!version) throw new Error("`bootloader auto` needs a published image (fw:<version>), not an upload");
+        boot = await download(trezorDataFile(await this.b.bootloaderAuto(model.id, version.note)));
+      } else if (b) throw new Error(`bootloader ${b}: files are not bundled with the page`);
+      if (this.#id !== id) return id; // stopped while fetching
+      const req = { id, path, image: label, seed: opts.seed || null, speed: Number(opts.speed) || 0 };
+      const files = {};
+      for (const [p, t] of Object.entries(bundle)) if (p.endsWith(".wlt") || p.endsWith(".inc")) files[p] = t;
+      const w = new Worker(new URL("./scenario-worker.js", import.meta.url), { type: "module" });
+      this.#worker = w;
+      let gen = 0;
+      w.onmessage = ({ data: m }) => {
+        if (this.#worker !== w) return;
+        if (m.type === "event") {
+          this.#sink?.event(m.msg);
+          if (m.msg.event === "done") this.#finish();
+        } else if (m.type === "frame") {
+          this.#sink?.frame({ width: m.width, height: m.height, rgba: m.rgba, generation: ++gen });
+        } else if (m.type === "file") {
+          const old = this.#urls.get(m.name);
+          if (old) URL.revokeObjectURL(old);
+          const type = m.name.endsWith(".png") ? "image/png" : m.name.endsWith(".json") ? "application/json" : "application/octet-stream";
+          this.#urls.set(m.name, URL.createObjectURL(new Blob([m.bytes], { type })));
+        } else if (m.type === "crash") {
+          this.#done(id, { error: m.error });
+        } else if (m.type === "end") {
+          this.#finish();
+        }
+      };
+      w.onerror = (ev) => this.#done(id, { error: `the run's worker failed: ${ev.message}` });
+      w.postMessage({ module: this.b.module, files, image, boot, font, req });
+    } catch (e) {
+      this.#done(id, { error: e.message });
+    }
+    return id;
+  }
+
+  /** End the run from this side (stopped, crashed, failed to prepare). */
+  #done(id, extra) {
+    if (this.#id !== id || !this.#sink) return;
+    this.#sink.event({ push: "run", run: id, event: "done", passed: false, ...extra });
+    this.#finish();
+  }
+
+  #finish() {
+    this.#worker?.terminate();
+    this.#worker = null;
+    this.#sink = null;
+  }
+
+  async stop() {
+    // The runner cannot be interrupted from outside its thread: end the
+    // worker, and the run with it.
+    this.#done(this.#id, { cancelled: true, error: "stopped" });
+    this.#id += 1; // a preparation still fetching gives up
+  }
+
+  fileUrl(f) {
+    return this.#urls.get(f.name) ?? "";
+  }
+
+  dispose() {
+    this.#finish();
+    for (const u of this.#urls.values()) URL.revokeObjectURL(u);
   }
 }
 
@@ -100,18 +268,17 @@ export class Unavailable {
     throw new Error(this.reason);
   }
   async stop() {}
-  url(path) {
-    return path;
+  fileUrl() {
+    return "";
   }
   dispose() {}
 }
 
 /** The transport for this backend. */
-export function scenarioTransport(backend) {
+export function scenarioTransport(backend, models) {
   if (backend?.kind === "server") return new ServerScenarios(backend);
-  return new Unavailable(
-    "Scenario runs need a local `wltemu serve`: the scenarios, their firmware and host tools live on your machine. Running scenarios without host steps in this tab is planned.",
-  );
+  if (backend?.kind === "wasm" && backend.e.wltemu_scenario_run) return new WasmScenarios(backend, models);
+  return new Unavailable("This wltemu.wasm predates in-tab scenario runs; rebuild it, or use a local `wltemu serve`.");
 }
 
 const WIRE_MAX = 5000;

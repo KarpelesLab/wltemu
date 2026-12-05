@@ -9,18 +9,37 @@
 const utf8 = new TextDecoder();
 const enc = new TextEncoder();
 
+// The module's imports (`wltemu_host`, src/wasm/scenarios.rs) carry a
+// scenario run's messages out of a worker's instance
+// (src/scenario-worker.js). The interactive instance in this tab never runs
+// a scenario, so here they only have to exist.
+const NO_HOST = {
+  wltemu_host: {
+    event() {},
+    done() {},
+    frame() {},
+    file() {},
+    now: () => performance.now(),
+    post: () => -1,
+    take() {},
+  },
+};
+
 export class WasmBackend {
   kind = "wasm";
 
-  constructor(instance) {
+  constructor(instance, module) {
     this.e = instance.exports;
+    // Kept for scenario runs: a worker instantiates its own copy from it.
+    this.module = module;
   }
 
   static async load(url = `./wltemu.wasm?v=${__WLTEMU_WASM_HASH__}`) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
-    const { instance } = await WebAssembly.instantiateStreaming(res, {});
-    return new WasmBackend(instance);
+    const module = await WebAssembly.compileStreaming(res);
+    const instance = await WebAssembly.instantiate(module, NO_HOST);
+    return new WasmBackend(instance, module);
   }
 
   // Views are made fresh from memory.buffer every time: a memory that grows
@@ -52,12 +71,34 @@ export class WasmBackend {
     return JSON.parse(this.#withBytes(bytes, (p, n) => this.#result(this.e.wltemu_inspect(p, n))));
   }
 
-  async open(modelId, bytes) {
+  /** Boot `bytes` on `modelId`; `boot`, if given, is the bootloader to run it on. */
+  async open(modelId, bytes, boot) {
     const id = enc.encode(modelId);
     const len = this.#withBytes(id, (ip, il) =>
-      this.#withBytes(bytes, (bp, bl) => this.e.wltemu_open(ip, il, bp, bl)),
+      this.#withBytes(bytes, (bp, bl) =>
+        boot
+          ? this.#withBytes(boot, (op, ol) => this.e.wltemu_open_boot(ip, il, bp, bl, op, ol))
+          : this.e.wltemu_open(ip, il, bp, bl),
+      ),
     );
     return JSON.parse(this.#result(len));
+  }
+
+  /**
+   * The scenarios tab's questions (src/wasm/scenarios.rs `call`):
+   * `{call: "list", bundle}` -> listings, `{call: "bootloader", model, note}`
+   * -> the path `bootloader auto` means in Trezor's data tree.
+   */
+  scenarioCall(req) {
+    if (!this.e.wltemu_scenario) throw new Error("this wltemu.wasm predates in-tab scenario runs; rebuild it");
+    const r = JSON.parse(this.#withBytes(enc.encode(JSON.stringify(req)), (p, n) => this.#result(this.e.wltemu_scenario(p, n))));
+    if ("error" in r) throw new Error(r.error);
+    return r.ok;
+  }
+
+  /** The file of Trezor's data tree `bootloader auto` means for a release with listing note `note`. */
+  async bootloaderAuto(modelId, note) {
+    return this.scenarioCall({ call: "bootloader", model: modelId, note });
   }
 
   // -- the running session (one at a time) ----------------------------------
@@ -230,8 +271,16 @@ export class WsBackend {
 
   version() { return this.#call("version"); }
   catalog() { return this.#call("catalog"); }
+  bootloaderAuto(modelId, note) { return this.#call("bootloaderAuto", { model: modelId, note }); }
   inspect(bytes) { return this.#call("inspect", {}, bytes); }
-  open(modelId, bytes) { return this.#call("open", { model: modelId }, bytes); }
+  /** As WasmBackend.open: `boot` travels in front of the image, `boot: n` says where it ends. */
+  open(modelId, bytes, boot) {
+    if (!boot) return this.#call("open", { model: modelId }, bytes);
+    const both = new Uint8Array(boot.length + bytes.length);
+    both.set(boot);
+    both.set(bytes, boot.length);
+    return this.#call("open", { model: modelId, boot: boot.length }, both);
+  }
 
   close() {
     this.#frame = null;

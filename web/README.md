@@ -19,9 +19,12 @@ rectangles), speed and entropy counters, and the page only renders them
 | Path | |
 |---|---|
 | `src/backend.js` | the two transports; the whole JS side of the wasm ABI |
-| `src/firmware.js` | version listings and downloads per firmware source (docs/firmware.md) |
+| `src/firmware/` | version listings and downloads per firmware source (docs/firmware.md), downloads kept in Cache Storage |
 | `src/App.vue` | layout, the event console |
-| `src/scenarios.js` | scenario runs behind a transport (the server's, for now), and the fold of their events into what the panel shows |
+| `src/scenarios.js` | scenario runs behind a transport (`ServerScenarios` over `wltemu serve`, `WasmScenarios` in the tab), and the fold of their events into what the panel shows |
+| `src/scenario-worker.js` | the Web Worker an in-tab scenario run happens in (its own instance of the module) |
+| `src/fonts.js` | glyph fonts the user picked for in-tab runs, kept in local storage |
+| `virtual:wltemu-scenarios` | the repository's `scenarios/` texts, bundled at build time (`vite.config.js`) |
 | `src/components/` | `ModelList`, `DeviceFace`, `FirmwarePanel`, `HardwareSheet`, `ScenarioPanel` (the scenarios tab) |
 | `public/wltemu.wasm` | *not committed*: copy the cargo build product in |
 
@@ -55,8 +58,24 @@ literal only, and a WebSocket only from the origin it served the page from.
 The **scenarios** tab (`?view=scenarios`) runs the end-to-end scenarios
 under `--scenarios DIR` (default `scenarios/`) on the server and shows them
 live: the screen, the steps, host output, captured variables, screenshots and
-the report (docs/automation.md, "Scenarios from the web UI"). The browser-only
-build lists none: scenarios need the server for now.
+the report (docs/automation.md, "Scenarios from the web UI").
+
+The browser-only build runs the same tab without a server: the repository's
+scenarios are bundled into the page, and the same runner runs them in a Web
+Worker (docs/automation.md, *In the browser*). Firmware comes from the
+published sources (`fw:<version>`, and `bootloader auto` for the Model T)
+or an upload. Scenarios that read the screen need their glyph font, which is
+learned from vendor renders and so not shipped: the panel asks for the file
+once and keeps it in the browser. `host`/`bridge` steps need the server.
+To try it locally:
+
+```sh
+# after the Build steps above (wltemu.wasm in public/, npm run build)
+cd dist && python3 -m http.server 8000
+# http://127.0.0.1:8000/?view=scenarios&scenario=trezor-t1b1/onboarding.wlt
+# choose ~/.local/share/wltemu/glyphs/trezor-t1b1.glyphs in the font box, run
+```
+
 To work on the UI with Vite's dev server against a native emulator:
 
 ```sh

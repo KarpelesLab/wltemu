@@ -134,7 +134,7 @@ watch(view, (v) => {
   history.replaceState(null, "", u);
 });
 
-async function onImage({ name, bytes }) {
+async function onImage({ name, bytes, boot }) {
   if (!model.value) return;
   say(`${name}: ${bytes.length.toLocaleString()} bytes`);
   const report = await backend.value.inspect(bytes);
@@ -143,7 +143,7 @@ async function onImage({ name, bytes }) {
     return report;
   }
   if (running.value) stop();
-  const res = await backend.value.open(model.value.id, bytes);
+  const res = await backend.value.open(model.value.id, bytes, boot);
   if (res.error) {
     live.value = false;
     say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");
@@ -212,7 +212,7 @@ function onInput(ev) {
 
       <aside class="side">
         <template v-if="model">
-          <FirmwarePanel :model="model" :key="model.id" :on-image="onImage" @log="say" />
+          <FirmwarePanel :model="model" :backend="backend" :key="model.id" :on-image="onImage" @log="say" />
           <HardwareSheet :model="model" />
         </template>
       </aside>

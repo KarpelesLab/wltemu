@@ -4,6 +4,7 @@ import DeviceFace from "./DeviceFace.vue";
 import EntropyLeds from "./EntropyLeds.vue";
 import WireLog from "./WireLog.vue";
 import { applyEvent, newRun, scenarioTransport } from "../scenarios.js";
+import { getFont, putFont, removeFont } from "../fonts.js";
 
 // End-to-end scenarios (`.wlt`, docs/automation.md) run from the page: pick
 // one, start it, and watch the screen, each step, the log and what it
@@ -12,7 +13,7 @@ import { applyEvent, newRun, scenarioTransport } from "../scenarios.js";
 const props = defineProps({ backend: Object, models: Array });
 const emit = defineEmits(["log"]);
 
-const t = scenarioTransport(props.backend);
+const t = scenarioTransport(props.backend, () => props.models);
 const list = ref([]);
 const listError = ref("");
 const selected = ref(new URLSearchParams(location.search).get("scenario") ?? "");
@@ -26,6 +27,9 @@ const upload = shallowRef(null);
 const seed = ref("");
 const pace = ref("0");
 const stepsEl = ref(null);
+// Glyph fonts this browser holds (in-tab runs): bumped when one is stored.
+const fontsTick = ref(0);
+const fontError = ref("");
 const logEl = ref(null);
 
 const item = computed(() => list.value.find((s) => s.path === selected.value) ?? null);
@@ -39,6 +43,10 @@ const groups = computed(() => {
   }
   return [...g];
 });
+// The font the selected scenario reads the screen with, and whether this
+// browser has it (in-tab runs only: the server reads its own disk).
+const fontName = computed(() => (t.needsFont ? item.value?.font ?? null : null));
+const fontStored = computed(() => fontsTick.value >= 0 && !!fontName.value && getFont(fontName.value) != null);
 const modelId = computed(() => run.value?.model ?? item.value?.model ?? null);
 const model = computed(() => props.models.find((m) => m.id === modelId.value) ?? null);
 const active = computed(() => run.value && run.value.phase !== "done");
@@ -146,7 +154,27 @@ async function scrollTo(el, sel) {
 }
 
 function fileUrl(f) {
-  return `${t.url(f.url)}${f.v ? `?v=${f.v}` : ""}`;
+  return t.fileUrl(f);
+}
+
+// Store the picked file as the scenario's font, under the name it uses.
+async function pickFont(ev) {
+  const f = ev.target.files?.[0];
+  ev.target.value = "";
+  fontError.value = "";
+  if (!f || !fontName.value) return;
+  try {
+    putFont(fontName.value, await f.text());
+    emit("log", `glyph font ${fontName.value} stored in this browser (from ${f.name})`);
+  } catch (e) {
+    fontError.value = e.message;
+  }
+  fontsTick.value += 1;
+}
+
+function forgetFont() {
+  removeFont(fontName.value);
+  fontsTick.value += 1;
 }
 
 onMounted(refresh);
@@ -164,6 +192,7 @@ onBeforeUnmount(() => {
         <button class="mini" title="list again" @click="refresh">↻</button>
       </div>
       <p v-if="!t.available" class="dim note">{{ t.reason }}</p>
+      <p v-else-if="t.kind === 'wasm'" class="dim note">The repository's scenarios, run in this tab. Those marked <span class="tagm">host</span> need a local <code>wltemu serve</code>.</p>
       <p v-if="listError" class="note bad">{{ listError }}</p>
       <div v-for="[dir, items] in groups" :key="dir" class="group">
         <div v-if="dir" class="vendor">{{ dir }}</div>
@@ -190,7 +219,7 @@ onBeforeUnmount(() => {
           <div class="actions">
             <span v-if="active && run.speed" class="mono rate" title="virtual time per wall-clock time">×{{ run.speed.toFixed(2) }}</span>
             <button v-if="active" class="stop" @click="stop">stop</button>
-            <button v-else class="go" :disabled="busy || !t.available || !!item.error" @click="start">run</button>
+            <button v-else class="go" :disabled="busy || !t.available || !!item.error || (t.kind === 'wasm' && item.hostSteps)" @click="start">run</button>
             <span v-if="run" class="verdict" :data-v="verdict">{{ verdict }}</span>
           </div>
         </div>
@@ -215,6 +244,22 @@ onBeforeUnmount(() => {
           </label>
         </div>
 
+        <div v-if="fontName" class="fontbox" :class="{ missing: !fontStored }">
+          <span>glyph font <code>{{ fontName }}</code>:</span>
+          <template v-if="fontStored">
+            <span class="ok">in this browser</span>
+            <label class="file">replace…<input type="file" accept=".glyphs,text/plain" :disabled="active" @change="pickFont" /></label>
+            <button class="mini" title="forget it" :disabled="active" @click="forgetFont">✕</button>
+          </template>
+          <template v-else>
+            <span class="bad">needed, not in this browser</span>
+            <label class="file pick">choose the file…<input type="file" accept=".glyphs,text/plain" :disabled="active" @change="pickFont" /></label>
+            <span class="dim">The scenario reads the screen with it. Fonts are learned from renders of the vendor's fonts (<code>wltemu glyphs learn</code>), so the page does not ship them; yours stays in this browser.</span>
+          </template>
+          <span v-if="fontError" class="bad">{{ fontError }}</span>
+        </div>
+        <p v-if="t.kind === 'wasm' && item.hostSteps" class="note bad">This scenario starts host tools or opens a bridge: run it with a local <code>wltemu serve</code> or <code>wltemu script</code>.</p>
+
         <p v-if="item.error" class="note bad mono">{{ item.error }}</p>
 
         <template v-if="model">
@@ -224,7 +269,7 @@ onBeforeUnmount(() => {
         <p v-else-if="modelId" class="dim">{{ modelId }}: not in this build's catalog</p>
 
         <div v-if="run" class="progress mono dim">
-          <span>{{ run.phase === "preparing" ? "preparing (fetching firmware, booting)…" : `${stepCount.done}/${stepCount.all} steps` }}</span>
+          <span>{{ run.phase === "preparing" || run.phase === "starting" ? "preparing (fetching firmware, booting)…" : `${stepCount.done}/${stepCount.all} steps` }}</span>
           <span>{{ (run.virtualMs / 1000).toFixed(2) }} s virtual</span>
           <span v-if="run.image">image {{ run.image }}</span>
           <span v-if="run.seed">seed {{ run.seed }}</span>
@@ -247,7 +292,7 @@ onBeforeUnmount(() => {
         </div>
         </div>
       </template>
-      <p v-else-if="t.available && !list.length && !listError" class="dim">No scenarios. Start the server with <code>--scenarios DIR</code>.</p>
+      <p v-else-if="t.available && !list.length && !listError" class="dim">No scenarios.<template v-if="t.kind === 'server'"> Start the server with <code>--scenarios DIR</code>.</template></p>
     </section>
 
     <aside class="side">
@@ -335,6 +380,12 @@ onBeforeUnmount(() => {
 .verdict[data-v="failed"] { color: var(--bad); }
 .verdict[data-v="running"], .verdict[data-v="preparing"] { color: var(--accent); }
 
+.fontbox { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; align-self: stretch; font-size: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.fontbox.missing { border-color: #ff5c5c55; background: #ff5c5c0d; }
+.fontbox .ok { color: var(--ok); }
+.fontbox .file { position: relative; cursor: pointer; text-decoration: underline dotted; color: var(--accent); }
+.fontbox .file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.fontbox .dim { flex-basis: 100%; }
 .opts { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; align-self: stretch; font-size: 12px; color: var(--dim); }
 .opts label { display: flex; align-items: center; gap: 6px; }
 .opts input, .opts select { background: var(--raise); border: 1px solid var(--line); border-radius: 4px; color: var(--fg); padding: 4px 6px; font-size: 12px; }

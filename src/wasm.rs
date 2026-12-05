@@ -21,6 +21,8 @@ use core::cell::RefCell;
 use crate::drive::Driver;
 use crate::wallet::InputEvent;
 
+pub mod scenarios;
+
 std::thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// The one running wallet, in the driver every front end runs it in
@@ -115,10 +117,42 @@ pub unsafe extern "C" fn wltemu_open(
             core::slice::from_raw_parts(image, image_len as usize),
         )
     };
+    reply(open(id, img, None))
+}
+
+/// [`wltemu_open`] with boot code: a bootloader to put in front of an image
+/// that carries none (a Trezor Model T release on the bootloader its
+/// manifest names, as a scenario's `bootloader auto`), or empty for direct
+/// boot.
+///
+/// # Safety
+///
+/// The three pointer/length pairs must describe initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_open_boot(
+    model: *const u8,
+    model_len: u32,
+    image: *const u8,
+    image_len: u32,
+    boot: *const u8,
+    boot_len: u32,
+) -> u32 {
+    // SAFETY: the caller guarantees the three ranges are readable.
+    let (id, img, boot) = unsafe {
+        (
+            core::slice::from_raw_parts(model, model_len as usize),
+            core::slice::from_raw_parts(image, image_len as usize),
+            core::slice::from_raw_parts(boot, boot_len as usize),
+        )
+    };
+    reply(open(id, img, Some(boot)))
+}
+
+fn open(id: &[u8], img: &[u8], boot: Option<&[u8]>) -> String {
     let id = core::str::from_utf8(id).unwrap_or("");
     let mut out = String::new();
     SESSION.with(|s| *s.borrow_mut() = None);
-    match crate::wallet::open(id, img) {
+    match crate::wallet::open_with(id, img, boot) {
         Ok(w) => {
             SESSION.with(|s| *s.borrow_mut() = Some(Driver::new(w)));
             out.push_str("{\"ok\":true}");
@@ -129,7 +163,21 @@ pub unsafe extern "C" fn wltemu_open(
             out.push('}');
         }
     }
-    reply(out)
+    out
+}
+
+/// The scenarios tab's questions (the listing of the page's scenario bundle,
+/// the file `bootloader auto` means): [`scenarios::call`]. Runs themselves
+/// happen in a worker ([`scenarios::wltemu_scenario_run`]).
+///
+/// # Safety
+///
+/// `ptr` must point at `len` initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_scenario(ptr: *const u8, len: u32) -> u32 {
+    // SAFETY: the caller guarantees `len` readable bytes at `ptr`.
+    let req = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    reply(scenarios::call(req))
 }
 
 /// Drop the session.

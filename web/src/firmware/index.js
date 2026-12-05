@@ -160,31 +160,71 @@ export async function listVersions(model, src) {
       [`${TREZOR_GH_RAW}/firmware/${src.slug}/releases.json`, `${TREZOR_DATA}/firmware/${src.slug}/releases.json`],
       (r) => r.json(),
     );
-    return rel.map((r) => ({
-      label: r.version.join("."),
-      date: "",
-      url: `${TREZOR_GH_MEDIA}/${r.url.replace(/^data\//, "")}`,
-      mirrors: [`${TREZOR_DATA}/${r.url.replace(/^data\//, "")}`],
-      sha256: null,
-      note: `bootloader ${r.bootloader_version?.join(".") ?? "?"}`,
-    }));
+    // A release that names no bootloader (on the Model T, 2.1.1 to 2.5.3)
+    // runs on the one the nearest later release names: the manifest is
+    // newest first. The same rule as the library's
+    // (src/firmware/sources.rs `trezor_releases`), and the same note, which
+    // `bootloader auto` reads back.
+    let later = null;
+    return rel.map((r) => {
+      const label = r.version.join(".");
+      const named = r.bootloader_version?.join(".") ?? "";
+      if (named) later = { boot: named, from: label };
+      const note = named
+        ? `bootloader ${named}`
+        : later ? `bootloader ${later.boot} (as ${later.from} names)` : "bootloader ?";
+      return {
+        label,
+        date: "",
+        url: `${TREZOR_GH_MEDIA}/${r.url.replace(/^data\//, "")}`,
+        mirrors: [`${TREZOR_DATA}/${r.url.replace(/^data\//, "")}`],
+        sha256: null,
+        note,
+      };
+    });
   }
   return [];
 }
+
+/**
+ * A file of Trezor's data tree (`bootloader/t2t1/bootloader-t2t1-2.1.16.bin`,
+ * as `bootloader auto` names it), as a downloadable entry: from the
+ * `trezor/data` GitHub mirror, data.trezor.io as the fallback. Trezor
+ * publishes no checksum for bootloaders either: unverified.
+ */
+export function trezorDataFile(path) {
+  return { label: path.slice(path.lastIndexOf("/") + 1), url: `${TREZOR_GH_MEDIA}/${path}`, mirrors: [`${TREZOR_DATA}/${path}`], sha256: null };
+}
+
+/**
+ * Models whose published releases boot on the stock bootloader their
+ * manifest names, and need it: from 2.6 the Model T firmware checks the
+ * bootloader's header and stops on "Invalid bootloader header" without one
+ * (docs/wallets/trezor.md, *Model T*). The Model One runs without
+ * (direct boot); the Safe models' bootloaders do not get through yet.
+ */
+export const STOCK_BOOTLOADER = new Set(["trezor-t2t1"]);
 
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
 /** Download and, where the list gave one, check the SHA-256. */
 export async function download(v) {
+  // Published files never change under their URL: keep them (Cache Storage,
+  // when the page has it), so a second run does not fetch again. Checked
+  // against the listed SHA-256 below either way.
+  const store = await globalThis.caches?.open("wltemu-firmware").catch(() => null);
+  let bytes;
+  const hit = await store?.match(v.url).catch(() => null);
+  if (hit) bytes = new Uint8Array(await hit.arrayBuffer());
   // The listed URL first, then any mirror of the same file: a source the
   // browser cannot reach (blocked, offline) is not the end of the road.
-  let bytes;
   let last;
-  for (const url of [v.url, ...(v.mirrors ?? [])]) {
+  for (const url of bytes ? [] : [v.url, ...(v.mirrors ?? [])]) {
     try {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       bytes = new Uint8Array(await res.arrayBuffer());
+      await store?.put(v.url, new Response(bytes)).catch(() => {});
       break;
     } catch (e) {
       last = new Error(`${url}: ${e.message}`);
@@ -194,7 +234,10 @@ export async function download(v) {
   if (!bytes) throw last;
   if (v.sha256) {
     const got = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
-    if (got !== v.sha256) throw new Error(`checksum mismatch (got ${got}), refused`);
+    if (got !== v.sha256) {
+      await store?.delete(v.url).catch(() => {});
+      throw new Error(`checksum mismatch (got ${got}), refused`);
+    }
   }
   return bytes;
 }

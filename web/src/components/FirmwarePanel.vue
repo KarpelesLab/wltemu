@@ -1,8 +1,8 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { download, listVersions, sourceLabel } from "../firmware/index.js";
+import { download, listVersions, sourceLabel, STOCK_BOOTLOADER, trezorDataFile } from "../firmware/index.js";
 
-const props = defineProps({ model: Object, onImage: Function });
+const props = defineProps({ model: Object, backend: Object, onImage: Function });
 const emit = defineEmits(["log"]);
 
 // One list per firmware source the model has (vendor first, then e.g. CatCard).
@@ -30,21 +30,30 @@ onMounted(async () => {
   if (!want) return;
   for (const s of sources.value) {
     const v = s.versions.find((x) => x.label === want);
-    if (v) return fetchVersion(s.title, v);
+    if (v) return fetchVersion(s, v);
   }
   emit("log", `version ${want} is not published for ${props.model.name}`, "warn");
 });
 
-async function use(name, bytes) {
-  report.value = (await props.onImage({ name, bytes })) ?? null;
+async function use(name, bytes, boot) {
+  report.value = (await props.onImage({ name, bytes, boot })) ?? null;
 }
 
-async function fetchVersion(title, v) {
+async function fetchVersion(s, v) {
+  const title = s.title;
   busy.value = v.url;
   try {
     const bytes = await download(v);
     emit("log", `${title} ${v.label}${v.note ? ` (${v.note})` : ""}: ${v.sha256 ? "SHA-256 verified" : "no published checksum, unverified"}`, v.sha256 ? "info" : "warn");
-    await use(`${title} ${v.label}`, bytes);
+    // A release that needs its stock bootloader boots on the one its
+    // manifest names, as a scenario's `bootloader auto` does.
+    let boot;
+    if (STOCK_BOOTLOADER.has(props.model.id) && s.src.source === "trezor-data" && props.backend?.bootloaderAuto) {
+      const f = trezorDataFile(await props.backend.bootloaderAuto(props.model.id, v.note));
+      boot = await download(f);
+      emit("log", `${f.label}: the bootloader ${v.label} names (unverified: no published checksum)`, "warn");
+    }
+    await use(`${title} ${v.label}`, bytes, boot);
   } catch (e) {
     emit("log", `${v.label}: ${e.message}`, "error");
   } finally {
@@ -95,7 +104,7 @@ function hex(n) {
       <div v-else-if="!s.versions.length" class="dim">none published</div>
       <ul v-else class="versions">
         <li v-for="v in s.versions" :key="v.url">
-          <button :disabled="!!busy" @click="fetchVersion(s.title, v)">
+          <button :disabled="!!busy" @click="fetchVersion(s, v)">
             <span class="mono">{{ v.label }}</span>
             <span v-if="v.note" class="note">{{ v.note }}</span>
             <span class="dim">{{ busy === v.url ? "fetching…" : v.date }}</span>
