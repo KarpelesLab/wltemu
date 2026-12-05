@@ -193,6 +193,14 @@ pub enum Command {
     /// `nth NAME LIST TEXT`: NAME is item N (from 1) of the space-separated
     /// LIST, N being the first number in TEXT ("Select word 2 of 12:").
     Nth(String, String, String),
+    /// `multitap TEXT KEY=X,Y ... [gap T]`: type TEXT on a multi-tap
+    /// touch keyboard: each key is the letters it cycles through (`abc`)
+    /// and where it is; a letter is its key tapped once per position, and
+    /// two letters on the same key are `gap` apart (default 1.2 s, longer
+    /// than the keyboard's cycle timeout).
+    Multitap(String, Vec<(String, u16, u16)>, u64),
+    /// `prefix NAME TEXT N`: NAME is the first N characters of TEXT.
+    Prefix(String, String, usize),
     /// `tap-match TEXT region X Y W H [region X Y W H ...]`: touch the
     /// centre of the region whose text (spaces ignored) is TEXT.
     TapMatch(String, Vec<Rect>),
@@ -592,6 +600,36 @@ fn command(w: &[String]) -> Result<Command, String> {
             }
             _ => return Err("nth NAME LIST TEXT".into()),
         },
+        "prefix" => match w {
+            [_, n, t, k] if valid_name(n) => Command::Prefix(
+                n.clone(),
+                t.clone(),
+                k.parse().map_err(|_| "prefix NAME TEXT N")?,
+            ),
+            _ => return Err("prefix NAME TEXT N".into()),
+        },
+        "multitap" if w.len() >= 3 => {
+            let usage = "multitap TEXT KEY=X,Y ... [gap T]";
+            let mut keys = Vec::new();
+            let mut gap = 1_200_000_000;
+            let mut i = 2;
+            while i < w.len() {
+                if w[i] == "gap" {
+                    gap = w.get(i + 1).and_then(|t| parse_duration(t)).ok_or(usage)?;
+                    i += 2;
+                    continue;
+                }
+                let (k, at) = w[i].split_once('=').ok_or(usage)?;
+                let (x, y) = at.split_once(',').ok_or(usage)?;
+                keys.push((
+                    k.to_string(),
+                    x.parse().map_err(|_| usage)?,
+                    y.parse().map_err(|_| usage)?,
+                ));
+                i += 1;
+            }
+            Command::Multitap(w[1].clone(), keys, gap)
+        }
         "tap-match" if w.len() >= 7 => {
             let mut rects = Vec::new();
             for c in w[2..].chunks(5) {
@@ -1528,6 +1566,44 @@ fn step(
             log.push(l);
             st.set(name, item);
             Ok(())
+        }
+        Command::Prefix(name, text, n) => {
+            let v: String = st.expand(text).chars().take(*n).collect();
+            st.set(name, v);
+            Ok(())
+        }
+        Command::Multitap(text, keys, gap) => {
+            let text = st.expand(text);
+            let mut last: Option<usize> = None;
+            let mut r = Ok(());
+            for c in text.chars() {
+                let Some((k, pos)) = keys
+                    .iter()
+                    .enumerate()
+                    .find_map(|(k, (l, _, _))| l.chars().position(|x| x == c).map(|p| (k, p)))
+                else {
+                    r = Err(DriveError::Failed {
+                        what: format!("a key for {c:?}"),
+                        seen: format!("keys {:?}", keys.iter().map(|k| &k.0).collect::<Vec<_>>()),
+                    });
+                    break;
+                };
+                if last == Some(k) {
+                    if let Err(e) = d.run(*gap) {
+                        r = Err(e);
+                        break;
+                    }
+                }
+                let (_, x, y) = keys[k];
+                for _ in 0..=pos {
+                    if let Err(e) = d.touch(x, y) {
+                        r = Err(e);
+                        break;
+                    }
+                }
+                last = Some(k);
+            }
+            r
         }
         Command::TapMatch(want, rects) => {
             let want: String = st

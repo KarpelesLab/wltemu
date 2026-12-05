@@ -40,7 +40,7 @@ The four scenarios:
 | wallet | onboarding | restore | passphrase | signing | blocked on |
 |---|---|---|---|---|---|
 | Trezor Model One (T1B1) | **runs** (native) | **runs** (native) | **runs** (native) | **runs** (native: transaction and message) | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with its own BIP-39/32/secp256k1 and an RPC node |
-| Trezor Model T (T2T1) | **runs** (native, 2.13.1) | next | next | next | — (regions binarised against their own background; touching letters learned as one glyph) |
+| Trezor Model T (T2T1) | **runs** (native, 2.13.1) | **runs** (native: the device's multi-tap keyboard) | next | next | — (regions binarised against their own background; touching letters learned as one glyph) |
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
 | Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | no board yet (rsemu 0.0.25 has the TrustZone U585, `stm32u585-tz`, and its DMA2D); OPTIGA |
 | Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |

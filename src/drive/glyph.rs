@@ -918,7 +918,8 @@ pub(crate) mod tests {
             }
         }
         let mut f = Font::default();
-        f.learn(&Bitmap::from_rgba(12, 8, &ok), None, &["OK"], false).unwrap();
+        f.learn(&Bitmap::from_rgba(12, 8, &ok), None, &["OK"], false)
+            .unwrap();
         let region = Bitmap::from_rgba_region(w, h, &px, 4, 3, 22, 9);
         assert_eq!(f.read(&region), ["OK"]);
     }

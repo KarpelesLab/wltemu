@@ -209,6 +209,8 @@ png     after-pin.png
 | `rpc METHOD ARGS... [== VALUE]` | a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it |
 | `break if trezor received MESSAGE` | (a loop condition) that message from the device is waiting |
 | `nth NAME LIST TEXT` | NAME is item N (from 1) of the space-separated LIST, N the first number in TEXT ("Select word 8 of 12:"); fails on unread glyphs |
+| `multitap TEXT KEY=X,Y ... [gap T]` | type on a multi-tap touch keyboard: each key the letters it cycles through and where it is (`abc=40,92`); same-key letters `gap` apart (default 1.2 s) |
+| `prefix NAME TEXT N` | NAME is TEXT's first N characters (a BIP-39 word's unique four) |
 | `tap-match TEXT region X Y W H [region X Y W H ...]` | touch the centre of the region whose text (spaces ignored) is TEXT (a quiz answer) |
 | `capture NAME trezor <field>[:base64]` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
 
