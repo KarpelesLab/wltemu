@@ -18,7 +18,8 @@
 //   url(path)                 -> an absolute URL for a run file's `url`
 //
 // The run messages are the server's `{"push":"run",...}` pushes, documented
-// in docs/automation.md; `newRun` / `applyEvent` fold them into what the
+// in docs/automation.md (`wire` among them: each Trezor message the run's
+// session sends or receives); `newRun` / `applyEvent` fold them into what the
 // panel shows, whichever transport produced them.
 
 export class ServerScenarios {
@@ -113,6 +114,13 @@ export function scenarioTransport(backend) {
   );
 }
 
+const WIRE_MAX = 5000;
+
+/** A `btc` or `rpc` step: an independent check of what the device said. */
+function isCheck(source) {
+  return /^\s*(btc|rpc)\s/.test(source);
+}
+
 /** An empty run, before its first message. */
 export function newRun(path) {
   return {
@@ -127,6 +135,8 @@ export function newRun(path) {
     log: [], // {kind: log|output|proc|error, text, proc?, atMs?}
     vars: [], // [name, value], in order of first appearance
     files: [], // {name, url, bytes}
+    wire: [], // Trezor wire messages (src/drive/trezor/live.rs entries) + line
+    checks: [], // btc / rpc results: {ok, text, error?, line}
     virtualMs: 0,
     speed: 0,
     entropy: null,
@@ -156,6 +166,7 @@ export function applyEvent(run, m) {
       if (m.state === "running") run.current = m.index;
       else s.passes += 1;
       if (m.error) s.error = m.error;
+      if (m.state === "failed" && isCheck(s.source)) run.checks.push({ ok: false, text: s.source, error: m.error, line: s.line });
       if (m.atMs > run.virtualMs) run.virtualMs = m.atMs;
       break;
     }
@@ -165,8 +176,15 @@ export function applyEvent(run, m) {
       else run.vars.push([m.name, m.value]);
       break;
     }
-    case "log":
-      run.log.push({ kind: "log", text: m.line, atMs: run.virtualMs });
+    case "log": {
+      const check = /^(btc: |rpc \S+ -> )/.test(m.line);
+      run.log.push({ kind: check ? "check" : "log", text: m.line, atMs: run.virtualMs });
+      if (check) run.checks.push({ ok: true, text: m.line, line: run.steps[run.current]?.line });
+      break;
+    }
+    case "wire":
+      run.wire.push({ ...m.entry, line: run.steps[run.current]?.line });
+      if (run.wire.length > WIRE_MAX) run.wire.splice(0, run.wire.length - WIRE_MAX);
       break;
     case "proc":
       run.log.push({ kind: "proc", proc: m.proc, text: `$ ${m.cmd}`, atMs: run.virtualMs });

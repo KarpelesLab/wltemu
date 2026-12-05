@@ -100,6 +100,22 @@ export class WasmBackend {
   diag() {
     return this.#result(this.e.wltemu_diag());
   }
+
+  // -- the Trezor host panel (src/drive/trezor/live.rs) ----------------------
+
+  /**
+   * `trezorSchema`, `trezorStart {autoAck, passphrase}`, `trezorStop`,
+   * `trezorSend {name, fields}`, `trezorHistory {from}`: the server's call
+   * names, answered here by `wltemu_trezor` in the tab.
+   */
+  async trezor(call, args = {}) {
+    if (!this.e.wltemu_trezor) throw new Error("this wltemu.wasm predates the Trezor host panel; rebuild it");
+    const name = call.replace(/^trezor/, "").toLowerCase();
+    const req = enc.encode(JSON.stringify({ call: name, args }));
+    const r = JSON.parse(this.#withBytes(req, (p, n) => this.#result(this.e.wltemu_trezor(p, n))));
+    if ("error" in r) throw new Error(r.error);
+    return r.ok;
+  }
 }
 
 // `wltemu serve` (src/serve/): the same calls as JSON requests {id, call, args},
@@ -233,6 +249,8 @@ export class WsBackend {
   input(ev) { this.#send("input", ev); }
   entropy() { return this.#call("entropy"); }
   diag() { return this.#call("diag"); }
+  /** The Trezor host panel's calls; new history arrives as `trezor` pushes. */
+  trezor(call, args = {}) { return this.#call(call, args); }
 }
 
 // Pick the backend. `wltemu serve` injects `window.WLTEMU_SERVER` (its own

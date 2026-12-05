@@ -448,18 +448,94 @@ as text pushes `{"push":"run","run":<id>,"event":<event>,...}`:
 | `started` | `path, model, image, seed, files, steps: [{index, line, source}]` | ready; `files` is the URL prefix of its files (`/runs/<id>/`), `steps` every step after `include`, by index |
 | `step` | `index, line, state, atMs, error?` | `state` `running` when a step starts, `passed` or `failed` (with `error`) when it ends, at `atMs` of virtual time; inside a `repeat`, each pass |
 | `variable` | `name, value` | a variable set or changed (`capture`, `append`, `env`, `BRIDGE`) |
-| `log` | `line` | a log line: `show`, `diag`, `NAME = "..."`, `[proc] exit N`, notes |
+| `log` | `line` | a log line: `show`, `diag`, `NAME = "..."`, `[proc] exit N`, notes; `btc: ...` and `rpc METHOD -> ...` are the results of passing `btc`/`rpc` checks, which the page lists under *checks* (a failing one is its step's `failed` event) |
+| `wire` | `entry` | a Trezor wire message of the run's `trezor` session, either way, as it happens: `entry` is a history entry of [the Trezor host panel](#the-trezor-host-panel) (`index, dir, atNs, name, wireId, auto, text, fields`). Delivered through the driver's `Watch::wire` after every 1 ms slice, and after each step before that step's `passed`/`failed`, so a message always precedes the end of the step that caused it |
 | `proc` | `proc, cmd` | a host command started |
 | `output` | `proc, text` | what it wrote since the last one (chunks, not lines), at most every 200 ms of wall time and at each step's end |
 | `file` | `name, url, bytes` | a file saved (`png`, `card get`, `card save`, `final.png`); `url` is under `files` |
 | `status` | `virtualMs, speed, entropy` | about five times a second while time runs (`entropy` as the session's status push) |
 | `done` | `passed, cancelled, virtualMs, wallMs, finalHash, failure: {line, source, error} \| null, report` — or `passed: false, error` when it could not start | the end; `report` is the JSON `wltemu matrix` writes (`drive::report::json`), for a matrix of one |
 
+On the page, the step list gets a *trezor wire* pane beside it for a scenario
+with `trezor` steps (each message labelled with the line of the step that
+caused it, opened into its field tree), and the data pane lists the `btc` /
+`rpc` checks, green when they pass and red with the reason when they fail.
+
 The page's side is `web/src/scenarios.js`: a *transport* (`ServerScenarios`
 over this protocol; the browser-only build has none yet) and `applyEvent`,
 which folds these messages into what the panel shows. Scenarios without host
 steps could run in the tab on the wasm build as another transport with the
 same events; that is not done.
+
+## The Trezor host panel
+
+On the **device** view, a wallet that speaks the Trezor wire protocol
+(Trezor, OneKey) gets a *Trezor host* panel under its screen: wltemu is the
+host, as `trezorctl` would be over USB, on the wallet running interactively.
+Start a session, pick any wire message of the schema (`src/drive/trezor/
+schema.rs`, learned from a published image), fill its fields in a form
+generated from the schema (enums as dropdowns, repeated fields as lists, a
+BIP-32 path box with presets for `address_n`, sub-messages as nested forms,
+bytes as text or hex), send it, and watch the traffic both ways, every
+message's fields as a tree; what the session answered by itself (`ButtonAck`
+for a `ButtonRequest`, `PassphraseAck`) is marked `auto`. Quick actions send
+`Initialize`, `GetFeatures`, `GetAddress` / `GetPublicKey` (path, coin,
+script type from the path's purpose) and `SignMessage`. The screen keeps
+updating and the device's buttons and touch screen keep working meanwhile:
+with auto `ButtonAck` on, the device waits for its own button, which you
+press on the page. A sent message's *edit & resend* puts it back in the form.
+
+It works the same over `wltemu serve` and in the browser-only build, because
+both run the interactive wallet in a `drive::Driver` and answer the panel
+with one library function, `drive::trezor::live::call` (JSON in, JSON out):
+
+```sh
+# Local server
+cargo build --release && (cd web && npm ci && npm run build)
+target/release/wltemu serve                    # http://127.0.0.1:8080/?model=trezor-t1b1
+# Browser only (what GitHub Pages serves)
+T=~/.rustup/toolchains/stable-aarch64-apple-darwin/bin   # or any toolchain with wasm32
+RUSTC=$T/rustc $T/cargo rustc --crate-type cdylib --target wasm32-unknown-unknown \
+    --no-default-features --features web --release
+cp target/wasm32-unknown-unknown/release/wltemu.wasm web/public/
+(cd web && npm run build && cd dist && python3 -m http.server 8000)
+```
+
+Load a firmware image (the firmware panel), and the panel appears.
+
+| call (server) | `call` (wasm) | args | answer |
+|---|---|---|---|
+| `trezorSchema` | `schema` | | `{messages: [{name, wireId, fields: [{name, tag, type, ref?, repeated}]}], enums: [{name, values: [[NAME, n], ...]}]}`; `type` is `uint`, `sint`, `bool`, `string`, `bytes`, `enum` or `message`, `ref` the enum's or message's name, `wireId` `null` for a message that only travels inside another. Needs no wallet |
+| `trezorStart` | `start` | `{autoAck?, passphrase?}` | attaches a session to the open wallet, or changes the running one's settings (`passphrase: null`: do not answer `PassphraseRequest`); answers as `trezorHistory` from its end |
+| `trezorStop` | `stop` | | `{session: false}` |
+| `trezorSend` | `send` | `{name, fields?}` | `{index}`: the message's place in the history. It goes out at the next 1 ms slice once the device's USB is configured |
+| `trezorHistory` | `history` | `{from?}` | `{session: true, autoAck, passphrase, next, entries: [...]}` from entry `from` on (`next` is where the next call starts), or `{session: false}` |
+
+`fields` in a send is an object by field name: integers as numbers or as
+decimal / `0x` strings (a `uint64` past 2^53 needs a string), `true`/`false`,
+enums by value name or number, strings, bytes as hex (`hex:` prefix
+optional) or `{"text": "..."}` for UTF-8, a repeated field as an array — or,
+for a repeated integer, a path string `"m/84'/0'/0'/0/0"` (`h` or `'`
+hardened) — and a message as an object. Unknown names and values that do not
+fit are refused with the reason.
+
+A history entry is `{index, dir: "out"|"in", atNs, name, wireId, auto,
+text, fields}`: `atNs` the session's virtual time, `text` the one-line form
+scenario logs print, `fields` a tree, `[{name, type, value}]` in wire order
+(a repeated field once per element) with `type` `int` (a number, or a
+decimal string past 2^53), `bool`, `string`, `bytes` (hex), `enum` (`value`
+its name or `null`, plus `number`) or `message` (`value` the sub-message's
+fields). Messages from the device are not consumed by anything else: the
+panel reads them from the history.
+
+The server pushes new entries as they happen, `{"push":"trezor","next":n,
+"entries":[...]}` (after `trezorStart`, whose answer carries what came
+before); the tab, which runs the emulator itself, reads `history {from}`
+ten times a second. The browser build's export is `wltemu_trezor(ptr, len)`
+with `{"call": ..., "args": {...}}` as UTF-8 JSON, answering `{"ok": ...}` or
+`{"error": "..."}` in the result buffer. A session and a `bridge` both want
+the wallet's USB, so the server refuses one while the other is open; opening
+another image ends the session.
 
 ## The matrix: `wltemu matrix`
 

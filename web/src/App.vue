@@ -7,6 +7,7 @@ import FirmwarePanel from "./components/FirmwarePanel.vue";
 import HardwareSheet from "./components/HardwareSheet.vue";
 import EntropyLeds from "./components/EntropyLeds.vue";
 import ScenarioPanel from "./components/ScenarioPanel.vue";
+import TrezorPanel from "./components/TrezorPanel.vue";
 
 const backend = shallowRef(null);
 const version = ref("");
@@ -25,6 +26,10 @@ const frame = shallowRef(null);
 const running = ref(false);
 const speed = ref(0);
 let loop = 0;
+// Bumped on every successful open: a wallet's Trezor host session ends with
+// it, so the panel starts afresh.
+const opened = ref(0);
+const live = ref(false);
 
 // One animation frame's worth of emulation: run in 1 ms slices of virtual
 // time until ~12 ms of wall time is spent, then show what changed.
@@ -75,6 +80,8 @@ async function stop() {
 }
 
 const model = computed(() => models.value.find((m) => m.id === selectedId.value) ?? null);
+// Wallets that speak the Trezor wire protocol (OneKey's derives from it).
+const speaksTrezor = computed(() => ["satoshilabs", "onekey"].includes(model.value?.vendor));
 
 function say(text, kind = "info") {
   log.value.unshift({ at: new Date().toLocaleTimeString(), text, kind });
@@ -103,6 +110,7 @@ if (import.meta.env.DEV && new URLSearchParams(location.search).has("entropy-dem
 watch(selectedId, (id) => {
   if (running.value) stop();
   backend.value?.close?.();
+  live.value = false;
   frame.value = null;
   entropy.value = null;
   const u = new URL(location.href);
@@ -116,6 +124,7 @@ watch(view, (v) => {
   if (v === "scenarios") {
     if (running.value) stop();
     backend.value?.close?.();
+    live.value = false;
     frame.value = null;
     entropy.value = null;
   }
@@ -135,9 +144,13 @@ async function onImage({ name, bytes }) {
   }
   if (running.value) stop();
   const res = await backend.value.open(model.value.id, bytes);
-  if (res.error) say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");
-  else {
+  if (res.error) {
+    live.value = false;
+    say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");
+  } else {
     say(`${model.value.name}: running ${name}`);
+    opened.value += 1;
+    live.value = true;
     start();
   }
   return report;
@@ -188,6 +201,7 @@ function onInput(ev) {
           </div>
           <DeviceFace :model="model" :frame="frame" @input="onInput" />
           <EntropyLeds :key="model.id" :sources="model.entropy" :counts="entropy" />
+          <TrezorPanel v-if="live && speaksTrezor" :key="opened" :backend="backend" @log="say" />
           <div class="console">
             <div v-for="(l, i) in log" :key="i" class="line" :class="l.kind">
               <span class="t">{{ l.at }}</span>{{ l.text }}

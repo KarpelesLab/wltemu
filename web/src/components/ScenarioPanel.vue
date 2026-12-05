@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import DeviceFace from "./DeviceFace.vue";
 import EntropyLeds from "./EntropyLeds.vue";
+import WireLog from "./WireLog.vue";
 import { applyEvent, newRun, scenarioTransport } from "../scenarios.js";
 
 // End-to-end scenarios (`.wlt`, docs/automation.md) run from the page: pick
@@ -47,6 +48,8 @@ const verdict = computed(() => {
   if (d.cancelled) return "stopped";
   return d.passed ? "passed" : "failed";
 });
+// The wire pane: for scenarios that talk to a Trezor, and runs that did.
+const hasWire = computed(() => !!run.value?.wire.length || /^\s*trezor\s/m.test(source.value));
 const stepCount = computed(() => {
   const s = run.value?.steps ?? [];
   return { done: s.filter((x) => x.state === "passed").length, all: s.length };
@@ -228,7 +231,8 @@ onBeforeUnmount(() => {
           <span v-if="run.done?.wallMs !== undefined">{{ (run.done.wallMs / 1000).toFixed(1) }} s wall</span>
         </div>
 
-        <ol v-if="run?.steps.length" ref="stepsEl" class="steps mono">
+        <div v-if="run?.steps.length" class="runbody" :class="{ split: hasWire }">
+        <ol ref="stepsEl" class="steps mono">
           <li v-for="s in run.steps" :key="s.index" :data-s="s.state" :class="{ on: s.index === run.current && active }">
             <span class="mark"></span>
             <span class="ln">{{ s.line }}</span>
@@ -237,6 +241,11 @@ onBeforeUnmount(() => {
             <div v-if="s.error" class="err">{{ s.error }}</div>
           </li>
         </ol>
+        <div v-if="hasWire" class="wirepane">
+          <div class="sub">trezor wire · {{ run.wire.length }}</div>
+          <WireLog :entries="run.wire" lines class="wirelog" />
+        </div>
+        </div>
       </template>
       <p v-else-if="t.available && !list.length && !listError" class="dim">No scenarios. Start the server with <code>--scenarios DIR</code>.</p>
     </section>
@@ -254,6 +263,16 @@ onBeforeUnmount(() => {
 
       <div class="panel">
         <h3>data</h3>
+        <template v-if="run?.checks.length">
+          <div class="sub">checks</div>
+          <ul class="checks mono">
+            <li v-for="(c, i) in run.checks" :key="i" :class="c.ok ? 'ok' : 'bad'">
+              <span class="mark">{{ c.ok ? "✓" : "✗" }}</span>
+              <span v-if="c.line" class="ln">{{ c.line }}</span>
+              <span class="txt">{{ c.text }}<span v-if="c.error" class="err"><br />{{ c.error }}</span></span>
+            </li>
+          </ul>
+        </template>
         <div class="sub">variables</div>
         <table v-if="run?.vars.length" class="vars mono">
           <tr v-for="[n, v] in run.vars" :key="n"><td>{{ n }}</td><td>{{ v }}</td></tr>
@@ -327,6 +346,21 @@ onBeforeUnmount(() => {
 .watch :deep(.keypad), .watch :deep(.buttons), .watch :deep(.keyboard) { pointer-events: none; opacity: .55; }
 .progress { display: flex; flex-wrap: wrap; gap: 6px 18px; align-self: stretch; font-size: 12px; }
 
+.runbody { align-self: stretch; display: grid; grid-template-columns: 1fr; gap: 14px; }
+.runbody.split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 1400px) { .runbody.split { grid-template-columns: 1fr; } }
+.wirepane { display: flex; flex-direction: column; min-width: 0; }
+.wirepane .sub { margin: 0 0 6px; font: 600 10px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+.wirelog { max-height: 360px; }
+.checks { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.checks li { display: grid; grid-template-columns: 14px auto 1fr; gap: 6px; padding: 5px 8px; margin-bottom: 4px; border-radius: 5px; word-break: break-word; }
+.checks li.ok { background: #3ccf8e12; border: 1px solid #3ccf8e40; }
+.checks li.bad { background: #ff5c5c12; border: 1px solid #ff5c5c55; }
+.checks .ok .mark { color: var(--ok); }
+.checks .bad .mark { color: var(--bad); }
+.checks .ln { color: #4b5263; }
+.checks .err { color: var(--bad); }
+.console .check { color: var(--ok); }
 .steps { align-self: stretch; list-style: none; margin: 0; padding: 0; max-height: 360px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
 .steps li { display: grid; grid-template-columns: 14px 34px 1fr auto; gap: 8px; align-items: baseline; padding: 4px 10px; border-bottom: 1px solid #1a1e26; }
 .steps li:last-child { border-bottom: 0; }
