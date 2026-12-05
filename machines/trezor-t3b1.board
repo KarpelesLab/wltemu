@@ -1,0 +1,86 @@
+  # Trezor Safe 3 rev. B (T3B1): the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32u585-tz` machine (the STM32U585 with TrustZone
+  # enabled) by src/board. Every name not declared here (gpioc, hash, gpdma1,
+  # rcc, pclk1...) is the MCU file's.
+  #
+  # Sources: black-box observation of the published firmware 2.13.1 and
+  # bootloaders 2.1.16 and 2.1.18 running here (the GPIO, SPI, I2C and RCC
+  # registers they leave programmed, the interrupts their vector tables
+  # handle, the addresses they fault on; docs/wallets/trezor.md, *Safe 3
+  # rev. B*); ST RM0456 Rev 7 and `stm32u585xx.h` (Apache-2.0) for addresses,
+  # enables and interrupts; Infineon's OPTIGA Trust M documents (rsemu's
+  # model). Facts inferred rather than read off a schematic carry [?].
+  #
+  # Not here: the buttons (PC11 and PD10 are inputs with pull-ups, the
+  # likeliest pair [?]; untestable until the OLED draws), and PA5 (AF1 with
+  # TIM2 clocked: a PWM, function unknown [?]).
+
+  # -- the display: a 128x64 OLED on SPI1, NOT CONNECTED (rsemu#149) ---------
+  #
+  # SPI1 on PG2 (SCK) and PG4 (MOSI), AF5, master, 8-bit frames, and
+  # transfers of 128 bytes (CR2.TSIZE), one page of a 128x64 OLED; PG5 is an
+  # output held low (chip select [?]), PG8, PC8 and PE13 outputs held high
+  # (D/C, reset or the panel's supply [?]), PF13 an open-drain output held
+  # low [?]. The U5's SPI (RM0456's SPI chapter: CFG1/CFG2, TXDR at 0x20) is
+  # not in rsemu, so both the bootloader and the firmware stop at their first
+  # transfer, polling SPI1_SR. The panel is placed for its geometry and stays
+  # dark; its controller is SSD1306-class [?] (page writes).
+  object oled "solomon.ssd1306" {
+    variant   = "ssd1306"
+    interface = "spi4"
+    width     = 128
+    height    = 64
+  }
+
+  # -- STOP-GAP: TAMP (rsemu#149) -------------------------------------------
+  #
+  # As on the Safe 5: the firmware programs TAMP_CR2 first thing and handles
+  # its interrupt. Plain storage until rsemu has the block.
+  object tamp "ram" { size = 1K }
+  map mem 0x46007c00 size 1K = tamp
+  map mem 0x56007c00 size 1K = tamp
+
+  # -- STOP-GAP: I2C1 (rsemu#149) -------------------------------------------
+  #
+  # The only I2C either image's vector table handles (IRQs 55/56). The v2
+  # block rsemu has, at RM0456's address without the GTZC gate, enabled by
+  # RCC APB1ENR1 bit 21.
+  object i2c1 "st.i2c-v2" { clock = pclk1, link = "transactional", bus = "i2c1" }
+  map mem 0x40005400 size 0x2c = i2c1
+  map mem 0x50005400 size 0x2c = i2c1
+  wire i2c1.ev -> cpu.irq55
+  wire i2c1.er -> cpu.irq56
+  wire rcc.apb1en21 -> i2c1.enable
+  wire rcc.apb1rst21 -> i2c1.reset
+
+  # -- STOP-GAP: HASH's DMA request (rsemu#149) -----------------------------
+  #
+  # GPDMA1 channel 12 (IRQ 84) is the one DMA interrupt both images handle;
+  # on the Safe 5 the bootloader feeds HASH from it at REQSEL 89.
+  wire hash.dma -> gpdma1.req89
+
+  # -- STOP-GAP: USB OTG FS (rsemu#149) -------------------------------------
+  #
+  # As on the Safe 5 (IRQ 73 handled by both images). Not exercised yet.
+  object otgfs "usb.dwc2" {
+    clock     = hse * 3
+    bus       = "usb"
+    variant   = "l4"
+    channels  = 12
+    endpoints = 6
+    fifo      = 320
+    cid       = 0x2000
+  }
+  map mem 0x42040000 size 256K = otgfs
+  map mem 0x52040000 size 256K = otgfs
+  wire otgfs.irq -> cpu.irq73
+  wire rcc.ahb2en14 -> otgfs.enable
+  wire rcc.ahb2rst14 -> otgfs.reset
+
+  # -- the secure element: an OPTIGA Trust M at 0x30 on I2C1 ----------------
+  #
+  # I2C1 on PG13 (SDA) and PG14 (SCL), AF4, open drain [?] (GPIOG AFRH =
+  # 04400000, OTYPER bits 13/14): the firmware addresses 0x30 there
+  # (CR2.SADD = 0x60), the part's default.
+  object optiga "infineon.optiga" { bus = "i2c1", seed = seed }

@@ -492,26 +492,33 @@ pub static MODELS: &[Model] = &[
         name: "Trezor Safe 3 (rev. B)",
         internal: "T3B1",
         year: 2024,
+        // An STM32U5 with the crypto blocks (the images use HASH and SAES,
+        // which the U575 lacks), TrustZone on, 2 MiB of flash in use; the
+        // exact part is not read off a board (docs/wallets/trezor.md).
         mcu: Chip {
             part: "STM32U585 [?]",
             role: "Cortex-M33 with TrustZone @ 160 MHz",
             trng: true,
         },
+        // Addressed at 0x30 on I2C1 (observed); the part is not confirmed.
         secure: &[Chip {
             part: "OPTIGA Trust M [?]",
             role: "PIN-gated secret, attestation",
             trng: true,
         }],
         other: &[],
+        // On SPI1, written a 128-byte page at a time (observed).
         display: Display {
-            controller: "OLED [?]",
+            controller: "SSD1306-class OLED [?]",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,
         },
         input: &[Input::Buttons(&["left", "right"])],
         firmware: &[FirmwareSource::TrezorData { slug: "t3b1" }],
-        status: Status::Planned,
+        // Its bootloader and firmware run until their first OLED transfer
+        // (no U5 SPI in rsemu yet).
+        status: Status::Boots,
     },
     Model {
         id: "trezor-t3t1",
@@ -519,37 +526,46 @@ pub static MODELS: &[Model] = &[
         name: "Trezor Safe 5",
         internal: "T3T1",
         year: 2024,
+        // As the Safe 3 rev. B's (docs/wallets/trezor.md).
         mcu: Chip {
             part: "STM32U585 [?]",
             role: "Cortex-M33 with TrustZone @ 160 MHz",
             trng: true,
         },
+        // Addressed at 0x30 on I2C3 (observed); the part is not confirmed.
         secure: &[Chip {
             part: "OPTIGA Trust M [?]",
             role: "PIN-gated secret, attestation",
             trng: true,
         }],
         other: &[
+            // I2C2 is set up for a part not yet seen (docs/wallets/trezor.md).
             Chip {
                 part: "haptic driver [?]",
                 role: "vibration feedback",
                 trng: false,
             },
+            // The firmware handles SDMMC1's interrupt; no slot is confirmed.
             Chip {
-                part: "microSD",
+                part: "microSD [?]",
                 role: "SD protect",
                 trng: false,
             },
         ],
+        // On the FSMC like the Model T's; the firmware's set-up is an
+        // ST7789's (observed), the part is not confirmed.
         display: Display {
-            controller: "TFT [?]",
+            controller: "ST7789V-class [?]",
             width: 240,
             height: 240,
             format: PixelFormat::Rgb565,
         },
-        input: &[Input::Touch("capacitive [?]")],
+        // Addressed at 0x38 on I2C1, as the Model T's (observed).
+        input: &[Input::Touch("FT6x06-class [?]")],
         firmware: &[FirmwareSource::TrezorData { slug: "t3t1" }],
-        status: Status::Planned,
+        // Its bootloader draws its logo, then stops hashing the firmware
+        // (docs/wallets/trezor.md).
+        status: Status::Boots,
     },
     Model {
         id: "trezor-t3w1",

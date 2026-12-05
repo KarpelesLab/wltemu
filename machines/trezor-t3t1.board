@@ -1,0 +1,145 @@
+  # Trezor Safe 5 (T3T1): the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32u585-tz` machine (the STM32U585 with TrustZone
+  # enabled) by src/board. Every name not declared here (gpiod, fmcbus, hash,
+  # gpdma1, rcc, pclk1...) is the MCU file's.
+  #
+  # Sources: black-box observation of the published firmware 2.13.1 and
+  # bootloader 2.1.16 running here (the GPIO, EXTI, RCC and I2C registers
+  # they leave programmed, the interrupts their vector tables handle, the
+  # addresses they fault on; docs/wallets/trezor.md, *Safe 5*); ST RM0456
+  # Rev 7 for addresses, enables and the interrupt table, and ST's CMSIS
+  # `stm32u585xx.h` (Apache-2.0) for `IRQn_Type`; the ST7789V and FocalTech
+  # FT6x06 datasheets; Infineon's OPTIGA Trust M documents (rsemu's model).
+  # Facts inferred rather than read off a schematic carry [?].
+  #
+  # Not here: the backlight (PE1 on AF14 with TIM17 clocked: a PWM [?]), the
+  # haptic driver (I2C2 on PB13/PB14 is set up; no transfer was seen before
+  # the firmware stops), PC5 and PC14 (outputs the firmware drives high,
+  # functions unknown [?]), SDMMC1 (its interrupt has a handler in the
+  # firmware; nothing configured was seen).
+
+  # -- the display: an ST7789V-class panel [?] on FSMC NE1, 8-bit, D/CX on A16
+  #
+  # The firmware sets BCR1 = 0x80001081 (FMCEN, 8-bit SRAM bank) and writes
+  # commands at 0x60000000 and data at 0x60010000, and its panel set-up is an
+  # ST7789's (TEON, MADCTL, COLMOD, CASET/RASET 0..239, PORCTRL 0C 0C 00 33
+  # 33, found at 0x0C052D24 of 2.13.1). The pins are the Model T's: D0-D7 on
+  # PD14, PD15, PD0, PD1, PE7-PE10, NOE PD4, NWE PD5, NE1 PD7, A16 PD11, all
+  # AF12 (GPIOD AFR = c0cc00cc/cc00c000, GPIOE AFRH = 00000ccc).
+  #
+  # rsemu#147: the firmware sends COLMOD = 05h, 16 bpp on the MCU
+  # interface (ST7789VW §9.1.32, D2-D0), which the model decodes as 18-bit,
+  # so the picture lands three bytes a pixel and is garbled.
+  object lcd "sitronix.st77xx" {
+    variant   = "st7789v"
+    interface = "i8080-8"
+    dcx-bit   = 16
+    width     = 240
+    height    = 240
+    te        = true
+    # The panel's own oscillator, 10 MHz nominal (ST7789VW §9.2.18 note 1),
+    # as an exact ratio of the 16 MHz HSE the machine language can name.
+    clock     = hse * 5 / 8
+  }
+  map fmcbus 0 size 64M = mirror(lcd.i8080)
+  # TE on PD12: EXTI line 12 takes port D, rising edge (EXTICR4 = 3, RTSR1
+  # bit 12), and the firmware's vector table handles EXTI12 (IRQ 23). With
+  # no edges there it never draws.
+  wire lcd.te -> gpiod.in12
+
+  # -- STOP-GAP: TAMP (rsemu#149) -------------------------------------------
+  #
+  # TAMP (RM0456 §2.3: 0x46007C00) is not in the U5 machine; the firmware
+  # programs it first thing (TAMP_CR2) and handles its interrupt (IRQ 4).
+  # Plain storage until rsemu has the block: no tamper detection, and the
+  # backup registers do not survive a power cycle.
+  object tamp "ram" { size = 1K }
+  map mem 0x46007c00 size 1K = tamp
+  map mem 0x56007c00 size 1K = tamp
+
+  # -- STOP-GAP: I2C1-3 (rsemu#149) -----------------------------------------
+  #
+  # The U5 machine places no I2C. The block is the v2 one rsemu has (RM0456
+  # I2C chapter; its AUTOCR at 0x2C is not in the model), mapped here at
+  # RM0456's addresses without the GTZC gate, enabled by RCC APB1ENR1 bits
+  # 21/22 and APB3ENR bit 7, interrupts per `stm32u585xx.h` (the firmware's
+  # vector table handles exactly these six).
+  object i2c1 "st.i2c-v2" { clock = pclk1, link = "transactional", bus = "i2c1" }
+  map mem 0x40005400 size 0x2c = i2c1
+  map mem 0x50005400 size 0x2c = i2c1
+  wire i2c1.ev -> cpu.irq55
+  wire i2c1.er -> cpu.irq56
+  wire rcc.apb1en21 -> i2c1.enable
+  wire rcc.apb1rst21 -> i2c1.reset
+
+  object i2c2 "st.i2c-v2" { clock = pclk1, link = "transactional", bus = "i2c2" }
+  map mem 0x40005800 size 0x2c = i2c2
+  map mem 0x50005800 size 0x2c = i2c2
+  wire i2c2.ev -> cpu.irq57
+  wire i2c2.er -> cpu.irq58
+  wire rcc.apb1en22 -> i2c2.enable
+  wire rcc.apb1rst22 -> i2c2.reset
+
+  object i2c3 "st.i2c-v2" { clock = pclk3, link = "transactional", bus = "i2c3" }
+  map mem 0x46002800 size 0x2c = i2c3
+  map mem 0x56002800 size 0x2c = i2c3
+  wire i2c3.ev -> cpu.irq88
+  wire i2c3.er -> cpu.irq89
+  wire rcc.apb3en7 -> i2c3.enable
+  wire rcc.apb3rst7 -> i2c3.reset
+
+  # -- STOP-GAP: HASH's DMA request (rsemu#149) -----------------------------
+  #
+  # The bootloader hashes the firmware with HASH fed by GPDMA1 channel 12,
+  # REQSEL 89 (CxTR2 = 0x459 as it leaves it); the machine wires no request
+  # line. Even so the transfer stops after one block (rsemu#148).
+  wire hash.dma -> gpdma1.req89
+
+  # -- STOP-GAP: USB OTG FS (rsemu#149) -------------------------------------
+  #
+  # Both the bootloader's and the firmware's vector tables handle OTG_FS
+  # (IRQ 73). RM0456: OTG_FS at 0x42040000, 6 endpoints, 12 channels,
+  # 1.25 KiB of FIFO; its clock is the 48 MHz domain (hse * 3), enabled by
+  # RCC AHB2ENR1 bit 14 [?]. The core is the L4's Synopsys block [?]. Not
+  # exercised yet: neither image gets as far as starting it.
+  object otgfs "usb.dwc2" {
+    clock     = hse * 3
+    bus       = "usb"
+    variant   = "l4"
+    channels  = 12
+    endpoints = 6
+    fifo      = 320
+    cid       = 0x2000
+  }
+  map mem 0x42040000 size 256K = otgfs
+  map mem 0x52040000 size 256K = otgfs
+  wire otgfs.irq -> cpu.irq73
+  wire rcc.ahb2en14 -> otgfs.enable
+  wire rcc.ahb2rst14 -> otgfs.reset
+
+  # -- touch: a FocalTech FT6x06-class controller at 0x38 on I2C1 [?] ------
+  #
+  # I2C1 on PB6 (SCL) and PB7 (SDA), AF4, open drain: the bootloader
+  # addresses 0x38 there (CR2.SADD = 0x70) and stops with "touch screen
+  # panel was not loaded properly" when nothing answers.
+  object tp "focaltech.ft6x06" {
+    clock    = hse / 16
+    clock-hz = 1000000
+    bus      = "i2c1"
+    touch    = "touch"
+    width    = 240
+    height   = 240
+  }
+  # /INT on PC4 [?]: an input with a pull-up, EXTI line 4 on port C (EXTICR2
+  # = 2, rising edge), as on the Model T.
+  wire tp.int -> gpioc.in4
+
+  # -- the secure element: an OPTIGA Trust M at 0x30 on I2C3 ----------------
+  #
+  # I2C3 on PC0 (SCL) and PC1 (SDA), AF4, open drain: the firmware addresses
+  # 0x30 there (CR2.SADD = 0x60), the part's default, and stops with "Cannot
+  # initialize optiga" when nothing answers. The part is minted from the
+  # machine seed (rsemu's model); the pairing with the MCU that a factory
+  # does is not modelled yet.
+  object optiga "infineon.optiga" { bus = "i2c3", seed = seed }

@@ -108,6 +108,11 @@ trezor = [
     "rsemu/cpu-arm-v8m",
     "rsemu/dev-ssd1306",
     "rsemu/dev-st77xx",
+    # Safe 3 rev. B and Safe 5: the STM32U585 with TrustZone enabled
+    # (machines/trezor-t3b1.board, trezor-t3t1.board).
+    "rsemu/machine-stm32u585-tz",
+    "rsemu/dev-stm32-i2c-v2",
+    "rsemu/dev-optiga",
 ]
 
 # OneKey: Classic / Classic 1S (STM32F2-class), Touch / Pro (STM32H7-class,

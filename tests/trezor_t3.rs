@@ -1,0 +1,139 @@
+//! The Trezor Safe 3 rev. B (T3B1) and Safe 5 (T3T1) boards: they compose on
+//! rsemu's TrustZone-enabled STM32U585, realize, and the stub enters an image
+//! Secure.
+//!
+//! Vendor firmware is never committed (CLAUDE.md), so the CI tests boot a
+//! synthetic image: a `TRZV` vendor header and a `TRZF` firmware header around
+//! a vector table and a loop. A published image can be pointed at with
+//! `WLTEMU_T3T1_BIN` / `WLTEMU_T3B1_BIN` (`data.trezor.io/firmware/<slug>/`),
+//! and a stock bootloader with `WLTEMU_T3T1_BOOTLOADER` /
+//! `WLTEMU_T3B1_BOOTLOADER` (`data.trezor.io/bootloader/<slug>/`). Those
+//! check only as far as the emulation gets (docs/wallets/trezor.md).
+
+#![cfg(feature = "trezor")]
+
+use wltemu::wallet::trezor::t3::{Boot, SafeU5};
+use wltemu::wallet::{InputEvent, Wallet, open, open_with};
+
+/// A minimal image for `tag`: a 0x200-byte vendor header, a 1024-byte
+/// firmware header, then `code`.
+fn image(tag: &[u8; 4], code: &[u8]) -> Vec<u8> {
+    let vlen = 0x200usize;
+    let mut f = vec![0u8; vlen + 1024];
+    f[..4].copy_from_slice(b"TRZV");
+    f[4..8].copy_from_slice(&(vlen as u32).to_le_bytes());
+    let h = &mut f[vlen..];
+    h[..4].copy_from_slice(b"TRZF");
+    h[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
+    h[16..20].copy_from_slice(&[2, 99, 0, 0]);
+    h[24..28].copy_from_slice(tag);
+    f.extend_from_slice(code);
+    f
+}
+
+/// The vector table lands at 0x0C050000 + 0x200 + 0x400 = 0x0C050600 (the
+/// flash's Secure alias): SP in Secure SRAM1, the reset handler a `b .` at
+/// 0x0C050640, every exception a `bx lr` at 0x0C050642.
+fn looping() -> Vec<u8> {
+    let mut code = vec![0u8; 0x44];
+    code[0..4].copy_from_slice(&0x3001_0000u32.to_le_bytes());
+    code[4..8].copy_from_slice(&0x0c05_0641u32.to_le_bytes());
+    for v in 2..16 {
+        code[v * 4..v * 4 + 4].copy_from_slice(&0x0c05_0643u32.to_le_bytes());
+    }
+    code[0x40..0x44].copy_from_slice(&[0xfe, 0xe7, 0x70, 0x47]);
+    code
+}
+
+#[test]
+fn the_safe_5_hands_over_to_the_firmware_secure() {
+    let mut w = open("trezor-t3t1", &image(b"T3T1", &looping())).expect("board builds");
+    w.run_for(2_000_000).expect("runs");
+    let d = w.diag();
+    assert!(d.contains("pc=0x0c050640"), "{d}");
+    assert!(d.contains("vtor=0x0c050600"), "{d}");
+    assert!(d.contains("boot=direct"), "{d}");
+    let f = w.frame();
+    assert_eq!((f.width, f.height), (240, 240));
+    w.input(InputEvent::Touch {
+        x: 120,
+        y: 120,
+        down: true,
+    });
+    w.run_for(1_000_000).expect("runs with a finger down");
+    // Two meters: the MCU's RNG and the OPTIGA's.
+    assert_eq!(w.entropy().len(), 2);
+}
+
+#[test]
+fn the_safe_3_hands_over_to_the_firmware_secure() {
+    let w = SafeU5::open("trezor-t3b1", &image(b"T3B1", &looping()), None);
+    let mut w = w.expect("board builds");
+    w.run_for(2_000_000).expect("runs");
+    let d = w.diag();
+    assert!(d.contains("pc=0x0c050640"), "{d}");
+    assert_eq!(w.boot(), &Boot::Direct);
+    // The stub's reset vector is in the Secure alias.
+    assert_eq!(w.peek32(0x0c00_0004), Some(0x0c00_0009));
+    let f = w.frame();
+    assert_eq!((f.width, f.height), (128, 64));
+}
+
+#[test]
+fn a_bootloader_for_the_other_model_is_refused() {
+    let mut bl = vec![0u8; 0x500];
+    bl[..4].copy_from_slice(b"TRZB");
+    bl[4..8].copy_from_slice(&0x400u32.to_le_bytes());
+    bl[24..28].copy_from_slice(b"T3B1");
+    let img = image(b"T3T1", &looping());
+    assert!(open_with("trezor-t3t1", &img, Some(&bl)).is_err());
+    bl[24..28].copy_from_slice(b"T3T1");
+    let mut w = open_with("trezor-t3t1", &img, Some(&bl)).expect("its own is taken");
+    w.run_for(1_000_000).expect("runs");
+    assert!(w.diag().contains("vtor=0x0c010400"), "{}", w.diag());
+}
+
+#[test]
+fn an_image_for_another_model_is_refused() {
+    assert!(open("trezor-t3t1", &image(b"T3B1", &looping())).is_err());
+    assert!(open("trezor-t3b1", &image(b"T2T1", &looping())).is_err());
+}
+
+/// What a published release gets to (docs/wallets/trezor.md): it runs, draws
+/// on the RNG and, on the Safe 5, puts something on the screen. Runs only
+/// when the model's `WLTEMU_<MODEL>_BIN` names one.
+fn a_release_runs(id: &str, env: &str, screen: bool) {
+    let Some(path) = std::env::var_os(format!("WLTEMU_{env}_BIN")) else {
+        return;
+    };
+    let img = std::fs::read(path).unwrap();
+    let bl =
+        std::env::var_os(format!("WLTEMU_{env}_BOOTLOADER")).map(|p| std::fs::read(p).unwrap());
+    let mut w = open_with(id, &img, bl.as_deref()).unwrap();
+    for _ in 0..30 {
+        w.run_for(100_000_000).unwrap();
+    }
+    assert!(
+        w.entropy()[0].delivered > 0,
+        "the image never drew on the RNG: {}",
+        w.diag()
+    );
+    if screen {
+        let f = w.frame();
+        assert!(
+            f.rgba.chunks(4).any(|p| p[0] > 128 || p[2] > 128),
+            "the screen is still blank: {}",
+            w.diag()
+        );
+    }
+}
+
+#[test]
+fn a_safe_5_release_runs() {
+    a_release_runs("trezor-t3t1", "T3T1", true);
+}
+
+#[test]
+fn a_safe_3_release_runs() {
+    a_release_runs("trezor-t3b1", "T3B1", false);
+}

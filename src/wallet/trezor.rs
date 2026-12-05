@@ -10,6 +10,8 @@
 //! - [`t1`]: the Model One (T1B1), built.
 //! - [`t2`]: the Model T (T2T1), built; [`board`] and [`direct`] are its
 //!   machine builder and byte-capable direct-boot stub.
+//! - [`t3`]: the Safe 3 rev. B (T3B1) and Safe 5 (T3T1), on the
+//!   TrustZone-enabled STM32U585; boot as far as rsemu allows.
 //!
 //! The Trezor firmware is GPL-3.0: never read its source (CLAUDE.md).
 
@@ -26,6 +28,7 @@ pub(crate) mod boot;
 pub mod direct;
 pub mod t1;
 pub mod t2;
+pub mod t3;
 
 pub(crate) fn open(
     model: &'static Model,
@@ -51,6 +54,7 @@ pub(crate) fn open(
     match model.internal {
         "T1B1" => t1::open(model, bytes, &img, bootloader, seed),
         "T2T1" => t2::open(model, bytes, &img, bootloader, seed),
+        "T3B1" | "T3T1" => t3::open(model, bytes, &img, bootloader, seed),
         _ => Err(Error::Unimplemented("Trezor board")),
     }
 }

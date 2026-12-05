@@ -215,6 +215,18 @@ impl Board {
         }
     }
 
+    /// A debugger's read of a 32-bit word of the MCU's address space: no
+    /// side effects on a peripheral that models them. `None` where nothing
+    /// answers.
+    pub fn peek32(&self, addr: u32) -> Option<u32> {
+        use rsemu::core::space::MemAttrs;
+        use rsemu::core::value::Width;
+        let mem = self.machine.space("mem")?;
+        mem.read(u64::from(addr), Width::U32, MemAttrs::DEBUG)
+            .ok()
+            .map(|v| v as u32)
+    }
+
     pub fn entropy(&self) -> Vec<EntropyCount> {
         self.meters
             .iter()
