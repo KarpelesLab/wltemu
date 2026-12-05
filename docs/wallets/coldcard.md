@@ -307,6 +307,10 @@ output (#99, first part), and the ST25DVxxKC series.
 
 Open:
 
+- Speed (#87): a wired SPI ends a scheduler round on every SCK half-period,
+  so every OLED update crawls (#124); the RNG schedules an event per word
+  even when polled with `IE` clear, which slows the Mk3's first boot, about
+  1 MB of RNG draws, to about x0.05 (#125).
 - ATECC608: `GenDig` on data slot 3 during the Mk4/Q bootloader's
   provisioning answers `0F` (Bring-up status above); to be traced against
   the datasheet before it is filed.

@@ -155,7 +155,9 @@ the OLED all behaved as the firmware and trezorctl expect, through flows of
 several hundred USB packets. One performance note: screen swipes cost far
 more host time than other screens (every SPI byte to the SSD1306 is
 modelled), about 60× slower than real time during the animation against
-×0.2 on average; virtual time is right (a swipe takes ~250 ms of it).
+×0.2 on average; virtual time is right (a swipe takes ~250 ms of it). The
+cause is rsemu's wired SPI scheduling a round per SCK half-period
+(rsemu#124).
 
 ### Workarounds in wltemu
 
