@@ -14,8 +14,8 @@ Every hardware fact below is `[?]` until a source is cited here.
 | T1B1 | Model One | STM32F205 (RET6, later RGT6 [?]), 1 MiB of flash in use, 120 MHz | — | 128×64 OLED, SSD1306 command set, 4-wire SPI | 2 buttons |
 | T2T1 | Model T | STM32F427VI (Cortex-M4F) | — | 240×240 TFT (ST7789V-class, 8080 via FMC) | capacitive touch (FT6206-class), microSD |
 | T2B1 | Safe 3 rev. A | STM32F4-class | OPTIGA Trust M | 128×64 OLED | 2 buttons |
-| T3B1 | Safe 3 rev. B | STM32U585 (Cortex-M33, TrustZone) | OPTIGA Trust M | 128×64 OLED | 2 buttons |
-| T3T1 | Safe 5 | STM32U585 | OPTIGA Trust M | 240×240 colour, touch | touch, haptic |
+| T3B1 | Safe 3 rev. B | STM32U5 with the crypto blocks (U585 [?]), TrustZone on | OPTIGA Trust M [?] (0x30 on I2C1) | 128×64 OLED on SPI1, SSD1306-class [?] | 2 buttons |
+| T3T1 | Safe 5 | as the T3B1 | OPTIGA Trust M [?] (0x30 on I2C3) | 240×240 TFT, ST7789V-class [?], 8080 via FSMC | touch (FT6x06-class [?], 0x38 on I2C1), haptic |
 | T3W1 | Safe 7 | STM32U5-class | OPTIGA Trust M + TROPIC01 | colour, touch | touch, BLE, battery, wireless charging |
 
 The internal names and firmware slugs are confirmed (`data.trezor.io`).
@@ -280,33 +280,122 @@ USB OTG HS (bus `usbhs`) and DMA2D are the `stm32f427` machine's (#101,
 edit in `t2.rs` (#99); and an edge on the touch /INT reaches EXTI4 through
 `gpioc.in4` (#116). The `wltemu.*` stop-gap classes are gone.
 
-## Safe 5 (T3T1) and Safe 3 rev. B (T3B1): first look
+## Safe 5 (T3T1) and Safe 3 rev. B (T3B1)
 
-Not built. What was established black-box (no `.board` yet):
+`machines/trezor-t3t1.board`, `machines/trezor-t3b1.board`,
+`src/wallet/trezor/t3.rs`, `tests/trezor_t3.rs`. Status in the catalog:
+**Boots** (both); neither reaches its UI on rsemu 0.0.26, for rsemu reasons
+(rsemu#147, #148, #149, below). Learned from firmware 2.13.1 (both),
+bootloaders 2.1.16 (Safe 5) and 2.1.16/2.1.18 (Safe 3), on 2026-12-06.
 
-- Images run from `0x0C050000`, the STM32U5's **secure** flash alias (vector
-  table at +0x800 on the Safe 5, +0x600 on the Safe 3 rev. B; initial SP
-  `0x30038000`, secure SRAM). So the firmware runs with TrustZone enabled
-  (`TZEN = 1`), which rsemu's `stm32u585` does not model (it is `TZEN = 0`,
-  secure aliases unmapped).
-- With the secure aliases mapped by hand, a `secure-only` core and a stub
-  starting the RNG, Safe 5 2.7.2 runs and then touches, unmapped: the OTP at
-  `0x0BFA0000`, **GPDMA1** (`0x50020000`), **DMA2D** (`0x5002B000`), the
-  **FMC** registers (`0x520D0400`) and **FMC bank 1** (`0x60000000`,
-  `0x60010000`): the display is an 8080 panel on the FMC with D/CX on A16, as
-  on the Model T.
-- Bootloaders are published for both (docs/firmware.md).
-- rsemu#117 asked for the TrustZone-enabled U585 with these blocks. rsemu
-  0.0.25 has it as `stm32u585-tz`, with GPDMA1, DMA2D, the FSMC, the OTP
-  area and GTZC; not tried here yet. A `.board` per model can now follow the
-  Model T's.
+### Boot
+
+Both models run every stage **Secure** on rsemu's `stm32u585-tz` (TZEN = 1):
+the vector tables point into the flash's Secure alias and their initial SP
+into Secure SRAM (`0x30032000` for the firmware).
+
+- **Firmware** at `0x0C050000` (vendor header 0x400 bytes on the Safe 5,
+  0x200 on the Safe 3, vector table after the 1024-byte `TRZF` header:
+  `0x0C050800` / `0x0C050600`), contiguous. 1416 pointers land on string
+  starts at that base in Safe 5 2.13.1, at most 143 at any other
+  (docs/firmware.md).
+- **Bootloader** at `0x0C010000` (`TRZB` header 0x400, model tag `T3T1` /
+  `T3B1` at +24, vectors at `0x0C010400`): 125 (Safe 3 2.1.18) and 174 (Safe
+  5 2.1.16) pointers land on string starts with that base, at most 6 with
+  any other tried (0x0C00F000 – 0x0C020000).
+- **Boardloader**: not published. The first 64 KiB hold our direct-boot stub
+  (`direct.rs`, its reset vector now following the flash base so it fetches
+  from the Secure alias). It replays **no** hand-off table: with and without
+  one (FSMC enable, BCR1, the panel's SLPOUT/COLMOD/TEON/DISPON) the screens
+  are the same, because both the bootloaders and the firmware set up their
+  clocks, pins, the FSMC and the panel themselves.
+
+`WLTEMU_BOOTLOADER=<file>` runs a stock bootloader behind the stub, as on the
+Model T; without one the stub enters the firmware (direct boot).
+
+### How far each model gets (rsemu 0.0.26)
+
+| model, path | what happens | blocked on |
+|---|---|---|
+| Safe 5, bootloader 2.1.16 | the "Trezor Safe" logo with a padlock (garbled, below), then polls a DMA handle forever while hashing the firmware: GPDMA1 channel 12 moves 64 bytes into HASH and stops (`HASH_SR = 0xA00C`) | rsemu#148 |
+| Safe 5, direct | the firmware runs, initialises touch (0x38 on I2C1) and the OPTIGA (0x30 on I2C3), then shows the red error screen **"Invalid bootloader header"** (`boot_image.c`): as on the Model T from 2.6, the firmware checks the bootloader | (needs the bootloader path) |
+| Safe 5, direct with the bootloader also in flash (experiment, not a mode) | the firmware passes that check and bus-faults on **SAES** (`0x520C0C04`): RSOD "BF" | rsemu#149 (SAES) |
+| Safe 3, bootloader 2.1.16 / 2.1.18 | stops at its first OLED transfer, polling SPI1's status register | rsemu#149 (U5 SPI) |
+| Safe 3, direct | the same: the firmware's first access to SPI1 bus-faults (`0x50013000`); with storage mapped there to see further, it polls SPI1_SR forever | rsemu#149 (U5 SPI) |
+
+**Every Safe 5 picture is garbled** (rsemu#147): the firmware sends
+`COLMOD = 05h`, 16 bpp on the MCU interface (ST7789VW §9.1.32, D2–D0), which
+the model decodes as 18-bit, so frames land three bytes a pixel over the top
+two-thirds of the glass. The text is still legible ("Internal error",
+"Cannot initialize optiga", "Touch screen panel was not loaded properly",
+"Invalid bootloader header" were all read this way).
+
+**USB**: OTG_FS is placed (a stop-gap) on both boards, but neither image
+reaches the point of starting it, so no `Initialize`/`Features` exchange is
+possible yet; whether these releases speak THP on top of the wire protocol is
+not established.
+
+### Board facts and how each was established
+
+Black-box, from the published images running here: the registers they leave
+programmed (read with `SafeU5::peek32`), the interrupts their vector tables
+handle (a handler other than the default), the addresses they fault on
+(`WLTEMU_FAULTS=1`), and what they draw. Addresses, enables and interrupt
+numbers are RM0456 Rev 7's and `stm32u585xx.h`'s.
+
+Common to both:
+
+| fact | evidence |
+|---|---|
+| An STM32U5 **with the crypto blocks**, TrustZone on, 2 MiB of flash | the images use HASH and SAES (the U575 has neither), run Secure, and place code up to 0x0C1D0000; U585 vs. U5A5 etc. not settled [?] |
+| TAMP in use | the firmware writes `TAMP_CR2` first thing; IRQ 4 (TAMP) is handled |
+| USB on OTG_FS | IRQ 73 is handled by every image |
+| GPDMA1 channel 12 feeds HASH at request 89 | Safe 5 bootloader: `C12TR2 = 0x459` (REQSEL 89, destination request), `HASH_CR = 0x62028` (SHA-256, DMAE, MDMAT); IRQ 84 (channel 12) handled by every image |
+| Clock: PLL1 from HSE, SYSCLK = PLL | `RCC_CR = 0x0300F505`, `CFGR1 = 0xF`, `PLL1CFGR = 0x0004000E`, `PLL1DIVR = 0x00000809`; the crystal's frequency is not established [?] (the machine's 16 MHz is assumed) |
+
+Safe 5 (T3T1):
+
+| fact | evidence |
+|---|---|
+| Display: an **ST7789-class** controller [?] on FSMC NE1, 8-bit, D/CX on A16 | `FMC_BCR1 = 0x80001081`; commands at `0x60000000`, data at `0x60010000`; the set-up at `0x0C052D24` of 2.13.1 writes TEON 00, MADCTL 00, COLMOD 05, CASET/RASET 0–239, PORCTRL 0C 0C 00 33 33 |
+| The FSMC pins are the Model T's | GPIOD AFRL/AFRH = `c0cc00cc`/`cc00c000`, GPIOE AFRH = `00000ccc` (AF12) |
+| Panel TE on **PD12** | EXTICR4 = 3 (line 12 from port D), RTSR1 bit 12, EXTI12 (IRQ 23) handled; with no edges the firmware never draws |
+| Touch: an FT6x06-class part [?] at **0x38 on I2C1** (PB6/PB7, AF4, open drain) | the bootloader's `I2C1_CR2.SADD = 0x70`; with nothing there it stops on "Touch screen panel was not loaded properly"; with rsemu's FT6x06 it goes on |
+| Touch /INT on **PC4** [?] | input with pull-up, EXTICR2 = 2 (line 4 from port C), rising edge, as on the Model T; IRQ 15 (EXTI4) is *not* handled, so it is polled |
+| OPTIGA at **0x30 on I2C3** (PC0/PC1, AF4, open drain) | `I2C3_CR2.SADD = 0x60`; with nothing there the firmware stops on "Cannot initialize optiga" (`optiga_init`); with rsemu's model it goes on |
+| I2C2 (PB13/PB14, AF4) is set up | it is enabled and its pins configured; no transfer seen before the firmware stops. The haptic driver is the likeliest part [?] |
+| Backlight PWM on **PE1** [?] | PE1 on AF14 with TIM17 clocked (APB2ENR bit 18) |
+| PC5, PC14: outputs held high | function unknown [?] |
+| SDMMC1 | IRQ 78 has a handler; nothing configured was seen. The Safe 5 has no card slot that we know of [?] |
+
+Safe 3 rev. B (T3B1):
+
+| fact | evidence |
+|---|---|
+| Display on **SPI1**: PG2 (SCK), PG4 (MOSI), AF5; master, 8-bit, 128-byte transfers | `SPI1_CFG1 = 0x30000007`, `CFG2 = 0x20420000`, `CR2.TSIZE = 128` (a page of a 128×64 OLED: SSD1306-class [?]); no SPI interrupt is handled, so it is polled |
+| OLED control lines among PG5 (output, low: CS [?]), PG8, PC8, PE13 (outputs, high: D/C, reset, supply [?]), PF13 (open drain, low [?]) | the outputs the firmware drives before its first SPI transfer |
+| OPTIGA at **0x30 on I2C1**: PG13 (SDA), PG14 (SCL) [?], AF4, open drain | `I2C1_CR2.SADD = 0x60`; GPIOG AFRH = `04400000`, OTYPER bits 13/14; I2C1 is the only I2C either image handles |
+| Buttons on PC11 and PD10 [?] | inputs with pull-ups; not testable until the screen draws |
+| PA5 on AF1 with TIM2 clocked | a PWM, function unknown [?] |
+
+### Stop-gaps in wltemu
+
+In the board files, each marked `STOP-GAP` and filed as rsemu#149:
+I2C1–3 (`st.i2c-v2`, mapped ungated by GTZC, without the U5's `AUTOCR`),
+OTG_FS (`usb.dwc2`, `variant = "l4"` [?]), the HASH → GPDMA1 request 89
+wire, and TAMP as plain storage (no tamper detection; its backup registers do
+not survive a power cycle). The OPTIGA is rsemu's model, minted from the
+machine seed; the pairing a factory does between it and the MCU is not
+modelled.
 
 ## rsemu work
 
-- STM32U585 with TrustZone (`stm32u585-tz`, rsemu 0.0.25): try the Safe 5
-  and Safe 3 rev. B on it; audit OCTOSPI and the display path.
+- Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD = 05h` read as 18-bit),
+  rsemu#148 (HASH's DMA request drops at 16 words), rsemu#149 (U5: I2C,
+  OTG_FS and GPDMA requests not placed; the U5 SPI, TAMP and SAES not
+  modelled).
 - Done, in 0.0.25: Model One rsemu#94, #96, #98, #107; Model T #101, #102,
-  #99 (TE), #116.
+  #99 (TE), #116; the TrustZone-enabled U585 #117.
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
   (Tropic Square's public docs), FT6x06-class touch.
 
@@ -325,6 +414,12 @@ Not built. What was established black-box (no `.board` yet):
   direct boot of 2.4+; PD12 (TE), PC4 (touch /INT) and PC5 against a
   schematic or teardown; the crystal (8 MHz assumed); the touch panel's
   mounting transform.
+- Safe 5 and Safe 3 rev. B: the exact MCU part and its crystal; what the
+  boardloader leaves (GTZC, SAU, option bytes, secret areas) and how the
+  OPTIGA is paired with the MCU at the factory; the Safe 5's I2C2 part
+  (haptic driver?), backlight, PC5/PC14 and whether SDMMC1 is fitted; the
+  Safe 3's OLED controller, its control pins and the button pins; whether
+  2.13.x speaks THP over USB. Every `[?]` in their board files.
 - Safe 3 rev. A MCU part.
 - Safe 7 MCU part, display resolution, BLE part.
 

@@ -140,7 +140,9 @@ go at `0x08040000` and the rest at `0x08120000` (flash bank 2), as the
 image's own pointers show (`src/wallet/trezor/t2.rs`). Safe 5 and Safe 3
 rev. B images run from `0x0C050000` (the STM32U5's secure flash alias): 1416
 pointers land on string starts at that base in Safe 5 2.13.1, at most 143 at
-any other.
+any other. Their bootloaders go at `0x0C010000` (vectors after the 0x400-byte
+`TRZB` header), established the same way (docs/wallets/trezor.md, *Safe 5
+and Safe 3 rev. B*).
 
 ## OneKey
 

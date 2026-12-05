@@ -65,7 +65,7 @@ each needs from rsemu is filed there; the rest is board glue here.
 | Krux | Kendryte K210 boards (M5StickV, Maix Amigo, ...): ST7789/ILI948x, cameras, AXP192/173 | MIT or Apache-2.0 | [#141](https://github.com/KarpelesLab/rsemu/issues/141) K210, [#142](https://github.com/KarpelesLab/rsemu/issues/142) AXP192, #137 |
 | Blockstream Jade / Jade Plus | ESP32 (Plus: ESP32-S3 + STM32G030 co-processor), ST7789, camera, BLE | MIT; app-only images | [#143](https://github.com/KarpelesLab/rsemu/issues/143) Xtensa, [#144](https://github.com/KarpelesLab/rsemu/issues/144) ESP32, [#145](https://github.com/KarpelesLab/rsemu/issues/145) ESP32-S3, #137 |
 | SeedSigner | Raspberry Pi Zero (BCM2835), ST7789 HAT, OV5647 | MIT; whole SD images | [#146](https://github.com/KarpelesLab/rsemu/issues/146) BCM2835 (camera: a named high-level boundary) |
-| Trezor Safe 3B / 5 / 7 | STM32U585 (TrustZone), OPTIGA Trust M; Safe 7: TROPIC01, nRF52840 | GPL-3.0: never read | nothing: all in rsemu 0.0.26; boards here |
+| Trezor Safe 3B / 5 / 7 | STM32U585 (TrustZone), OPTIGA Trust M; Safe 7: TROPIC01, nRF52840 | GPL-3.0: never read | [#147](https://github.com/KarpelesLab/rsemu/issues/147) ST7789 COLMOD, [#148](https://github.com/KarpelesLab/rsemu/issues/148) HASH under DMA, [#149](https://github.com/KarpelesLab/rsemu/issues/149) U5 I2C/OTG/DMA requests, U5 SPI, TAMP, SAES |
 
 Deferred: Keystone 3 (MH1903S [?], DS28S60 under NDA [?], MAX32520), Passport
 Prime (SAMA5D2 [?]), Bitkey, Cypherock X1, Portal, Frostsnap. Out of scope:
@@ -190,6 +190,7 @@ STM32L4 firewall class, the keypad matrix, and the DfuSe loader.
 | [#70](https://github.com/KarpelesLab/rsemu/issues/70) | FT6x06-class touch controller | Trezor T/5/7, OneKey Touch/Pro |
 | [#68](https://github.com/KarpelesLab/rsemu/issues/68) | Infineon OPTIGA Trust M | Trezor Safe 3/5/7 |
 | [#69](https://github.com/KarpelesLab/rsemu/issues/69) | Tropic Square TROPIC01 | Trezor Safe 7 |
+| [#147](https://github.com/KarpelesLab/rsemu/issues/147), [#148](https://github.com/KarpelesLab/rsemu/issues/148), [#149](https://github.com/KarpelesLab/rsemu/issues/149) | ST7789 `COLMOD = 05h`; HASH's DMA request at 16 words; the U5's I2C, OTG_FS, GPDMA requests (stop-gaps in wltemu), SPI, TAMP, SAES | Trezor Safe 5 and Safe 3 rev. B |
 | [#66](https://github.com/KarpelesLab/rsemu/issues/66) | STM32H7 + Cortex-M7 caches/TCM | OneKey Touch/Pro |
 | [#72](https://github.com/KarpelesLab/rsemu/issues/72) | nRF52832/52840 | BLE co-processors (Safe 7, OneKey) |
 | [#73](https://github.com/KarpelesLab/rsemu/issues/73) | per-device entropy meter on every RNG/SE | the entropy indicators and audit |
