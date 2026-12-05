@@ -4,8 +4,6 @@
 
 pub mod fw;
 pub mod glyphs;
-pub mod http;
-pub mod jsonv;
 pub mod live;
 pub mod matrix;
 pub mod pgp;

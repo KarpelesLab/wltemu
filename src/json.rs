@@ -1,8 +1,13 @@
-//! A minimal JSON writer, for the catalog and image reports the CLI prints and
-//! the browser boundary returns. No serde: the output is small, flat and
+//! Minimal JSON: a writer for the catalog and image reports the CLI prints and
+//! the browser boundary returns, and a reader ([`parse`], [`Value`]) for the
+//! manifests the firmware fetcher reads and JSON-RPC replies
+//! ([`crate::drive::btc::rpc`]). No serde: the documents are small and
 //! entirely ours, and the dependency tree stays `rsemu` alone.
 
+use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt::Write;
 
 use crate::catalog::{FirmwareSource, Input, MODELS, Model};
@@ -208,6 +213,237 @@ pub fn image_report(bytes: &[u8]) -> String {
     out
 }
 
+// -- reading ----------------------------------------------------------------
+
+/// A JSON value, as [`parse`] reads it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    /// `null`.
+    Null,
+    /// `true` or `false`.
+    Bool(bool),
+    /// A number (every number is an `f64`, as in JavaScript).
+    Num(f64),
+    /// A string.
+    Str(String),
+    /// An array.
+    Arr(Vec<Value>),
+    /// An object (keys sorted; a repeated key keeps its last value).
+    Obj(BTreeMap<String, Value>),
+}
+
+impl Value {
+    /// The member `k` of an object; [`Value::Null`] when absent.
+    pub fn get(&self, k: &str) -> &Value {
+        match self {
+            Value::Obj(m) => m.get(k).unwrap_or(&Value::Null),
+            _ => &Value::Null,
+        }
+    }
+    /// The string, if it is one.
+    pub fn str(&self) -> Option<&str> {
+        match self {
+            Value::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+    /// The array's items; empty when it is not an array.
+    pub fn arr(&self) -> &[Value] {
+        match self {
+            Value::Arr(a) => a,
+            _ => &[],
+        }
+    }
+    /// Whether it is `true`.
+    pub fn truthy(&self) -> bool {
+        matches!(self, Value::Bool(true))
+    }
+    /// The number, if it is one.
+    pub fn num(&self) -> Option<f64> {
+        match self {
+            Value::Num(n) => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+struct P<'a> {
+    b: &'a [u8],
+    i: usize,
+}
+
+impl P<'_> {
+    fn ws(&mut self) {
+        while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() {
+            self.i += 1;
+        }
+    }
+    fn err<T>(&self, m: &str) -> Result<T, String> {
+        Err(format!("JSON: {m} at byte {}", self.i))
+    }
+    fn lit(&mut self, s: &str, v: Value) -> Result<Value, String> {
+        if self.b[self.i..].starts_with(s.as_bytes()) {
+            self.i += s.len();
+            Ok(v)
+        } else {
+            self.err("bad literal")
+        }
+    }
+    fn value(&mut self, depth: usize) -> Result<Value, String> {
+        if depth > 64 {
+            return self.err("nested too deep");
+        }
+        self.ws();
+        match self.b.get(self.i) {
+            Some(b'{') => {
+                self.i += 1;
+                let mut m = BTreeMap::new();
+                self.ws();
+                if self.b.get(self.i) == Some(&b'}') {
+                    self.i += 1;
+                    return Ok(Value::Obj(m));
+                }
+                loop {
+                    self.ws();
+                    let k = match self.value(depth + 1)? {
+                        Value::Str(s) => s,
+                        _ => return self.err("object key is not a string"),
+                    };
+                    self.ws();
+                    if self.b.get(self.i) != Some(&b':') {
+                        return self.err("expected ':'");
+                    }
+                    self.i += 1;
+                    let v = self.value(depth + 1)?;
+                    m.insert(k, v);
+                    self.ws();
+                    match self.b.get(self.i) {
+                        Some(b',') => self.i += 1,
+                        Some(b'}') => {
+                            self.i += 1;
+                            return Ok(Value::Obj(m));
+                        }
+                        _ => return self.err("expected ',' or '}'"),
+                    }
+                }
+            }
+            Some(b'[') => {
+                self.i += 1;
+                let mut a = Vec::new();
+                self.ws();
+                if self.b.get(self.i) == Some(&b']') {
+                    self.i += 1;
+                    return Ok(Value::Arr(a));
+                }
+                loop {
+                    a.push(self.value(depth + 1)?);
+                    self.ws();
+                    match self.b.get(self.i) {
+                        Some(b',') => self.i += 1,
+                        Some(b']') => {
+                            self.i += 1;
+                            return Ok(Value::Arr(a));
+                        }
+                        _ => return self.err("expected ',' or ']'"),
+                    }
+                }
+            }
+            Some(b'"') => {
+                self.i += 1;
+                let mut s = String::new();
+                loop {
+                    let start = self.i;
+                    while self.i < self.b.len() && self.b[self.i] != b'"' && self.b[self.i] != b'\\'
+                    {
+                        self.i += 1;
+                    }
+                    s.push_str(
+                        core::str::from_utf8(&self.b[start..self.i])
+                            .map_err(|_| "JSON: bad UTF-8")?,
+                    );
+                    match self.b.get(self.i) {
+                        Some(b'"') => {
+                            self.i += 1;
+                            return Ok(Value::Str(s));
+                        }
+                        Some(b'\\') => {
+                            self.i += 1;
+                            let e = *self.b.get(self.i).ok_or("JSON: truncated escape")?;
+                            self.i += 1;
+                            match e {
+                                b'"' => s.push('"'),
+                                b'\\' => s.push('\\'),
+                                b'/' => s.push('/'),
+                                b'b' => s.push('\u{8}'),
+                                b'f' => s.push('\u{c}'),
+                                b'n' => s.push('\n'),
+                                b'r' => s.push('\r'),
+                                b't' => s.push('\t'),
+                                b'u' => {
+                                    let mut cp = self.hex4()?;
+                                    if (0xd800..0xdc00).contains(&cp)
+                                        && self.b[self.i..].starts_with(b"\\u")
+                                    {
+                                        self.i += 2;
+                                        let lo = self.hex4()?;
+                                        cp = 0x10000
+                                            + ((cp - 0xd800) << 10)
+                                            + (lo.wrapping_sub(0xdc00) & 0x3ff);
+                                    }
+                                    s.push(char::from_u32(cp).unwrap_or('\u{fffd}'));
+                                }
+                                _ => return self.err("bad escape"),
+                            }
+                        }
+                        _ => return self.err("unterminated string"),
+                    }
+                }
+            }
+            Some(b't') => self.lit("true", Value::Bool(true)),
+            Some(b'f') => self.lit("false", Value::Bool(false)),
+            Some(b'n') => self.lit("null", Value::Null),
+            Some(_) => {
+                let start = self.i;
+                while self.i < self.b.len()
+                    && matches!(
+                        self.b[self.i],
+                        b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'
+                    )
+                {
+                    self.i += 1;
+                }
+                core::str::from_utf8(&self.b[start..self.i])
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .map(Value::Num)
+                    .ok_or_else(|| format!("JSON: bad value at byte {start}"))
+            }
+            None => self.err("unexpected end"),
+        }
+    }
+    fn hex4(&mut self) -> Result<u32, String> {
+        let h = self
+            .b
+            .get(self.i..self.i + 4)
+            .ok_or("JSON: truncated \\u")?;
+        self.i += 4;
+        u32::from_str_radix(core::str::from_utf8(h).map_err(|_| "JSON: bad \\u")?, 16)
+            .map_err(|_| "JSON: bad \\u".into())
+    }
+}
+
+/// Parse one JSON text (RFC 8259); whitespace around it is allowed,
+/// anything else after it is an error.
+pub fn parse(text: &[u8]) -> Result<Value, String> {
+    let mut p = P { b: text, i: 0 };
+    let v = p.value(0)?;
+    p.ws();
+    if p.i != text.len() {
+        return p.err("trailing data");
+    }
+    Ok(v)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -222,5 +458,23 @@ mod tests {
         let mut s = alloc::string::String::new();
         super::string(&mut s, "a\"b\\\n\u{1}");
         assert_eq!(s, r#""a\"b\\\n\u0001""#);
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+
+    #[test]
+    fn parses() {
+        let src = r#"[{"version":[1,14,3],"url":"data/x.bin","ok":true,"s":"a\"\u00e9\ud83d\ude00"},null]"#;
+        let v = parse(src.as_bytes()).unwrap();
+        let e = &v.arr()[0];
+        assert_eq!(e.get("url").str(), Some("data/x.bin"));
+        assert_eq!(e.get("version").arr().len(), 3);
+        assert!(e.get("ok").truthy());
+        assert_eq!(e.get("s").str(), Some("a\"é😀"));
+        assert!(parse(b"[1,]").is_err());
+        assert!(parse(b"{} x").is_err());
     }
 }

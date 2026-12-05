@@ -38,6 +38,8 @@ pub mod error;
 #[cfg(feature = "fat")]
 pub mod fat;
 pub mod firmware;
+#[cfg(feature = "cli")]
+pub mod http;
 pub mod json;
 pub mod wallet;
 

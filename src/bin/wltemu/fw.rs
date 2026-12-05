@@ -31,7 +31,9 @@ use purecrypto::hash::sha256;
 use wltemu::catalog::{self, FirmwareSource, Model};
 use wltemu::firmware::sources;
 
-use super::{http, jsonv, pgp};
+use super::pgp;
+use wltemu::http;
+use wltemu::json as jsonv;
 
 const LIST_MAX_AGE: Duration = Duration::from_secs(3600);
 

@@ -38,9 +38,35 @@ std = ["rsemu/std"]
 
 # The `wltemu` command-line tool: list models, inspect firmware images, run
 # them, fetch firmware (`fw`), and the automation front ends (`script`,
-# `matrix`, `glyphs`; docs/automation.md). Only the CLI fetches over HTTPS and
-# checks PGP signatures, so purecrypto is pulled in here and nowhere else.
-cli = ["std", "rsemu/trace", "dep:purecrypto", "fat"]
+# `matrix`, `glyphs`; docs/automation.md). Only the CLI fetches over HTTPS
+# (`wltemu::http`) and checks PGP signatures, so purecrypto's TLS, RSA and
+# root certificates are pulled in here and nowhere else.
+cli = [
+    "std",
+    "rsemu/trace",
+    "fat",
+    "btc",
+    "purecrypto/std",
+    "purecrypto/hash",
+    "purecrypto/rsa",
+    "purecrypto/tls",
+    "purecrypto/embedded-roots",
+]
+
+# Independent Bitcoin checks for scenarios (`wltemu::drive::btc`): BIP-39,
+# BIP-32, addresses, signed messages, transaction signatures, and Bitcoin Core
+# JSON-RPC requests. `no_std + alloc` and I/O-free: purecrypto's hashes,
+# PBKDF2 and secp256k1 (ECDSA with key recovery, BIP-340 Schnorr), nothing of
+# its TLS. The CLI and the browser build both turn it on.
+btc = [
+    "dep:purecrypto",
+    "purecrypto/alloc",
+    "purecrypto/hash",
+    "purecrypto/kdf",
+    "purecrypto/der",
+    "purecrypto/hazmat-secp256k1",
+    "purecrypto/bip340",
+]
 
 # Coinkite Coldcard: Mk3 (STM32L496), Mk4/Mk5/Q1 (STM32L4S5). Gets you the
 # Cortex-M4F core with its FPU, the ATECC608 secure element (SE1), the SSD1306
@@ -111,7 +137,7 @@ fat = ["dep:fstool"]
 wasm = ["std"]
 
 # What the GitHub Pages site is built with: the boundary plus every wallet.
-web = ["wasm", "coldcard", "trezor", "onekey"]
+web = ["wasm", "coldcard", "trezor", "onekey", "btc"]
 
 [dependencies]
 # The emulation framework: CPU cores, buses, the machine-description language,
@@ -120,21 +146,17 @@ web = ["wasm", "coldcard", "trezor", "onekey"]
 # to anyone) belong upstream in rsemu, board glue belongs here (CLAUDE.md).
 rsemu = { version = "0.0.26", default-features = false }
 
-# CLI only (the `cli` feature): the firmware fetcher's HTTPS client and the
-# check of Coinkite's PGP-signed release list (RSA PKCS#1 v1.5 over SHA-2).
+# Two users, each naming the parts it needs. `cli`: the HTTPS client
+# (firmware fetcher, JSON-RPC; src/http.rs) and the check of Coinkite's
+# PGP-signed release list (RSA PKCS#1 v1.5 over SHA-2). `btc`: secp256k1,
+# BIP-340, SHA-2, RIPEMD-160, HMAC and PBKDF2 for the Bitcoin checks, no_std.
 # First-party (KarpelesLab, MIT), pure Rust, and already in the tree through
 # rsemu, so it adds no new author: its TLS engine is sans-I/O and the HTTP/1.1
-# GET on top is ours (src/bin/wltemu/http.rs). The one new transitive crate is
-# `cacrt` (KarpelesLab), the embedded root certificates. A general HTTP client
-# (ureq, reqwest) would bring rustls/ring or native TLS and dozens of crates
-# for a handful of GET requests. The library itself never links it.
-purecrypto = { version = "0.10", optional = true, default-features = false, features = [
-    "std",
-    "hash",
-    "rsa",
-    "tls",
-    "embedded-roots",
-] }
+# on top is ours. The one new transitive crate is `cacrt` (KarpelesLab), the
+# embedded root certificates, under `cli` only. A general HTTP client (ureq,
+# reqwest) would bring rustls/ring or native TLS and dozens of crates for a
+# handful of requests.
+purecrypto = { version = "0.10", optional = true, default-features = false }
 
 # The FAT reader and writer behind `wltemu::fat` (SD card images a scenario
 # puts files on and takes them off). First-party (KarpelesLab, MIT) and the
