@@ -2375,6 +2375,8 @@ pub fn run_observed(
         } else {
             step(d, &st.command, host, &mut out.log, &mut state)
         };
+        // What the step said on the wire, before the step is reported done.
+        d.flush_wire();
         let mut next = pc + 1;
         match &st.command {
             Command::Repeat(n) => {

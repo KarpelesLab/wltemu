@@ -18,14 +18,15 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
-use alloc::boxed::Box;
-
-use crate::wallet::{InputEvent, Wallet};
+use crate::drive::Driver;
+use crate::wallet::InputEvent;
 
 std::thread_local! {
     static RESULT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-    /// The one running wallet: the page shows one device at a time.
-    static SESSION: RefCell<Option<Box<dyn Wallet>>> = const { RefCell::new(None) };
+    /// The one running wallet, in the driver every front end runs it in
+    /// (attachments such as a Trezor host session ride along): the page
+    /// shows one device at a time.
+    static SESSION: RefCell<Option<Driver>> = const { RefCell::new(None) };
 }
 
 fn reply(s: String) -> u32 {
@@ -119,7 +120,7 @@ pub unsafe extern "C" fn wltemu_open(
     SESSION.with(|s| *s.borrow_mut() = None);
     match crate::wallet::open(id, img) {
         Ok(w) => {
-            SESSION.with(|s| *s.borrow_mut() = Some(w));
+            SESSION.with(|s| *s.borrow_mut() = Some(Driver::new(w)));
             out.push_str("{\"ok\":true}");
         }
         Err(e) => {
@@ -143,7 +144,7 @@ pub extern "C" fn wltemu_close() {
 #[unsafe(no_mangle)]
 pub extern "C" fn wltemu_run(us: u32) -> u32 {
     SESSION.with(|s| match s.borrow_mut().as_mut() {
-        Some(w) => match w.run_for(u64::from(us) * 1000) {
+        Some(w) => match w.run(u64::from(us) * 1000) {
             Ok(()) => 1,
             Err(e) => {
                 let mut out = String::from("{\"error\":");
@@ -206,7 +207,7 @@ pub extern "C" fn wltemu_input(kind: u32, a: u32, b: u32, down: u32) {
     };
     SESSION.with(|s| {
         if let Some(w) = s.borrow_mut().as_mut() {
-            w.input(ev);
+            w.wallet_mut().input(ev);
         }
     });
 }
@@ -216,7 +217,7 @@ pub extern "C" fn wltemu_input(kind: u32, a: u32, b: u32, down: u32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn wltemu_entropy() -> u32 {
     let out = SESSION.with(|s| match s.borrow().as_ref() {
-        Some(w) => crate::json::entropy(&w.entropy()),
+        Some(w) => crate::json::entropy(&w.wallet().entropy()),
         None => String::from("null"),
     });
     reply(out)
@@ -225,5 +226,27 @@ pub extern "C" fn wltemu_entropy() -> u32 {
 /// The session's one-line diagnostic, as the reply.
 #[unsafe(no_mangle)]
 pub extern "C" fn wltemu_diag() -> u32 {
-    reply(SESSION.with(|s| s.borrow().as_ref().map(|w| w.diag()).unwrap_or_default()))
+    reply(SESSION.with(|s| {
+        s.borrow()
+            .as_ref()
+            .map(|w| w.wallet().diag())
+            .unwrap_or_default()
+    }))
+}
+
+/// The Trezor host panel: `request` is `{"call": ..., "args": {...}}` with a
+/// call of [`crate::drive::trezor::live::call`] (`schema`, `start`, `stop`,
+/// `send`, `history`), run on the session's wallet; the reply is
+/// `{"ok": ...}` or `{"error": "..."}`. The same calls the local server
+/// answers as `trezorSchema`, `trezorStart`, ...
+///
+/// # Safety
+///
+/// `ptr` must point at `len` initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_trezor(ptr: *const u8, len: u32) -> u32 {
+    // SAFETY: the caller guarantees `len` readable bytes at `ptr`.
+    let req = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    let out = SESSION.with(|s| crate::drive::trezor::live::call_text(s.borrow_mut().as_mut(), req));
+    reply(out)
 }

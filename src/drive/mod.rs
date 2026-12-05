@@ -251,6 +251,13 @@ pub trait Watch: Send + fmt::Debug {
     /// `now_ns` of virtual time has passed. An error stops the run: the
     /// step under way fails with [`DriveError::Stopped`] and the message.
     fn tick(&mut self, wallet: &dyn Wallet, now_ns: u64) -> Result<(), String>;
+    /// A message went to or came from the device on a [`trezor::Session`]
+    /// attached to the driver, in the order they happened (delivered by
+    /// [`Driver::flush_wire`]: after every slice of [`Driver::run`], and
+    /// after every scenario step).
+    fn wire(&mut self, entry: &trezor::Logged) {
+        let _ = entry;
+    }
 }
 
 /// Drives one wallet.
@@ -351,6 +358,7 @@ impl Driver {
             for a in &mut self.attachments {
                 a.pump(self.wallet.as_mut()).map_err(DriveError::Host)?;
             }
+            self.flush_wire();
             if let Some(w) = self.watch.as_mut() {
                 w.tick(self.wallet.as_ref(), self.now_ns)
                     .map_err(DriveError::Stopped)?;
@@ -368,6 +376,31 @@ impl Driver {
     /// Service `a` from now on, as virtual time passes.
     pub fn attach(&mut self, a: Box<dyn Attachment>) {
         self.attachments.push(a);
+    }
+
+    /// Stop servicing the first attachment of type `T`; whether there was
+    /// one.
+    pub fn detach<T: 'static>(&mut self) -> bool {
+        let at = self
+            .attachments
+            .iter()
+            .position(|a| a.as_any_ref().is_some_and(|x| x.is::<T>()));
+        at.map(|i| self.attachments.remove(i)).is_some()
+    }
+
+    /// Hand the [`Watch`] every [`trezor::Session`] message it has not seen
+    /// yet ([`Watch::wire`]). Nothing happens without a watch.
+    pub fn flush_wire(&mut self) {
+        let Some(w) = self.watch.as_mut() else {
+            return;
+        };
+        for a in &mut self.attachments {
+            if let Some(s) = a.as_any().and_then(|x| x.downcast_mut::<trezor::Session>()) {
+                for l in s.take_new() {
+                    w.wire(l);
+                }
+            }
+        }
     }
 
     /// The first attachment of type `T`, read-only.

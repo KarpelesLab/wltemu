@@ -28,6 +28,7 @@ use super::Attachment;
 use super::proto::{self, Fields, Schema, Value};
 use crate::wallet::Wallet;
 
+pub mod live;
 pub mod matrix;
 pub mod schema;
 #[cfg(feature = "btc")]

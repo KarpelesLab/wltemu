@@ -21,6 +21,14 @@
 //! progress arrives as `{"push":"run",...}` messages. docs/automation.md,
 //! "Scenarios from the web UI", has the details.
 //!
+//! The Trezor host panel ([`crate::drive::trezor::live`]): `trezorSchema`,
+//! `trezorStart {autoAck?, passphrase?}`, `trezorStop`,
+//! `trezorSend {name, fields}` and `trezorHistory {from?}` act on the open
+//! wallet's driver exactly as the browser build's `wltemu_trezor` does; while
+//! a session is attached, its new history entries are pushed as
+//! `{"push":"trezor","next":n,"entries":[...]}`. A session and a `bridge`
+//! both want the wallet's USB: one at a time.
+//!
 //! Server → page, text: `{"id":N,"ok":<value>}` or `{"id":N,"error":"..."}`;
 //! and pushes `{"push":"status","running":b,"speed":x,"virtualMs":n,"entropy":[...]}`
 //! about five times a second, and `{"push":"stopped","error":"...","diag":"..."}`
@@ -50,8 +58,10 @@ use super::Config;
 use super::run::{self, ImageChoice, RunMsg, RunRequest};
 use super::value::{self, Value};
 use super::ws::{self, Message};
+use crate::drive::Driver;
+use crate::drive::trezor::{self, live};
 use crate::json;
-use crate::wallet::{Frame, InputEvent, Wallet};
+use crate::wallet::{Frame, InputEvent};
 
 /// Virtual time per emulator step: small enough that inputs and control
 /// messages are seen promptly, large enough that the per-call cost vanishes.
@@ -73,7 +83,11 @@ pub(super) enum Event {
 
 struct Session {
     out: TcpStream,
-    wallet: Option<Box<dyn Wallet>>,
+    /// The interactive wallet, in the driver every front end runs it in
+    /// (attachments such as a Trezor host session ride along).
+    wallet: Option<Driver>,
+    /// How many Trezor session history entries the page has been sent.
+    wire_sent: usize,
     /// The USB bridge, pumped after every slice while the wallet runs.
     bridge: Option<Box<dyn crate::bridge::Bridge>>,
     /// The binary message waiting for the call that uses it.
@@ -127,6 +141,7 @@ pub(super) fn run(
     let mut s = Session {
         out: conn,
         wallet: None,
+        wire_sent: 0,
         bridge: None,
         bytes: None,
         paused: false,
@@ -189,6 +204,7 @@ impl Session {
                 None if self.running() && self.ahead().is_none() => self.step()?,
                 None => {}
             }
+            self.push_wire()?;
             self.push_frame(false)?;
             if self.last_status.elapsed() >= STATUS_EVERY {
                 self.push_status()?;
@@ -225,11 +241,11 @@ impl Session {
         let Some(w) = self.wallet.as_mut() else {
             return Ok(());
         };
-        match w.run_for(SLICE_NS) {
+        match w.run(SLICE_NS) {
             Ok(()) => {
                 self.virt += SLICE_NS;
                 if let Some(b) = self.bridge.as_mut()
-                    && let Err(e) = b.pump(w.as_mut())
+                    && let Err(e) = b.pump(w.wallet_mut())
                 {
                     eprintln!("bridge: {e}");
                 }
@@ -240,7 +256,7 @@ impl Session {
                 let mut o = String::from("{\"push\":\"stopped\",\"error\":");
                 json::string(&mut o, &format!("{e}"));
                 o.push_str(",\"diag\":");
-                json::string(&mut o, &w.diag());
+                json::string(&mut o, &w.wallet().diag());
                 o.push('}');
                 // The last picture first: the page stops listening once told.
                 self.push_frame(true)?;
@@ -259,10 +275,10 @@ impl Session {
         };
         self.last_status = Instant::now();
         self.status_virt = self.virt;
-        let entropy = self
-            .wallet
-            .as_ref()
-            .map_or_else(|| String::from("null"), |w| json::entropy(&w.entropy()));
+        let entropy = self.wallet.as_ref().map_or_else(
+            || String::from("null"),
+            |w| json::entropy(&w.wallet().entropy()),
+        );
         let msg = format!(
             "{{\"push\":\"status\",\"running\":{},\"speed\":{speed:.4},\"virtualMs\":{},\"entropy\":{entropy}}}",
             self.running(),
@@ -349,7 +365,8 @@ impl Session {
                 self.bridge = None;
                 match crate::wallet::open(args.get("model").str().unwrap_or(""), &img) {
                     Ok(w) => {
-                        self.wallet = Some(w);
+                        self.wallet = Some(Driver::new(w));
+                        self.wire_sent = 0;
                         self.paused = false;
                         self.virt = 0;
                         self.status_virt = 0;
@@ -385,7 +402,7 @@ impl Session {
                 // the clock to the server.
                 Some(w) => {
                     let ns = args.get("us").num().unwrap_or(0.0).max(0.0) as u64 * 1000;
-                    match w.run_for(ns) {
+                    match w.run(ns) {
                         Ok(()) => {
                             self.virt += ns;
                             Ok(String::from("null"))
@@ -404,7 +421,7 @@ impl Session {
             }
             "input" => {
                 if let (Some(w), Some(ev)) = (self.wallet.as_mut(), input(args)) {
-                    w.input(ev);
+                    w.wallet_mut().input(ev);
                 }
                 Ok(String::from("null"))
             }
@@ -414,6 +431,9 @@ impl Session {
                     Ok(String::from("null"))
                 }
                 Some(_) if self.wallet.is_none() => Err(String::from("no session")),
+                Some(_) if self.trezor_session() => Err(String::from(
+                    "the Trezor host session holds the wallet's USB; stop it first",
+                )),
                 Some(spec) => {
                     self.bridge = None; // free the port first
                     crate::bridge::open(spec).map(|b| {
@@ -452,18 +472,23 @@ impl Session {
                 }
                 Ok(String::from("null"))
             }
-            "entropy" => Ok(self
-                .wallet
-                .as_ref()
-                .map_or_else(|| String::from("null"), |w| json::entropy(&w.entropy()))),
+            "entropy" => Ok(self.wallet.as_ref().map_or_else(
+                || String::from("null"),
+                |w| json::entropy(&w.wallet().entropy()),
+            )),
             "diag" => {
                 let mut o = String::new();
                 json::string(
                     &mut o,
-                    &self.wallet.as_ref().map(|w| w.diag()).unwrap_or_default(),
+                    &self
+                        .wallet
+                        .as_ref()
+                        .map(|w| w.wallet().diag())
+                        .unwrap_or_default(),
                 );
                 Ok(o)
             }
+            c if c.starts_with("trezor") => self.trezor(c, text),
             _ => Err(format!("unknown call {call:?}")),
         };
         let pushed_open = call == "open" && self.wallet.is_some();
@@ -475,6 +500,70 @@ impl Session {
             self.push_status()?;
         }
         Ok(())
+    }
+
+    /// Whether a Trezor host session is attached to the wallet.
+    fn trezor_session(&self) -> bool {
+        self.wallet
+            .as_ref()
+            .is_some_and(|d| d.attachment::<trezor::Session>().is_some())
+    }
+
+    /// `trezorSchema`, `trezorStart`, `trezorStop`, `trezorSend`,
+    /// `trezorHistory`: [`live::call`] on the wallet. The arguments are read
+    /// again from the request's text with the library's JSON reader, the one
+    /// the browser build's `wltemu_trezor` uses.
+    fn trezor(&mut self, call: &str, text: &str) -> Result<String, String> {
+        let name = match call {
+            "trezorSchema" => "schema",
+            "trezorStart" => "start",
+            "trezorStop" => "stop",
+            "trezorSend" => "send",
+            "trezorHistory" => "history",
+            _ => return Err(format!("unknown call {call:?}")),
+        };
+        if name == "start" && self.bridge.is_some() {
+            return Err("a USB bridge holds the wallet's USB; close it first".into());
+        }
+        let req = json::parse(text.as_bytes())?;
+        let r = live::call(self.wallet.as_mut(), name, req.get("args"));
+        if name == "start" && r.is_ok() {
+            // The answer holds the history so far; pushes go on from there.
+            self.wire_sent = self
+                .wallet
+                .as_ref()
+                .and_then(|d| d.attachment::<trezor::Session>())
+                .map_or(0, |s| s.history.len());
+        }
+        r
+    }
+
+    /// Push the Trezor session's new history entries, if any:
+    /// `{"push":"trezor","next":n,"entries":[...]}`.
+    fn push_wire(&mut self) -> io::Result<()> {
+        let Some(s) = self
+            .wallet
+            .as_ref()
+            .and_then(|d| d.attachment::<trezor::Session>())
+        else {
+            return Ok(());
+        };
+        if s.history.len() <= self.wire_sent {
+            return Ok(());
+        }
+        let mut o = format!(
+            "{{\"push\":\"trezor\",\"next\":{},\"entries\":[",
+            s.history.len()
+        );
+        for (i, l) in s.history.iter().enumerate().skip(self.wire_sent) {
+            if i > self.wire_sent {
+                o.push(',');
+            }
+            live::logged_json(&mut o, i, l);
+        }
+        o.push_str("]}");
+        self.wire_sent = s.history.len();
+        ws::write_text(&mut self.out, &o)
     }
 
     fn scenarios(&self) -> Result<std::sync::Arc<dyn run::Scenarios>, String> {

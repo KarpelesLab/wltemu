@@ -244,6 +244,109 @@ fn the_page_drives_a_wallet_over_the_websocket() {
     assert!(ws.reply(7).contains("\"error\":\"unknown call"));
 }
 
+/// The next text push of kind `push` whose text contains `needle`.
+fn push_with(ws: &mut Ws, push: &str, needle: &str) -> String {
+    let tag = format!("{{\"push\":\"{push}\"");
+    loop {
+        let (op, p) = ws.recv();
+        let s = String::from_utf8_lossy(&p).into_owned();
+        if op == 1 && s.starts_with(&tag) && s.contains(needle) {
+            return s;
+        }
+    }
+}
+
+/// The Trezor host panel's calls (src/drive/trezor/live.rs): the schema, a
+/// session on the open wallet, a message sent with JSON fields, and the
+/// history pushed as it grows.
+#[test]
+fn the_trezor_panel_over_the_websocket() {
+    let addr = start(PathBuf::from("/nonexistent"));
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+
+    ws.call(1, "trezorSchema", "{}");
+    let schema = ws.reply(1);
+    assert!(schema.starts_with("{\"id\":1,\"ok\":{\"messages\":[{\"name\":"));
+    assert!(schema.contains(
+        "{\"name\":\"GetAddress\",\"wireId\":29,\"fields\":[{\"name\":\"address_n\",\"tag\":1,\"type\":\"uint\",\"repeated\":true}"
+    ));
+    ws.call(2, "trezorHistory", "{}");
+    assert_eq!(ws.reply(2), "{\"id\":2,\"ok\":{\"session\":false}}");
+    ws.call(3, "trezorStart", "{}");
+    assert!(ws.reply(3).contains("\"error\":\"no wallet is running\""));
+
+    ws.send(2, &synthetic_mk3());
+    ws.call(4, "open", "{\"model\":\"coldcard-mk3\"}");
+    ws.reply(4);
+    ws.call(5, "trezorStart", "{\"autoAck\":false}");
+    assert_eq!(
+        ws.reply(5),
+        "{\"id\":5,\"ok\":{\"session\":true,\"autoAck\":false,\"passphrase\":null,\"next\":0,\"entries\":[]}}"
+    );
+    ws.call(
+        6,
+        "trezorSend",
+        "{\"name\":\"GetAddress\",\"fields\":{\"address_n\":\"m/84h/0h/0h/0/0\",\"script_type\":\"SPENDWITNESS\",\"show_display\":true}}",
+    );
+    assert_eq!(ws.reply(6), "{\"id\":6,\"ok\":{\"index\":0}}");
+    let push = push_with(&mut ws, "trezor", "");
+    assert!(
+        push.starts_with(
+            "{\"push\":\"trezor\",\"next\":1,\"entries\":[{\"index\":0,\"dir\":\"out\","
+        ) && push.contains("\"name\":\"GetAddress\",\"wireId\":29,\"auto\":false")
+            && push.contains("{\"name\":\"address_n\",\"type\":\"int\",\"value\":2147483732}")
+            && push.contains(
+                "{\"name\":\"script_type\",\"type\":\"enum\",\"value\":\"SPENDWITNESS\",\"number\":3}"
+            ),
+        "{push}"
+    );
+    ws.call(
+        7,
+        "trezorSend",
+        "{\"name\":\"GetAddress\",\"fields\":{\"nope\":1}}",
+    );
+    assert!(
+        ws.reply(7)
+            .contains("\"error\":\"GetAddress has no field nope\"")
+    );
+    // The session holds the USB: no bridge beside it.
+    ws.call(8, "bridge", "{\"spec\":\"udp:127.0.0.1:0\"}");
+    assert!(
+        ws.reply(8)
+            .contains("\"error\":\"the Trezor host session holds")
+    );
+    ws.call(9, "trezorHistory", "{\"from\":0}");
+    assert!(
+        ws.reply(9)
+            .contains("\"next\":1,\"entries\":[{\"index\":0,")
+    );
+    ws.call(10, "trezorStop", "{}");
+    assert_eq!(ws.reply(10), "{\"id\":10,\"ok\":{\"session\":false}}");
+}
+
+/// The same on a published Model One, when `WLTEMU_T1_FW` names one: the
+/// device answers `Initialize` while the server runs it flat out.
+#[cfg(feature = "trezor")]
+#[test]
+fn the_trezor_panel_talks_to_a_stock_model_one() {
+    let Some(path) = std::env::var_os("WLTEMU_T1_FW") else {
+        return;
+    };
+    let addr = start(PathBuf::from("/nonexistent"));
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+    ws.call(1, "speed", "{\"factor\":0}");
+    ws.reply(1);
+    ws.send(2, &std::fs::read(path).unwrap());
+    ws.call(2, "open", "{\"model\":\"trezor-t1b1\"}");
+    assert_eq!(ws.reply(2), "{\"id\":2,\"ok\":{\"ok\":true}}");
+    ws.call(3, "trezorStart", "{}");
+    ws.reply(3);
+    ws.call(4, "trezorSend", "{\"name\":\"Initialize\"}");
+    ws.reply(4);
+    let s = push_with(&mut ws, "trezor", "\"name\":\"Features\"");
+    assert!(s.contains("\"value\":\"trezor.io\""), "{s}");
+}
+
 #[test]
 fn cross_origin_websockets_are_refused() {
     let addr = start(PathBuf::from("/nonexistent"));
@@ -293,7 +396,9 @@ mod runs {
     use std::sync::Arc;
     use wltemu::catalog::{self, Model};
     use wltemu::drive::Driver;
+    use wltemu::drive::proto;
     use wltemu::drive::script::{self, Host};
+    use wltemu::drive::trezor::{self, Reassembly, schema::SCHEMA};
     use wltemu::serve::run::{ImageChoice, Listing, Prepared, RunRequest, Scenarios};
     use wltemu::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 
@@ -305,6 +410,10 @@ mod runs {
         t: u64,
         rgba: Vec<u8>,
         generation: u64,
+        /// Its USB speaks the Trezor wire protocol, a little: `GetFeatures`
+        /// is answered with `Features`.
+        rx: Reassembly,
+        tx: Vec<u8>,
     }
 
     impl Wallet for Blinker {
@@ -345,9 +454,18 @@ mod runs {
                 .collect()
         }
         fn usb_take(&mut self) -> Box<[u8]> {
-            Box::new([])
+            std::mem::take(&mut self.tx).into_boxed_slice()
         }
-        fn usb_send(&mut self, _: &[u8]) {}
+        fn usb_send(&mut self, data: &[u8]) {
+            for (id, _) in self.rx.feed(data) {
+                if SCHEMA.by_wire_id(id).map(|m| m.name) == Some("GetFeatures") {
+                    let m = SCHEMA.message("Features").unwrap();
+                    let f = proto::fields([("vendor", proto::Value::Str("blinker".into()))]);
+                    let p = proto::encode(&SCHEMA, m, &f).unwrap();
+                    self.tx.extend(trezor::frame(m.wire_id.unwrap(), &p));
+                }
+            }
+        }
     }
 
     /// Saves into the run's directory; `host` commands are a pretend `tool`
@@ -392,6 +510,12 @@ mod runs {
 
     const LONG: &str = "model coldcard-mk3\nrun 1s\nrun 60s\n";
 
+    const WIRE: &str = "model coldcard-mk3\n\
+        trezor start\n\
+        trezor send GetFeatures\n\
+        trezor expect Features vendor=blinker within 1s\n\
+        btc mnemonic \"abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about\"\n";
+
     #[derive(Debug, Default)]
     struct Fakes {
         uploads: std::sync::Mutex<Vec<usize>>,
@@ -399,18 +523,23 @@ mod runs {
 
     impl Scenarios for Fakes {
         fn list(&self) -> Result<Vec<Listing>, String> {
-            Ok([("tiny.wlt", TINY), ("slow/long.wlt", LONG)]
-                .iter()
-                .map(|(p, t)| {
-                    let s = script::parse(t).map_err(|e| format!("{e:?}"));
-                    Listing::of(p, t, s.as_ref().map_err(Clone::clone))
-                })
-                .collect())
+            Ok([
+                ("tiny.wlt", TINY),
+                ("slow/long.wlt", LONG),
+                ("wire.wlt", WIRE),
+            ]
+            .iter()
+            .map(|(p, t)| {
+                let s = script::parse(t).map_err(|e| format!("{e:?}"));
+                Listing::of(p, t, s.as_ref().map_err(Clone::clone))
+            })
+            .collect())
         }
         fn source(&self, path: &str) -> Result<String, String> {
             match path {
                 "tiny.wlt" => Ok(TINY.into()),
                 "slow/long.wlt" => Ok(LONG.into()),
+                "wire.wlt" => Ok(WIRE.into()),
                 _ => Err(format!("{path}: no such scenario")),
             }
         }
@@ -425,6 +554,8 @@ mod runs {
                 t: 0,
                 rgba: [0, 0, 0, 255].repeat(32 * 16),
                 generation: 0,
+                rx: Reassembly::default(),
+                tx: Vec::new(),
             };
             Ok(Prepared {
                 scenario,
@@ -635,6 +766,38 @@ mod runs {
         let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
         ws.call(1, "scenarios", "{}");
         assert!(ws.reply(1).contains("offers no scenarios"));
+    }
+
+    /// A run's Trezor traffic streams as `wire` events, each before the
+    /// step that caused it is reported done.
+    #[test]
+    fn a_runs_wire_traffic_streams() {
+        let (addr, _, runs) = server("wire");
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+        ws.call(1, "runScenario", "{\"path\":\"wire.wlt\"}");
+        let id = run_id(&ws.reply(1));
+        let (msgs, _) = until_done(&mut ws);
+        let at = |needle: &str| {
+            msgs.iter()
+                .position(|m| m.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle}: {msgs:#?}"))
+        };
+        let out = at(&format!(
+            "{{\"push\":\"run\",\"run\":{id},\"event\":\"wire\",\"entry\":{{\"index\":0,\"dir\":\"out\",\"atNs\":0,\"name\":\"GetFeatures\",\"wireId\":55,\"auto\":false,\"text\":\"{{}}\",\"fields\":[]}}}}"
+        ));
+        let sent = at("\"index\":1,\"line\":3,\"state\":\"passed\"");
+        let back = at(
+            "\"event\":\"wire\",\"entry\":{\"index\":1,\"dir\":\"in\",\"atNs\":2000000,\"name\":\"Features\"",
+        );
+        let expected = at("\"index\":2,\"line\":4,\"state\":\"passed\"");
+        assert!(out < sent && sent < back && back < expected, "{msgs:#?}");
+        assert!(
+            msgs[back].contains("{\"name\":\"vendor\",\"type\":\"string\",\"value\":\"blinker\"}")
+        );
+        // The btc check's result, as a log line the page shows as a check.
+        at("\"event\":\"log\",\"line\":\"btc: a valid 12-word BIP-39 mnemonic\"");
+        assert!(msgs.last().unwrap().contains("\"passed\":true"));
+        let _ = std::fs::remove_dir_all(&runs);
     }
 }
 

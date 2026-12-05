@@ -1,8 +1,9 @@
 //! Scenario runs over the WebSocket: the page picks a `.wlt` file, the server
 //! runs it with the same runner as `wltemu script` ([`script::run_observed`])
 //! on a thread of its own, and streams what happens: the screen, each step,
-//! variables, log lines, host-process output, files, and the report at the
-//! end. `docs/automation.md` ("Scenarios from the web UI") has the protocol.
+//! variables, log lines, host-process output, files, every message of a
+//! Trezor host session (through the driver's [`Watch::wire`]), and the report
+//! at the end. `docs/automation.md` ("Scenarios from the web UI") has the protocol.
 //!
 //! Finding, loading and setting up a scenario (its image, `fw:` versions from
 //! the firmware cache, the bootloader, the font, the host that runs its host
@@ -361,6 +362,7 @@ fn execute(lib: Arc<dyn Scenarios>, req: RunRequest, out: &Out, stop: Arc<Atomic
         sent_gen: driver.wallet().frame().generation,
         last_status: Instant::now(),
         status_ns: 0,
+        wire: 0,
     })));
     let mut proxy = Proxy(shared.clone());
     let mut obs = Steps {
@@ -545,9 +547,18 @@ struct Live {
     sent_gen: u64,
     last_status: Instant,
     status_ns: u64,
+    /// Trezor wire messages sent so far (the next one's `index`).
+    wire: usize,
 }
 
 impl Watch for Live {
+    fn wire(&mut self, l: &crate::drive::trezor::Logged) {
+        let mut o = String::from(",\"entry\":");
+        crate::drive::trezor::live::logged_json(&mut o, self.wire, l);
+        self.wire += 1;
+        self.out.event("wire", &o);
+    }
+
     fn tick(&mut self, w: &dyn Wallet, now_ns: u64) -> Result<(), String> {
         if self.stop.load(Ordering::Relaxed) {
             return Err("by the front end".into());
