@@ -327,3 +327,33 @@ Not built. What was established black-box (no `.board` yet):
   mounting transform.
 - Safe 3 rev. A MCU part.
 - Safe 7 MCU part, display resolution, BLE part.
+
+## Wire protocol
+
+wltemu speaks the Trezor wire protocol itself (`wltemu::drive::trezor`,
+the `trezor` scenario steps in docs/automation.md); no host tool is needed.
+The schema, every message type, field and enum, is learned black-box from
+the published Model T 2.13.1 image by `tools/trezor-schema/extract.py`
+(layout and evidence: `tools/trezor-schema/FORMAT.md`), and turned into
+`src/drive/trezor/schema.rs` by `gen.py`:
+
+```sh
+python3 -I tools/trezor-schema/extract.py trezor-t2t1-2.13.1.bin /tmp/s.json
+python3 -I tools/trezor-schema/gen.py /tmp/s.json > src/drive/trezor/schema.rs
+```
+
+412 messages (274 with wire ids), 1403 fields, 60 enums. The wire ids match
+live traffic; tags and types agree with the Model One 1.14.3 image's nanopb
+tables wherever both define a field (`t1check.py`). Notes:
+
+- `TxAck` (wire 22) has no definition of its own: `TxAckInput`,
+  `TxAckOutput`, `TxAckPrevMeta`, `TxAckPrevInput`, `TxAckPrevOutput` and
+  `TxAckPrevExtraData` all travel as 22, and the device reads whichever it
+  asked for.
+- A few fields exist only in the Model One image (Initialize 2, ResetDevice
+  5, SignTx 7, Features 17, ApplySettings 1 and 5, RecoveryDevice 4); their
+  names are not in it (nanopb keeps none), so they decode as `#n`.
+- `sint32` as zig-zag is inferred by symmetry with `sint64` (Stellar amounts
+  on the Model One confirm the latter).
+- The extractor finds the frozen enum modules by name only in 2.13.1 so far.
+
