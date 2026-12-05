@@ -227,7 +227,7 @@ png     after-pin.png
 | `host send [@p] <text>`, `host type [@p] <text>` | a line (with newline), or characters (without), to its standard input |
 | `host kill [@p]`, `host timeout <time>` | stop it; the default wait |
 | `expect host [@p] exit [== N]`, `expect host [@p] output ~\|!~ "text"` | its exit code (default 0); its output |
-| `repeat N` ... `end`, `break if <cond>` | a loop of at most N passes; `<cond>` is a screen condition, `host [@p] exited` or `host [@p] output ~ "text"` |
+| `repeat N` ... `end`, `break if <cond>` | a loop of at most N passes; `<cond>` is a screen condition, `host [@p] exited` or `host [@p] output ~ "text"`; inside, `$N` is the innermost loop's pass, from 1 (`png screen-$N.png`), unless a variable `N` is set |
 | `include <file>` | another scenario's lines here (relative to the top scenario's directory); its header applies where this one has none |
 | `fail <message>` | stop here |
 | `trezor start` | a native Trezor host session on the device's USB (below) |

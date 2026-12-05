@@ -305,6 +305,33 @@ fn scenarios_drive_host_commands_variables_loops_and_bridges() {
 }
 
 #[test]
+fn n_is_the_innermost_loops_pass() {
+    // Inner passes 1..3 twice, then the outer loop's pass is `$N` again;
+    // a `break` restores it too.
+    let s = script::parse(
+        "bridge udp:0\n\
+         host run @x echo 123123 12\n\
+         env L \"\"\n\
+         env O \"\"\n\
+         repeat 2\n\
+           repeat 3\n\
+             env L \"$L$N\"\n\
+           end\n\
+           repeat 5\n\
+             break if host @x exited\n\
+           end\n\
+           env O \"$O$N\"\n\
+         end\n\
+         expect host @x output ~ \"$L $O\"\n",
+    )
+    .unwrap();
+    let mut d = Driver::new(Box::new(Echo::new()));
+    let mut host = FakeHost::default();
+    let o = script::run(&s, &mut d, &mut host);
+    assert!(o.passed(), "{o:?}");
+}
+
+#[test]
 fn shell_commands_are_kept_verbatim_and_includes_splice() {
     let s = script::parse("host start @p script -qfec \"a $B\" /dev/null  # note\n").unwrap();
     assert_eq!(

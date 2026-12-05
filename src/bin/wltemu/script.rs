@@ -156,8 +156,7 @@ pub fn bootloader(
                 .note
                 .split("bootloader ")
                 .nth(1)
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
+                .and_then(|v| v.split_whitespace().next())
                 .ok_or_else(|| format!("{}: the manifest names no bootloader", e.label()))?;
             let m = wltemu::catalog::model(model).ok_or("unknown model")?;
             let slug = m.internal.to_ascii_lowercase();

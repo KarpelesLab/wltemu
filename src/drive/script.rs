@@ -1193,6 +1193,9 @@ struct State {
     trezor_last: super::proto::Fields,
     /// The result of the last `rpc` step.
     rpc_last: String,
+    /// The innermost `repeat`'s pass, from 1: `$N` unless a variable of
+    /// that name is set.
+    pass: Option<u32>,
 }
 
 impl State {
@@ -1223,6 +1226,9 @@ impl State {
             };
             match self.vars.iter().find(|(n, _)| n == name) {
                 Some((_, v)) if !name.is_empty() => out.push_str(v),
+                None if name == "N" && self.pass.is_some() => {
+                    out.push_str(&self.pass.unwrap_or(0).to_string());
+                }
                 _ => {
                     out.push('$');
                     out.push_str(&after[..used]);
@@ -1242,6 +1248,11 @@ impl State {
             o => o.clone(),
         }
     }
+}
+
+/// After a loop ends, `$N` is the enclosing loop's pass again.
+fn restore_pass(state: &mut State, loops: &[(usize, u32, u32)]) {
+    state.pass = loops.last().map(|(_, count, left)| count - left + 1);
 }
 
 fn host_err(e: String) -> DriveError {
@@ -2387,9 +2398,11 @@ pub fn run_observed(
         logged: Vec::new(),
         trezor_last: Vec::new(),
         rpc_last: String::new(),
+        pass: None,
     };
-    // `repeat` blocks: (index of the `repeat`, passes left).
-    let mut loops: Vec<(usize, u32)> = Vec::new();
+    // `repeat` blocks: (index of the `repeat`, its count, passes left).
+    // `$N` is the innermost loop's pass, from 1.
+    let mut loops: Vec<(usize, u32, u32)> = Vec::new();
     let mut pc = 0;
     let mut vars_seen: Vec<(String, String)> = Vec::new();
     while pc < s.steps.len() {
@@ -2408,23 +2421,27 @@ pub fn run_observed(
                 if *n == 0 {
                     next = block_end(&s.steps, pc) + 1;
                 } else {
-                    loops.push((pc, *n));
+                    loops.push((pc, *n, *n));
+                    state.pass = Some(1);
                 }
             }
             Command::End => {
-                if let Some((start, left)) = loops.last_mut() {
+                if let Some((start, count, left)) = loops.last_mut() {
                     *left -= 1;
                     if *left > 0 {
                         next = *start + 1;
+                        state.pass = Some(*count - *left + 1);
                     } else {
                         loops.pop();
+                        restore_pass(&mut state, &loops);
                     }
                 }
             }
             Command::BreakIf(c) if r.is_ok() => match check_cond(d, &state, host, c) {
                 Ok(true) => {
-                    if let Some((start, _)) = loops.pop() {
+                    if let Some((start, _, _)) = loops.pop() {
                         next = block_end(&s.steps, start) + 1;
+                        restore_pass(&mut state, &loops);
                     }
                 }
                 Ok(false) => {}
