@@ -25,7 +25,7 @@ repeat  12
   wait    screen ~ "word is:"           within 30s
   settle  300ms
   expect  screen ~ "Write down the seed"
-  append  WORDS region 24 31 80 20 nospace
+  append  WORDS region 24 31 80 20 or 0 24 128 22 nospace   # on a bar (1.10+), or large on the panel
   capture ORD region 18 16 110 10 nospace   # "1stwordis:", for the file name
   png     "word-$ORD.png"                     # to learn a glyph a run did not know
   press   right
@@ -34,7 +34,7 @@ env     CHECK ""
 repeat  12
   wait    screen ~ "check the seed" within 30s
   settle  300ms
-  append  CHECK region 24 31 80 20 nospace
+  append  CHECK region 24 31 80 20 or 0 24 128 22 nospace
   press   right
 end
 trezor  expect Success within 30s

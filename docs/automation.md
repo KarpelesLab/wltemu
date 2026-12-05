@@ -184,7 +184,7 @@ png     after-pin.png
 | `settle <time> [within <time>]` | run until the screen has not changed for that long (an animation is over; default limit 10 s) |
 | `bridge <spec>` | open a bridge (`udp:0`: a free port) and pump it as virtual time passes; sets `$BRIDGE` (`udp:127.0.0.1:<port>`) |
 | `env NAME value` | a variable, exported to host commands |
-| `capture NAME screen\|region X Y W H [line N] [nospace\|words]` | the text read there into a variable (lines joined by ` \| `); `append NAME ...` adds to it with a space |
+| `capture NAME screen\|region X Y W H [or X Y W H ...] [line N] [nospace\|words]` | the text read there into a variable (lines joined by ` \| `); with `or`, the first region that reads with no unknown glyph (a screen laid out differently in another release); `append NAME ...` adds to it with a space |
 | `capture NAME host [@p] output` | the last non-empty line a host command printed |
 | `host start [@p] <cmd>` | run a shell command line (`sh -c`, verbatim) in the background as process `p` (default `host`) |
 | `host run [@p] <cmd>` | start it, wait for it (within `host timeout`, default 60 s), fail unless it exits 0 |

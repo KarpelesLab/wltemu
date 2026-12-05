@@ -248,6 +248,9 @@ pub enum Source {
     /// its words of letters, space-separated (a numbered word list
     /// "1. live | 2. guess" reads "live guess").
     Screen(Option<Rect>, Option<usize>, TextMode),
+    /// `region A or B ...`: the first of these regions that reads with no
+    /// unknown glyph (and is not empty); else the first's text.
+    FirstOf(Vec<Rect>, Option<usize>, TextMode),
     /// A host command's output: its last non-empty line, trimmed.
     HostOutput(String),
     /// The result of the last `rpc` step, as text.
@@ -716,8 +719,26 @@ fn command(w: &[String]) -> Result<Command, String> {
                         w: n(3)?,
                         h: n(4)?,
                     };
-                    let (l, ns) = line_no(&rest[5..])?;
-                    Source::Screen(Some(r), l, ns)
+                    // `or X Y W H`: alternatives, for screens that moved
+                    // between releases.
+                    let mut more = Vec::new();
+                    let mut k = 5;
+                    while rest.get(k).is_some_and(|w| w == "or") && rest.len() >= k + 5 {
+                        more.push(Rect {
+                            x: n(k + 1)?,
+                            y: n(k + 2)?,
+                            w: n(k + 3)?,
+                            h: n(k + 4)?,
+                        });
+                        k += 5;
+                    }
+                    let (l, ns) = line_no(&rest[k..])?;
+                    if more.is_empty() {
+                        Source::Screen(Some(r), l, ns)
+                    } else {
+                        more.insert(0, r);
+                        Source::FirstOf(more, l, ns)
+                    }
                 }
                 Some("trezor") if rest.len() == 2 => Source::Trezor(rest[1].clone()),
                 Some("rpc") if rest.len() == 1 => Source::Rpc,
@@ -1331,8 +1352,24 @@ fn step(
         }
         Command::Capture { name, append, from } => {
             let text = match from {
-                Source::Screen(r, line, mode) => {
-                    let t = read_text(d, *r, *line)?;
+                Source::Screen(..) | Source::FirstOf(..) => {
+                    let (t, mode) = match from {
+                        Source::Screen(r, line, mode) => (read_text(d, *r, *line)?, mode),
+                        Source::FirstOf(rs, line, mode) => {
+                            let mut first = None;
+                            let mut good = None;
+                            for r in rs {
+                                let t = read_text(d, Some(*r), *line)?;
+                                if !t.trim().is_empty() && !t.contains(super::glyph::UNKNOWN) {
+                                    good = Some(t);
+                                    break;
+                                }
+                                first.get_or_insert(t);
+                            }
+                            (good.or(first).unwrap_or_default(), mode)
+                        }
+                        _ => unreachable!(),
+                    };
                     match mode {
                         TextMode::Plain => t,
                         TextMode::NoSpace => t.chars().filter(|c| !c.is_whitespace()).collect(),
