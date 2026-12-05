@@ -54,19 +54,11 @@ cli = [
 ]
 
 # Independent Bitcoin checks for scenarios (`wltemu::drive::btc`): BIP-39,
-# BIP-32, addresses, signed messages, transaction signatures, and Bitcoin Core
-# JSON-RPC requests. `no_std + alloc` and I/O-free: purecrypto's hashes,
-# PBKDF2 and secp256k1 (ECDSA with key recovery, BIP-340 Schnorr), nothing of
-# its TLS. The CLI and the browser build both turn it on.
-btc = [
-    "dep:purecrypto",
-    "purecrypto/alloc",
-    "purecrypto/hash",
-    "purecrypto/kdf",
-    "purecrypto/der",
-    "purecrypto/hazmat-secp256k1",
-    "purecrypto/bip340",
-]
+# BIP-32, addresses, signed messages and transaction verification, all from
+# outscript; and Bitcoin Core JSON-RPC requests (optional, for a node's second
+# opinion; no scenario uses them). `no_std + alloc` and I/O-free. The CLI and
+# the browser build both turn it on.
+btc = ["dep:outscript", "dep:hex"]
 
 # Coinkite Coldcard: Mk3 (STM32L496), Mk4/Mk5/Q1 (STM32L4S5). Gets you the
 # Cortex-M4F core with its FPU, the ATECC608 secure element (SE1), the SSD1306
@@ -151,11 +143,10 @@ web = ["wasm", "coldcard", "trezor", "onekey", "btc"]
 # to anyone) belong upstream in rsemu, board glue belongs here (CLAUDE.md).
 rsemu = { version = "0.0.26", default-features = false }
 
-# Two users, each naming the parts it needs. `cli`: the HTTPS client
-# (firmware fetcher, JSON-RPC; src/http.rs) and the check of Coinkite's
-# PGP-signed release list (RSA PKCS#1 v1.5 over SHA-2). `btc`: secp256k1,
-# BIP-340, SHA-2, RIPEMD-160, HMAC and PBKDF2 for the Bitcoin checks, no_std.
-# First-party (KarpelesLab, MIT), pure Rust, and already in the tree through
+# `cli` names the parts it needs: the HTTPS client (firmware fetcher,
+# JSON-RPC; src/http.rs) and the check of Coinkite's PGP-signed release list
+# (RSA PKCS#1 v1.5 over SHA-2). (The Bitcoin checks get theirs through
+# outscript.) First-party (KarpelesLab, MIT), pure Rust, and already in the tree through
 # rsemu, so it adds no new author: its TLS engine is sans-I/O and the HTTP/1.1
 # on top is ours. The one new transitive crate is `cacrt` (KarpelesLab), the
 # embedded root certificates, under `cli` only. A general HTTP client (ureq,
@@ -171,6 +162,21 @@ purecrypto = { version = "0.10", optional = true, default-features = false }
 # always pulls `uuid` with its `js` backend (getrandom, wasm-bindgen), which
 # the plain C-ABI browser build (src/wasm.rs) must not link; `web` leaves it out.
 fstool = { version = "0.5.4", default-features = false, features = ["fat"], optional = true }
+
+# The Bitcoin behind `wltemu::drive::btc` (the `btc` feature): BIP-39, BIP-32,
+# addresses of every type, signed messages, transaction parsing, and a port of
+# Bitcoin Core's script interpreter with the legacy, BIP-143 and BIP-341
+# sighashes, so a scenario verifies what a device signed as a node would.
+# First-party (KarpelesLab, MIT), built on purecrypto, no_std. Only `alloc`
+# and the Bitcoin parts: no other chain, no BBQr/BC-UR. Its `alloc` (which
+# the transaction and script modules need) brings serde (+ serde_core,
+# serde_derive), serde_json (+ itoa, memchr, zmij), hex and num-bigint
+# (+ num-integer, num-traits, autocfg) along, for outscript's JSON forms and
+# amounts: third-party but ubiquitous, pure Rust, no_std, fine on wasm32.
+outscript = { version = "0.3.1", optional = true, default-features = false, features = ["alloc", "bitcoin", "bip32", "bip39"] }
+# Hex in the checks' inputs and messages; already in the tree through
+# outscript's `alloc`, so no new crate.
+hex = { version = "0.4", optional = true, default-features = false, features = ["alloc"] }
 
 [lints.rust]
 unsafe_code = "deny"

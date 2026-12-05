@@ -85,9 +85,7 @@ fn wrap(outer: &str, inner: &str, f: Fields) -> Fields {
 
 /// The txid as the wire carries it: the order it is shown in.
 fn wire_hash(t: &Transaction) -> Vec<u8> {
-    let mut h = t.txid().to_vec();
-    h.reverse();
-    h
+    t.hash().to_vec()
 }
 
 impl SignPlan {
@@ -112,7 +110,10 @@ impl SignPlan {
         self.inputs
             .iter()
             .map(|i| &i.prev)
-            .find(|t| wire_hash(t) == hash || t.txid()[..] == *hash)
+            .find(|t| {
+                let h = wire_hash(t);
+                h == hash || h.iter().rev().eq(hash.iter())
+            })
             .ok_or_else(|| {
                 format!(
                     "the device asks for an unknown transaction {}",
@@ -152,7 +153,7 @@ impl SignPlan {
                 let t = self.prev(&h)?;
                 let f = alloc::vec![
                     ("version".into(), Value::Int(i64::from(t.version))),
-                    ("lock_time".into(), Value::Int(i64::from(t.lock_time))),
+                    ("lock_time".into(), Value::Int(i64::from(t.locktime))),
                     ("inputs_count".into(), Value::Int(t.inputs.len() as i64)),
                     ("outputs_count".into(), Value::Int(t.outputs.len() as i64)),
                 ];
@@ -161,12 +162,10 @@ impl SignPlan {
             ("TXINPUT", Some(h)) => {
                 let t = self.prev(&h)?;
                 let i = t.inputs.get(index).ok_or_else(missing)?;
-                let mut ph = i.prevout.txid.to_vec();
-                ph.reverse();
                 let f = alloc::vec![
-                    ("prev_hash".into(), Value::Bytes(ph)),
-                    ("prev_index".into(), Value::Int(i64::from(i.prevout.vout))),
-                    ("script_sig".into(), Value::Bytes(i.script_sig.clone())),
+                    ("prev_hash".into(), Value::Bytes(i.txid.to_vec())),
+                    ("prev_index".into(), Value::Int(i64::from(i.vout))),
+                    ("script_sig".into(), Value::Bytes(i.script.clone())),
                     ("sequence".into(), Value::Int(i64::from(i.sequence))),
                 ];
                 ("TxAckPrevInput", wrap("TxAckPrevInputWrapper", "input", f))
@@ -175,11 +174,8 @@ impl SignPlan {
                 let t = self.prev(&h)?;
                 let o = t.outputs.get(index).ok_or_else(missing)?;
                 let f = alloc::vec![
-                    ("amount".into(), Value::Int(o.value as i64)),
-                    (
-                        "script_pubkey".into(),
-                        Value::Bytes(o.script_pubkey.clone())
-                    ),
+                    ("amount".into(), Value::Int(o.amount.0 as i64)),
+                    ("script_pubkey".into(), Value::Bytes(o.script.clone())),
                 ];
                 (
                     "TxAckPrevOutput",
@@ -193,7 +189,8 @@ impl SignPlan {
                     .outputs
                     .get(i.prev_index as usize)
                     .ok_or_else(missing)?
-                    .value;
+                    .amount
+                    .0;
                 let mut f = Vec::new();
                 path_fields(&mut f, "address_n", &i.path);
                 f.push(("prev_hash".into(), Value::Bytes(wire_hash(&i.prev))));

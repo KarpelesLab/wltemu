@@ -1,5 +1,9 @@
 //! A JSON-RPC client for Bitcoin Core-compatible endpoints.
 //!
+//! Optional: a node's second opinion for whoever wants one (the `rpc` step,
+//! `tests/btc_rpc.rs`). No shipped scenario uses it; they stay offline and
+//! deterministic, and the checks of [`super`] need no node.
+//!
 //! The protocol part is I/O-free: [`Client::request`] makes the HTTP body of
 //! a call (JSON-RPC 1.0 as Bitcoin Core speaks it: `{"jsonrpc":"1.0","id":…,
 //! "method":…,"params":[…]}`), [`parse_reply`] reads the reply (the `result`,
@@ -119,7 +123,7 @@ impl Client {
         let raw = alloc::format!("{user}:{password}");
         self.authorization = Some(alloc::format!(
             "Basic {}",
-            super::encoding::base64(raw.as_bytes())
+            outscript::base64::encode(raw.as_bytes())
         ));
         self
     }
@@ -196,7 +200,7 @@ impl Client {
             return Ok(None);
         }
         let spk = v.get("scriptPubKey").str().unwrap_or("");
-        Ok(Some(super::encoding::unhex(spk)?))
+        Ok(Some(super::unhex(spk)?))
     }
 
     /// `verifymessage` (P2PKH addresses only: Bitcoin Core does not verify
@@ -238,7 +242,7 @@ impl Client {
         txid: &str,
     ) -> Result<Vec<u8>, Error> {
         let v = self.call(t, "getrawtransaction", &[txid.into()])?;
-        super::encoding::unhex(v.str().unwrap_or(""))
+        super::unhex(v.str().unwrap_or(""))
     }
 
     /// `testmempoolaccept ["<hex>"]`: whether the node would take it, and

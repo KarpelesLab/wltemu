@@ -1798,13 +1798,9 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
                             .parse()
                             .map_err(|_| check_failed(what.clone(), "an amount in satoshis"))?;
                         if mode == "spends" {
-                            let script_pubkey =
-                                btc::address::address_to_script(addr, Network::Main)
-                                    .map_err(|e| check_failed(what.clone(), e))?;
-                            spent.push(btc::tx::TxOut {
-                                value: v,
-                                script_pubkey,
-                            });
+                            let script_pubkey = btc::address_to_script(addr, Network::Main)
+                                .map_err(|e| check_failed(what.clone(), e))?;
+                            spent.push(btc::tx::txout(v, script_pubkey));
                         } else if mode == "pays" {
                             pays.push((addr.to_string(), v));
                         } else {
@@ -1833,7 +1829,7 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
             }
             format!(
                 "btc: transaction {} signed for all {} inputs, fee {fee} sat, outputs {outs:?}",
-                t.txid_hex(),
+                btc::tx::txid_hex(&t),
                 t.inputs.len()
             )
         }
@@ -2097,7 +2093,7 @@ fn trezor_step(
         }
         #[cfg(feature = "btc")]
         Command::TrezorSignTx(args) => {
-            use super::btc::{Network, tx::funding_tx_to};
+            use super::btc::{self, Network, tx::funding_tx_to};
             use super::trezor::sign::{PlanInput, PlanOutput, SignPlan, script_types};
             let a: Vec<String> = args.iter().map(|x| st.expand(x)).collect();
             let bad = |m: String| {
@@ -2157,7 +2153,7 @@ fn trezor_step(
             for (n, inp) in plan.inputs.iter().enumerate() {
                 host.log(&format!(
                     "sign-tx: input {n} spends made-up {}:0",
-                    inp.prev.txid_hex()
+                    btc::tx::txid_hex(&inp.prev)
                 ));
             }
             let start = plan.sign_tx();

@@ -15,7 +15,7 @@ OneKeys as their boards land.
 | web runs | `src/serve/run.rs`, `src/bin/wltemu/serve.rs`, `web/src/scenarios.js` | scenarios run from the web UI, streamed live (below) |
 | bridges | `src/bridge/` | the emulated USB device offered to vendor host tools (`udp:` for trezorlib) |
 | host steps | `src/drive/script.rs` (`Host`), `src/bin/wltemu/script.rs` (`DirHost`) | host commands beside the wallet, variables, loops |
-| Bitcoin checks | `src/drive/btc/` (`btc` feature) | BIP-39/32 derivation, addresses, signed messages, transaction signatures, JSON-RPC to a node: independent of the wallet vendor |
+| Bitcoin checks | `src/drive/btc/` (`btc` feature) | BIP-39/32 derivation, addresses, signed messages, transaction verification, backed by the outscript crate; optional JSON-RPC to a node: independent of the wallet vendor |
 | examples | `scenarios/*.wlt`, `scenarios/trezor-t1b1/` | the Model One's end-to-end scenarios; `docs/scenarios.md` is the plan for every wallet |
 | tests | `tests/drive.rs`, `tests/bridge.rs`, unit tests | a synthetic `Wallet`: no firmware needed |
 
@@ -235,19 +235,29 @@ png     after-pin.png
 | `trezor expect <Message> [name=value ...] [within <time>]` | the next message from the device is that one, with those field values (default limit 60 s) |
 | `trezor passphrase <text>`, `trezor autoack on\|off` | how the session answers `PassphraseRequest` and `ButtonRequest` by itself |
 | `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success` |
-| `btc mnemonic WORDS [count N]` | a valid BIP-39 mnemonic (of N words), checked by `wltemu::drive::btc` |
+| `btc mnemonic WORDS [count N]` | a valid BIP-39 mnemonic (of N words), checked by `wltemu::drive::btc` (below) |
 | `btc address WORDS PATH ADDRESS [passphrase P]` | the mnemonic derives that address (script type from the path's purpose: 44, 49, 84, 86) |
 | `btc xpub WORDS PATH XPUB [passphrase P]` | the mnemonic derives that extended key |
 | `trezor sign-tx in PATH ADDRESS AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]` | send `SignTx` and answer every `TxRequest` from that plan (inputs funded by made-up previous transactions paying ADDRESS, never broadcast); `trezor expect TxRequest request_type=TXFINISHED` then has the signed transaction as `signed_tx` |
-| `btc tx HEX spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | every input's signature verifies against the output it spends (legacy, BIP-143, BIP-341 key path), and the outputs include those |
+| `btc tx HEX spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | every input verifies against the output it spends under Bitcoin Core's standard script rules (legacy, P2SH, BIP-143, BIP-341 key and script path), and the outputs include those |
 | `btc message ADDRESS SIGNATURE MESSAGE` | a valid signed message (signature in Base64, or the device's 65 bytes in hex) |
-| `rpc METHOD ARGS... [== VALUE]` | a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it |
+| `rpc METHOD ARGS... [== VALUE]` | optional, needs the network: a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it. No shipped scenario uses it (they stay offline and deterministic); it is there for a node's second opinion |
 | `break if trezor received MESSAGE` | (a loop condition) that message from the device is waiting |
 | `nth NAME LIST TEXT` | NAME is item N (from 1) of the space-separated LIST, N the first number in TEXT ("Select word 8 of 12:"); fails on unread glyphs |
 | `multitap TEXT KEY=X,Y ... [gap T]` | type on a multi-tap touch keyboard: each key the letters it cycles through and where it is (`abc=40,92`); same-key letters `gap` apart (default 1.2 s) |
 | `prefix NAME TEXT N` | NAME is TEXT's first N characters (a BIP-39 word's unique four) |
 | `tap-match TEXT region X Y W H [region X Y W H ...]` | touch the centre of the region whose text (spaces ignored) is TEXT (a quiz answer) |
 | `capture NAME trezor <field>[:base64]` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
+
+The `btc` steps are `wltemu::drive::btc`, a thin layer over the outscript
+crate (KarpelesLab, MIT, no_std): its BIP-39, BIP-32, addresses, BIP-137
+signed messages, transaction parsing and its port of Bitcoin Core's script
+interpreter, run with Core's standard verification flags, so a signature a
+node would not relay does not pass. The layer adds what a scenario needs on
+top: the mnemonic as read off a screen (any case, any whitespace), the
+script type a path's purpose names, and BIP-137 segwit headers held to the
+address kind they name. They need no network: the scenarios stay offline and
+deterministic.
 
 Conditions: `[not] screen|region X Y W H` then `~ "text"`, `!~ "text"`,
 `== HASH`, `!= HASH`, `changed`, `unchanged`, `lit`, `blank`. Times: `30s`,
