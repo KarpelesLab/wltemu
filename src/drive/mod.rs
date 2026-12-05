@@ -233,6 +233,10 @@ pub trait Attachment: Send + fmt::Debug {
     fn as_any(&mut self) -> Option<&mut dyn core::any::Any> {
         None
     }
+    /// Itself, read-only (conditions on an attachment's state).
+    fn as_any_ref(&self) -> Option<&dyn core::any::Any> {
+        None
+    }
 }
 
 /// Watches the wallet as virtual time passes, without touching it: a front
@@ -364,6 +368,13 @@ impl Driver {
     /// Service `a` from now on, as virtual time passes.
     pub fn attach(&mut self, a: Box<dyn Attachment>) {
         self.attachments.push(a);
+    }
+
+    /// The first attachment of type `T`, read-only.
+    pub fn attachment<T: 'static>(&self) -> Option<&T> {
+        self.attachments
+            .iter()
+            .find_map(|a| a.as_any_ref().and_then(|x| x.downcast_ref::<T>()))
     }
 
     /// The first attachment of type `T`.

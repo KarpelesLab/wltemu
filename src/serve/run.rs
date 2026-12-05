@@ -521,6 +521,14 @@ impl Host for Proxy {
     fn bridge(&mut self, spec: &str) -> Result<Box<dyn Attachment>, String> {
         self.with(|s| s.host.bridge(spec))
     }
+    fn post(
+        &mut self,
+        url: &str,
+        body: &[u8],
+        headers: &[(&str, &str)],
+    ) -> Result<Vec<u8>, String> {
+        self.with(|s| s.host.post(url, body, headers))
+    }
 }
 
 /// Watches the wallet inside steps: the screen, the clock, host output, the

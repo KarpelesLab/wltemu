@@ -39,7 +39,7 @@ The four scenarios:
 
 | wallet | onboarding | restore | passphrase | signing | blocked on |
 |---|---|---|---|---|---|
-| Trezor Model One (T1B1) | **runs** | **runs** | **runs** | **runs** | — (see the T1 table for per-release results) |
+| Trezor Model One (T1B1) | **runs** (native) | **runs** (native) | **runs** (native) | message **runs** (native); transaction: next | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with its own BIP-39/32/secp256k1 and an RPC node |
 | Trezor Model T (T2T1) | draft, runs to the backup check | next | next | next | reading anti-aliased text on coloured buttons (glyph matcher); ~35-50 s of virtual "Processing" per seed operation |
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
 | Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | no board yet (rsemu 0.0.25 has the TrustZone U585, `stm32u585-tz`, and its DMA2D); OPTIGA |

@@ -183,6 +183,13 @@ pub enum Command {
     BreakIf(Cond),
     /// `fail <message>`: stop the scenario here.
     Fail(String),
+    /// `btc mnemonic|address|xpub|message ...`: an independent check
+    /// (`drive::btc`), the arguments as written (expanded when run).
+    Btc(Vec<String>),
+    /// `rpc <method> args... [== value]`: a Bitcoin Core JSON-RPC call to
+    /// `$BTC_RPC` (default rpc.modchain.net), its result compared when
+    /// `== value` is given, and kept for `capture NAME rpc`.
+    Rpc(Vec<String>),
     /// `trezor start`: a native Trezor host session on the device's USB.
     TrezorStart,
     /// `trezor send <Message> [name=value ...]`.
@@ -210,6 +217,8 @@ pub enum Source {
     Screen(Option<Rect>, Option<usize>, bool),
     /// A host command's output: its last non-empty line, trimmed.
     HostOutput(String),
+    /// The result of the last `rpc` step, as text.
+    Rpc,
     /// A field of the last message `trezor expect` took (`address`,
     /// `node.public_key`, `path[2]`).
     Trezor(String),
@@ -224,6 +233,9 @@ pub enum Cond {
     HostExited(String),
     /// `host [@name] output ~ "text"`.
     HostOutput(String, String),
+    /// `trezor received <Message>`: that message from the device is
+    /// waiting to be taken (by `trezor expect`).
+    TrezorReceived(String),
 }
 
 /// What a `card` step does. Images and files are named as the front end
@@ -549,6 +561,8 @@ fn command(w: &[String]) -> Result<Command, String> {
         },
         "snapshot" => Command::Snapshot(one("name")?),
         "trezor" => trezor_command(w)?,
+        "btc" if w.len() >= 3 => Command::Btc(w[1..].to_vec()),
+        "rpc" if w.len() >= 2 => Command::Rpc(w[1..].to_vec()),
         "usb" => match w {
             [_, s, hex @ ..] if s == "send" => {
                 Command::UsbSend(hex_bytes(&hex.join("")).ok_or("usb send wants hex bytes")?)
@@ -617,6 +631,7 @@ fn command(w: &[String]) -> Result<Command, String> {
                     Source::Screen(Some(r), l, ns)
                 }
                 Some("trezor") if rest.len() == 2 => Source::Trezor(rest[1].clone()),
+                Some("rpc") if rest.len() == 1 => Source::Rpc,
                 _ => {
                     return Err(
                         "capture NAME screen|region x y w h|host [@name] output|trezor FIELD"
@@ -774,6 +789,12 @@ fn cond(w: &[String]) -> Result<Cond, String> {
             [e] if e == "exited" => Ok(Cond::HostExited(p)),
             [o, op, t] if o == "output" && op == "~" => Ok(Cond::HostOutput(p, t.clone())),
             _ => Err("break if host [@name] exited | host [@name] output ~ \"text\"".into()),
+        };
+    }
+    if w.first().is_some_and(|s| s == "trezor") {
+        return match w {
+            [_, r, m] if r == "received" => Ok(Cond::TrezorReceived(m.clone())),
+            _ => Err("break if trezor received MESSAGE".into()),
         };
     }
     let (p, n) = predicate(w)?;
@@ -954,6 +975,18 @@ pub trait Host {
         let _ = spec;
         Err("bridges are not supported by this front end".into())
     }
+    /// `POST` `body` (JSON) to `url` with the extra header fields: the
+    /// reply's body, whatever its status (`rpc` steps). No network unless
+    /// the front end has one.
+    fn post(
+        &mut self,
+        url: &str,
+        body: &[u8],
+        headers: &[(&str, &str)],
+    ) -> Result<Vec<u8>, String> {
+        let _ = (url, body, headers);
+        Err("this front end has no network".into())
+    }
 }
 
 /// A host that keeps files in memory, for tests and for the matrix runner
@@ -1046,6 +1079,8 @@ struct State {
     logged: Vec<String>,
     /// The fields of the last message `trezor expect` took.
     trezor_last: super::proto::Fields,
+    /// The result of the last `rpc` step.
+    rpc_last: String,
 }
 
 impl State {
@@ -1175,6 +1210,9 @@ fn check_cond(d: &Driver, st: &State, host: &mut dyn Host, c: &Cond) -> Result<b
         Cond::Screen(p) => d.check(&st.expand_pred(p))?,
         Cond::HostExited(n) => host.exited(n).map_err(host_err)?.is_some(),
         Cond::HostOutput(n, t) => host.output(n).map_err(host_err)?.contains(&st.expand(t)),
+        Cond::TrezorReceived(m) => d
+            .attachment::<super::trezor::Session>()
+            .is_some_and(|s| s.inbox.iter().any(|l| l.name == *m)),
     })
 }
 
@@ -1216,15 +1254,25 @@ fn step(
                         t
                     }
                 }
-                Source::Trezor(path) => super::proto::get(&st.trezor_last, path)
-                    .map(super::proto::Value::text)
-                    .ok_or_else(|| DriveError::Failed {
-                        what: format!("trezor field {path}"),
-                        seen: format!(
-                            "last message: {}",
-                            super::proto::Value::Msg(st.trezor_last.clone()).text()
-                        ),
-                    })?,
+                Source::Rpc => st.rpc_last.clone(),
+                Source::Trezor(path) => {
+                    let (path, b64) = match path.strip_suffix(":base64") {
+                        Some(p) => (p, true),
+                        None => (path.as_str(), false),
+                    };
+                    super::proto::get(&st.trezor_last, path)
+                        .map(|v| match v {
+                            super::proto::Value::Bytes(b) if b64 => base64(b),
+                            v => v.text(),
+                        })
+                        .ok_or_else(|| DriveError::Failed {
+                            what: format!("trezor field {path}"),
+                            seen: format!(
+                                "last message: {}",
+                                super::proto::Value::Msg(st.trezor_last.clone()).text()
+                            ),
+                        })?
+                }
                 Source::HostOutput(p) => host
                     .output(p)
                     .map_err(host_err)?
@@ -1400,6 +1448,8 @@ fn step(
             }
         }
         Command::Card(op) => card(d, op, host),
+        Command::Btc(args) => btc_step(args, st, host),
+        Command::Rpc(args) => rpc_step(args, st, host),
         Command::TrezorStart
         | Command::TrezorSend(..)
         | Command::TrezorExpect(..)
@@ -1413,6 +1463,205 @@ fn step(
         }
     }
     r
+}
+
+#[cfg(feature = "btc")]
+fn check_failed(what: String, e: impl core::fmt::Display) -> DriveError {
+    DriveError::Failed {
+        what,
+        seen: format!("{e}"),
+    }
+}
+
+#[cfg(feature = "btc")]
+/// A signature as Base64: the device's bytes come as hex (`capture NAME
+/// trezor signature`), a host tool's as Base64 already.
+fn sig_base64(s: &str) -> String {
+    match super::proto::unhex(s.trim()) {
+        Some(b) if b.len() == 65 => base64(&b),
+        _ => s.trim().into(),
+    }
+}
+
+#[cfg(feature = "btc")]
+/// Run a `btc` step: an independent check of what the device said.
+///
+/// - `btc mnemonic WORDS [count N]`: valid BIP-39 (and N words).
+/// - `btc address WORDS PATH ADDRESS [passphrase P]`: derives ADDRESS.
+/// - `btc xpub WORDS PATH XPUB [passphrase P]`: derives that key.
+/// - `btc message ADDRESS SIGNATURE MESSAGE`: a valid signed message.
+fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), DriveError> {
+    use super::btc::{self, Network};
+    let a: Vec<String> = args.iter().map(|x| st.expand(x)).collect();
+    let opt = |k: &str| -> String {
+        a.iter()
+            .position(|x| x == k)
+            .and_then(|i| a.get(i + 1))
+            .cloned()
+            .unwrap_or_default()
+    };
+    let what = format!("btc {}", a.join(" "));
+    let line = match (a[0].as_str(), &a[1..]) {
+        ("mnemonic", [words, ..]) => {
+            let n = btc::check_mnemonic(words).map_err(|e| check_failed(what.clone(), e))?;
+            let want = opt("count");
+            if !want.is_empty() && want != format!("{n}") {
+                return Err(check_failed(what, format!("{n} words")));
+            }
+            format!("btc: a valid {n}-word BIP-39 mnemonic")
+        }
+        ("address", [words, path, addr, ..]) => {
+            btc::check_address(words, &opt("passphrase"), path, addr, Network::Main)
+                .map_err(|e| check_failed(what.clone(), e))?;
+            format!("btc: {addr} is the mnemonic's at {path}")
+        }
+        ("xpub", [words, path, xpub, ..]) => {
+            btc::check_xpub(words, &opt("passphrase"), path, xpub)
+                .map_err(|e| check_failed(what.clone(), e))?;
+            format!("btc: the extended key at {path} is the mnemonic's")
+        }
+        ("message", [addr, sig, msg]) => {
+            let kind = btc::check_message(addr, &sig_base64(sig), msg, Network::Main)
+                .map_err(|e| check_failed(what.clone(), e))?;
+            format!("btc: the signature is {addr}'s ({kind:?})")
+        }
+        _ => {
+            return Err(DriveError::Unsupported(
+                "btc mnemonic WORDS [count N] | address WORDS PATH ADDR [passphrase P] | xpub WORDS PATH XPUB [passphrase P] | message ADDR SIG MSG".into(),
+            ));
+        }
+    };
+    host.log(&line);
+    Ok(())
+}
+
+#[cfg(feature = "btc")]
+/// A [`super::btc::rpc::Transport`] through the front end's [`Host`].
+struct HostTransport<'a>(&'a mut dyn Host);
+
+#[cfg(feature = "btc")]
+impl super::btc::rpc::Transport for HostTransport<'_> {
+    fn post(
+        &mut self,
+        url: &str,
+        body: &[u8],
+        headers: &[(&str, &str)],
+    ) -> Result<Vec<u8>, String> {
+        self.0.post(url, body, headers)
+    }
+}
+
+#[cfg(feature = "btc")]
+/// Run an `rpc` step: `rpc METHOD ARGS... [== VALUE]`. Arguments that
+/// parse as numbers or `true`/`false` go as JSON numbers and booleans, the
+/// rest as strings. The result (strings bare, anything else as JSON) is
+/// kept for `capture NAME rpc`.
+fn rpc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), DriveError> {
+    use super::btc::rpc::{Client, Param};
+    let a: Vec<String> = args.iter().map(|x| st.expand(x)).collect();
+    let (call, want) = match a.iter().position(|x| x == "==") {
+        Some(i) => (&a[..i], Some(a[i + 1..].join(" "))),
+        None => (&a[..], None),
+    };
+    let url = st
+        .vars
+        .iter()
+        .find(|(n, _)| n == "BTC_RPC")
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| super::btc::rpc::DEFAULT_ENDPOINT.into());
+    let params: Vec<Param> = call[1..]
+        .iter()
+        .map(|x| match (x.as_str(), x.parse::<i64>()) {
+            ("true", _) => Param::from(true),
+            ("false", _) => Param::from(false),
+            (_, Ok(n)) => Param::from(n),
+            _ => Param::from(x.as_str()),
+        })
+        .collect();
+    let what = format!("rpc {}", call.join(" "));
+    let mut client = Client::new(&url);
+    let v = client
+        .call(&mut HostTransport(host), &call[0], &params)
+        .map_err(|e| check_failed(what.clone(), e))?;
+    let text = match v.str() {
+        Some(s) => s.to_string(),
+        None => json_text(&v),
+    };
+    host.log(&format!("rpc {} -> {text}", call[0]));
+    st.rpc_last = text.clone();
+    if let Some(w) = want
+        && w != text
+    {
+        return Err(check_failed(format!("{what} == {w}"), text));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "btc")]
+/// A JSON value as JSON text (numbers that are whole without a fraction).
+fn json_text(v: &crate::json::Value) -> String {
+    use crate::json::Value;
+    match v {
+        Value::Null => "null".into(),
+        Value::Bool(b) => format!("{b}"),
+        Value::Num(n) if (*n as i64) as f64 == *n && *n < 9.0e15 && *n > -9.0e15 => {
+            format!("{}", *n as i64)
+        }
+        Value::Num(n) => format!("{n}"),
+        Value::Str(s) => {
+            let mut o = String::new();
+            crate::json::string(&mut o, s);
+            o
+        }
+        Value::Arr(a) => format!(
+            "[{}]",
+            a.iter().map(json_text).collect::<Vec<_>>().join(",")
+        ),
+        Value::Obj(m) => {
+            let parts: Vec<String> = m
+                .iter()
+                .map(|(k, v)| {
+                    let mut o = String::new();
+                    crate::json::string(&mut o, k);
+                    format!("{o}:{}", json_text(v))
+                })
+                .collect();
+            format!("{{{}}}", parts.join(","))
+        }
+    }
+}
+
+#[cfg(not(feature = "btc"))]
+fn btc_step(_: &[String], _: &mut State, _: &mut dyn Host) -> Result<(), DriveError> {
+    Err(DriveError::Unsupported(
+        "btc steps: built without the `btc` feature".into(),
+    ))
+}
+
+#[cfg(not(feature = "btc"))]
+fn rpc_step(_: &[String], _: &mut State, _: &mut dyn Host) -> Result<(), DriveError> {
+    Err(DriveError::Unsupported(
+        "rpc steps: built without the `btc` feature".into(),
+    ))
+}
+
+/// Base64 (RFC 4648, padded), for `capture NAME trezor FIELD:base64`.
+fn base64(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in data.chunks(3) {
+        let n = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= c.len() {
+                out.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 /// Parse a `trezor` step.
@@ -1756,6 +2005,7 @@ pub fn run_observed(
         host_timeout: 60_000_000_000,
         logged: Vec::new(),
         trezor_last: Vec::new(),
+        rpc_last: String::new(),
     };
     // `repeat` blocks: (index of the `repeat`, passes left).
     let mut loops: Vec<(usize, u32)> = Vec::new();

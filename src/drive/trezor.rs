@@ -286,6 +286,10 @@ impl Attachment for Session {
     fn as_any(&mut self) -> Option<&mut dyn core::any::Any> {
         Some(self)
     }
+
+    fn as_any_ref(&self) -> Option<&dyn core::any::Any> {
+        Some(self)
+    }
 }
 
 #[cfg(test)]

@@ -376,7 +376,7 @@ fn scalar(schema: &Schema, ty: Ty, v: u64) -> Value {
 
 /// Parse `name=value` assignments into fields of `msg`, the way a scenario
 /// writes them: numbers, `true`/`false`, enum value names, strings (quoted
-/// or bare), bytes as `hex:...`, a BIP-32 path (`m/84h/0h/0h/0/0`) for a
+/// or bare), bytes as text or `hex:...`, a BIP-32 path (`m/84h/0h/0h/0/0`) for a
 /// repeated integer field, `a.b=v` for a field of a sub-message.
 pub fn parse_fields(schema: &Schema, msg: &Message, args: &[String]) -> Result<Fields, String> {
     let mut out: Fields = Vec::new();
@@ -436,8 +436,11 @@ fn set(schema: &Schema, msg: &Message, out: &mut Fields, k: &str, v: &str) -> Re
         )),
         Ty::Str => out.push((k.to_string(), Value::Str(v.to_string()))),
         Ty::Bytes => {
-            let h = v.strip_prefix("hex:").unwrap_or(v);
-            out.push((k.to_string(), Value::Bytes(unhex(h).ok_or_else(bad)?)))
+            let b = match v.strip_prefix("hex:") {
+                Some(h) => unhex(h).ok_or_else(bad)?,
+                None => v.as_bytes().to_vec(),
+            };
+            out.push((k.to_string(), Value::Bytes(b)))
         }
         Ty::Msg(_) => return Err(format!("{k}: set its fields as {k}.name=value")),
     }

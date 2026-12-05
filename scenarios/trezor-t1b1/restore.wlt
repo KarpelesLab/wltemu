@@ -1,23 +1,30 @@
-# Trezor Model One: restore a known seed phrase.
+# Trezor Model One: restore a known seed, check what it derives.
 #
-# The BIP-39 test vector "abandon x11 about" goes in through the device's
-# matrix recovery (recover-abandon.inc: the scenario reads each grid off the
-# OLED and answers it), then the device's addresses and account xpub must be
-# the vector's: BIP-84 and BIP-44 published test vectors, and an
-# independent derivation with embit (tools/verify.py).
-#
-# Prerequisites and how to run: scenarios/trezor-t1b1/README.md.
+# "abandon x11 about" restored by matrix recovery (recover-abandon.inc),
+# then the BIP-84 and BIP-44 first receive addresses, each shown on the
+# OLED and confirmed there, and the BIP-84 account key. Checked against the
+# published BIP-84/BIP-44 vectors, and derived again from the mnemonic by
+# wltemu's own BIP-32 (`btc` steps), not by Trezor code.
 
 include recover-abandon.inc
-png     restored.png
 
-host run @a84 ${TREZORCTL:-trezorctl} -p $BRIDGE btc get-address -n "m/84h/0h/0h/0/0" -t segwit
-expect  host @a84 output ~ "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
-host run @a44 ${TREZORCTL:-trezorctl} -p $BRIDGE btc get-address -n "m/44h/0h/0h/0/0"
-expect  host @a44 output ~ "1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA"
-host run @xpub ${TREZORCTL:-trezorctl} -p $BRIDGE btc get-public-node -n "m/84h/0h/0h" -t segwit
-expect  host @xpub output ~ "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs"
-capture XPUB host @xpub output
-host run ${PYTHON:-python3} tools/verify.py mnemonic-xpub "$MNEMONIC" "m/84h/0h/0h" "$XPUB"
-capture ADDR host @a84 output
-host run ${PYTHON:-python3} tools/verify.py mnemonic-address "$MNEMONIC" "m/84h/0h/0h/0/0" "$ADDR"
+trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS show_display=true
+wait    screen ~ "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu" within 30s
+png     address-84.png
+press   right
+trezor  expect Address address=bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu within 30s
+btc     address "$MNEMONIC" m/84h/0h/0h/0/0 bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu
+
+trezor  send   GetAddress address_n=m/44h/0h/0h/0/0 script_type=SPENDADDRESS show_display=true
+wait    screen ~ "1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA" within 30s
+press   right
+trezor  expect Address address=1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA within 30s
+btc     address "$MNEMONIC" m/44h/0h/0h/0/0 1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA
+
+trezor  send   GetPublicKey address_n=m/84h/0h/0h script_type=SPENDWITNESS
+trezor  expect PublicKey within 30s
+capture XPUB trezor xpub
+btc     xpub "$MNEMONIC" m/84h/0h/0h $XPUB
+rpc     validateaddress bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu
+capture VALID rpc
+png     restored.png

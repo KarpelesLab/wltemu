@@ -200,7 +200,13 @@ png     after-pin.png
 | `trezor expect <Message> [name=value ...] [within <time>]` | the next message from the device is that one, with those field values (default limit 60 s) |
 | `trezor passphrase <text>`, `trezor autoack on\|off` | how the session answers `PassphraseRequest` and `ButtonRequest` by itself |
 | `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success` |
-| `capture NAME trezor <field>` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
+| `btc mnemonic WORDS [count N]` | a valid BIP-39 mnemonic (of N words), checked by `wltemu::drive::btc` |
+| `btc address WORDS PATH ADDRESS [passphrase P]` | the mnemonic derives that address (script type from the path's purpose: 44, 49, 84, 86) |
+| `btc xpub WORDS PATH XPUB [passphrase P]` | the mnemonic derives that extended key |
+| `btc message ADDRESS SIGNATURE MESSAGE` | a valid signed message (signature in Base64, or the device's 65 bytes in hex) |
+| `rpc METHOD ARGS... [== VALUE]` | a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it |
+| `break if trezor received MESSAGE` | (a loop condition) that message from the device is waiting |
+| `capture NAME trezor <field>[:base64]` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
 
 Conditions: `[not] screen|region X Y W H` then `~ "text"`, `!~ "text"`,
 `== HASH`, `!= HASH`, `changed`, `unchanged`, `lit`, `blank`. Times: `30s`,

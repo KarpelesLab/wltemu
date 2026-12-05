@@ -267,6 +267,15 @@ fn reader(
 }
 
 impl Host for DirHost {
+    fn post(
+        &mut self,
+        url: &str,
+        body: &[u8],
+        headers: &[(&str, &str)],
+    ) -> Result<Vec<u8>, String> {
+        wltemu::http::post(url, "application/json", body, headers).map(|r| r.body)
+    }
+
     fn start(&mut self, name: &str, cmd: &str, env: &[(String, String)]) -> Result<(), String> {
         if let Some(p) = self.procs.get_mut(name)
             && p.code.is_none()
