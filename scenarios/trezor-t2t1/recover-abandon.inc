@@ -1,10 +1,11 @@
 # Trezor Model T: restore "abandon x11 about" (the BIP-39 test vector),
 # natively. The words are entered on the device's own multi-tap keyboard:
 # for each "Type word N of 12" the scenario picks word N and types its
-# first four letters
-# (`multitap`, the key layout as the screen draws it), then taps the
-# suggestion bar to accept it. Shared by the scenarios that need a known
-# seed.
+# first four letters (`multitap`, the key layout as the screen draws it),
+# then taps the suggestion bar to accept it. Shared by the scenarios that
+# need a known seed. Releases before 2.6 (the older UI) put up a few
+# different screens first and want a second tap per word; both are handled
+# below.
 
 model      trezor-t2t1
 image      fw:2.13.1
@@ -21,11 +22,20 @@ trezor  send   Initialize
 trezor  expect Features initialized=false within 30s
 trezor  send   RecoveryDevice word_count=12 label=wltemu enforce_wordlist=true
 settle  500ms within 30s
-touch   172 212                 # RECOVER WALLET
-wait    region 0 45 240 30 ~ "Select the number of" within 60s
+touch   172 212                 # RECOVER WALLET (the confirm button)
+# 2.6 and later: "Select the number of words in your backup." and the
+# choice at once. Before, "Select number of words" first, with a Select
+# button that brings up the choice ("Number of words?").
+wait    screen ~ "number of" within 60s
 settle  500ms within 10s        # touches during a screen's fade-in are not taken
+repeat  1
+  break if not screen ~ "Select number of words"
+  touch   160 208               # Select
+  settle  500ms within 30s
+end
 touch   40 152                  # 12
-wait    region 0 50 240 30 ~ "Enter your backup." within 60s
+# "Enter your backup." (2.6 and later), "Enter recovery seed" before.
+wait    screen ~ "Enter" within 60s
 settle  500ms within 10s
 touch   172 212                 # CONTINUE
 repeat  12
@@ -40,6 +50,13 @@ repeat  12
   run     300ms
   touch   150 35                # the suggestion: the word typed
   settle  300ms within 30s
+  # Before 2.6 that tap completes the word in a green box (with a check
+  # mark); a second one takes it.
+  repeat  1
+    break if not region 92 18 110 36 ~ "$W"
+    touch   150 35
+    settle  300ms within 30s
+  end
 end
 png     words-entered.png
 repeat  4

@@ -19,20 +19,31 @@ capture IN trezor address
 
 env     TO bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g
 trezor  sign-tx in m/84h/0h/0h/0/0 $IN 100000 out $TO 90000 change m/84h/0h/0h/1/0 9000
-# 2.13.1: "RECIPIENT #1" and the address (CONTINUE); "AMOUNT #1: 0.0009
-# BTC" (CONFIRM); "SUMMARY: Total amount: 0.00091 BTC, Including fee:
-# 0.00001 BTC" (HOLD TO CONFIRM). The change output is not shown.
+# 2.6 and later: "RECIPIENT #1" and the address (CONTINUE); "AMOUNT #1:
+# 0.0009 BTC" (CONFIRM); "SUMMARY: Total amount: 0.00091 BTC, Including
+# fee: 0.00001 BTC" (HOLD TO CONFIRM). Before 2.6 the amount is on the
+# recipient's screen ("Confirm sending: 0.0009 BTC to" and the address),
+# then "Confirm transaction" with the total and the fee (Hold to confirm).
+# The change output is not shown.
 wait    screen ~ "$TO" within 60s
 settle  300ms within 10s
 png     sign-btc-recipient.png
-touch   160 212                 # CONTINUE
-wait    screen ~ "0.0009 BTC" within 60s
-settle  300ms within 10s
-png     sign-btc-amount.png
-touch   160 212                 # CONFIRM
+repeat  1                       # before 2.6
+  break if not screen ~ "0.0009 BTC to"
+  touch   160 212               # confirm
+  wait    screen ~ "0.00091 BTC" within 60s
+end
+repeat  1                       # 2.6 and later
+  break if screen ~ "0.00091 BTC"
+  touch   160 212               # CONTINUE
+  wait    screen ~ "0.0009 BTC" within 60s
+  settle  300ms within 10s
+  png     sign-btc-amount.png
+  touch   160 212               # CONFIRM
+end
 wait    screen ~ "0.00091 BTC" within 60s
+settle  300ms within 10s        # drawn in steps: all of it, then read
 expect  screen ~ "0.00001 BTC"
-settle  300ms within 10s
 png     sign-btc-total.png
 touch   160 212 2500ms          # HOLD TO CONFIRM
 trezor  expect TxRequest request_type=TXFINISHED within 60s
