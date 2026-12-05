@@ -194,6 +194,10 @@ pub enum Command {
     TrezorPassphrase(String),
     /// `trezor autoack on|off`: answer `ButtonRequest` by itself.
     TrezorAutoAck(bool),
+    /// `trezor matrix <mnemonic>`: read the matrix-recovery grid on the
+    /// screen and answer `WordAck` with the key of the cell holding the word
+    /// the device asks for.
+    TrezorMatrix(String),
 }
 
 /// Where `capture` takes its text from.
@@ -1400,7 +1404,8 @@ fn step(
         | Command::TrezorSend(..)
         | Command::TrezorExpect(..)
         | Command::TrezorPassphrase(_)
-        | Command::TrezorAutoAck(_) => trezor_step(d, cmd, st),
+        | Command::TrezorAutoAck(_)
+        | Command::TrezorMatrix(_) => trezor_step(d, cmd, st, host),
     };
     if let Some(s) = d.attachment_mut::<super::trezor::Session>() {
         for l in core::mem::take(&mut s.log) {
@@ -1412,7 +1417,7 @@ fn step(
 
 /// Parse a `trezor` step.
 fn trezor_command(w: &[String]) -> Result<Command, String> {
-    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off";
+    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off|matrix MNEMONIC";
     Ok(match w.get(1).map(String::as_str) {
         Some("start") if w.len() == 2 => Command::TrezorStart,
         Some("send") if w.len() >= 3 => Command::TrezorSend(w[2].clone(), w[3..].to_vec()),
@@ -1429,6 +1434,7 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
             Command::TrezorExpect(w[2].clone(), args, t)
         }
         Some("passphrase") if w.len() >= 3 => Command::TrezorPassphrase(w[2..].join(" ")),
+        Some("matrix") if w.len() >= 3 => Command::TrezorMatrix(w[2..].join(" ")),
         Some("autoack") => match w.get(2).map(String::as_str) {
             Some("on") => Command::TrezorAutoAck(true),
             Some("off") => Command::TrezorAutoAck(false),
@@ -1439,7 +1445,12 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
 }
 
 /// Run a `trezor` step.
-fn trezor_step(d: &mut Driver, cmd: &Command, st: &mut State) -> Result<(), DriveError> {
+fn trezor_step(
+    d: &mut Driver,
+    cmd: &Command,
+    st: &mut State,
+    host: &mut dyn Host,
+) -> Result<(), DriveError> {
     use super::trezor::{Session, schema::SCHEMA};
     let no_session = || DriveError::Failed {
         what: "a trezor session (`trezor start` first)".into(),
@@ -1462,6 +1473,60 @@ fn trezor_step(d: &mut Driver, cmd: &Command, st: &mut State) -> Result<(), Driv
                 .ok_or_else(no_session)?
                 .passphrase = Some(p);
             Ok(())
+        }
+        Command::TrezorMatrix(mnemonic) => {
+            // Answer every WordRequest from the screen until the device
+            // says Success (or anything else, which fails the step).
+            let mnemonic = st.expand(mnemonic);
+            loop {
+                let start = d.now_ns();
+                let got = loop {
+                    if let Some(m) = d.attachment_mut::<Session>().ok_or_else(no_session)?.take() {
+                        break m;
+                    }
+                    if d.now_ns() - start >= 120_000_000_000 {
+                        return Err(DriveError::Timeout {
+                            what: "trezor WordRequest or Success".into(),
+                            waited_ns: d.now_ns() - start,
+                            seen: d.describe(),
+                        });
+                    }
+                    d.run(d.poll_ns)?;
+                };
+                match got.name.as_str() {
+                    "Success" => {
+                        st.trezor_last = got.fields;
+                        return Ok(());
+                    }
+                    "WordRequest" => {}
+                    other => {
+                        return Err(DriveError::Failed {
+                            what: "trezor WordRequest or Success".into(),
+                            seen: format!(
+                                "{other} {}",
+                                super::proto::Value::Msg(got.fields).text()
+                            ),
+                        });
+                    }
+                }
+                d.settle(300_000_000, 30_000_000_000)?;
+                let text = read_text(d, None, None)?;
+                let k = super::trezor::matrix::key(&text, &mnemonic).map_err(|e| {
+                    DriveError::Failed {
+                        what: "a matrix-recovery screen".into(),
+                        seen: e,
+                    }
+                })?;
+                host.log(&format!("matrix: {text:?} -> {k}"));
+                let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
+                let f = alloc::vec![("word".into(), super::proto::Value::Str(format!("{k}")))];
+                s.send("WordAck", f).map_err(proto_err)?;
+                if let Some(s) = d.attachment_mut::<Session>() {
+                    for l in core::mem::take(&mut s.log) {
+                        host.log(&l);
+                    }
+                }
+            }
         }
         Command::TrezorAutoAck(on) => {
             d.attachment_mut::<Session>()

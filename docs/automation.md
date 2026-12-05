@@ -196,6 +196,7 @@ png     after-pin.png
 | `trezor send <Message> [name=value ...]` | queue a message |
 | `trezor expect <Message> [name=value ...] [within <time>]` | the next message from the device is that one, with those field values (default limit 60 s) |
 | `trezor passphrase <text>`, `trezor autoack on\|off` | how the session answers `PassphraseRequest` and `ButtonRequest` by itself |
+| `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success` |
 | `capture NAME trezor <field>` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
 
 Conditions: `[not] screen|region X Y W H` then `~ "text"`, `!~ "text"`,

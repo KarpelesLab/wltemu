@@ -28,6 +28,7 @@ use super::Attachment;
 use super::proto::{self, Fields, Schema, Value};
 use crate::wallet::Wallet;
 
+pub mod matrix;
 pub mod schema;
 
 /// The bytes of one message on the wire: 64-byte reports.
