@@ -10,3 +10,4 @@ pub mod live;
 pub mod matrix;
 pub mod pgp;
 pub mod script;
+pub mod serve;
