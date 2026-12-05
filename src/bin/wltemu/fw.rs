@@ -300,45 +300,20 @@ fn trezor_list(cache: &Cache, slug: &str, warn: &mut Vec<String>) -> Result<Vec<
         warn,
     )?;
     let rel = jsonv::parse(&raw)?;
-    let ver = |v: &jsonv::Value| {
-        v.arr()
-            .iter()
-            .filter_map(|n| n.num())
-            .map(|n| format!("{}", n as u64))
-            .collect::<Vec<_>>()
-            .join(".")
-    };
     // A release that names no bootloader (on the Model T, 2.1.1 to 2.5.3)
-    // gets the one the nearest later release names: the list is newest
-    // first. `bootloader auto` takes the note's first word after
-    // "bootloader".
-    let mut later: Option<(String, String)> = None;
-    Ok(rel
-        .arr()
-        .iter()
-        .filter_map(|r| {
-            let url = r.get("url").str()?;
-            let version = ver(r.get("version"));
-            let named = ver(r.get("bootloader_version"));
-            let boot = if named.is_empty() {
-                match &later {
-                    Some((b, from)) => format!("{b} (as {from} names)"),
-                    None => String::new(),
-                }
-            } else {
-                later = Some((named.clone(), version.clone()));
-                named
-            };
-            Some(Entry {
-                source: "trezor".into(),
-                version,
-                factory: false,
-                file: url.rsplit('/').next().unwrap_or(url).into(),
-                date: String::new(),
-                url: sources::trezor_image_url(url),
-                sha256: None,
-                note: format!("unverified; bootloader {boot}"),
-            })
+    // gets the one the nearest later release names (the library's rule, the
+    // page's too). `bootloader auto` reads it back from the note.
+    Ok(sources::trezor_releases(&rel)
+        .into_iter()
+        .map(|r| Entry {
+            source: "trezor".into(),
+            file: r.url.rsplit('/').next().unwrap_or(&r.url).into(),
+            date: String::new(),
+            url: sources::trezor_image_url(&r.url),
+            sha256: None,
+            note: format!("unverified; {}", r.note()),
+            factory: false,
+            version: r.version,
         })
         .collect())
 }

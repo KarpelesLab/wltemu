@@ -616,7 +616,7 @@ mod runs {
         ws.call(1, "scenarios", "{}");
         let l = ws.reply(1);
         assert!(
-            l.contains("{\"path\":\"tiny.wlt\",\"title\":\"A fake that lights a pixel every 100 ms\",\"model\":\"coldcard-mk3\",\"image\":\"test.bin\",\"steps\":8,\"hostSteps\":true,\"error\":null}"),
+            l.contains("{\"path\":\"tiny.wlt\",\"title\":\"A fake that lights a pixel every 100 ms\",\"model\":\"coldcard-mk3\",\"image\":\"test.bin\",\"font\":null,\"bootloader\":null,\"steps\":8,\"hostSteps\":true,\"error\":null}"),
             "{l}"
         );
         assert!(l.contains("\"path\":\"slow/long.wlt\""), "{l}");
@@ -845,7 +845,7 @@ fn the_binary_serves_a_scenario_directory() {
     ws.call(1, "scenarios", "{}");
     let l = ws.reply(1);
     assert!(
-        l.contains("{\"path\":\"mk3/boot.wlt\",\"title\":\"Synthetic boot\",\"model\":\"coldcard-mk3\",\"image\":\"synthetic.dfu\",\"steps\":5,\"hostSteps\":true,\"error\":null}"),
+        l.contains("{\"path\":\"mk3/boot.wlt\",\"title\":\"Synthetic boot\",\"model\":\"coldcard-mk3\",\"image\":\"synthetic.dfu\",\"font\":null,\"bootloader\":null,\"steps\":5,\"hostSteps\":true,\"error\":null}"),
         "{l}"
     );
     assert!(

@@ -56,7 +56,111 @@ pub fn trezor_image_url(manifest_url: &str) -> String {
 /// Model One's 1.8.0, 1.10.0, 1.11.0 and 1.12.1; its double SHA-256 is the
 /// manifest's `bootloader_hash` (docs/firmware.md).
 pub fn trezor_bootloader_url(slug: &str, version: &str) -> String {
-    format!("https://data.trezor.io/bootloader/{slug}/bootloader-{slug}-{version}.bin")
+    format!(
+        "https://data.trezor.io/{}",
+        trezor_bootloader_path(slug, version)
+    )
+}
+
+/// [`trezor_bootloader_url`]'s path in Trezor's data tree
+/// (`bootloader/<slug>/bootloader-<slug>-<version>.bin`), the same in
+/// data.trezor.io and in its mirror, the `trezor/data` GitHub repository.
+pub fn trezor_bootloader_path(slug: &str, version: &str) -> String {
+    format!("bootloader/{slug}/bootloader-{slug}-{version}.bin")
+}
+
+/// A scenario's or the page's `fw:<version>[:factory]`: the version, and
+/// whether the factory image is meant. `None` when `spec` is not `fw:`.
+pub fn fw_spec(spec: &str) -> Option<(&str, bool)> {
+    let v = spec.strip_prefix("fw:")?;
+    Some(match v.strip_suffix(":factory") {
+        Some(v) => (v, true),
+        None => (v, false),
+    })
+}
+
+/// The bootloader version a release listing's note names: the first word
+/// after `bootloader ` (`unverified; bootloader 2.1.16 (as 2.6.0 names)`
+/// names 2.1.16). What `bootloader auto` fetches.
+pub fn note_bootloader(note: &str) -> Option<&str> {
+    note.split("bootloader ")
+        .nth(1)
+        .and_then(|v| v.split_whitespace().next())
+        .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()))
+}
+
+/// `bootloader auto` for a published Trezor release: the bootloader file
+/// (its path in Trezor's data tree, [`trezor_bootloader_path`]) for the
+/// release whose listing note is `note`, on the model with internal name
+/// `internal` (`T2T1`).
+pub fn trezor_bootloader_auto(internal: &str, note: &str) -> Result<String, String> {
+    let v = note_bootloader(note).ok_or("the release manifest names no bootloader")?;
+    Ok(trezor_bootloader_path(&internal.to_ascii_lowercase(), v))
+}
+
+/// One release of Trezor's manifest (`releases.json`), with the bootloader
+/// it runs on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrezorRelease {
+    /// `2.13.1`.
+    pub version: String,
+    /// The manifest's `url` (`data/firmware/...`).
+    pub url: String,
+    /// The bootloader version it names, or for a release naming none (on
+    /// the Model T, 2.1.1 to 2.5.3) the one the nearest later release
+    /// names; empty when there is none.
+    pub bootloader: String,
+    /// The later release `bootloader` was borrowed from, if it was.
+    pub bootloader_from: Option<String>,
+}
+
+impl TrezorRelease {
+    /// The listing note: `bootloader 2.1.16` or `bootloader 2.1.16 (as 2.6.0
+    /// names)`, which [`note_bootloader`] reads back.
+    pub fn note(&self) -> String {
+        match &self.bootloader_from {
+            _ if self.bootloader.is_empty() => String::from("bootloader ?"),
+            Some(from) => format!("bootloader {} (as {from} names)", self.bootloader),
+            None => format!("bootloader {}", self.bootloader),
+        }
+    }
+}
+
+/// The releases of a Trezor manifest, newest first as it lists them.
+pub fn trezor_releases(manifest: &crate::json::Value) -> alloc::vec::Vec<TrezorRelease> {
+    let ver = |v: &crate::json::Value| {
+        v.arr()
+            .iter()
+            .filter_map(|n| n.num())
+            .map(|n| format!("{}", n as u64))
+            .collect::<alloc::vec::Vec<_>>()
+            .join(".")
+    };
+    let mut later: Option<(String, String)> = None;
+    manifest
+        .arr()
+        .iter()
+        .filter_map(|r| {
+            let url = r.get("url").str()?;
+            let version = ver(r.get("version"));
+            let named = ver(r.get("bootloader_version"));
+            let (bootloader, bootloader_from) = if named.is_empty() {
+                match &later {
+                    Some((b, from)) => (b.clone(), Some(from.clone())),
+                    None => (String::new(), None),
+                }
+            } else {
+                later = Some((named.clone(), version.clone()));
+                (named, None)
+            };
+            Some(TrezorRelease {
+                version,
+                url: url.into(),
+                bootloader,
+                bootloader_from,
+            })
+        })
+        .collect()
 }
 
 /// A repository's release list (GitHub API), with each asset's `digest`.
@@ -121,6 +225,36 @@ mod tests {
             ("2019-12-19T1623", "3.0.6", "", false)
         );
         assert!(parse_coldcard_name("README.md").is_none());
+    }
+
+    #[test]
+    fn bootloader_auto() {
+        let m = crate::json::parse(
+            br#"[{"version":[2,6,0],"bootloader_version":[2,1,0],"url":"data/firmware/t2t1/trezor-t2t1-2.6.0.bin"},
+                 {"version":[2,5,3],"url":"data/firmware/t2t1/trezor-t2t1-2.5.3.bin"},
+                 {"version":[2,0,5],"bootloader_version":[2,0,2],"url":"data/firmware/t2t1/trezor-t2t1-2.0.5.bin"},
+                 {"version":[1,0,0]}]"#,
+        )
+        .unwrap();
+        let r = trezor_releases(&m);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].note(), "bootloader 2.1.0");
+        assert_eq!(r[1].note(), "bootloader 2.1.0 (as 2.6.0 names)");
+        assert_eq!(r[2].bootloader, "2.0.2");
+        for x in &r {
+            assert_eq!(
+                note_bootloader(&format!("unverified; {}", x.note())),
+                Some(x.bootloader.as_str())
+            );
+        }
+        assert_eq!(
+            trezor_bootloader_auto("T2T1", &r[1].note()).unwrap(),
+            "bootloader/t2t1/bootloader-t2t1-2.1.0.bin"
+        );
+        assert!(trezor_bootloader_auto("T2T1", "bootloader ?").is_err());
+        assert_eq!(fw_spec("fw:1.14.3"), Some(("1.14.3", false)));
+        assert_eq!(fw_spec("fw:5.4.5:factory"), Some(("5.4.5", true)));
+        assert_eq!(fw_spec("x.bin"), None);
     }
 
     #[test]

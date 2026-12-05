@@ -107,11 +107,7 @@ pub fn image_entry(
         .map(str::to_string)
         .or_else(|| l.scenario.image.clone())
         .ok_or("no image: give `image <path|fw:version>` in the scenario or --image")?;
-    if let Some(v) = spec.strip_prefix("fw:") {
-        let (v, factory) = match v.strip_suffix(":factory") {
-            Some(v) => (v, true),
-            None => (v, false),
-        };
+    if let Some((v, factory)) = wltemu::firmware::sources::fw_spec(&spec) {
         let m = wltemu::catalog::model(model).ok_or_else(|| format!("{model}: unknown model"))?;
         let mut warn = Vec::new();
         let list = fw::list(cache, m, &mut warn)?;
@@ -152,20 +148,17 @@ pub fn bootloader(
         "none" | "direct" => Ok(Some(Vec::new())),
         "auto" => {
             let e = entry.ok_or("`bootloader auto` needs a published image (`image fw:...`)")?;
-            let v = e
-                .note
-                .split("bootloader ")
-                .nth(1)
-                .and_then(|v| v.split_whitespace().next())
-                .ok_or_else(|| format!("{}: the manifest names no bootloader", e.label()))?;
             let m = wltemu::catalog::model(model).ok_or("unknown model")?;
-            let slug = m.internal.to_ascii_lowercase();
-            let file = format!("bootloader-{slug}-{v}.bin");
+            // The library's rule, which the browser build follows too.
+            let path = wltemu::firmware::sources::trezor_bootloader_auto(m.internal, &e.note)
+                .map_err(|why| format!("{}: {why}", e.label()))?;
+            let v = wltemu::firmware::sources::note_bootloader(&e.note).unwrap_or_default();
+            let file = path.rsplit('/').next().unwrap_or(&path).to_string();
             let b = fw::Entry {
                 source: "trezor".into(),
                 version: v.into(),
                 factory: false,
-                url: format!("https://data.trezor.io/bootloader/{slug}/{file}"),
+                url: format!("https://data.trezor.io/{path}"),
                 file,
                 date: String::new(),
                 sha256: None,
@@ -438,20 +431,7 @@ pub fn open_driver(
         _ => None,
     };
     let boot = boot.or(env_boot.as_deref());
-    let opts = wltemu::wallet::OpenOptions { boot, seed: s.seed };
-    let w = match wltemu::wallet::open_opts(model, image, opts) {
-        Err(wltemu::Error::Unimplemented(why)) if s.seed.is_some() => {
-            host.log(&format!(
-                "note: `seed` is recorded but not applied: no {why}"
-            ));
-            wltemu::wallet::open_with(model, image, boot)
-        }
-        r => r,
-    }
-    .map_err(|e| format!("{model}: {e}"))?;
-    let mut d = Driver::new(w);
-    d.set_font(font);
-    Ok(d)
+    wltemu::drive::runner::open_driver(s, model, image, boot, font, host)
 }
 
 /// MMIO accesses by region since tracing was enabled, busiest first.

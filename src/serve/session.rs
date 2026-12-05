@@ -5,14 +5,19 @@
 //! # Protocol
 //!
 //! Page → server, text: `{"id":N,"call":"<name>","args":{...}}`. The calls
-//! mirror `src/wasm.rs`: `version`, `catalog`, `inspect`, `open {model}`,
+//! mirror `src/wasm.rs`: `version`, `catalog`, `inspect`, `open {model, boot?}`,
 //! `close`, `run {us}`, `frame`, `input {kind,index|code|x,y,down}`,
 //! `entropy`, `diag`, plus the run-loop controls `pause {paused}` and
 //! `speed {factor}` (1 = real time, 0 = as fast as possible), and
 //! `bridge {spec}` (`udp:21324`: the wallet's USB offered to host tools such
 //! as trezorctl, src/bridge; answers the endpoint; `{spec: null}` closes it;
 //! it closes with the wallet too). `inspect` and
-//! `open` take the binary message sent just before them as their bytes.
+//! `open` take the binary message sent just before them as their bytes
+//! (`open`'s `boot: n`: its first n bytes are the bootloader the image runs
+//! on). `bootloaderAuto {model, note}` answers the file of Trezor's data
+//! tree that `bootloader auto` means for a release with that listing note
+//! ([`crate::firmware::sources::trezor_bootloader_auto`]; the browser build
+//! asks `wltemu_scenario` the same).
 //! Without an `id`, a call gets no answer (inputs are sent that way).
 //!
 //! Scenario runs ([`super::run`]): `scenarios` (the list), `scenario {path}`
@@ -353,9 +358,38 @@ impl Session {
                 Ok(o)
             }
             "catalog" => Ok(json::catalog()),
+            "bootloaderAuto" => {
+                let id = args.get("model").str().unwrap_or("");
+                crate::catalog::model(id)
+                    .ok_or_else(|| format!("{id}: unknown model"))
+                    .and_then(|m| {
+                        crate::firmware::sources::trezor_bootloader_auto(
+                            m.internal,
+                            args.get("note").str().unwrap_or(""),
+                        )
+                    })
+                    .map(|p| {
+                        let mut o = String::new();
+                        json::string(&mut o, &p);
+                        o
+                    })
+            }
             "inspect" => Ok(json::image_report(&self.bytes.take().unwrap_or_default())),
             "open" => {
-                let img = self.bytes.take().unwrap_or_default();
+                let mut img = self.bytes.take().unwrap_or_default();
+                // `boot: n`: the binary message is n bytes of boot code (a
+                // bootloader the image runs on; 0 = direct boot) and then
+                // the image, as the browser build's `wltemu_open_boot`.
+                let boot = match args.get("boot").num() {
+                    Some(n) if n >= 0.0 && n as usize <= img.len() => {
+                        let rest = img.split_off(n as usize);
+                        Some(core::mem::replace(&mut img, rest))
+                    }
+                    Some(_) => {
+                        return self.reply(&id, Err("boot: longer than what was sent".into()));
+                    }
+                    None => None,
+                };
                 // The screen is the wallet's now: a run still going stops,
                 // and its frames are dropped.
                 if let Some(h) = self.run.take() {
@@ -363,7 +397,11 @@ impl Session {
                 }
                 self.wallet = None;
                 self.bridge = None;
-                match crate::wallet::open(args.get("model").str().unwrap_or(""), &img) {
+                match crate::wallet::open_with(
+                    args.get("model").str().unwrap_or(""),
+                    &img,
+                    boot.as_deref(),
+                ) {
                     Ok(w) => {
                         self.wallet = Some(Driver::new(w));
                         self.wire_sent = 0;
@@ -446,15 +484,7 @@ impl Session {
             },
             "scenarios" => self.scenarios().and_then(|lib| {
                 let list = lib.list()?;
-                let mut o = String::from("[");
-                for (i, l) in list.iter().enumerate() {
-                    if i > 0 {
-                        o.push(',');
-                    }
-                    listing(&mut o, l);
-                }
-                o.push(']');
-                Ok(o)
+                Ok(crate::drive::library::listings_json(&list))
             }),
             "scenario" => self.scenarios().and_then(|lib| {
                 let path = args.get("path").str().unwrap_or("");
@@ -674,28 +704,6 @@ impl Session {
         o.push('}');
         ws::write_text(&mut self.out, &o)
     }
-}
-
-/// One [`run::Listing`] as JSON.
-fn listing(o: &mut String, l: &run::Listing) {
-    let opt = |o: &mut String, v: &Option<String>| match v {
-        Some(s) => json::string(o, s),
-        None => o.push_str("null"),
-    };
-    o.push_str("{\"path\":");
-    json::string(o, &l.path);
-    o.push_str(",\"title\":");
-    json::string(o, &l.title);
-    o.push_str(",\"model\":");
-    opt(o, &l.model);
-    o.push_str(",\"image\":");
-    opt(o, &l.image);
-    o.push_str(&format!(
-        ",\"steps\":{},\"hostSteps\":{},\"error\":",
-        l.steps, l.host_steps
-    ));
-    opt(o, &l.error);
-    o.push('}');
 }
 
 /// The page's input object, as in `WasmBackend.input`.
