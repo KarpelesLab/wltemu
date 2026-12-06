@@ -138,24 +138,24 @@ impl From<bip39::Error> for Error {
 }
 
 /// A Bitcoin network, for address prefixes and extended key versions.
-///
-/// Regtest's `bcrt1…` addresses are not here: outscript knows mainnet and
-/// testnet (whose prefixes signet shares), and no scenario needs regtest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Network {
     /// Mainnet: `1…`, `3…`, `bc1…`.
     Main,
     /// Testnet (3 and 4) and signet: `m…`/`n…`, `2…`, `tb1…`.
     Test,
+    /// Regtest: testnet's base58 prefixes, `bcrt1…`.
+    Regtest,
 }
 
 impl Network {
     /// Parse `main`/`mainnet`/`bitcoin`, `test`/`testnet`/`testnet4`/
-    /// `signet` (Bitcoin Core's `chain` names among them).
+    /// `signet`, `regtest` (Bitcoin Core's `chain` names among them).
     pub fn parse(s: &str) -> Option<Network> {
         Some(match s.to_ascii_lowercase().as_str() {
             "main" | "mainnet" | "bitcoin" | "btc" => Network::Main,
             "test" | "testnet" | "testnet3" | "testnet4" | "signet" | "tbtc" => Network::Test,
+            "regtest" => Network::Regtest,
             _ => return None,
         })
     }
@@ -165,6 +165,7 @@ impl Network {
         match self {
             Network::Main => "bitcoin",
             Network::Test => "bitcoin-testnet",
+            Network::Regtest => "bitcoin-regtest",
         }
     }
 }
@@ -174,6 +175,7 @@ impl fmt::Display for Network {
         f.write_str(match self {
             Network::Main => "main",
             Network::Test => "test",
+            Network::Regtest => "regtest",
         })
     }
 }
@@ -239,12 +241,13 @@ impl ScriptType {
 
 /// Lower-case hex.
 pub fn hex(bytes: &[u8]) -> String {
-    hex::encode(bytes)
+    crate::drive::proto::hex(bytes)
 }
 
 /// Bytes from hex (either case, surrounding whitespace ignored).
 pub fn unhex(s: &str) -> Result<Vec<u8>, Error> {
-    hex::decode(s.trim()).map_err(|e| Error::Malformed(alloc::format!("hex: {e}")))
+    crate::drive::proto::unhex(&s.trim().to_ascii_lowercase())
+        .ok_or_else(|| Error::Malformed(alloc::format!("hex: {:?}", s.trim())))
 }
 
 /// The last whitespace-separated word of a line a device or tool printed

@@ -13,7 +13,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use outscript::btcraw::{PrevOut, RawTx, RawTxIn, RawTxOut};
+use outscript::btcraw::{PrevOut, RawTx, RawTxOut};
 use outscript::btcscript::{PrecomputedTx, STANDARD_SCRIPT_VERIFY_FLAGS};
 
 pub use outscript::BtcAmount;
@@ -42,48 +42,21 @@ pub fn txid_hex(t: &Transaction) -> String {
     hex(&t.hash())
 }
 
-/// `f` with outscript's borrowed view of `t` and of `spent`, as the script
-/// interpreter takes them. (outscript has the same as a crate-private
-/// `BtcTx::with_raw`.)
+/// `f` with outscript's borrowed view of `t` (`BtcTx::with_raw`) and of
+/// `spent`, as the script interpreter takes them.
 fn with_raw<R>(
     t: &Transaction,
     spent: &[TxOut],
     f: impl FnOnce(&RawTx<'_>, &[PrevOut<'_>]) -> R,
 ) -> R {
-    let witnesses: Vec<Vec<&[u8]>> = t
-        .inputs
+    let prevouts: Vec<PrevOut<'_>> = spent
         .iter()
-        .map(|i| i.witnesses.iter().map(Vec::as_slice).collect())
-        .collect();
-    let inputs: Vec<RawTxIn<'_>> = t
-        .inputs
-        .iter()
-        .zip(&witnesses)
-        .map(|(i, w)| RawTxIn {
-            txid: i.txid,
-            vout: i.vout,
-            script_sig: &i.script,
-            sequence: i.sequence,
-            witness: w,
-        })
-        .collect();
-    fn view(o: &TxOut) -> RawTxOut<'_> {
-        RawTxOut {
+        .map(|o| RawTxOut {
             amount: o.amount.0,
             script: &o.script,
-        }
-    }
-    let outputs: Vec<RawTxOut<'_>> = t.outputs.iter().map(view).collect();
-    let prevouts: Vec<PrevOut<'_>> = spent.iter().map(view).collect();
-    f(
-        &RawTx {
-            version: t.version,
-            inputs: &inputs,
-            outputs: &outputs,
-            locktime: t.locktime,
-        },
-        &prevouts,
-    )
+        })
+        .collect();
+    t.with_raw(|raw| f(raw, &prevouts))
 }
 
 fn check_spent(t: &Transaction, spent: &[TxOut]) -> Result<(), Error> {

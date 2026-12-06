@@ -549,5 +549,23 @@ fn scenario_checks() {
     assert!(e.to_string().contains("zpub"), "{e}");
     assert_eq!(last_word("signature: abc"), "abc");
     assert_eq!(Network::parse("signet"), Some(Network::Test));
-    assert_eq!(Network::parse("regtest"), None);
+}
+
+#[test]
+fn regtest_addresses_use_bcrt() {
+    // The same key on testnet and regtest: one witness program, two
+    // prefixes (and checksums).
+    let m = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    let test = derive_address(m, "", "m/84h/1h/0h/0/0", None, Network::Test).unwrap();
+    let reg = derive_address(m, "", "m/84h/1h/0h/0/0", None, Network::Regtest).unwrap();
+    let body = |a: &str, hrp: &str| a.strip_prefix(hrp).map(|r| r[..r.len() - 6].to_string());
+    assert!(
+        test.starts_with("tb1q") && reg.starts_with("bcrt1q"),
+        "{test} {reg}"
+    );
+    assert_eq!(body(&test, "tb1"), body(&reg, "bcrt1"));
+    check_address(m, "", "m/84h/1h/0h/0/0", &reg, Network::Regtest).unwrap();
+    let tr = derive_address(m, "", "m/86h/1h/0h/0/0", None, Network::Regtest).unwrap();
+    assert!(tr.starts_with("bcrt1p"), "{tr}");
+    assert_eq!(Network::parse("regtest"), Some(Network::Regtest));
 }

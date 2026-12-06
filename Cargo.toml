@@ -58,7 +58,7 @@ cli = [
 # outscript; and Bitcoin Core JSON-RPC requests (optional, for a node's second
 # opinion; no scenario uses them). `no_std + alloc` and I/O-free. The CLI and
 # the browser build both turn it on.
-btc = ["dep:outscript", "dep:hex"]
+btc = ["dep:outscript"]
 
 # Coinkite Coldcard: Mk3 (STM32L496), Mk4/Mk5/Q1 (STM32L4S5). Gets you the
 # Cortex-M4F core with its FPU, the ATECC608 secure element (SE1), the SSD1306
@@ -168,15 +168,9 @@ fstool = { version = "0.5.4", default-features = false, features = ["fat"], opti
 # Bitcoin Core's script interpreter with the legacy, BIP-143 and BIP-341
 # sighashes, so a scenario verifies what a device signed as a node would.
 # First-party (KarpelesLab, MIT), built on purecrypto, no_std. Only `alloc`
-# and the Bitcoin parts: no other chain, no BBQr/BC-UR. Its `alloc` (which
-# the transaction and script modules need) brings serde (+ serde_core,
-# serde_derive), serde_json (+ itoa, memchr, zmij), hex and num-bigint
-# (+ num-integer, num-traits, autocfg) along, for outscript's JSON forms and
-# amounts: third-party but ubiquitous, pure Rust, no_std, fine on wasm32.
-outscript = { version = "0.3.1", optional = true, default-features = false, features = ["alloc", "bitcoin", "bip32", "bip39"] }
-# Hex in the checks' inputs and messages; already in the tree through
-# outscript's `alloc`, so no new crate.
-hex = { version = "0.4", optional = true, default-features = false, features = ["alloc"] }
+# and the Bitcoin parts: no other chain, no BBQr/BC-UR. Since 0.4 `alloc` is
+# only `alloc`: no crate beyond purecrypto comes with it.
+outscript = { version = "0.4.0", optional = true, default-features = false, features = ["alloc", "bitcoin", "bip32", "bip39"] }
 
 [lints.rust]
 unsafe_code = "deny"
