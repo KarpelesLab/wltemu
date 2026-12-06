@@ -25,7 +25,9 @@ rectangles), speed and entropy counters, and the page only renders them
 | `src/scenario-worker.js` | the Web Worker an in-tab scenario run happens in (its own instance of the module) |
 | `src/fonts.js` | glyph fonts the user picked for in-tab runs, kept in local storage |
 | `virtual:wltemu-scenarios` | the repository's `scenarios/` texts, bundled at build time (`vite.config.js`) |
-| `src/components/` | `ModelList`, `DeviceFace`, `FirmwarePanel`, `HardwareSheet`, `ScenarioPanel` (the scenarios tab) |
+| `src/components/` | `ModelList`, `DeviceFace`, `FirmwarePanel`, `StatePanel` (save states, storage), `CameraPanel` (camera / QR scanner), `TrezorPanel`, `HardwareSheet`, `ScenarioPanel` (the scenarios tab) |
+| `src/states.js` | save states and the images they need, in IndexedDB |
+| `e2e/` | the browser tests (below) |
 | `public/wltemu.wasm` | *not committed*: copy the cargo build product in |
 
 ## Build
@@ -82,6 +84,56 @@ To work on the UI with Vite's dev server against a native emulator:
 cargo run --release -- serve --allow-origin http://localhost:5173
 npm run dev -- --port 5173   # open http://localhost:5173/?server=ws://127.0.0.1:8080/ws
 ```
+
+## Browser tests
+
+`e2e/run.mjs` drives the page in a headless Chrome over the DevTools
+protocol, as a person would, against both backends: the Pages build served
+as static files (wasm), and the same build behind `wltemu serve`. It needs
+no npm package beyond the build's (Node >= 22 has the WebSocket the protocol
+runs over), a Chrome or Chromium already installed (`$CHROME`, else the
+usual paths), and the two Rust build products:
+
+```sh
+# from the repository root
+cargo rustc --crate-type cdylib --target wasm32-unknown-unknown \
+    --no-default-features --features web --release
+cp target/wasm32-unknown-unknown/release/wltemu.wasm web/public/
+cargo build --release                      # target/release/wltemu, or set $WLTEMU_BIN
+
+cd web && npm ci
+npm run test:browser                       # both backends, ~10 s
+npm run test:browser -- --mode wasm        # one of them (wasm | server)
+npm run test:browser -- --only "save"      # tests whose name contains it
+npm run test:browser -- --headed --keep    # watch; leave the browser open on a failure
+npm run test:browser -- --slow             # also a real scenario run (minutes)
+```
+
+It builds the page into a temporary directory with the scenarios of
+`e2e/scenarios/` added under `e2e/` (`WLTEMU_EXTRA_SCENARIOS`, read by
+`vite.config.js`; a normal build has none), starts a static server and
+`wltemu serve --listen 127.0.0.1:0` on it, and runs every test in a fresh tab
+of a throwaway profile per backend. The images are synthetic
+(`e2e/fixtures.mjs`: the same few-instruction images the Rust tests build).
+Tests that want a published image (the Trezor host talking to a Model One,
+a listed version fetched by the server, `--slow`'s scenario) take it from
+the firmware cache (`~/.cache/wltemu/fw`, or `$WLTEMU_FW_CACHE`) and skip
+without it. A failure prints the page's console and log and keeps a
+screenshot.
+
+| test | what it checks |
+|---|---|
+| firmware upload, stop, resume, restart | an upload boots; *stop* halts it (the console shows where); *run* runs on; *restart* boots the same image again; the same file chosen twice boots twice |
+| save state | save (named, listed, downloaded as `.wltstate`); load onto another image (the one it was taken on is re-opened); a file that is not a state and a state of another model are refused |
+| storage | the storage view lists states and images with sizes; deleting the states drops the image they needed |
+| bootloader in flash | a release brings its bootloader; an application alone then runs on it; *boot directly* runs it without |
+| trezor host: generic form | `GetAddress` with a multisig of two pubkeys (nested messages, paths, hex bytes) and two signatures (repeated bytes): what was sent, field by field; *edit & resend* refills the form and the changed message goes out |
+| camera | on a Passport: a QR code of text, a PNG, nothing |
+| scenarios tab | a scenario on an uploaded image runs to *passed* |
+
+CI runs them on both backends (`.github/workflows/ci.yml`): the wasm job
+after the page build, the test job against the debug `wltemu` that
+`cargo test` built. Only the synthetic tests run there (no firmware cache).
 
 Firmware images are fetched by the browser straight from their publishers
 (Coldcard archive, data.trezor.io) or dropped in by the user; nothing is

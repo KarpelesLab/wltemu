@@ -1,0 +1,574 @@
+#!/usr/bin/env node
+// Browser tests of the web UI: the page as a person uses it, in a headless
+// Chrome, against both backends.
+//
+//   wasm    the Pages build, served as static files (what GitHub Pages does)
+//   server  the same build behind `wltemu serve` (the page talks to the
+//           native emulator over its WebSocket)
+//
+//   npm run test:browser                       # both, building the page first
+//   npm run test:browser -- --mode wasm        # one backend
+//   npm run test:browser -- --only save        # tests whose name contains "save"
+//   npm run test:browser -- --headed --keep    # watch it; keep the browser open on failure
+//   npm run test:browser -- --slow             # also a real scenario run (minutes)
+//
+// Needs: web/public/wltemu.wasm (wasm mode) and a wltemu binary (server mode;
+// $WLTEMU_BIN, else target/release/wltemu, else target/debug/wltemu), a
+// Chrome or Chromium ($CHROME, else the usual install paths) and Node >= 22
+// (its built-in WebSocket speaks the DevTools protocol; no npm package).
+// web/README.md, "Browser tests", has the build commands.
+//
+// The images are synthetic (e2e/fixtures.mjs). Tests that need a real one
+// read it from the firmware cache (~/.cache/wltemu/fw, `wltemu fw`) and skip
+// when it is not there.
+
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, extname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
+import { Browser, findChrome } from "./cdp.mjs";
+import * as fx from "./fixtures.mjs";
+
+const WEB = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = resolve(WEB, "..");
+
+// -- options ------------------------------------------------------------------
+
+const argv = process.argv.slice(2);
+const flag = (n) => argv.includes(n);
+const opt = (n) => {
+  const i = argv.indexOf(n);
+  return i >= 0 ? argv[i + 1] : undefined;
+};
+const MODES = (opt("--mode") ?? "wasm,server").split(",");
+const ONLY = opt("--only");
+const HEADED = flag("--headed");
+const KEEP = flag("--keep");
+const BUILD = !flag("--no-build");
+const SLOW = flag("--slow");
+
+const work = mkdtempSync(join(tmpdir(), "wltemu-e2e-work-"));
+const dist = join(work, "dist");
+const files = join(work, "files");
+const downloads = join(work, "downloads");
+mkdirSync(files);
+mkdirSync(downloads);
+
+function binary() {
+  const c = [process.env.WLTEMU_BIN, join(ROOT, "target/release/wltemu"), join(ROOT, "target/debug/wltemu")];
+  return c.find((p) => p && existsSync(p)) ?? null;
+}
+
+// -- the page and the two ways to serve it -------------------------------------
+
+function buildPage() {
+  if (!existsSync(join(WEB, "public/wltemu.wasm"))) {
+    console.warn("note: web/public/wltemu.wasm is missing: the wasm mode will fail to load (web/README.md)");
+  }
+  const r = spawnSync("npx", ["vite", "build", "--outDir", dist, "--emptyOutDir", "--logLevel", "warn"], {
+    cwd: WEB,
+    stdio: "inherit",
+    env: { ...process.env, WLTEMU_EXTRA_SCENARIOS: join(WEB, "e2e/scenarios") },
+  });
+  if (r.status !== 0) throw new Error("vite build failed");
+}
+
+const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml", ".png": "image/png", ".json": "application/json" };
+
+/** A static server for `dir`, as GitHub Pages serves it; resolves its origin. */
+function serveStatic(dir) {
+  const srv = createServer((req, res) => {
+    const p = join(dir, decodeURIComponent(new URL(req.url, "http://x").pathname));
+    const f = existsSync(p) && statSync(p).isDirectory() ? join(p, "index.html") : p;
+    if (!f.startsWith(dir) || !existsSync(f)) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, { "content-type": MIME[extname(f)] ?? "application/octet-stream" });
+    res.end(readFileSync(f));
+  });
+  return new Promise((r) => srv.listen(0, "127.0.0.1", () => r({ origin: `http://127.0.0.1:${srv.address().port}`, close: () => srv.close() })));
+}
+
+/** `wltemu serve` on a free port: the repository's scenarios, and e2e/scenarios as e2e/... (as the page bundles them). */
+function serveNative(bin) {
+  const scen = join(work, "scenarios");
+  cpSync(join(ROOT, "scenarios"), scen, { recursive: true });
+  cpSync(join(WEB, "e2e/scenarios"), join(scen, "e2e"), { recursive: true });
+  const args = ["serve", "--listen", "127.0.0.1:0", "--web-dir", dist, "--scenarios", scen, "--runs-dir", join(work, "runs")];
+  if (process.env.WLTEMU_FW_CACHE) args.push("--cache", process.env.WLTEMU_FW_CACHE);
+  const p = spawn(bin, args, {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  return new Promise((resolve, reject) => {
+    let err = "";
+    p.stderr.on("data", (d) => {
+      err += d;
+      const m = /serving (http:\/\/\S+)\//.exec(err);
+      if (m) resolve({ origin: m[1], close: () => p.kill() });
+    });
+    p.on("exit", (c) => reject(new Error(`wltemu serve exited (${c}): ${err}`)));
+  });
+}
+
+// -- fixtures on disk (a file input takes paths) ------------------------------
+
+function file(name, bytes) {
+  const p = join(files, name);
+  writeFileSync(p, bytes);
+  return p;
+}
+
+/** A PNG of a grey checkerboard, w x h (for the camera's file picker). */
+function png(w, h) {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (b) => {
+    let c = 0xffffffff;
+    for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    out.write(type, 4, "latin1");
+    data.copy(out, 8);
+    out.writeUInt32BE(crc(out.subarray(4, 8 + data.length)), 8 + data.length);
+    return out;
+  };
+  const raw = Buffer.alloc((w + 1) * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw[y * (w + 1) + 1 + x] = ((x >> 3) + (y >> 3)) & 1 ? 255 : 0;
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 0; // greyscale
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** A cached published image, or null (the test then skips). */
+function cached(sub, name) {
+  const p = join(process.env.WLTEMU_FW_CACHE ?? join(homedir(), ".cache/wltemu/fw"), "files", sub, name);
+  return existsSync(p) ? p : null;
+}
+
+// -- page helpers ----------------------------------------------------------------
+
+// Installed in every page: find by text, fill a v-model input, read the log.
+const HELPERS = `
+window.__t = {
+  all: (sel) => [...document.querySelectorAll(sel)],
+  byText(sel, text) {
+    return this.all(sel).find((e) => e.textContent.trim() === text) ?? this.all(sel).find((e) => e.textContent.includes(text)) ?? null;
+  },
+  click(sel, text) {
+    const e = text === undefined ? document.querySelector(sel) : this.byText(sel, text);
+    if (!e) throw new Error("nothing to click: " + sel + (text ? " " + JSON.stringify(text) : ""));
+    if (e.disabled) throw new Error("disabled: " + sel + (text ? " " + JSON.stringify(text) : ""));
+    e.click();
+    return true;
+  },
+  fill(el, v) {
+    if (typeof el === "string") el = document.querySelector(el);
+    if (!el) throw new Error("nothing to fill");
+    el.value = v;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  },
+  log: () => [...document.querySelectorAll(".console .line")].map((l) => l.textContent),
+  logHas: (s) => [...document.querySelectorAll(".console .line")].some((l) => l.textContent.includes(s)),
+};
+true`;
+
+class T {
+  constructor(page, mode, origin) {
+    this.p = page;
+    this.mode = mode;
+    this.origin = origin;
+  }
+  eval(js) {
+    return this.p.eval(js);
+  }
+  until(js, what, ms) {
+    return this.p.until(js, what, ms);
+  }
+  async open(query) {
+    await this.p.goto(`${this.origin}/${query}`);
+    await this.eval(HELPERS);
+    await this.until(`!!document.querySelector(".pill") && (!!document.querySelector(".side .panel") || !!document.querySelector(".rail .item"))`, "the page to load", 30_000);
+    const kind = await this.eval(`document.querySelector(".pill").className`);
+    if (!kind.includes(this.mode)) throw new Error(`expected the ${this.mode} backend, got ${kind}`);
+  }
+  click(sel, text) {
+    return this.eval(`__t.click(${JSON.stringify(sel)}, ${JSON.stringify(text)})`);
+  }
+  fill(sel, v) {
+    return this.eval(`__t.fill(${JSON.stringify(sel)}, ${JSON.stringify(v)})`);
+  }
+  logged(s, ms = 20_000) {
+    return this.until(`__t.logHas(${JSON.stringify(s)})`, `the log to say ${JSON.stringify(s)}`, ms);
+  }
+  async logCount(s) {
+    return this.eval(`__t.log().filter((l) => l.includes(${JSON.stringify(s)})).length`);
+  }
+  async noErrors() {
+    const errs = await this.eval(`[...document.querySelectorAll(".console .line.error")].map((l) => l.textContent)`);
+    if (errs.length) throw new Error(`errors in the log: ${errs.join(" | ")}`);
+  }
+  /** Upload into the device view's firmware panel. */
+  async firmware(path) {
+    await this.p.setFiles(".side section.panel:first-child input[type=file]", [path]);
+  }
+}
+
+class Skip extends Error {}
+const skip = (why) => {
+  throw new Skip(why);
+};
+const assert = (c, msg) => {
+  if (!c) throw new Error(msg);
+};
+
+// -- the tests ------------------------------------------------------------------
+//
+// Each runs in a fresh tab of the mode's browser; a mode's tabs share one
+// profile (one IndexedDB), in this order.
+
+const TESTS = [
+  [
+    "firmware upload, stop, resume, restart",
+    async (t) => {
+      const img = file("synthetic-t1b1.bin", fx.trzf());
+      await t.open("?model=trezor-t1b1");
+      await t.firmware(img);
+      await t.logged("Trezor Model One: running synthetic-t1b1.bin");
+      await t.until(`!!document.querySelector(".stage-head .stop")`, "the stop button");
+      await t.click(".stage-head .stop");
+      await t.logged("halted:");
+      const halted = await t.eval(`__t.log().find((l) => l.includes("halted:"))`);
+      assert(halted.includes("pc=0x08010500"), `the synthetic image spins at 0x08010500: ${halted}`);
+      await t.until(`!document.querySelector(".stage-head .stop")`, "the machine to stop");
+      await t.click(".stage-head button", "run");
+      await t.until(`!!document.querySelector(".stage-head .stop")`, "the machine to run again");
+      await t.click(".stage-head button", "restart");
+      await t.until(`__t.log().filter((l) => l.includes("running synthetic-t1b1.bin")).length === 2`, "a second boot");
+      await t.until(`!!document.querySelector(".stage-head .stop")`, "the restarted machine to run");
+      // The same file again re-boots it (the input forgets its last choice).
+      await t.firmware(img);
+      await t.until(`__t.log().filter((l) => l.includes("running synthetic-t1b1.bin")).length === 3`, "the same file to boot again");
+      await t.noErrors();
+    },
+  ],
+  [
+    "save state: save, list, load, refusals",
+    async (t) => {
+      const a = file("synthetic-t1b1.bin", fx.trzf());
+      const b = file("synthetic-t1b1-other.bin", fx.trzf(1));
+      await t.open("?model=trezor-t1b1");
+      await t.until(`document.querySelector(".states button.act")?.disabled === true`, "save to wait for a wallet");
+      await t.firmware(a);
+      await t.logged("running synthetic-t1b1.bin");
+      await t.fill(".states input.name", `e2e ${t.mode}`);
+      await t.click(".states button.act", "save");
+      await t.logged(`saved state "e2e ${t.mode}"`);
+      await t.until(`__t.byText(".states .list .n", "e2e ${t.mode}")`, "the state in the list");
+      const dl = join(downloads, `e2e_${t.mode}.wltstate`);
+      for (let i = 0; i < 50 && !existsSync(dl); i++) await new Promise((r) => setTimeout(r, 100));
+      assert(existsSync(dl), `the .wltstate download (${dl})`);
+
+      // Another image runs; loading the state re-opens the one it was taken on.
+      await t.firmware(b);
+      await t.logged("running synthetic-t1b1-other.bin");
+      await t.eval(`__t.byText(".states .list li", "e2e ${t.mode}").querySelector("button.act").click()`);
+      await t.logged("re-opening synthetic-t1b1.bin");
+      await t.logged(`continued from "e2e ${t.mode}"`);
+      await t.until(`!!document.querySelector(".stage-head .stop")`, "the loaded state to run");
+      await t.noErrors();
+
+      // Refused: not a state; a state of another model.
+      const junk = file("junk.wltstate", Buffer.from("hello"));
+      await t.p.setFiles(".states input[type=file]", [junk]);
+      await t.until(`__t.log().some((l) => l.startsWith && l.includes("load state junk.wltstate:"))`, "junk to be refused");
+      await t.open("?model=coldcard-mk3");
+      await t.p.setFiles(".states input[type=file]", [dl]);
+      await t.logged("it is a state of a trezor-t1b1; select that model first");
+      // The list is per model.
+      const n = await t.eval(`document.querySelectorAll(".states .list li").length`);
+      assert(n === 0, `coldcard-mk3 lists no trezor states (${n})`);
+    },
+  ],
+  [
+    "storage: sizes, delete, unreferenced images dropped",
+    async (t) => {
+      const a = file("synthetic-t1b1.bin", fx.trzf());
+      await t.open("?model=trezor-t1b1");
+      await t.firmware(a);
+      await t.logged("running synthetic-t1b1.bin");
+      for (const n of ["keep-1", "keep-2"]) {
+        await t.fill(".states input.name", n);
+        await t.click(".states button.act", "save");
+        await t.logged(`saved state "${n}"`);
+      }
+      await t.click(".states button", "storage");
+      await t.until(`!!document.querySelector(".storage")`, "the storage view");
+      const imgs = () => t.eval(`__t.all(".storage .images li").map((l) => l.textContent)`);
+      await t.until(`__t.all(".storage .images li").some((l) => l.textContent.includes("synthetic-t1b1.bin"))`, "the image listed");
+      // Every state of that image goes; the image goes with the last one.
+      const states = await t.eval(`__t.all(".storage .states li").length`);
+      assert(states >= 2, `states listed (${states})`);
+      for (let i = 0; i < states; i++) {
+        await t.eval(`document.querySelector(".storage .states li button.del").click()`);
+        await t.until(`__t.all(".storage .states li").length === ${states - i - 1}`, "a state deleted");
+      }
+      await t.until(`!__t.all(".storage .images li").some((l) => l.textContent.includes("synthetic-t1b1.bin"))`, "the unreferenced image dropped");
+      assert(!(await imgs()).length, "no image left");
+      await t.until(`__t.all(".states .list li").length === 0`, "the panel's list to follow");
+    },
+  ],
+  [
+    "bootloader in flash and boot directly",
+    async (t) => {
+      const rel = file("mk3-release.dfu", fx.mk3Release());
+      const app = file("mk3-app.dfu", fx.mk3App());
+      await t.open("?model=coldcard-mk3");
+      await t.firmware(rel);
+      await t.logged("Coldcard Mk3: running mk3-release.dfu");
+      await t.firmware(app);
+      await t.logged("running mk3-app.dfu on the bootloader already in flash");
+      await t.click(".stage-head .stop");
+      await t.logged("halted:");
+      const h = await t.eval(`__t.log().find((l) => l.includes("halted:"))`);
+      assert(h.includes("pc=0x08000100"), `the app ran on the kept bootloader: ${h}`);
+      await t.eval(`__t.byText(".side label", "boot directly").querySelector("input").click()`);
+      await t.firmware(app);
+      await t.logged("running mk3-app.dfu (direct boot)");
+      await t.noErrors();
+    },
+  ],
+  [
+    "trezor host: generic form, repeated and nested fields, edit & resend",
+    async (t) => {
+      await t.open("?model=trezor-t1b1");
+      await t.firmware(file("synthetic-t1b1.bin", fx.trzf()));
+      await t.logged("running synthetic-t1b1.bin");
+      await t.until(`!!document.querySelector(".trezor .picker input")`, "the schema");
+      await t.fill(".trezor .picker input", "GetAddress");
+      // GetAddress .multisig (a message) .pubkeys (repeated messages) each
+      // with .address_n (a path) and .node (a message: bytes, integers);
+      // .signatures (repeated bytes); .m (an integer).
+      const field = (form, name) => `[...${form}.querySelectorAll(":scope > .field")].find((f) => f.querySelector(":scope > .name").firstChild.textContent.trim() === ${JSON.stringify(name)})`;
+      const ctl = (form, name, sel = "input") => `${field(form, name)}.querySelector(${JSON.stringify(sel)})`;
+      const root = `document.querySelector(".trezor .compose > .form")`;
+      await t.until(`!!${root} && !!${field(root, "multisig")}`, "the GetAddress form");
+      await t.eval(`__t.fill(${ctl(root, "address_n")}, "m/48'/0'/0'/2'/0/0")`);
+      await t.eval(`__t.fill(${ctl(root, "coin_name")}, "Bitcoin")`);
+      await t.eval(`${ctl(root, "multisig", "button.add")}.click()`);
+      const ms = `${field(root, "multisig")}.querySelector(".form")`;
+      await t.until(`!!${ms}`, "the multisig sub-form");
+      await t.eval(`__t.fill(${ctl(ms, "m")}, "2")`);
+      for (let i = 0; i < 2; i++) {
+        await t.eval(`${field(ms, "pubkeys")}.querySelector(":scope > .list > button.add").click()`);
+        await t.eval(`${field(ms, "signatures")}.querySelector(":scope > .list > button.add").click()`);
+      }
+      const pk = (i) => `${field(ms, "pubkeys")}.querySelectorAll(":scope > .list > .item > .form")[${i}]`;
+      await t.until(`!!${pk(1)}`, "two pubkeys");
+      for (const i of [0, 1]) {
+        await t.eval(`__t.fill(${ctl(pk(i), "address_n")}, "m/0/${i}")`);
+        await t.eval(`${ctl(pk(i), "node", "button.add")}.click()`);
+        const node = `${field(pk(i), "node")}.querySelector(".form")`;
+        await t.until(`!!${node}`, "the node sub-form");
+        for (const f of ["depth", "fingerprint", "child_num"]) await t.eval(`__t.fill(${ctl(node, f)}, "${i}")`);
+        for (const [f, n] of [["chain_code", 32], ["public_key", 33]]) {
+          await t.eval(`${ctl(node, f, "button.mini")}.click()`);
+          await t.eval(`__t.fill(${ctl(node, f, "textarea")}, "${String(i + 1).repeat(2 * n)}")`);
+        }
+        await t.eval(`__t.fill(${field(ms, "signatures")}.querySelectorAll(":scope > .list > .item input")[${i}], "sig${i}")`);
+      }
+      await t.click(".trezor .picker button.go", "send");
+      const outs = `__t.all(".trezor .history .msg.out")`;
+      await t.until(`${outs}.length === 1`, "the message in the history");
+      await t.eval(`${outs}[0].querySelector("button.row").click()`);
+      const body = await t.until(`${outs}[0].querySelector(".body")?.textContent`, "its fields");
+      for (const s of ["pubkeys", "signatures", "m/48'/0'/0'/2'/0/0", "m/0/1", "1111", "2222", "sig1", "m2wire"]) assert(body.includes(s), `the sent GetAddress shows ${s}: ${body}`);
+      // Edit & resend: the form comes back with the same fields.
+      await t.eval(`__t.byText(".trezor .history .msg.out .body button", "edit & resend").click()`);
+      await t.until(`${pk(1)} && ${ctl(pk(1), "address_n")}.value === "m/0/1"`, "the form refilled");
+      await t.eval(`__t.fill(${ctl(ms, "m")}, "7")`);
+      await t.click(".trezor .picker button.go", "send");
+      await t.until(`${outs}.length === 2`, "the resent message");
+      await t.eval(`${outs}[1].querySelector("button.row").click()`);
+      const b2 = await t.until(`${outs}[1].querySelector(".body")?.textContent`, "its fields");
+      for (const s of ["1111", "2222", "sig0", "sig1", "m/0/1", "m7wire"]) assert(b2.includes(s), `the resent GetAddress keeps ${s}: ${b2}`);
+      const err = await t.eval(`document.querySelector(".trezor .err")?.textContent ?? ""`);
+      assert(!err, `the panel shows no error: ${err}`);
+    },
+  ],
+  [
+    "trezor host on a published Model One (cached image)",
+    async (t) => {
+      const fw = cached("trezor", "trezor-t1b1-1.12.1.bin");
+      if (!fw) skip("no cached trezor-t1b1-1.12.1.bin (`wltemu fw get trezor-t1b1 1.12.1`)");
+      await t.open("?model=trezor-t1b1");
+      await t.firmware(fw);
+      await t.logged("running trezor-t1b1-1.12.1.bin");
+      await t.until(`!!document.querySelector(".trezor .quick button")`, "the panel");
+      await t.click(".trezor .quick button", "GetFeatures");
+      await t.until(`__t.all(".trezor .history .msg.in .name").some((n) => n.textContent === "Features")`, "Features from the device", 180_000);
+    },
+  ],
+  [
+    "firmware from the server's cache (a listed version)",
+    async (t) => {
+      if (t.mode !== "server") skip("the page fetches published images itself in the browser build (network)");
+      if (!cached("trezor", "trezor-t1b1-1.12.1.bin")) skip("no cached trezor-t1b1-1.12.1.bin");
+      await t.open("?model=trezor-t1b1");
+      const listed = `__t.all(".side .versions button").find((b) => b.querySelector(".mono")?.textContent === "1.12.1")`;
+      await t.until(`!!${listed}`, "1.12.1 in the list", 60_000);
+      await t.eval(`${listed}.click()`);
+      await t.logged("(fetched by the server)", 60_000);
+      await t.logged("Trezor Model One: running Trezor 1.12.1");
+      await t.until(`!!document.querySelector(".stage-head .stop")`, "it to run");
+      // A server-fetched image stays on the server: no restart from the page.
+      const restart = await t.eval(`!!__t.byText(".stage-head button", "restart")`);
+      assert(!restart, "no restart for an image the page does not hold");
+    },
+  ],
+  [
+    "scenarios tab: a published image to PASS (--slow; cached Model One 1.14.3)",
+    async (t) => {
+      // trezor-t1b1/sign-message.wlt: a matrix recovery read off the screen,
+      // then a signed message checked by `btc`. ~100 s native, longer in the tab.
+      if (!SLOW) skip("a real scenario takes minutes; run with --slow");
+      const fw = cached("trezor", "trezor-t1b1-1.14.3.bin");
+      if (!fw) skip("no cached trezor-t1b1-1.14.3.bin (`wltemu fw get trezor-t1b1 1.14.3`)");
+      const font = join(process.env.WLTEMU_GLYPHS ?? join(homedir(), ".local/share/wltemu/glyphs"), "trezor-t1b1.glyphs");
+      if (!existsSync(font)) skip(`no ${font} (docs/automation.md, "Reading text")`);
+      await t.open("?view=scenarios&scenario=trezor-t1b1/sign-message.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "trezor-t1b1/sign-message.wlt"`, "it selected");
+      if (t.mode === "wasm") {
+        // The page asks for the font once and keeps it; the upload stands in
+        // for the download from data.trezor.io.
+        await t.p.setFiles(".fontbox input[type=file]", [font]);
+        await t.until(`!!document.querySelector(".fontbox .ok")`, "the font stored");
+        await t.p.setFiles(".opts input[type=file]", [fw]);
+      }
+      await t.click(".stage-head .go");
+      await t.until(`["passed", "failed", "stopped"].includes(document.querySelector(".verdict")?.textContent.trim())`, "the run to end", 900_000);
+      const v = await t.eval(`document.querySelector(".verdict").textContent.trim()`);
+      const why = await t.eval(`[...document.querySelectorAll(".bad, .err")].map((e) => e.textContent).join(" | ")`);
+      assert(v === "passed", `the run ${v}: ${why}`);
+    },
+  ],
+  [
+    "camera: QR text and an image file",
+    async (t) => {
+      await t.open("?model=passport-founders");
+      await t.firmware(file("synthetic-passport.bin", fx.passport()));
+      await t.logged("running synthetic-passport.bin");
+      await t.until(`!!document.querySelector(".lens")`, "the camera controls");
+      await t.fill(".lens input.qrtext", "UR:CRYPTO-PSBT/HELLO");
+      await t.click(".lens button", "show as QR");
+      await t.logged("camera: a QR code of");
+      await t.p.setFiles(".lens input[type=file]", [file("checker.png", png(64, 48))]);
+      await t.logged("camera: checker.png (64 × 48)");
+      await t.click(".lens button", "nothing");
+      await t.logged("camera: nothing in front of the lens");
+      await t.noErrors();
+    },
+  ],
+  [
+    "scenarios tab: a run to PASS",
+    async (t) => {
+      const img = file("synthetic-t1b1.bin", fx.trzf());
+      await t.open("?view=scenarios&scenario=e2e/synthetic-t1b1.wlt");
+      await t.until(`__t.all(".rail .item").some((i) => i.textContent.includes("synthetic-t1b1.wlt"))`, "the e2e scenario listed");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-t1b1.wlt"`, "it selected");
+      await t.p.setFiles(".opts input[type=file]", [img]);
+      await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
+      await t.click(".stage-head .go");
+      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", 60_000);
+    },
+  ],
+];
+
+// -- runner ---------------------------------------------------------------------
+
+async function main() {
+  const chrome = findChrome();
+  if (!chrome) {
+    console.error("no Chrome or Chromium found; set $CHROME");
+    process.exit(2);
+  }
+  if (BUILD) buildPage();
+  else cpSync(join(WEB, "dist"), dist, { recursive: true });
+
+  let pass = 0;
+  let fail = 0;
+  let skipped = 0;
+  for (const mode of MODES) {
+    let srv;
+    if (mode === "wasm") srv = await serveStatic(dist);
+    else if (mode === "server") {
+      const bin = binary();
+      if (!bin) {
+        console.log(`- server: skipped (no wltemu binary; cargo build --release, or set $WLTEMU_BIN)`);
+        continue;
+      }
+      srv = await serveNative(bin);
+    } else throw new Error(`unknown mode ${mode}`);
+    const browser = await Browser.launch({ chrome, headless: !HEADED });
+    console.log(`${mode} (${srv.origin})`);
+    try {
+      for (const [name, fn] of TESTS) {
+        if (ONLY && !name.includes(ONLY)) continue;
+        const page = await browser.page();
+        await page.downloadsTo(downloads);
+        const t = new T(page, mode, srv.origin);
+        const t0 = Date.now();
+        try {
+          await fn(t);
+          pass++;
+          console.log(`  ok    ${name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+        } catch (e) {
+          if (e instanceof Skip) {
+            skipped++;
+            console.log(`  skip  ${name}: ${e.message}`);
+          } else {
+            fail++;
+            console.log(`  FAIL  ${name}: ${e.message}`);
+            const log = await t.eval(`window.__t ? __t.log().slice(0, 12) : []`).catch(() => []);
+            for (const l of log) console.log(`          | ${l}`);
+            for (const l of page.console.slice(-8)) console.log(`          ! ${l}`);
+            const shot = join(work, `${mode}-${name.replace(/\W+/g, "_")}.png`);
+            writeFileSync(shot, await page.screenshot().catch(() => Buffer.alloc(0)));
+            console.log(`          screenshot: ${shot}`);
+            if (KEEP) {
+              console.log("  --keep: leaving the browser open; ^C to end");
+              await new Promise(() => {});
+            }
+          }
+        }
+        await page.close();
+      }
+    } finally {
+      await browser.close();
+      srv.close();
+    }
+  }
+  console.log(`\n${pass} passed, ${fail} failed, ${skipped} skipped`);
+  if (!fail) rmSync(work, { recursive: true, force: true });
+  else console.log(`work files kept in ${work}`);
+  process.exit(fail ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

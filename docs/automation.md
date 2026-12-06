@@ -157,6 +157,15 @@ src/serve/session.rs) answers the same on the session's WebSocket:
 | `loadState` | the binary message sent just before | `null`, and the restored screen as a whole frame; or the refusal. A paused run loop stays paused (`pause {paused: false}` runs it on) |
 | `stateInfo` | the binary message sent just before | `{model, image, wltemu, rsemu, sections, fits, why?}`: `fits` is whether it loads into the open wallet (`null` with none open), `why` the refusal when not |
 
+**Storage.** The panel's *storage* button lists what this browser keeps for
+the page, all models: every state (name, model, size) and every firmware
+image kept for them (size, how many states need it), with the browser's own
+usage and quota figures (`navigator.storage.estimate()`), and deletes
+either. An image goes by itself when the last state taken on it is deleted,
+and the panel drops any image no state needs when it opens (images kept by
+earlier pages). Deleting an image a state still needs is allowed: that
+state then loads only while the image is open (`web/src/states.js`).
+
 ## Reading text: glyph templates
 
 Vendor fonts are bitmaps inside vendor firmware, so wltemu ships none and
@@ -748,6 +757,35 @@ Exit status 0 if every version passed. The final hash per version is what a
 nightly job diffs: a release that changes behaviour shows as a changed hash
 or a new failure.
 
+## The camera and the QR scanner
+
+On the **device** view, a board with a lens gets a row under its screen:
+a text box, a button, and an *image…* picker. Which kind of lens comes from
+the catalog's chips:
+
+- **A camera** (Passport, Krux): the firmware reads frames from an image
+  sensor. *Show as QR* holds a QR code of the text in front of it
+  (`CameraImage::qr`, as a scenario's `camera qr`); *image…* holds a picture
+  (any format the browser decodes, scaled down to fit 1280 x 960, as RGB);
+  *nothing* takes it away. What is shown stays until replaced.
+- **A QR scanner** (Specter DIY's GM65, the Coldcard Q's module): the module
+  decodes and hands the firmware the text (`Wallet::show_code`, a scenario's
+  scanner step). *Scan* gives it the text; *image…* decodes a QR code in the
+  picture in the page (the browser's `BarcodeDetector`; a browser without
+  it says so) and gives it the text.
+
+A board that does not model its lens answers with an error, which the
+console shows.
+
+| | browser build | `wltemu serve` |
+|---|---|---|
+| QR code of text | `wltemu_camera_qr(ptr, len)` (`len` 0: nothing) | `camera {qr}` (`{}`: nothing) |
+| a picture | `wltemu_camera_image(width, height, ptr, len)`: `len` is `width * height` grey bytes or three times that (RGB), row-major from the top | `camera {image: {width, height}}`, the pixels as the binary message sent just before |
+| scanner text | `wltemu_show_code(ptr, len)` | `showCode {code}` |
+
+The camera calls answer `null` or the error as a JSON string (wasm), `null`
+or `{error}` (server).
+
 ## Tests
 
 `tests/bridge.rs` runs the UDP bridge against a synthetic device that echoes
@@ -773,8 +811,20 @@ diagnostics and the whole state with a straight run; it checks the refusals
 and the `snapshot`/`restore` steps, and, given `WLTEMU_T1_FW`,
 `WLTEMU_T2T1_BIN`, `WLTEMU_MK3_DFU` or `WLTEMU_ONEKEY_CLASSIC1S`, does the
 same on published firmware (the Model One saved with its USB configured).
-`tests/serve.rs` covers the server's `saveState`/`loadState`/`stateInfo`.
-No test needs firmware or the network.
+`tests/serve.rs` covers the server's `saveState`/`loadState`/`stateInfo`
+and `camera`. No test needs firmware or the network.
+
+**The web UI** has browser tests (`web/e2e/`, `npm run test:browser`; web/README.md,
+*Browser tests*): a headless Chrome driven over the DevTools protocol uses
+the page as a person would, against the Pages build served as static files
+and against the same build behind `wltemu serve`: uploading images,
+stop / run / restart, the bootloader kept in flash and *boot directly*, save
+states (save, list, download, load onto a re-opened image, the refusals),
+the storage view, the Trezor host panel's generic form (a message with
+nested and repeated sub-messages, bytes, paths; *edit & resend*), the camera
+row, and a scenario run to PASS in the scenarios tab. The images are
+synthetic; tests that want a published one take it from the firmware cache
+and skip without it.
 
 ## Open points
 

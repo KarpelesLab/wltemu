@@ -22,13 +22,17 @@ const wasmHash = existsSync(wasm)
 const SCENARIOS = resolve(import.meta.dirname, "../scenarios");
 const VIRTUAL = "virtual:wltemu-scenarios";
 
-function scenarioFiles(dir = SCENARIOS, out = {}) {
+// The browser tests (e2e/) add their synthetic scenarios with
+// `WLTEMU_EXTRA_SCENARIOS=<dir>`, listed under `e2e/`; a normal build has none.
+const EXTRA = process.env.WLTEMU_EXTRA_SCENARIOS ? resolve(process.env.WLTEMU_EXTRA_SCENARIOS) : null;
+
+function scenarioFiles(dir = SCENARIOS, out = {}, root = SCENARIOS, prefix = "") {
   if (!existsSync(dir)) return out;
   for (const name of readdirSync(dir).sort()) {
     if (name.startsWith(".")) continue;
     const p = join(dir, name);
-    if (statSync(p).isDirectory()) scenarioFiles(p, out);
-    else if (/\.(wlt|inc)$/.test(name)) out[relative(SCENARIOS, p).split(sep).join("/")] = readFileSync(p, "utf8");
+    if (statSync(p).isDirectory()) scenarioFiles(p, out, root, prefix);
+    else if (/\.(wlt|inc)$/.test(name)) out[prefix + relative(root, p).split(sep).join("/")] = readFileSync(p, "utf8");
   }
   return out;
 }
@@ -41,6 +45,7 @@ function scenarios() {
       if (id !== "\0" + VIRTUAL) return null;
       const files = scenarioFiles();
       for (const f of Object.keys(files)) this.addWatchFile(join(SCENARIOS, f));
+      if (EXTRA) Object.assign(files, scenarioFiles(EXTRA, {}, EXTRA, "e2e/"));
       return `export default ${JSON.stringify(files)};`;
     },
   };
