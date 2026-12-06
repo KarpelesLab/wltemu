@@ -108,7 +108,7 @@ Scenarios: `scenarios/keepkey/` (all five pass on 7.14.2).
   window at column addresses `1Ch`-`5Bh`. Either the module is mounted that
   way, or dual COM line mode (which rsemu records and does not apply) maps
   the rows so. A photo of the module's flex orientation, or the module's
-  datasheet, settles it.
+  datasheet, settles it. Filed upstream as [rsemu#178](https://github.com/KarpelesLab/rsemu/issues/178).
 - **First screen after boot.** Until the host sends a message, every
   firmware tried (6.1.0, 7.3.2, 7.5.2, 7.10.0, 7.14.2) shows a white panel
   with a one-pixel black border (the firmware's canvas really holds that);

@@ -166,7 +166,7 @@ pub struct Boot {
 /// the logo) reads upright only once the rows are flipped. Whether that is
 /// the module's mounting or the dual-COM mapping rsemu records but does not
 /// apply (its SSD1322 notes: "the glass is assumed to match") is open
-/// [?] (docs/wallets/keepkey.md, *Open questions*). Rows of `width` RGBA
+/// [?] (docs/wallets/keepkey.md, *Open questions*; rsemu#178). Rows of `width` RGBA
 /// pixels.
 fn flip_rows(rgba: &mut [u8], width: usize) {
     let row = width * 4;
