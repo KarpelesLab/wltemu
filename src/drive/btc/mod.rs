@@ -497,6 +497,23 @@ pub fn check_xpub(mnemonic: &str, passphrase: &str, path: &str, xpub: &str) -> R
     Ok(version)
 }
 
+/// The master key fingerprint a mnemonic and passphrase derive (BIP-32
+/// "key identifier": the first 4 bytes of HASH160 of the master public
+/// key) is `fingerprint`, 8 hex digits in either case (Coldcard shows it in
+/// capitals, PSBTs and descriptors carry it in lower case).
+pub fn check_fingerprint(mnemonic: &str, passphrase: &str, fingerprint: &str) -> Result<(), Error> {
+    let want = fingerprint.trim().to_ascii_lowercase();
+    let got = hex(&ExtendedPrivKey::from_seed(&seed(mnemonic, passphrase)?)?.fingerprint());
+    if got != want {
+        return Err(Error::Mismatch {
+            what: "master key fingerprint".into(),
+            expected: want,
+            got,
+        });
+    }
+    Ok(())
+}
+
 /// A Base64 signed message is by `address` (see [`verify_message`]);
 /// returns the kind of address it verified as.
 pub fn check_message(

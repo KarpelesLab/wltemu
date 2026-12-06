@@ -244,6 +244,7 @@ png     after-pin.png
 | `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success`; on releases with no matrix recovery (1.3.6–1.4.2, scrambled words), type the word the screen names instead |
 | `btc mnemonic WORDS [count N]` | a valid BIP-39 mnemonic (of N words), checked by `wltemu::drive::btc` (below) |
 | `btc address WORDS PATH ADDRESS [passphrase P]` | the mnemonic derives that address (script type from the path's purpose: 44, 49, 84, 86) |
+| `btc fingerprint WORDS HEX [passphrase P]` | the mnemonic's master key fingerprint is HEX (8 digits, any case) |
 | `btc xpub WORDS PATH XPUB [passphrase P]` | the mnemonic derives that extended key |
 | `trezor sign-tx in PATH ADDRESS AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]` | send `SignTx` and answer every `TxRequest` from that plan (inputs funded by made-up previous transactions paying ADDRESS, never broadcast); `trezor expect TxRequest request_type=TXFINISHED` then has the signed transaction as `signed_tx` |
 | `btc tx HEX spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | every input verifies against the output it spends under Bitcoin Core's standard script rules (legacy, P2SH, BIP-143, BIP-341 key and script path), and the outputs include those |

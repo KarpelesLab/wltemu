@@ -1804,7 +1804,11 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
     // The mnemonic as read off a screen: lower case (1.5.x Model One
     // firmware shows words in capitals, whose I is the bitmap of the bold
     // l, so a word read in capitals means I by l).
-    if matches!(a[0].as_str(), "mnemonic" | "address" | "xpub") && a.len() > 1 {
+    if matches!(
+        a[0].as_str(),
+        "mnemonic" | "address" | "xpub" | "fingerprint"
+    ) && a.len() > 1
+    {
         a[1] = a[1]
             .split_whitespace()
             .map(|w| {
@@ -1854,6 +1858,11 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
             btc::check_address(words, &opt("passphrase"), path, addr, Network::Main)
                 .map_err(|e| check_failed(what.clone(), e))?;
             format!("btc: {addr} is the mnemonic's at {path}")
+        }
+        ("fingerprint", [words, fp, ..]) => {
+            btc::check_fingerprint(words, &opt("passphrase"), fp)
+                .map_err(|e| check_failed(what.clone(), e))?;
+            format!("btc: {fp} is the mnemonic's master key fingerprint")
         }
         ("xpub", [words, path, xpub, ..]) => {
             btc::check_xpub(words, &opt("passphrase"), path, xpub)
