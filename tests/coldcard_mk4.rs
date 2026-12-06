@@ -112,3 +112,46 @@ fn a_stock_mk4_bootloader_provisions_replugs_and_verifies() {
         assert!(d.contains("replugs=1"), "{model}: {d}");
     }
 }
+
+/// The Mk4 scenarios parse, `include`s and all, as the web build loads them.
+#[test]
+fn the_mk4_scenarios_parse() {
+    use wltemu::drive::library::Bundle;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/scenarios/coldcard-mk4");
+    let mut b = Bundle::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        let name = p.file_name().unwrap().to_str().unwrap().to_string();
+        if name.ends_with(".wlt") || name.ends_with(".inc") {
+            b.insert(
+                &format!("coldcard-mk4/{name}"),
+                &std::fs::read_to_string(&p).unwrap(),
+            );
+        }
+    }
+    for s in ["onboarding", "restore", "passphrase", "sign-psbt"] {
+        let path = format!("coldcard-mk4/{s}.wlt");
+        b.load(&path).unwrap_or_else(|e| panic!("{e}"));
+    }
+}
+
+/// `sign-psbt.wlt`'s card file is the Mk3's fixture, which
+/// `tests/coldcard_mk3.rs` checks against the generated PSBT.
+#[test]
+fn the_mk4_sign_psbt_fixture_is_the_mk3_one() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    assert_eq!(
+        std::fs::read(format!("{root}/scenarios/coldcard-mk4/unsigned.psbt")).unwrap(),
+        std::fs::read(format!("{root}/scenarios/coldcard-mk3/unsigned.psbt")).unwrap(),
+    );
+}
+
+/// `nfc_tap` reaches the Mk4's ST25DV through its RF door. A synthetic
+/// image never sets the tag up, so the read may answer nothing, but the tap
+/// itself goes through.
+#[test]
+fn an_nfc_tap_reaches_the_mk4_tag() {
+    let mut w = wltemu::wallet::open("coldcard-mk4", &factory()).unwrap();
+    w.run_for(1_000_000).unwrap();
+    w.nfc_tap().unwrap();
+}

@@ -398,6 +398,9 @@ pub struct Coldcard {
     /// slot SDMMC1 reads the card from.
     sd_door: Option<MediaPort>,
     sd_slot: Arc<Slot>,
+    /// The RF side of the ST25DV (rsemu's `st25dv-rf` door), on the boards
+    /// with NFC.
+    nfc: Option<Arc<rsemu::dev::st25dv::rf::Reader>>,
     /// Virtual time run since the secrets page was last looked at.
     since_replug_poll: u64,
 }
@@ -525,6 +528,11 @@ impl Coldcard {
             USB_CLASS_HID,
         );
         let sd_slot = rsemu::dev::sd::slots::open(&options.realize.hosts, SD_SLOT).map_err(rs)?;
+        let nfc = rsemu::dev::st25dv::rf::open(
+            &options.realize.hosts,
+            rsemu::dev::st25dv::rf::DEFAULT_READER,
+        )
+        .map_err(rs)?;
 
         let registry = catalog::registry().map_err(rs)?;
         let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
@@ -580,6 +588,7 @@ impl Coldcard {
             usb,
             sd_door,
             sd_slot,
+            nfc: nfc.is_bound().then_some(nfc),
             since_replug_poll: 0,
         };
         cc.secrets_seen = cc.secrets();
@@ -934,6 +943,60 @@ impl Wallet for Coldcard {
         self.seen = u64::MAX;
         self.refresh();
         Ok(())
+    }
+
+    fn nfc_tap(&mut self) -> Result<Vec<u8>> {
+        use rsemu::dev::st25dv::rf::{self, Command};
+        let reader = self
+            .nfc
+            .as_ref()
+            .ok_or(Error::Unimplemented("NFC on this board"))?;
+        // A phone's NDEF read: field, Inventory, Read Multiple Blocks over
+        // the first 256 bytes of user memory (where the firmware puts the
+        // capability container and the message it shares), field off.
+        // DS10925 §7.6; the tag raises RF activity and the field changes in
+        // IT_STS_Dyn and pulses GPO as the firmware configured it.
+        reader.clear();
+        let session = Command::encode_all(&[
+            Command::Field(true),
+            Command::Inventory,
+            Command::ReadBlocks {
+                block: 0,
+                count: 64,
+            },
+            Command::Field(false),
+        ]);
+        rf::sink(reader).deliver(&session);
+        let mut data = Vec::new();
+        let answers = reader.drain();
+        // The read's answer: flags 00h, then the blocks (the Inventory's is
+        // nine bytes after its flags).
+        if let Some(read) = answers
+            .iter()
+            .find(|a| a.first() == Some(&0) && a.len() > 10)
+        {
+            data.extend_from_slice(&read[1..]);
+        }
+        // STOP-GAP (rsemu#176): the tag model gives RF_ACTIVITY no width on
+        // GPO (a door command takes no time), so a firmware that has only
+        // RF_ACTIVITY_EN and RF_WRITE_EN on GPO (the Coldcard's) never sees
+        // the edge a phone's read makes. Write the first block back as it
+        // was read: the contents do not change, and RF_WRITE pulses GPO.
+        if data.len() >= 4 {
+            let mut block = [0u8; 4];
+            block.copy_from_slice(&data[..4]);
+            let again = Command::encode_all(&[
+                Command::Field(true),
+                Command::WriteBlocks {
+                    block: 0,
+                    data: &block,
+                },
+                Command::Field(false),
+            ]);
+            rf::sink(reader).deliver(&again);
+            reader.clear();
+        }
+        Ok(data)
     }
 
     fn power_cycle(&mut self) -> Result<()> {

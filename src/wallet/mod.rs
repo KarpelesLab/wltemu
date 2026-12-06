@@ -286,6 +286,15 @@ pub trait Wallet: Send + core::fmt::Debug {
         let _ = code;
         Err(Error::Unimplemented("a QR scanner on this board"))
     }
+    /// A phone tapping the device's NFC antenna, as an NFC-reading app does
+    /// it: the field comes up, the reader finds the tag (ISO/IEC 15693
+    /// Inventory), reads the start of its user memory (the NDEF message a
+    /// wallet shares there), and the field goes away, all at the current
+    /// virtual instant. Returns the bytes read (empty when the tag did not
+    /// answer: its RF side switched off, or nothing in the field).
+    fn nfc_tap(&mut self) -> Result<alloc::vec::Vec<u8>> {
+        Err(Error::Unimplemented("NFC on this board"))
+    }
     /// What a save state of this wallet belongs to: its model and the image
     /// it was built from ([`state::Identity`]). A wallet from [`open`] and
     /// its siblings knows its image; a board built directly does not, and
@@ -396,6 +405,9 @@ impl Wallet for Opened {
     }
     fn show_code(&mut self, code: &[u8]) -> Result<()> {
         self.board.show_code(code)
+    }
+    fn nfc_tap(&mut self) -> Result<alloc::vec::Vec<u8>> {
+        self.board.nfc_tap()
     }
     fn identity(&self) -> state::Identity {
         self.identity.clone()

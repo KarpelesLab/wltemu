@@ -132,6 +132,10 @@ pub enum Command {
     /// `qr <text>`: hold a code up to the QR scanner
     /// ([`crate::wallet::Wallet::show_code`]); the rest of the line, verbatim.
     Qr(String),
+    /// `nfc tap [TEXT]`: a phone taps the NFC antenna
+    /// ([`crate::wallet::Wallet::nfc_tap`]); with TEXT, what it reads from
+    /// the tag must contain it.
+    NfcTap(Option<String>),
     /// `keytime <down> <gap>`: how long `press` holds a key, and the pause.
     KeyTime(u64, u64),
     /// `snapshot <name>`: keep the wallet's save state and the driver's
@@ -640,6 +644,11 @@ fn command(w: &[String]) -> Result<Command, String> {
         "power" => match w.get(1).map(String::as_str) {
             Some("cycle") if w.len() == 2 => Command::PowerCycle,
             _ => return Err("power cycle".into()),
+        },
+        "nfc" => match w.get(1).map(String::as_str) {
+            Some("tap") if w.len() == 2 => Command::NfcTap(None),
+            Some("tap") => Command::NfcTap(Some(w[2..].join(" "))),
+            _ => return Err("nfc tap [TEXT]".into()),
         },
         "keytime" => match w {
             [_, d, g] => Command::KeyTime(dur(d)?, dur(g)?),
@@ -1653,6 +1662,34 @@ fn step(
             .wallet_mut()
             .show_code(text.as_bytes())
             .map_err(DriveError::Wallet),
+        Command::NfcTap(want) => {
+            d.mark();
+            let read = d.wallet_mut().nfc_tap().map_err(DriveError::Wallet)?;
+            let text: String = read
+                .iter()
+                .map(|&b| {
+                    if (0x20..0x7f).contains(&b) {
+                        b as char
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
+            let l = format!(
+                "nfc: read {} bytes: {}",
+                read.len(),
+                text.trim_end_matches('.')
+            );
+            host.log(&l);
+            log.push(l);
+            match want {
+                Some(t) if !text.contains(t.as_str()) => Err(DriveError::Failed {
+                    what: format!("nfc tap {t:?}"),
+                    seen: text,
+                }),
+                _ => Ok(()),
+            }
+        }
         Command::KeyTime(down, gap) => {
             d.key_down_ns = *down;
             d.key_gap_ns = *gap;
