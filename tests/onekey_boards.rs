@@ -86,6 +86,35 @@ fn classic_direct_boots_its_application() {
     assert_eq!(w.peek32(0x4002_3834).map(|v| v & (1 << 6)), Some(1 << 6));
 }
 
+/// The rsemu#163 stop-gap: a SysTick reload programmed for the HCLK/8
+/// reference (CLKSOURCE = 0) is scaled to the core clock it counts here; one
+/// programmed for the core clock is left alone.
+#[test]
+fn a_systick_on_the_reference_clock_counts_milliseconds() {
+    // ldr r0, =0xE000E010; ldr r1, =14999; str r1, [r0, #4] (RVR);
+    // movs r1, #CSR; str r1, [r0] (CSR); b .
+    let program = |csr: u8| {
+        let mut p = vec![
+            0x02, 0x48, 0x03, 0x49, 0x41, 0x60, csr, 0x21, 0x01, 0x60, 0xfe, 0xe7,
+        ];
+        p.extend_from_slice(&0xE000_E010u32.to_le_bytes());
+        p.extend_from_slice(&14_999u32.to_le_bytes());
+        p
+    };
+    for (csr, rvr) in [(0x01, 119_999), (0x05, 14_999)] {
+        let mut code = vectors(0x2002_0000, 0x0801_0600, 16);
+        code.resize(0x200, 0);
+        code.extend_from_slice(&program(csr));
+        let img = trzf(b"T1B1", &code);
+        let mut w = OneKey::open("onekey-classic", &img).expect("board builds");
+        w.run_for(3_000_000).expect("runs");
+        assert_eq!(w.cpu().with_sys(|s| s.syst_rvr), rvr, "CSR = {csr:#x}");
+        // It stays put: scaled once, not again.
+        w.run_for(3_000_000).expect("runs");
+        assert_eq!(w.cpu().with_sys(|s| s.syst_rvr), rvr, "CSR = {csr:#x}");
+    }
+}
+
 #[test]
 fn h7_boards_direct_boot_their_application() {
     // `OKTV` vendor header (length 0x600), then `TC2F`/`OKTF`, then code whose
@@ -151,6 +180,37 @@ fn a_stock_classic_application_talks_to_its_se() {
         "{log:?} {}",
         w.diag()
     );
+}
+
+/// The stock Classic application takes its keys: `ok` (PC2) walks the
+/// onboarding to the "Create New Wallet / Import Wallet" menu, `down` (PC5)
+/// moves its selection (which needs the SysTick stop-gap: the firmware's
+/// long-press timer swallowed the press when its millisecond ran fast).
+#[test]
+fn a_stock_classic_takes_its_keys() {
+    let (Some(app), Some(boot)) = (
+        std::env::var_os("WLTEMU_ONEKEY_CLASSIC"),
+        std::env::var_os("WLTEMU_ONEKEY_CLASSIC_BOOT"),
+    ) else {
+        return;
+    };
+    let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
+    let mut w = OneKey::open_with_bootloader("onekey-classic", &app, &boot).unwrap();
+    w.run_for(12_000_000_000).unwrap();
+    let press = |w: &mut OneKey, key: &str| {
+        w.press_line(key, true);
+        w.run_for(150_000_000).unwrap();
+        w.press_line(key, false);
+        w.run_for(700_000_000).unwrap();
+    };
+    for _ in 0..3 {
+        press(&mut w, "ok");
+    }
+    let menu = w.frame().rgba.to_vec();
+    press(&mut w, "down");
+    assert_ne!(w.frame().rgba, &menu[..], "down did not move the selection");
+    press(&mut w, "up");
+    assert_eq!(w.frame().rgba, &menu[..], "up did not move it back");
 }
 
 /// The Classic 1S application walks its SE handshake on the model and then
