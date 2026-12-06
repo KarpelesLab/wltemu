@@ -1220,3 +1220,51 @@ fn the_camera_over_the_websocket() {
         assert_eq!(ws.reply(9), "{\"id\":9,\"ok\":null}");
     }
 }
+
+/// `showCode` holds a code up to a Specter DIY's QR scanner (the module
+/// reads it at once in its continuous mode), as text or as the binary
+/// message sent before it; a board with no scanner says so.
+#[cfg(feature = "specter")]
+#[test]
+fn show_code_reaches_the_qr_scanner() {
+    let addr = start(PathBuf::from("/nonexistent"));
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+    ws.call(1, "showCode", "{\"code\":\"x\"}");
+    assert!(ws.reply(1).contains("\"error\":\"no session"));
+
+    // tests/specter.rs's synthetic image: a vector table and a `b .`.
+    let mut img = vec![0u8; 0x44];
+    img[0..4].copy_from_slice(&0x2005_0000u32.to_le_bytes());
+    for v in 1..16 {
+        img[v * 4..v * 4 + 4].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+    }
+    img[0x40..0x42].copy_from_slice(&[0xfe, 0xe7]);
+    ws.send(2, &img);
+    ws.call(2, "open", "{\"model\":\"specter-diy\"}");
+    assert!(ws.reply(2).contains("\"ok\":{\"ok\":true"));
+    ws.call(3, "pause", "{\"paused\":true}");
+    ws.reply(3);
+
+    ws.call(4, "showCode", "{\"code\":\"bitcoin:bc1qtest\"}");
+    assert_eq!(ws.reply(4), "{\"id\":4,\"ok\":null}");
+    ws.send(2, &[0, 1, 2, 0xff]);
+    ws.call(5, "showCode", "{\"upload\":true}");
+    assert_eq!(ws.reply(5), "{\"id\":5,\"ok\":null}");
+    ws.call(6, "showCode", "{}");
+    assert!(ws.reply(6).contains("\"error\":\"showCode: no code"));
+    ws.call(7, "run", "{\"us\":5000}");
+    ws.reply(7);
+    ws.call(8, "diag", "{}");
+    let d = ws.reply(8);
+    assert!(d.contains("qr-reads=2"), "{d}");
+
+    // A Coldcard has no scanner.
+    ws.send(2, &synthetic_mk3());
+    ws.call(9, "open", "{\"model\":\"coldcard-mk3\"}");
+    ws.reply(9);
+    ws.call(10, "showCode", "{\"code\":\"x\"}");
+    assert!(
+        ws.reply(10).contains("QR scanner"),
+        "showCode on a Coldcard"
+    );
+}

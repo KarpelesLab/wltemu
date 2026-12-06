@@ -298,6 +298,7 @@ png     after-pin.png
 | `card save <file>` | the whole card image |
 | `camera qr <text>` | hold a QR code of the text (byte mode, level M; `wltemu::drive::qr`) in front of the camera, black on white in a 640 x 480 picture; it stays until the next `camera` step (Passport, Krux) |
 | `camera <file.png>` / `camera none` | a picture from a file instead / nothing in front of the lens |
+| `qr <text>` | hold a code up to a QR *scanner module* (`Wallet::show_code`; Specter DIY's GM65): `text` is what the module decodes, verbatim, no picture is drawn. Codes shown faster than the firmware reads them queue, so the parts of an animated QR can follow one another. The web UI's way in is the server's `showCode` call (`{code: "text"}`, or `{upload: true}` for the binary message sent just before, a code that is not text; answers `null` or the board's refusal) and wasm's `wltemu_show_code(ptr, len)` (`null` or the error as a JSON string in the result buffer) |
 | `snapshot <name>` | keep the wallet's save state and the virtual clock under `name` (in memory; fails while the USB host is enumerating, see "Save states") |
 | `restore <name>` | continue from that snapshot: the wallet, its screen and the clock as they were, so one scenario forks from a shared prefix (variables are not rewound; a Trezor host session stops) |
 | `settle <time> [within <time>]` | run until the screen has not changed for that long (an animation is over; default limit 10 s) |

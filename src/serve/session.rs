@@ -532,6 +532,27 @@ impl Session {
                 .map(|()| String::from("null"))
                 .map_err(|e| format!("{e}")),
             },
+            // `{"call":"showCode","args":{"code":"text"}}` holds a code up to
+            // the QR scanner, `code` being what it decodes, verbatim
+            // (`Wallet::show_code`; wasm's `wltemu_show_code`, a scenario's
+            // `qr`). `{"upload":true}` takes the binary message sent just
+            // before instead, for a code that is not text.
+            "showCode" => {
+                let code = if args.get("upload").truthy() {
+                    self.bytes.take()
+                } else {
+                    args.get("code").str().map(|t| t.as_bytes().to_vec())
+                };
+                match (self.wallet.as_mut(), code) {
+                    (None, _) => Err(String::from("no session")),
+                    (Some(_), None) => Err(String::from("showCode: no code")),
+                    (Some(w), Some(c)) => w
+                        .wallet_mut()
+                        .show_code(&c)
+                        .map(|()| String::from("null"))
+                        .map_err(|e| format!("{e}")),
+                }
+            }
             "input" => {
                 if let (Some(w), Some(ev)) = (self.wallet.as_mut(), input(args)) {
                     w.wallet_mut().input(ev);

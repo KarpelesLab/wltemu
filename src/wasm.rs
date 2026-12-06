@@ -330,6 +330,34 @@ pub unsafe extern "C" fn wltemu_camera_image(
     reply(out)
 }
 
+/// Hold a code up to the session's QR scanner: the `len` bytes at `ptr`
+/// are what the scanner decodes from it, verbatim
+/// ([`crate::wallet::Wallet::show_code`]; Specter DIY's GM65). Codes shown
+/// faster than the firmware reads them queue. The reply is `null`, or the
+/// error as a JSON string (no scanner on this board). The same as the
+/// server's `showCode` call and a scenario's `qr` step.
+///
+/// # Safety
+///
+/// `ptr` must point at `len` initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_show_code(ptr: *const u8, len: u32) -> u32 {
+    // SAFETY: the caller guarantees `len` readable bytes at `ptr`.
+    let code = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    let out = SESSION.with(|s| match s.borrow_mut().as_mut() {
+        Some(w) => w.wallet_mut().show_code(code).map_or_else(
+            |e| {
+                let mut o = String::new();
+                crate::json::string(&mut o, &alloc::format!("{e}"));
+                o
+            },
+            |()| String::from("null"),
+        ),
+        None => String::from("\"no session\""),
+    });
+    reply(out)
+}
+
 /// The session's entropy counters as JSON
 /// (`[{"draws":..,"delivered":..,"internal":..}, ...]`), or `null`.
 #[unsafe(no_mangle)]
