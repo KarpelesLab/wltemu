@@ -77,3 +77,11 @@ fn a_published_image_boots_through_its_bootloader() {
     let d = w.diag();
     assert!(d.contains("vtor=0x08020000"), "{d}");
 }
+
+/// The front ends' `inspect` (the web UI asks it before opening an image)
+/// knows an `initial_firmware`.
+#[test]
+fn inspect_reports_an_initial_firmware() {
+    let r = wltemu::json::image_report(&image());
+    assert_eq!(r, "{\"format\":\"specter-initial\",\"size\":68}");
+}

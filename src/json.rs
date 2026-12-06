@@ -172,6 +172,32 @@ pub fn entropy(counts: &[crate::wallet::EntropyCount]) -> String {
 /// `{"error": "..."}`.
 pub fn image_report(bytes: &[u8]) -> String {
     let mut out = String::new();
+    // Images with no container `identify` knows, which their board checks
+    // itself (`wallet::open`): a Specter DIY `initial_firmware`, a BitBox02
+    // application (signed or not).
+    #[cfg(feature = "specter")]
+    if crate::firmware::identify(bytes).is_err()
+        && crate::wallet::specter::is_initial_firmware(bytes)
+    {
+        let _ = write!(
+            out,
+            "{{\"format\":\"specter-initial\",\"size\":{}}}",
+            bytes.len()
+        );
+        return out;
+    }
+    #[cfg(feature = "bitbox")]
+    if crate::firmware::identify(bytes).is_err()
+        && let Ok(app) = crate::wallet::bitbox::application(bytes)
+    {
+        let _ = write!(
+            out,
+            "{{\"format\":\"bitbox02\",\"signed\":{},\"appLen\":{}}}",
+            app.len() != bytes.len(),
+            app.len()
+        );
+        return out;
+    }
     match crate::firmware::identify(bytes) {
         Err(e) => {
             out.push_str("{\"error\":");

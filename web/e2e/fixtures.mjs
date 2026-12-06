@@ -109,3 +109,12 @@ export function passport() {
   f.set(code, 0x800);
   return f;
 }
+
+/** tests/specter.rs's image: a vector table at 0x08000000, every vector a `b .` at 0x08000040. */
+export function specter() {
+  const f = new Uint8Array(0x44);
+  le32(f, 0, 0x2005_0000);
+  for (let v = 1; v < 16; v++) le32(f, v * 4, 0x0800_0041);
+  f.set([0xfe, 0xe7], 0x40);
+  return f;
+}

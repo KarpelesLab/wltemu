@@ -67,3 +67,11 @@ fn a_published_image_runs() {
     let d = w.diag();
     assert!(d.contains("bus-faults=0"), "{d}");
 }
+
+/// The front ends' `inspect` (the web UI asks it before opening an image)
+/// knows a signed application.
+#[test]
+fn inspect_reports_an_application() {
+    let r = wltemu::json::image_report(&signed_image());
+    assert_eq!(r, "{\"format\":\"bitbox02\",\"signed\":true,\"appLen\":68}");
+}

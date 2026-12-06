@@ -484,6 +484,19 @@ const TESTS = [
     },
   ],
   [
+    "QR scanner: a code read by the module (Specter DIY)",
+    async (t) => {
+      await t.open("?model=specter-diy");
+      await t.firmware(file("synthetic-specter.bin", fx.specter()));
+      await t.logged("running synthetic-specter.bin");
+      await t.until(`!!document.querySelector(".lens")`, "the scanner controls");
+      await t.fill(".lens input.qrtext", "bitcoin:bc1qtest");
+      await t.click(".lens button", "scan");
+      await t.logged('scanner: read "bitcoin:bc1qtest"');
+      await t.noErrors();
+    },
+  ],
+  [
     "scenarios tab: a run to PASS",
     async (t) => {
       const img = file("synthetic-t1b1.bin", fx.trzf());
