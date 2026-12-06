@@ -32,6 +32,8 @@ use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 
 #[cfg(feature = "btc")]
 pub mod btc;
+#[cfg(feature = "btc")]
+pub mod ckcc;
 pub mod glyph;
 pub mod keepkey;
 pub mod library;
@@ -257,6 +259,7 @@ pub trait Watch: Send + fmt::Debug {
     /// step under way fails with [`DriveError::Stopped`] and the message.
     fn tick(&mut self, wallet: &dyn Wallet, now_ns: u64) -> Result<(), String>;
     /// A message went to or came from the device on a [`trezor::Session`]
+    /// (or a `ckcc::Session`, with the `btc` feature)
     /// attached to the driver, in the order they happened (delivered by
     /// [`Driver::flush_wire`]: after every slice of [`Driver::run`], and
     /// after every scenario step).
@@ -435,6 +438,12 @@ impl Driver {
         };
         for a in &mut self.attachments {
             if let Some(s) = a.as_any().and_then(|x| x.downcast_mut::<trezor::Session>()) {
+                for l in s.take_new() {
+                    w.wire(l);
+                }
+            }
+            #[cfg(feature = "btc")]
+            if let Some(s) = a.as_any().and_then(|x| x.downcast_mut::<ckcc::Session>()) {
                 for l in s.take_new() {
                     w.wire(l);
                 }

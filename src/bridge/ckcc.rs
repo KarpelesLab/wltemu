@@ -43,60 +43,9 @@ use crate::wallet::Wallet;
 
 /// The socket `ckcc -x` talks to (`DEFAULT_SIM_SOCKET` in ckcc's client).
 pub const DEFAULT_SOCKET: &str = "/tmp/ckcc-simulator.sock";
-/// A HID report, the unit of the transport.
-pub const REPORT: usize = 64;
-/// Payload bytes per report, after the framing byte.
-pub const PAYLOAD: usize = REPORT - 1;
-/// Framing byte: this report ends the message.
-pub const LAST: u8 = 0x80;
-/// Framing byte: the message is encrypted (set on its last report).
-pub const ENCRYPTED: u8 = 0x40;
-
-/// A message as the reports that carry it (usb-ckcc-protocol.md §1.2): up
-/// to 63 payload bytes each behind a framing byte, the last one flagged
-/// [`LAST`] (and [`ENCRYPTED`] if `encrypted`), the tail of the last report
-/// zero. An empty message is the one report ckcc sends to resynchronise
-/// (§1.4).
-pub fn frame(msg: &[u8], encrypted: bool) -> Vec<[u8; REPORT]> {
-    let mut out = Vec::new();
-    let mut chunks = msg.chunks(PAYLOAD).peekable();
-    if chunks.peek().is_none() {
-        let mut r = [0u8; REPORT];
-        r[0] = LAST;
-        out.push(r);
-    }
-    while let Some(c) = chunks.next() {
-        let mut r = [0u8; REPORT];
-        r[0] = c.len() as u8;
-        if chunks.peek().is_none() {
-            r[0] |= LAST | if encrypted { ENCRYPTED } else { 0 };
-        }
-        r[1..=c.len()].copy_from_slice(c);
-        out.push(r);
-    }
-    out
-}
-
-/// Reports back into messages, as ckcc's reader does: `flag & 0x3F` payload
-/// bytes from each, until one has [`LAST`].
-#[derive(Debug, Default, Clone)]
-pub struct Reassembly {
-    buf: Vec<u8>,
-}
-
-impl Reassembly {
-    /// Take one report; a whole message comes back with whether it was
-    /// encrypted. A report shorter than its own length byte is an error.
-    pub fn push(&mut self, report: &[u8]) -> Result<Option<(Vec<u8>, bool)>, String> {
-        let flag = *report.first().ok_or("an empty report")?;
-        let n = usize::from(flag & 0x3F);
-        let payload = report
-            .get(1..1 + n)
-            .ok_or_else(|| format!("a report of {} bytes says it carries {n}", report.len()))?;
-        self.buf.extend_from_slice(payload);
-        Ok((flag & LAST != 0).then(|| (core::mem::take(&mut self.buf), flag & ENCRYPTED != 0)))
-    }
-}
+/// The transport's framing (usb-ckcc-protocol.md §1.2), shared with the
+/// native host session.
+pub use crate::drive::ckcc::{ENCRYPTED, LAST, PAYLOAD, REPORT, Reassembly, frame};
 
 /// ckcc's simulator socket, bridged to a wallet's USB endpoints.
 #[derive(Debug)]
@@ -221,29 +170,6 @@ mod tests {
     use super::*;
     use crate::wallet::{EntropyCount, Frame, InputEvent};
     use alloc::boxed::Box;
-
-    #[test]
-    fn framing_is_ckccs() {
-        // `ping` with 70 bytes: 63 in a report flagged 63, the rest in a
-        // last report (usb-ckcc-protocol.md §1.2).
-        let msg: Vec<u8> = b"ping".iter().copied().chain(0..66u8).collect();
-        let r = frame(&msg, false);
-        assert_eq!(r.len(), 2);
-        assert_eq!(r[0][0], 63);
-        assert_eq!(&r[0][1..5], b"ping");
-        assert_eq!(r[1][0], LAST | 7);
-        assert!(r[1][8..].iter().all(|&b| b == 0));
-        let e = frame(b"vers", true);
-        assert_eq!(e[0][0], LAST | ENCRYPTED | 4);
-        // The resync report: no payload, last.
-        assert_eq!(frame(&[], false)[0][0], LAST);
-
-        let mut re = Reassembly::default();
-        assert_eq!(re.push(&r[0]).unwrap(), None);
-        assert_eq!(re.push(&r[1]).unwrap(), Some((msg, false)));
-        assert_eq!(re.push(&e[0]).unwrap(), Some((b"vers".to_vec(), true)));
-        assert!(re.push(&[5, 1, 2]).is_err());
-    }
 
     /// A device that answers each report with the same report, flags and
     /// all, once it is "configured".

@@ -254,6 +254,34 @@ pub enum Command {
     /// the screen at each `CharacterRequest` and answer `CharacterAck` with
     /// the next letter of the word through it (`drive::keepkey`).
     TrezorCipher(String),
+    /// `ckcc ...`: Coinkite's ckcc protocol on the device's USB, spoken
+    /// natively (`drive::ckcc`).
+    Ckcc(CkccStep),
+}
+
+/// A `ckcc` step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CkccStep {
+    /// `ckcc start [v1|v2|clear]`: a host session; unless `clear`, it sets
+    /// up the encrypted link first (`ncry` version 1 by default) and the
+    /// device's `mypb` is the first thing to `ckcc expect`.
+    Start(Option<u32>),
+    /// `ckcc send OPCODE [hex:BYTES | TEXT...]`: one request as is.
+    Send(String, Option<String>),
+    /// `ckcc expect NAME [field=value ...] [within T]`: the next outcome
+    /// is NAME (a reply code, or a helper's: `xpub`, `addr`, `msg`,
+    /// `psbt`, `tx`, `mitm`), with those field values.
+    Expect(String, Vec<String>, u64),
+    /// `ckcc xpub PATH`.
+    Xpub(String),
+    /// `ckcc addr PATH FORMAT`: `show`.
+    Addr(String, String),
+    /// `ckcc msg PATH FORMAT TEXT...`: sign a message, polled.
+    Msg(String, String, String),
+    /// `ckcc sign-psbt FILE [finalize]`: upload, sign, poll, download.
+    SignPsbt(String, bool),
+    /// `ckcc mitm`: the device signs the session key; checked.
+    Mitm,
 }
 
 /// How `capture` keeps the text it read.
@@ -288,6 +316,9 @@ pub enum Source {
     /// A field of the last message `trezor expect` took (`address`,
     /// `node.public_key`, `path[2]`).
     Trezor(String),
+    /// A field of the last outcome `ckcc expect` took (`xpub`, `address`,
+    /// `signature`, `psbt`; `:base64` for bytes in Base64).
+    Ckcc(String),
 }
 
 /// What `break if` tests.
@@ -302,6 +333,9 @@ pub enum Cond {
     /// `trezor received <Message>`: that message from the device is
     /// waiting to be taken (by `trezor expect`).
     TrezorReceived(String),
+    /// `ckcc received <NAME>`: that outcome is waiting to be taken (by
+    /// `ckcc expect`).
+    CkccReceived(String),
 }
 
 /// What a `camera` step puts in front of the lens ([`Wallet::camera`]).
@@ -657,6 +691,7 @@ fn command(w: &[String]) -> Result<Command, String> {
         "snapshot" => Command::Snapshot(one("name")?),
         "restore" => Command::Restore(one("name")?),
         "trezor" => trezor_command(w)?,
+        "ckcc" => Command::Ckcc(ckcc_command(w)?),
         "nth" => match w {
             [_, n, list, text] if valid_name(n) => {
                 Command::Nth(n.clone(), list.clone(), text.clone())
@@ -833,10 +868,11 @@ fn command(w: &[String]) -> Result<Command, String> {
                     }
                 }
                 Some("trezor") if rest.len() == 2 => Source::Trezor(rest[1].clone()),
+                Some("ckcc") if rest.len() == 2 => Source::Ckcc(rest[1].clone()),
                 Some("rpc") if rest.len() == 1 => Source::Rpc,
                 _ => {
                     return Err(
-                        "capture NAME screen|region x y w h|host [@name] output|trezor FIELD"
+                        "capture NAME screen|region x y w h|host [@name] output|trezor FIELD|ckcc FIELD"
                             .into(),
                     );
                 }
@@ -998,6 +1034,12 @@ fn cond(w: &[String]) -> Result<Cond, String> {
         return match w {
             [_, r, m] if r == "received" => Ok(Cond::TrezorReceived(m.clone())),
             _ => Err("break if trezor received MESSAGE".into()),
+        };
+    }
+    if w.first().is_some_and(|s| s == "ckcc") {
+        return match w {
+            [_, r, m] if r == "received" => Ok(Cond::CkccReceived(m.clone())),
+            _ => Err("break if ckcc received NAME".into()),
         };
     }
     let (p, n) = predicate(w)?;
@@ -1282,6 +1324,8 @@ struct State {
     logged: Vec<String>,
     /// The fields of the last message `trezor expect` took.
     trezor_last: super::proto::Fields,
+    /// The fields of the last outcome `ckcc expect` took.
+    ckcc_last: super::proto::Fields,
     /// The result of the last `rpc` step.
     rpc_last: String,
     /// The innermost `repeat`'s pass, from 1: `$N` unless a variable of
@@ -1424,6 +1468,12 @@ fn check_cond(d: &Driver, st: &State, host: &mut dyn Host, c: &Cond) -> Result<b
         Cond::TrezorReceived(m) => d
             .attachment::<super::trezor::Session>()
             .is_some_and(|s| s.inbox.iter().any(|l| l.name == *m)),
+        #[cfg(feature = "btc")]
+        Cond::CkccReceived(m) => d
+            .attachment::<super::ckcc::Session>()
+            .is_some_and(|s| s.inbox.iter().any(|l| l.name == *m)),
+        #[cfg(not(feature = "btc"))]
+        Cond::CkccReceived(_) => false,
     })
 }
 
@@ -1508,6 +1558,24 @@ fn step(
                             seen: format!(
                                 "last message: {}",
                                 super::proto::Value::Msg(st.trezor_last.clone()).text()
+                            ),
+                        })?
+                }
+                Source::Ckcc(path) => {
+                    let (path, b64) = match path.strip_suffix(":base64") {
+                        Some(p) => (p, true),
+                        None => (path.as_str(), false),
+                    };
+                    super::proto::get(&st.ckcc_last, path)
+                        .map(|v| match v {
+                            super::proto::Value::Bytes(b) if b64 => base64(b),
+                            v => v.text(),
+                        })
+                        .ok_or_else(|| DriveError::Failed {
+                            what: format!("ckcc field {path}"),
+                            seen: format!(
+                                "last outcome: {}",
+                                super::proto::Value::Msg(st.ckcc_last.clone()).text()
                             ),
                         })?
                 }
@@ -1901,8 +1969,15 @@ fn step(
         | Command::TrezorMatrix(_)
         | Command::TrezorCipher(_)
         | Command::TrezorSignTx(_) => trezor_step(d, cmd, st, host),
+        Command::Ckcc(c) => ckcc_step(d, c, st, host),
     };
     if let Some(s) = d.attachment_mut::<super::trezor::Session>() {
+        for l in core::mem::take(&mut s.log) {
+            host.log(&l);
+        }
+    }
+    #[cfg(feature = "btc")]
+    if let Some(s) = d.attachment_mut::<super::ckcc::Session>() {
         for l in core::mem::take(&mut s.log) {
             host.log(&l);
         }
@@ -2231,6 +2306,161 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
         },
         _ => return Err(usage.into()),
     })
+}
+
+/// Parse a `ckcc` step.
+fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
+    let usage = "ckcc start [v1|v2|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm";
+    Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
+        (Some("start"), []) => CkccStep::Start(Some(1)),
+        (Some("start"), [v]) => CkccStep::Start(match v.as_str() {
+            "v1" => Some(1),
+            "v2" => Some(2),
+            "clear" => None,
+            _ => return Err(usage.into()),
+        }),
+        (Some("send"), [op, rest @ ..]) if op.len() == 4 => {
+            CkccStep::Send(op.clone(), (!rest.is_empty()).then(|| rest.join(" ")))
+        }
+        (Some("expect"), [name, rest @ ..]) => {
+            let mut args = rest.to_vec();
+            let t = match args.iter().position(|a| a == "within") {
+                Some(i) => {
+                    let t = within(&args[i..])?.ok_or(usage)?;
+                    args.truncate(i);
+                    t
+                }
+                None => 60_000_000_000,
+            };
+            CkccStep::Expect(name.clone(), args, t)
+        }
+        (Some("xpub"), [p]) => CkccStep::Xpub(p.clone()),
+        (Some("addr"), [p, f]) => CkccStep::Addr(p.clone(), f.clone()),
+        (Some("msg"), [p, f, text @ ..]) if !text.is_empty() => {
+            CkccStep::Msg(p.clone(), f.clone(), text.join(" "))
+        }
+        (Some("sign-psbt"), [f]) => CkccStep::SignPsbt(f.clone(), false),
+        (Some("sign-psbt"), [f, x]) if x == "finalize" => CkccStep::SignPsbt(f.clone(), true),
+        (Some("mitm"), []) => CkccStep::Mitm,
+        _ => return Err(usage.into()),
+    })
+}
+
+#[cfg(not(feature = "btc"))]
+fn ckcc_step(
+    _: &mut Driver,
+    _: &CkccStep,
+    _: &mut State,
+    _: &mut dyn Host,
+) -> Result<(), DriveError> {
+    Err(DriveError::Unsupported(
+        "ckcc steps: built without the `btc` feature".into(),
+    ))
+}
+
+/// Run a `ckcc` step.
+#[cfg(feature = "btc")]
+fn ckcc_step(
+    d: &mut Driver,
+    c: &CkccStep,
+    st: &mut State,
+    host: &mut dyn Host,
+) -> Result<(), DriveError> {
+    use super::ckcc::{Op, Session, addr_format};
+    let bad = |what: &str, e: String| DriveError::Failed {
+        what: what.into(),
+        seen: e,
+    };
+    if let CkccStep::Start(v) = c {
+        if d.attachment_mut::<Session>().is_none() {
+            d.attach(alloc::boxed::Box::new(Session::new()));
+        }
+        if let (Some(v), Some(s)) = (v, d.attachment_mut::<Session>()) {
+            s.queue(Op::Encrypt(*v));
+        }
+        return Ok(());
+    }
+    let fmt = |f: &str| {
+        addr_format(&st.expand(f)).ok_or_else(|| {
+            bad(
+                "an address format (p2pkh, p2wpkh, p2sh-p2wpkh, p2tr or a number)",
+                f.into(),
+            )
+        })
+    };
+    let op = match c {
+        CkccStep::Start(_) => unreachable!(),
+        CkccStep::Expect(name, args, t) => {
+            let start = d.now_ns();
+            let got = loop {
+                let s = d
+                    .attachment_mut::<Session>()
+                    .ok_or_else(|| bad("a ckcc session (`ckcc start` first)", "none".into()))?;
+                if let Some(m) = s.take() {
+                    break m;
+                }
+                if d.now_ns() - start >= *t {
+                    return Err(DriveError::Timeout {
+                        what: format!("ckcc {name}"),
+                        waited_ns: d.now_ns() - start,
+                        seen: d.describe(),
+                    });
+                }
+                d.run(d.poll_ns)?;
+            };
+            let shown = super::proto::Value::Msg(got.fields.clone()).text();
+            if got.name != *name {
+                return Err(bad(
+                    &format!("ckcc {name}"),
+                    format!("{} {shown}", got.name),
+                ));
+            }
+            for a in args {
+                let a = st.expand(a);
+                let (k, v) = a
+                    .split_once('=')
+                    .ok_or_else(|| bad("ckcc expect NAME field=value", a.clone()))?;
+                let ok = super::proto::get(&got.fields, k).is_some_and(|x| x.text() == v);
+                if !ok {
+                    return Err(bad(
+                        &format!("ckcc {name} {k}={v}"),
+                        format!("{} {shown}", got.name),
+                    ));
+                }
+            }
+            st.ckcc_last = got.fields;
+            return Ok(());
+        }
+        CkccStep::Send(op, arg) => {
+            let mut r = op.as_bytes().to_vec();
+            if let Some(a) = arg.as_ref().map(|a| st.expand(a)) {
+                match a.strip_prefix("hex:") {
+                    Some(h) => r.extend(
+                        super::proto::unhex(h)
+                            .ok_or_else(|| bad("ckcc send OPCODE hex:BYTES", a.clone()))?,
+                    ),
+                    None => r.extend_from_slice(a.as_bytes()),
+                }
+            }
+            Op::Raw(r)
+        }
+        CkccStep::Xpub(p) => Op::Xpub(st.expand(p)),
+        CkccStep::Addr(p, f) => Op::Show(fmt(f)?, st.expand(p)),
+        CkccStep::Msg(p, f, m) => Op::SignMessage(fmt(f)?, st.expand(p), st.expand(m).into_bytes()),
+        CkccStep::SignPsbt(file, finalize) => {
+            let raw = host
+                .load(&st.expand(file))
+                .map_err(|e| bad("a PSBT file", e))?;
+            let psbt = super::btc::psbt::decode_file(&raw)
+                .map_err(|e| bad("a PSBT file", format!("{e}")))?;
+            Op::SignPsbt(psbt, u32::from(*finalize))
+        }
+        CkccStep::Mitm => Op::Mitm,
+    };
+    d.attachment_mut::<Session>()
+        .ok_or_else(|| bad("a ckcc session (`ckcc start` first)", "none".into()))?
+        .queue(op);
+    Ok(())
 }
 
 /// Run a `trezor` step.
@@ -2784,6 +3014,7 @@ pub fn run_observed(
         host_timeout: 60_000_000_000,
         logged: Vec::new(),
         trezor_last: Vec::new(),
+        ckcc_last: Vec::new(),
         rpc_last: String::new(),
         pass: None,
         snapshots: Vec::new(),
@@ -2917,6 +3148,57 @@ mod tests {
         let e = parse("press\nfrobnicate\nwait screen lit\nok 1\nexpect screen ~ \"x").unwrap_err();
         let lines: Vec<usize> = e.iter().map(|e| e.line).collect();
         assert_eq!(lines, [1, 2, 3, 4, 5], "{e:?}");
+    }
+
+    #[test]
+    fn parses_ckcc_steps() {
+        let s = parse(
+            "ckcc start\n\
+             ckcc start clear\n\
+             ckcc send vers\n\
+             ckcc send ping hex:0102\n\
+             ckcc expect asci text=4.2.0 within 5s\n\
+             ckcc xpub m/84h/0h/0h\n\
+             ckcc addr m/84h/0h/0h/0/0 p2wpkh\n\
+             ckcc msg m/84h/0h/0h/0/0 p2wpkh hello world\n\
+             ckcc sign-psbt unsigned.psbt finalize\n\
+             ckcc mitm\n\
+             capture X ckcc signature:base64\n\
+             repeat 2\n\
+             break if ckcc received msg\n\
+             end\n",
+        )
+        .unwrap();
+        let c = |i: usize| match &s.steps[i].command {
+            Command::Ckcc(c) => c.clone(),
+            o => panic!("{o:?}"),
+        };
+        assert_eq!(c(0), CkccStep::Start(Some(1)));
+        assert_eq!(c(1), CkccStep::Start(None));
+        assert_eq!(c(3), CkccStep::Send("ping".into(), Some("hex:0102".into())));
+        assert_eq!(
+            c(4),
+            CkccStep::Expect(
+                "asci".into(),
+                alloc::vec!["text=4.2.0".into()],
+                5_000_000_000
+            )
+        );
+        assert_eq!(
+            c(7),
+            CkccStep::Msg(
+                "m/84h/0h/0h/0/0".into(),
+                "p2wpkh".into(),
+                "hello world".into()
+            )
+        );
+        assert_eq!(c(8), CkccStep::SignPsbt("unsigned.psbt".into(), true));
+        assert!(matches!(
+            &s.steps[12].command,
+            Command::BreakIf(Cond::CkccReceived(m)) if m == "msg"
+        ));
+        assert!(parse("ckcc start v9").is_err());
+        assert!(parse("ckcc send toolong").is_err());
     }
 
     #[test]
