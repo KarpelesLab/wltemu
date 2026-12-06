@@ -267,3 +267,113 @@ fn expect_dfuse(image: Image) -> Result<firmware::dfuse::DfuSe> {
         _ => Err(Error::WrongModel),
     }
 }
+
+/// What a wallet's flash keeps across firmware updates: its bootloader.
+///
+/// Flashing a release onto a real device replaces the firmware and leaves
+/// the bootloader in place, so an image that carries none (CatCard, a
+/// Trezor update image) still boots on the bootloader an earlier image
+/// brought. The interactive front ends keep one of these and open every
+/// image through [`BootMemory::open`]: one rule for the browser build and
+/// `wltemu serve`.
+#[derive(Debug, Clone, Default)]
+pub struct BootMemory {
+    model: alloc::string::String,
+    boot: alloc::vec::Vec<u8>,
+}
+
+/// Which boot code an open used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootUsed {
+    /// The image's own (or none needed).
+    Image,
+    /// Boot code given with the image.
+    Supplied,
+    /// None, on request (empty boot code).
+    Direct,
+    /// The bootloader an earlier image of this model left in flash.
+    Kept,
+}
+
+impl BootUsed {
+    /// An `open` call's reply on the front ends:
+    /// `{"ok":true,"boot":"image"|"supplied"|"direct"|"kept"}`.
+    pub fn reply(self) -> &'static str {
+        match self {
+            BootUsed::Image => "{\"ok\":true,\"boot\":\"image\"}",
+            BootUsed::Supplied => "{\"ok\":true,\"boot\":\"supplied\"}",
+            BootUsed::Direct => "{\"ok\":true,\"boot\":\"direct\"}",
+            BootUsed::Kept => "{\"ok\":true,\"boot\":\"kept\"}",
+        }
+    }
+}
+
+impl BootMemory {
+    /// Open `image` on `model`. `boot`: `Some(code)` to run on that,
+    /// `Some(&[])` for direct boot, `None` for whatever the flash holds
+    /// (the bootloader an earlier image of this model brought, if any).
+    /// On success, remembers the bootloader this image brought or ran on.
+    pub fn open(
+        &mut self,
+        model: &str,
+        image: &[u8],
+        boot: Option<&[u8]>,
+    ) -> Result<(Box<dyn Wallet>, BootUsed)> {
+        let kept = (boot.is_none() && self.model == model && !self.boot.is_empty())
+            .then(|| self.boot.clone());
+        let (use_boot, used) = match (boot, &kept) {
+            // Empty boot code is the Trezor boards' "direct boot"; the
+            // others take the image as it is.
+            (Some([]), _) => {
+                let trezor =
+                    catalog::model(model).is_some_and(|m| m.vendor == catalog::Vendor::SatoshiLabs);
+                (trezor.then_some(&[][..]), BootUsed::Direct)
+            }
+            (Some(b), _) => (Some(b), BootUsed::Supplied),
+            (None, Some(k)) if !carries_bootloader(model, image) => {
+                (Some(k.as_slice()), BootUsed::Kept)
+            }
+            (None, _) => (None, BootUsed::Image),
+        };
+        let w = open_with(model, image, use_boot)?;
+        match used {
+            BootUsed::Supplied => self.set(model, boot.unwrap_or_default()),
+            BootUsed::Image if carries_bootloader(model, image) => self.set(model, image),
+            _ => {}
+        }
+        Ok((w, used))
+    }
+
+    fn set(&mut self, model: &str, boot: &[u8]) {
+        self.model = model.into();
+        self.boot = boot.to_vec();
+    }
+
+    /// Forget what the flash held (a fresh device).
+    pub fn clear(&mut self) {
+        *self = BootMemory::default();
+    }
+}
+
+/// Whether `image` brings its own bootloader on `model`, so it can serve as
+/// boot code for a later image that has none: a Coldcard DfuSe file with
+/// an element at the start of flash, a Trezor Model One image that carries
+/// one.
+pub fn carries_bootloader(model: &str, image: &[u8]) -> bool {
+    let Some(m) = catalog::model(model) else {
+        return false;
+    };
+    #[cfg(not(any(feature = "coldcard", feature = "trezor")))]
+    let _ = image;
+    match m.vendor {
+        #[cfg(feature = "coldcard")]
+        catalog::Vendor::Coinkite => crate::firmware::dfuse::parse(image)
+            .map(|d| d.elements().any(|e| e.address == 0x0800_0000))
+            .unwrap_or(false),
+        #[cfg(feature = "trezor")]
+        catalog::Vendor::SatoshiLabs => {
+            m.id == "trezor-t1b1" && trezor::t1::bootloader_in(image).is_some()
+        }
+        _ => false,
+    }
+}

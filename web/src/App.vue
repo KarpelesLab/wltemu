@@ -150,7 +150,7 @@ async function onImage({ name, bytes, boot, staged }) {
     live.value = false;
     say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");
   } else {
-    say(`${model.value.name}: running ${name}`);
+    say(`${model.value.name}: running ${name}${res.boot === "kept" ? " on the bootloader already in flash" : res.boot === "direct" ? " (direct boot)" : ""}`);
     opened.value += 1;
     live.value = true;
     start();

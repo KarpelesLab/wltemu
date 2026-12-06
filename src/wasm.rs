@@ -29,6 +29,8 @@ std::thread_local! {
     /// (attachments such as a Trezor host session ride along): the page
     /// shows one device at a time.
     static SESSION: RefCell<Option<Driver>> = const { RefCell::new(None) };
+    /// The bootloader the flash keeps across images (`wallet::BootMemory`).
+    static FLASH: RefCell<crate::wallet::BootMemory> = RefCell::new(Default::default());
 }
 
 fn reply(s: String) -> u32 {
@@ -123,7 +125,9 @@ pub unsafe extern "C" fn wltemu_open(
 /// [`wltemu_open`] with boot code: a bootloader to put in front of an image
 /// that carries none (a Trezor Model T release on the bootloader its
 /// manifest names, as a scenario's `bootloader auto`), or empty for direct
-/// boot.
+/// boot. Without it ([`wltemu_open`]) an image that carries no bootloader
+/// runs on the one an earlier image of the model left in flash
+/// (`wallet::BootMemory`).
 ///
 /// # Safety
 ///
@@ -152,10 +156,10 @@ fn open(id: &[u8], img: &[u8], boot: Option<&[u8]>) -> String {
     let id = core::str::from_utf8(id).unwrap_or("");
     let mut out = String::new();
     SESSION.with(|s| *s.borrow_mut() = None);
-    match crate::wallet::open_with(id, img, boot) {
-        Ok(w) => {
+    match FLASH.with(|f| f.borrow_mut().open(id, img, boot)) {
+        Ok((w, used)) => {
             SESSION.with(|s| *s.borrow_mut() = Some(Driver::new(w)));
-            out.push_str("{\"ok\":true}");
+            out.push_str(used.reply());
         }
         Err(e) => {
             out.push_str("{\"error\":");

@@ -126,6 +126,8 @@ struct Session {
     bytes: Option<Vec<u8>>,
     /// The last image `firmwareFetch` got, waiting for `open {staged}`.
     staged: Option<Staged>,
+    /// The bootloader the flash keeps across images.
+    flash: crate::wallet::BootMemory,
     paused: bool,
     /// Virtual seconds per wall second; 0 = unpaced.
     factor: f64,
@@ -179,6 +181,7 @@ pub(super) fn run(
         bridge: None,
         bytes: None,
         staged: None,
+        flash: Default::default(),
         paused: false,
         factor: 1.0,
         base_wall: now,
@@ -565,8 +568,8 @@ impl Session {
         }
         self.wallet = None;
         self.bridge = None;
-        match crate::wallet::open_with(model, img, boot) {
-            Ok(w) => {
+        match self.flash.open(model, img, boot) {
+            Ok((w, used)) => {
                 self.wallet = Some(Driver::new(w));
                 self.wire_sent = 0;
                 self.paused = false;
@@ -574,7 +577,7 @@ impl Session {
                 self.status_virt = 0;
                 self.sent_gen = None;
                 self.repace();
-                String::from("{\"ok\":true}")
+                String::from(used.reply())
             }
             Err(e) => {
                 let mut o = String::from("{\"error\":");

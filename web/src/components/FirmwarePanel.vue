@@ -102,8 +102,13 @@ async function fetchVersion(s, v) {
   }
 }
 
+// An image that carries no bootloader runs on the one an earlier image of
+// this model left in flash, as on a device (wallet::BootMemory); ticked, it
+// boots directly instead.
+const direct = ref(false);
+
 async function onFile(file) {
-  if (file) await use(file.name, new Uint8Array(await file.arrayBuffer()));
+  if (file) await use(file.name, new Uint8Array(await file.arrayBuffer()), direct.value ? new Uint8Array(0) : undefined);
 }
 
 function hex(n) {
@@ -125,6 +130,9 @@ function hex(n) {
       <input type="file" hidden @change="onFile($event.target.files[0])" />
       Drop an image here, or <u>choose a file</u>
       <span class="dim">.dfu · .bin — stays in your browser</span>
+    </label>
+    <label class="dim" title="An image without a bootloader otherwise runs on the bootloader an earlier image left in flash">
+      <input type="checkbox" v-model="direct" /> boot directly (no bootloader kept in flash)
     </label>
 
     <div v-if="report && !report.error" class="report mono">
