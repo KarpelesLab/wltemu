@@ -112,9 +112,11 @@ two drivers: the **on-device UI** (numpad, or the Q's keyboard) with the
 with Coinkite's `ckcc` CLI (MIT, run black-box) over `bridge ckcc` (the
 simulator's Unix datagram socket, 64-byte HID reports; the protocol is
 specified clean-room in `../coldcard/hw-reference/usb-ckcc-protocol.md`).
-Drafts: `scenarios/coldcard-mk3/` (onboarding, restore, passphrase,
-sign-psbt), written against the stock menu map; the host steps, verifiers
-and regtest tool of `scenarios/trezor-t1b1/tools/` fit them as they are.
+Drafts: `scenarios/coldcard-mk3/` and `scenarios/coldcard-mk4/`
+(onboarding, restore, passphrase, sign-psbt; the Mk4's share
+`factory.inc`, the factory self-test and Ship W/O Bag), written against the
+stock menu maps; the host steps, verifiers and regtest tool of
+`scenarios/trezor-t1b1/tools/` fit them as they are.
 
 | scenario | how it will be driven | needs |
 |---|---|---|
