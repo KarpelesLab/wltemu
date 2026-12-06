@@ -1,8 +1,9 @@
 # Trezor Model One: restore "abandon x11 about" (the BIP-39 test vector) by
 # matrix recovery, natively: wltemu is the host (`trezor` steps), each
 # grid is read off the OLED and answered with the keypad position of the
-# cell holding the word asked for. Shared by the scenarios that need a
-# known seed.
+# cell holding the word asked for (1.3.6-1.4.2, which have no matrix
+# recovery, ask for scrambled words instead: `trezor matrix` types the word
+# each screen names). Shared by the scenarios that need a known seed.
 
 model   trezor-t1b1
 image   fw:1.14.3

@@ -54,6 +54,11 @@ Across releases:
 wltemu matrix --scenario restore.wlt --model trezor-t1b1 --versions 1.9.4,1.10.5,1.11.2,1.12.1,1.13.0,1.14.3 --jobs 6 --out /tmp/t1-matrix
 ```
 
+Results for all 38 releases are in docs/wallets/trezor.md (*Scenarios*).
+Releases before 1.6.0 have no native segwit, so the scenarios that use a
+BIP-84 address stop there on them; 1.3.6–1.4.2 have no matrix recovery
+either and answer with scrambled words, which `trezor matrix` types.
+
 ## Learning the font
 
 `wltemu glyphs learn` labels the glyphs of a saved frame (docs/automation.md).

@@ -88,7 +88,9 @@ another and seeing which one they start):
 
 All 38 releases on `data.trezor.io` (`releases.json`, 2026-12-05), 10 s of
 virtual time each, rsemu 0.0.25 (re-run 2026-12-05; on 0.0.24 the only
-difference was 1.8.0 – 1.9.3, blocked by rsemu#107):
+difference was 1.8.0 – 1.9.3, blocked by rsemu#107). On 0.0.27 every
+release also runs every scenario it supports (*Scenarios* below), 1.8.0 –
+1.9.3 included:
 
 | firmware | bootloader | result |
 |---|---|---|
@@ -132,7 +134,7 @@ learned glyph font, and every result checked by code that is not Trezor's:
 the `btc` steps (BIP-39/32, addresses, script verification and secp256k1,
 from the outscript crate), offline. No host tool is installed.
 
-On 1.14.3 (2026-12-06, rsemu 0.0.26, `seed 1`):
+On 1.14.3 (2026-12-06, rsemu 0.0.26, `seed 1`; the same on 0.0.27):
 
 | scenario | result | what was checked |
 |---|---|---|
@@ -142,20 +144,39 @@ On 1.14.3 (2026-12-06, rsemu 0.0.26, `seed 1`):
 | `sign-btc.wlt` | **pass** | a P2WPKH spend from a made-up previous transaction (never broadcast); the output address and amount, the total and the fee read on the OLED and confirmed; the input verified against the spent output (Bitcoin Core's script rules, BIP-143, ECDSA), the outputs compared |
 | `sign-message.wlt` | **pass** | the signature verified by public-key recovery against the address |
 
-Across all 38 releases (`wltemu matrix --versions all`, 2026-12-06):
+Across all 38 releases (`wltemu matrix --versions all`, rsemu 0.0.27,
+2026-12-06; each release on the bootloader it carries, 1.3.6–1.6.0 by
+direct boot):
 
 | scenario | passes | fails, and why |
 |---|---|---|
-| `sign-message.wlt` | 1.5.0 – 1.14.3 (34) | 1.3.6 – 1.4.2: USB stays soft-disconnected (the open question above) |
-| `onboarding.wlt` | 1.5.0 – 1.14.3 (34) | 1.3.6 – 1.4.2 |
-| `restore.wlt` | 1.6.1 – 1.14.3 (30) | 1.5.x: no native segwit, so the BIP-84 address screen never comes; 1.6.0: the legacy address screen is laid out differently (not chased); 1.3.6 – 1.4.2 |
-| `passphrase.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: `Failure: Can't encode address` (BIP-84); 1.3.6 – 1.4.2 |
-| `sign-btc.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: no native segwit; 1.3.6 – 1.4.2 |
+| `sign-message.wlt` | **all 38** (1.3.6 – 1.14.3) | — |
+| `onboarding.wlt` | **all 38** (1.3.6 – 1.14.3) | — |
+| `restore.wlt` | 1.6.0 – 1.14.3 (31) | 1.3.6 – 1.5.2: no native segwit. 1.5.x never shows the BIP-84 address; 1.3.6 – 1.4.2 show the P2PKH address of the `m/84h/0h/0h/0/0` key (with its QR code) |
+| `passphrase.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: `Failure: Can't encode address` (BIP-84); 1.3.6 – 1.4.2 answer the P2PKH address of the key, which wltemu's BIP-84 derivation rejects |
+| `sign-btc.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: `Can't encode address` for the P2WPKH input's address; 1.3.6 – 1.4.2 take the P2WPKH `SignTx` and stay on "Signing transaction" |
+
+Every failure is the release's own lack of native segwit (BIP-84
+addresses, P2WPKH spends), a device behaviour, not the emulator's.
+Compared with the previous run (rsemu 0.0.26): 1.3.6 – 1.4.2 now run
+everything they can (USB connects since the rsemu#157 stop-gap below), and
+1.6.0's restore passes (its address screen was only a glyph short).
 
 Screens that differ between releases are handled in the scenarios: the
 recovery's "recover the device?" (1.6.1+), "create a new wallet?" (1.7+),
-the fee screen's wording (1.12+), and the backup word drawn on a bar (1.10+),
-large on the panel (1.6 – 1.9) or in capitals (1.5.x).
+the fee screen's wording (1.12+), the backup word drawn on a bar (1.10+),
+large on the panel (1.6 – 1.9) or in capitals (1.3.6 – 1.5.x), and the
+scrambled-words recovery of 1.3.6 – 1.4.2, which have no matrix recovery:
+the device names each word to type, a decoy ("Please enter the word victory
+on your computer") or a real one by its place ("the 12th word of your
+mnemonic"), and `trezor matrix` types it.
+
+The glyph font these runs used (`~/.local/share/wltemu/glyphs/
+trezor-t1b1.glyphs`, 198 templates) was rebuilt on 2026-12-06: the one the
+previous matrix was learned into lived in a deleted worktree, and the copy
+left lacked the address font's `0 8 9 g q j K Y` and the large faces of
+1.3.6 – 1.9. A font is not in the repository (CLAUDE.md); the README says
+how to learn one.
 
 What the scenarios found about the emulation: nothing wrong on the Model
 One. USB enumeration, the interrupt endpoints, the TRNG, flash storage
@@ -220,14 +241,25 @@ device shows "Processing… Done" and **does** send `EntropyRequest`, about
 `EntropyCheckReady` round costs another ~35 s of "Processing" (so `-e 0`
 in scenarios). "Wallet created successfully / BACK UP" follows, ~50 s after
 the tap. Black-box profile of that "Processing" (`WLTEMU_PROFILE=1 wltemu
-script`, PC sampled with the `diag` step): 56 of 60 PC samples sit in one
+script`, PC sampled with the `diag` step): 56 of 60 PC samples sat in one
 loop that polls GPIOD (1.57 M reads: PD12, the TE stand-in, `wltemu.square`
-at 60 Hz), while the FMC sees about two full-screen redraws a second. Open
-question: whether the real device spends its "Processing" the same way (it
-is far quicker on hardware), i.e. whether TE's timing or the panel's frame
-counter is what the firmware waits on too long. Measured with the 60 Hz
-stand-in; since rsemu 0.0.25 TE is the ST7789's own (59.3 Hz at its reset
-timing, ST7789VW §9.2.18), not re-measured.
+at 60 Hz), while the FMC saw about two full-screen redraws a second.
+
+**Re-measured on rsemu 0.0.27** (2.13.1, bootloader 2.1.16, `seed 1`,
+wltemu's own `trezor` steps, 2026-12-06): it is gone. The CREATE WALLET tap
+to `EntropyRequest` takes **3.6 s** of virtual time (was ~10 s), an
+`EntropyAck` to `EntropyCheckReady` **2.9 s** (was ~35 s; each
+`GetPublicKey` of the check 90 ms), and "Wallet created successfully"
+is up within 2 s of the last `EntropyAck`: ~5.6 s from the tap with no
+entropy check, ~9.6 s with one round (was ~50 s). 36 PC samples over the
+first 3.6 s spread over a dozen blocks, a third of them in one, no longer
+one GPIOD poll. What changed between the two measurements is the TE line:
+the 60 Hz `wltemu.square` stand-in then, the ST7789's own TE (59.3 Hz at its
+reset timing, ST7789VW §9.2.18) since rsemu 0.0.25; so the slow
+"Processing" was most likely the stand-in's, not the firmware's (whether
+the device's own "Processing" takes as long is not measured). Still 7 % slow
+against the device: the firmware programs 180 MHz and the core runs at
+168 MHz (*Board facts*, rsemu#153).
 
 ### Model T scenarios
 
@@ -282,12 +314,15 @@ What differs, and how the scenarios follow it (each a `repeat 1` /
 - **Onboarding before 2.6**: the backup shows "Recovery seed: Write down
   these 12 words" with an animated "Swipe" hint, so the screen never
   settles and the flow differs from 2.6+; not scripted yet.
-- **2.5.3**: every screen is drawn with its colours wrong, consistently
-  with RGB565 pixels byte-swapped (the red cancel button shows blue, the
-  green confirm button dark red: `0xF800` read as `0x00F8`, `0x0560` as
-  `0x6005`), from the first recovery screen on; 2.4.3 and 2.6.4 on the
-  same bootloader are right. The text is then anti-aliased against other
-  colours and does not read with the learned glyphs. Open question below.
+- **2.5.3** drew every screen with its colours wrong on rsemu 0.0.26,
+  consistently with RGB565 pixels byte-swapped (the red cancel button
+  blue, the green confirm button dark red: `0xF800` read as `0x00F8`,
+  `0x0560` as `0x6005`), from the first recovery screen on. The cause was
+  the ST7789's `RAMCTRL` (`B0h`) `ENDIAN` bit, "Little Endian (LSB first)"
+  on the 8-bit 65K interface (ST7789VW §9.2.1): 2.5 sets it and sends its
+  pixels low byte first, and rsemu recorded `B0h` as inert. rsemu 0.0.27
+  applies it (rsemu#150): 2.5.3's "Recovery mode" screen now has the
+  layout and the red and green buttons of 2.4.3's (checked 2026-12-06).
 
 ### Boot
 
@@ -348,7 +383,8 @@ dumps, the PC and fault registers, and what the firmware draws):
 | microSD on SDIO (PC8–PC12, PD2, AF12) | the pins it configures |
 | USB on OTG HS (PB14/PB15) | it clears the HS core's FIFO RAM and configures PB14/PB15 |
 | DMA2D in use | the bootloader and later firmware draw through it |
-| The core runs at 180 MHz on later releases | 2.13.1 programs SysTick's reload for 180 000 cycles a millisecond (rsemu's board runs at 168 MHz) |
+| The core runs at 180 MHz on later releases | 2.13.1 programs SysTick's reload for 180 000 cycles a millisecond and `RCC_PLLCFGR = 0x2F41_5A04` (HSE, M = 4, N = 360, P = 4, Q = 15). rsemu's `stm32f427` keeps the core at 168 MHz whatever RCC says (rsemu#153), so the firmware's time runs 7 % slow |
+| An 8 MHz HSE crystal | that `PLLCFGR` gives SYSCLK = HSE × 22.5 and the 48 MHz clock (USB, SDIO, RNG: RM0090 §7.2) = HSE × 6 only with HSE = 8 MHz, and 180 MHz is the part's maximum |
 
 ### Not working yet
 
@@ -494,16 +530,13 @@ modelled.
 - Model One releases before 1.6.1 carry no bootloader, and the bootloaders
   they shipped with (1.2.x/1.3.x) are not published; 1.4.0 (carried by 1.6.1)
   is the oldest one available.
-- Model T 2.5.x draws with its RGB565 bytes swapped (above, *Model T
-  scenarios*). A guess to check [?]: 2.5 sets the ST7789's `RAMCTRL` (`B0h`)
-  `ENDIAN` bit (little-endian pixel data, ST7789V datasheet `RAMCTRL`) and
-  sends its pixels in that order, while rsemu records `B0h` as inert. If so
-  it is an rsemu `st77xx` fix (a generic part), not board glue.
 - Model T: what its boardloader really hands over (the stand-in's table is
   what bootloaders 2.0.2–2.1.16 were seen to need); why bootloaders 2.0.2 and
-  2.0.3 stay on a black screen; what a bootloader leaves in SysTick for
-  direct boot of 2.4+; PD12 (TE), PC4 (touch /INT) and PC5 against a
-  schematic or teardown; the crystal (8 MHz assumed); the touch panel's
+  2.0.3 stay on a black screen (black-box so far: they sit in one loop
+  reading RCC, PWR and the flash registers, about 10 000 times a second,
+  with or without the stand-in's PLL, and with PWR's clock on); what a
+  bootloader leaves in SysTick for direct boot of 2.4+; PD12 (TE), PC4
+  (touch /INT) and PC5 against a schematic or teardown; the touch panel's
   mounting transform.
 - Safe 5 and Safe 3 rev. B: the exact MCU part and its crystal; what the
   boardloader leaves (GTZC, SAU, option bytes, secret areas) and how the
