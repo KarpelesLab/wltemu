@@ -14,8 +14,8 @@ communication, security model), UM1932 and the part datasheets.
 | boot chain | the published `initial_firmware_v1.10.5.bin` runs its start-up code and bootloader; first boot sets RDP level 1 and asks for a power cycle ("Read protection is now: Level 1 / Press power button to reboot"), as on the device; after `replug` the bootloader verifies and starts the main firmware (VTOR `0x08020000`) | `scenarios/specter-diy/boot.wlt`; `tests/specter.rs` |
 | main firmware | runs (MicroPython), formats its internal flash file system on first start, then LVGL draws | see *Boot timeline* |
 | display | DSI → OTM8009A, LTDC + DMA2D: the bootloader's screens render exactly | PNGs of the scenario |
-| touch | FT6x06 on I2C1 (rsemu's), `InputEvent::Touch` | see *Status of input* |
-| QR scanner | rsemu's `grow.gm65` on USART6, codes from `Wallet::show_code` / the `qr` scenario step | see *Status of input* |
+| touch | FT6x06 on I2C1 (rsemu's), `InputEvent::Touch`: on the PIN screen each tap enters a digit (the anti-phishing words grow by one), Next goes to "Confirm your PIN code", a mismatch gives "PIN codes are different!" | bring-up runs from a snapshot at the PIN screen |
+| QR scanner | rsemu's `grow.gm65` on USART6, codes from `Wallet::show_code` / the `qr` scenario step; the module reads a shown code at once in its factory (continuous) mode | `tests/specter.rs`; the firmware's use of it not yet exercised |
 | USB | OTG FS on bus `usb`, the host on the CDC data interface (`usb send`/`usb expect`) | not yet seen enumerating |
 | microSD | the SDIO socket with `sd.card` (no `Wallet` card methods yet) | — |
 
@@ -78,6 +78,21 @@ Wall time is about 3.5× virtual on an M-series Mac with the interpreter.
 | QR scanner | Arduino D0 (scanner TX) and D1 (scanner RX): PG9 / PG14, USART6 [?] | Specter docs/assembly.md (wiring photo); the pins from UM1932's Arduino table [?] |
 | microSD | SDIO | UM1932 |
 | USB | OTG FS (micro-USB CN13) | UM1932 |
+
+## Driving the UI
+
+The PIN keypad is scrambled on every screen (the order comes from the TRNG,
+so it is the same on every run of a machine seed, but differs between the
+"Choose" and "Confirm" screens and with any change in timing). A scenario
+therefore has to read the digits off the screen and tap them: a glyph font
+for Specter's anti-aliased digits (`wltemu glyphs learn`, kept outside the
+repository) and `tap-match`. Not done yet; it is the next step towards the
+restore scenario (PIN, then the recovery phrase on the touch keyboard, then
+an address shown and checked with `btc address`).
+
+USB: Specter turns its USB interface on from its settings menu [?]; until
+then the OTG FS port stays detached (seen: `usb=detached` through the first
+start).
 
 ## Not modelled / open questions
 
