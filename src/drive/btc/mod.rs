@@ -65,6 +65,7 @@ use outscript::crypto::secp256k1::{SecpPrivateKey, SecpPublicKey};
 
 pub use outscript;
 
+pub mod psbt;
 pub mod rpc;
 pub mod tx;
 

@@ -247,6 +247,7 @@ png     after-pin.png
 | `btc xpub WORDS PATH XPUB [passphrase P]` | the mnemonic derives that extended key |
 | `trezor sign-tx in PATH ADDRESS AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]` | send `SignTx` and answer every `TxRequest` from that plan (inputs funded by made-up previous transactions paying ADDRESS, never broadcast); `trezor expect TxRequest request_type=TXFINISHED` then has the signed transaction as `signed_tx` |
 | `btc tx HEX spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | every input verifies against the output it spends under Bitcoin Core's standard script rules (legacy, P2SH, BIP-143, BIP-341 key and script path), and the outputs include those |
+| `btc psbt TEXT spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | a signed PSBT (the file's text: Base64 or hex, as `host run base64 -w0 FILE` prints it) finalized (BIP-174 Input Finalizer, for inputs the signer left unfinalized), extracted, then checked as `btc tx` checks a transaction. `wltemu::drive::btc::psbt::unsigned` makes the unsigned PSBT a scenario hands the device |
 | `btc message ADDRESS SIGNATURE MESSAGE` | a valid signed message (signature in Base64, or the device's 65 bytes in hex) |
 | `rpc METHOD ARGS... [== VALUE]` | optional, needs the network: a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it. No shipped scenario uses it (they stay offline and deterministic); it is there for a node's second opinion |
 | `break if trezor received MESSAGE` | (a loop condition) that message from the device is waiting |
@@ -254,6 +255,7 @@ png     after-pin.png
 | `multitap TEXT KEY=X,Y ... [gap T]` | type on a multi-tap touch keyboard: each key the letters it cycles through and where it is (`abc=40,92`); same-key letters `gap` apart (default 1.2 s) |
 | `prefix NAME TEXT N` | NAME is TEXT's first N characters (a BIP-39 word's unique four) |
 | `tap-match TEXT region X Y W H [region X Y W H ...]` | touch the centre of the region whose text (spaces ignored) is TEXT (a quiz answer) |
+| `press-match TEXT KEY region X Y W H [KEY region X Y W H ...]` | press the key of the region whose text (spaces ignored) is TEXT (a quiz on a keypad: Coldcard's "Word N is?") |
 | `capture NAME trezor <field>[:base64]` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
 
 The `btc` steps are `wltemu::drive::btc`, a thin layer over the outscript

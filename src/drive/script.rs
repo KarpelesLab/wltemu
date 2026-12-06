@@ -207,6 +207,10 @@ pub enum Command {
     /// `tap-match TEXT region X Y W H [region X Y W H ...]`: touch the
     /// centre of the region whose text (spaces ignored) is TEXT.
     TapMatch(String, Vec<Rect>),
+    /// `press-match TEXT KEY region X Y W H [KEY region X Y W H ...]`: press
+    /// the key of the region whose text (spaces ignored) is TEXT: a quiz on
+    /// a device with keys, each choice on its own line beside its key.
+    PressMatch(String, Vec<(String, Rect)>),
     /// `trezor start`: a native Trezor host session on the device's USB.
     TrezorStart,
     /// `trezor send <Message> [name=value ...]`.
@@ -660,6 +664,28 @@ fn command(w: &[String]) -> Result<Command, String> {
                 });
             }
             Command::TapMatch(w[1].clone(), rects)
+        }
+        "press-match" if w.len() >= 8 => {
+            let usage = "press-match TEXT KEY region X Y W H [KEY region X Y W H ...]";
+            let mut choices = Vec::new();
+            for c in w[2..].chunks(6) {
+                let n = |k: usize| -> Result<u16, String> {
+                    c.get(k)
+                        .and_then(|v| v.parse().ok())
+                        .ok_or_else(|| usage.to_string())
+                };
+                if c.get(1).map(String::as_str) != Some("region") {
+                    return Err(usage.into());
+                }
+                let r = Rect {
+                    x: n(2)?,
+                    y: n(3)?,
+                    w: n(4)?,
+                    h: n(5)?,
+                };
+                choices.push((c[0].clone(), r));
+            }
+            Command::PressMatch(w[1].clone(), choices)
         }
         "btc" if w.len() >= 3 => Command::Btc(w[1..].to_vec()),
         "rpc" if w.len() >= 2 => Command::Rpc(w[1..].to_vec()),
@@ -1699,6 +1725,36 @@ fn step(
                 }),
             }
         }
+        Command::PressMatch(want, choices) => {
+            let want: String = st
+                .expand(want)
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            let mut seen = Vec::new();
+            let mut hit = None;
+            for (key, r) in choices {
+                let t: String = read_text(d, Some(*r), None)?
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect();
+                if t == want {
+                    hit = Some(key.clone());
+                    break;
+                }
+                seen.push(t);
+            }
+            match hit {
+                Some(key) => {
+                    host.log(&format!("press-match: {want:?} is key {key}"));
+                    d.press(&key)
+                }
+                None => Err(DriveError::Failed {
+                    what: format!("a region reading {want:?}"),
+                    seen: format!("{seen:?}"),
+                }),
+            }
+        }
         Command::Btc(args) => btc_step(args, st, host),
         Command::Rpc(args) => rpc_step(args, st, host),
         Command::TrezorStart
@@ -1760,6 +1816,21 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
             })
             .collect::<Vec<_>>()
             .join(" ");
+    }
+    // `btc psbt FILE-TEXT spends ... pays ...`: a signed PSBT (Base64 or
+    // hex, as a host command printed the file), finalized and extracted
+    // here, then checked as `btc tx` checks a transaction.
+    if a[0] == "psbt" && a.len() > 1 {
+        let what = format!("btc psbt {}", a[2..].join(" "));
+        let t = btc::psbt::decode_file(a[1].trim().as_bytes())
+            .and_then(|p| btc::psbt::signed_tx(&p))
+            .map_err(|e| check_failed(what, e))?;
+        host.log(&format!(
+            "btc: the PSBT finalizes to txid {}",
+            btc::tx::txid_hex(&t)
+        ));
+        a[0] = "tx".into();
+        a[1] = btc::hex(&t.bytes());
     }
     let a = a;
     let opt = |k: &str| -> String {

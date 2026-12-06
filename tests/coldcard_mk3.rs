@@ -147,3 +147,44 @@ fn a_stock_mk3_bootloader_provisions_se1_and_hands_over() {
     }
     panic!("never reached the firmware: {}", w.diag());
 }
+
+/// `scenarios/coldcard-mk3/unsigned.psbt`, the PSBT `sign-psbt.wlt` puts on
+/// the card, is what `wltemu::drive::btc::psbt::unsigned` makes from BIP-39's
+/// "abandon ... about" wallet: one P2WPKH input of 100,000 sat at
+/// m/84'/0'/0'/0/0 (the BIP-84 vector's first address), 60,000 sat to the
+/// BIP-173 example P2WPKH address, 39,000 sat of change to m/84'/0'/0'/1/0,
+/// 1,000 sat of fee. `WLTEMU_WRITE_FIXTURES=1` rewrites it.
+#[cfg(feature = "btc")]
+#[test]
+fn the_sign_psbt_fixture_is_the_generated_psbt() {
+    use wltemu::drive::btc::{Network, outscript::psbt::Psbt, psbt};
+    let abandon = "abandon abandon abandon abandon abandon abandon \
+                   abandon abandon abandon abandon abandon about";
+    let u = psbt::unsigned(
+        abandon,
+        "",
+        &[psbt::Owned {
+            path: "m/84h/0h/0h/0/0".into(),
+            amount: 100_000,
+        }],
+        &[("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".into(), 60_000)],
+        &[psbt::Owned {
+            path: "m/84h/0h/0h/1/0".into(),
+            amount: 39_000,
+        }],
+        Network::Main,
+    )
+    .unwrap();
+    let p = Psbt::parse(&u.psbt).unwrap();
+    let mut b64 = vec![0u8; u.psbt.len() * 2 + 8];
+    let n = p.encode_base64_to_slice(&mut b64).unwrap();
+    let text = format!("{}\n", std::str::from_utf8(&b64[..n]).unwrap());
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scenarios/coldcard-mk3/unsigned.psbt"
+    );
+    if std::env::var_os("WLTEMU_WRITE_FIXTURES").is_some() {
+        std::fs::write(file, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(file).unwrap(), text);
+}
