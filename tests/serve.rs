@@ -199,7 +199,10 @@ fn the_page_drives_a_wallet_over_the_websocket() {
 
     ws.send(2, &img);
     ws.call(4, "open", "{\"model\":\"coldcard-mk3\"}");
-    assert_eq!(ws.reply(4), "{\"id\":4,\"ok\":{\"ok\":true,\"boot\":\"image\"}}");
+    assert_eq!(
+        ws.reply(4),
+        "{\"id\":4,\"ok\":{\"ok\":true,\"boot\":\"image\"}}"
+    );
 
     // The server runs it and pushes the screen: a whole 128x64 frame first.
     let frame = loop {
@@ -258,7 +261,10 @@ fn save_states_over_the_websocket() {
     let img = synthetic_mk3();
     ws.send(2, &img);
     ws.call(2, "open", "{\"model\":\"coldcard-mk3\"}");
-    assert_eq!(ws.reply(2), "{\"id\":2,\"ok\":{\"ok\":true,\"boot\":\"image\"}}");
+    assert_eq!(
+        ws.reply(2),
+        "{\"id\":2,\"ok\":{\"ok\":true,\"boot\":\"image\"}}"
+    );
     ws.call(3, "pause", "{\"paused\":true}");
     ws.reply(3);
     ws.call(4, "run", "{\"us\":5000}");
@@ -399,7 +405,10 @@ fn the_trezor_panel_talks_to_a_stock_model_one() {
     ws.reply(1);
     ws.send(2, &std::fs::read(path).unwrap());
     ws.call(2, "open", "{\"model\":\"trezor-t1b1\"}");
-    assert_eq!(ws.reply(2), "{\"id\":2,\"ok\":{\"ok\":true,\"boot\":\"image\"}}");
+    assert_eq!(
+        ws.reply(2),
+        "{\"id\":2,\"ok\":{\"ok\":true,\"boot\":\"image\"}}"
+    );
     ws.call(3, "trezorStart", "{}");
     ws.reply(3);
     ws.call(4, "trezorSend", "{\"name\":\"Initialize\"}");
@@ -1145,7 +1154,10 @@ mod firmware {
             "{f}"
         );
         ws.call(3, "open", "{\"model\":\"coldcard-mk3\",\"staged\":true}");
-        assert_eq!(ws.reply(3), "{\"id\":3,\"ok\":{\"ok\":true,\"boot\":\"image\"}}");
+        assert_eq!(
+            ws.reply(3),
+            "{\"id\":3,\"ok\":{\"ok\":true,\"boot\":\"image\"}}"
+        );
         // A tampered cached copy is refused (and the refetch has no network).
         std::fs::write(dir.join("files/catcard").join(file), b"evil").unwrap();
         ws.call(4, "firmwareFetch", &fetch);
