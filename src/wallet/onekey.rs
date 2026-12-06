@@ -224,17 +224,35 @@ const H7: Board = Board {
     entropy: &[Some("rng"), None, None],
 };
 
-pub(crate) fn open(model: &'static Model, image: Image, raw: &[u8]) -> Result<Box<dyn Wallet>> {
+/// `boot`: a published bootloader (Touch, Pro) or the `classic-boot` updater
+/// that carries one (Classic), as [`OneKey::open_with_bootloader`] takes it;
+/// `None` or empty: the board's default (the 1S's own, otherwise direct boot).
+pub(crate) fn open(
+    model: &'static Model,
+    image: Image,
+    raw: &[u8],
+    boot: Option<&[u8]>,
+) -> Result<Box<dyn Wallet>> {
     let Image::Trezor(img) = image else {
         return Err(Error::WrongModel);
     };
-    Ok(Box::new(OneKey::build(
-        model,
-        board_for(model, &img)?,
-        &img,
-        raw,
-        None,
-    )?))
+    let board = board_for(model, &img)?;
+    let boot = match boot.filter(|b| !b.is_empty()) {
+        Some(b) => Some(bootloader_for(board, b)?),
+        None => None,
+    };
+    Ok(Box::new(OneKey::build(model, board, &img, raw, boot)?))
+}
+
+/// The bootloader to program from a file the caller supplies for `board`.
+fn bootloader_for<'a>(board: &Board, file: &'a [u8]) -> Result<&'a [u8]> {
+    match file.get(..4) {
+        Some(b"TC2B" | b"OKTB") if !board.boot_from_updater => Ok(file),
+        Some(b"TRZF") if board.boot_from_updater => {
+            updater_payload(file).ok_or(Error::BadImage("no bootloader inside the updater"))
+        }
+        _ => Err(Error::BadImage("not a bootloader for this model")),
+    }
 }
 
 /// The board a model's image runs on, once the image is checked to be that
@@ -479,12 +497,7 @@ impl OneKey {
             return Err(Error::WrongModel);
         };
         let board = board_for(model, &img)?;
-        let boot = match bootloader.get(..4) {
-            Some(b"TC2B" | b"OKTB") if !board.boot_from_updater => bootloader,
-            Some(b"TRZF") if board.boot_from_updater => updater_payload(bootloader)
-                .ok_or(Error::BadImage("no bootloader inside the updater"))?,
-            _ => return Err(Error::BadImage("not a bootloader for this model")),
-        };
+        let boot = bootloader_for(board, bootloader)?;
         OneKey::build(model, board, &img, image, Some(boot))
     }
 

@@ -203,8 +203,10 @@ ERROR, Expr: ble_get_version…": it needs an answer.
 
 The 1S reads whatever comes back (traced: `SR` = `F0`, eight `DR` reads for
 an eight-byte frame) and retries at once when it does not like it. Refused so
-far: an echo of its own frame, and `06 01 01` followed by `01 00 00`, by
-ASCII versions, `06` followed by an ASCII version. **The answer's format is
+far, each framed as above: an echo of its own frame; `06 01 01` followed by
+nothing, `00`, `01`, `01 00`, `01 00 00`, `0A "1.0.0"`, `00 "1.0.0"` or
+`"10.0.0"`; `06 01` alone, with `"1.0.0"` or with `05 "1.0.0"`; `06`,
+`06 00`, `06 "1.0.0"`, `06 02 "1.0.0"`; `86 01 01 "1.0.0"`. **The answer's format is
 open**, and with it the 1S application past its SE handshake.
 
 ## rsemu issues

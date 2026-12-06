@@ -249,7 +249,7 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
         #[cfg(feature = "trezor")]
         catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot, seed),
         #[cfg(feature = "onekey")]
-        catalog::Vendor::OneKey => onekey::open(model, image, raw),
+        catalog::Vendor::OneKey => onekey::open(model, image, raw, boot),
         #[allow(unreachable_patterns)]
         _ => {
             let _ = image;
