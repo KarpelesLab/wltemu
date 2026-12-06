@@ -500,9 +500,15 @@ pub fn check_xpub(mnemonic: &str, passphrase: &str, path: &str, xpub: &str) -> R
 /// The master key fingerprint a mnemonic and passphrase derive (BIP-32
 /// "key identifier": the first 4 bytes of HASH160 of the master public
 /// key) is `fingerprint`, 8 hex digits in either case (Coldcard shows it in
-/// capitals, PSBTs and descriptors carry it in lower case).
+/// capitals, PSBTs and descriptors carry it in lower case), brackets and
+/// spaces around or inside it ignored.
 pub fn check_fingerprint(mnemonic: &str, passphrase: &str, fingerprint: &str) -> Result<(), Error> {
-    let want = fingerprint.trim().to_ascii_lowercase();
+    // As a screen shows it: "73C5DA0A", "[73C5DA0A]", "73c5 da0a".
+    let want: String = fingerprint
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '[' | ']' | '(' | ')'))
+        .collect::<String>()
+        .to_ascii_lowercase();
     let got = hex(&ExtendedPrivKey::from_seed(&seed(mnemonic, passphrase)?)?.fingerprint());
     if got != want {
         return Err(Error::Mismatch {

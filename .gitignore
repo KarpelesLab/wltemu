@@ -8,3 +8,6 @@
 /fw/
 *.dfu
 /.claude/
+# Glyph fonts are learned from renders of vendor fonts: never committed
+# (docs/automation.md, "Reading text"); keep them in ~/.local/share/wltemu/glyphs.
+*.glyphs

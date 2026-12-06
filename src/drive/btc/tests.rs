@@ -575,5 +575,6 @@ fn the_abandon_mnemonic_has_the_bip84_vector_fingerprint() {
     let abandon = "abandon abandon abandon abandon abandon abandon \
                    abandon abandon abandon abandon abandon about";
     super::check_fingerprint(abandon, "", "73C5DA0A").unwrap();
+    super::check_fingerprint(abandon, "", "[73C5DA0A]").unwrap();
     assert!(super::check_fingerprint(abandon, "TREZOR", "73c5da0a").is_err());
 }

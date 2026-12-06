@@ -1,82 +1,80 @@
-# Coldcard Mk3, stock v4.2.0: first use. Choose a PIN on a blank unit,
-# make a new wallet, write the 24 words down (the quiz), and land on the
-# main menu.
+# Coldcard Mk3, stock v4.2.0: from the factory to a new wallet. The unit
+# runs its factory self-test and is bagged over USB (factory.inc), then a
+# person accepts the terms and chooses the PIN 12-3456 (pin.inc), asks for a
+# new wallet, writes the 24 words down and passes the quiz on them, and the
+# unit lands on its main menu.
 #
-# DRAFT, NOT RUN YET. Since rsemu 0.0.25 the factory flow runs and v4.2.0
-# draws its UI (through DMA1 channel 3 -> SPI1; docs/wallets/coldcard.md);
-# the steps below have not been checked against it.
+# Checked independently of Coinkite's code: the 24 words read off the
+# screen are a valid BIP-39 mnemonic (wltemu::drive::btc, on outscript),
+# and the master key fingerprint the unit then shows under Advanced ->
+# View Identity is the one those words derive.
 #
-# Written against the stock menus as hw-reference/menu-map-mk3-v4.2.0.md
-# lists them (sections A, B1, B2). Text checks need a glyph font learned
-# from the stock screens once they draw (docs/automation.md, "Reading
-# text"):
-#   wltemu glyphs learn coldcard-mk3.glyphs <screen>.png --text "..."
+# The seed comes from the emulator's seeded TRNG, so it is the same on every
+# run of this image; nothing below depends on which words they are.
 #
-# Keys: `ok` is the check key, `x` cancel; in menus 8 moves down, 5 up
-# (hw-reference input.md).
+#   wltemu script scenarios/coldcard-mk3/onboarding.wlt --out /tmp/mk3-onboarding
 #
-# Expected gate before the PIN screen (docs/wallets/coldcard.md, "After
-# #114"): a unit whose bag number is blank is in factory mode, runs its
-# self-test and shows the Factory Menu (menu map B0) instead of the Virgin
-# System menu. The steps marked FACTORY take it out of that mode the way a
-# unit leaves the factory ("Ship W/O Bag"); drop them if the emulated unit
-# comes up bagged.
-#
-#   wltemu script scenarios/coldcard-mk3/onboarding.wlt
+# Needs rsemu#160, #162 (stop-gap in wltemu) and #165: README.md.
 
 model   coldcard-mk3
 image   fw:4.2.0
 font    coldcard-mk3.glyphs
 
-# The factory flow: SE1 provisioning, the replug wltemu does, the verify
-# (~8 s), then the firmware's start-up.
-wait    screen ~ "Factory Menu"           within 60s     # FACTORY
-press   8                                                 # FACTORY: Ship W/O Bag
-press   8                                                 # FACTORY
-press   8                                                 # FACTORY
-press   ok                                                # FACTORY
-wait    screen changed                    within 20s      # FACTORY
+include factory.inc
+include pin.inc
 
-# Terms of Sale/Use, then the bag number story (menu map A).
-wait    screen ~ "Terms"                  within 60s
+# Empty Wallet -> New Wallet: "Generating...", then the 24 words, three to a
+# screen with the entropy artwork beside them, moved a line at a time with
+# 8. Each word is read from the fourth line of the list (row 40), the last
+# one fully on the panel.
+run     500ms
 press   ok
-wait    screen ~ "UNBAGGED"               within 10s
-press   ok
-
-# Virgin System: Choose PIN Code (B1).
-wait    screen ~ "Choose PIN Code"        within 10s
-press   ok
-# The intro story, then the prefix, its two anti-phishing words, the rest,
-# and the whole PIN again.
-press   ok
-wait    screen ~ "Enter PIN Prefix"       within 10s
-type    12
-press   ok
-wait    screen changed                    within 30s      # the words (SE1 work)
+wait    region 0 1 92 13 ~ "Record these"      within 60s
+settle  500ms within 10s
 png     onboarding-words.png
-press   ok
-wait    screen ~ "Enter rest of PIN"      within 10s
-type    3456
-press   ok
-wait    screen ~ "Enter PIN Prefix"       within 30s
-type    12
-press   ok
-wait    screen changed                    within 30s
-press   ok
-type    3456
+env     WORDS ""
+append  WORDS region 0 27 92 13 words
+append  WORDS region 0 40 92 13 words
+repeat  22
+  press   8
+  settle  300ms within 10s
+  append  WORDS region 0 40 92 13 words
+end
+btc     mnemonic "$WORDS" count 24
+repeat  6
+  press   8
+  settle  300ms within 10s
+  break if region 0 0 122 64 ~ "your notes."
+end
 press   ok
 
-# Empty Wallet: New Wallet (B2). 24 words are shown a few at a time; the
-# quiz asks for some of them back. The words come from the emulator's
-# seeded TRNG, so they are the same on every run of this image: record
-# them once from onboarding-seed.png and fill in the quiz answers below.
-wait    screen ~ "New Wallet"             within 60s
-press   ok
-wait    screen changed                    within 30s
-png     onboarding-seed.png
-# TODO when it draws: page through the words (8, ok), answer the quiz.
+# The quiz: "Word N is?" over three numbered choices, once for each word,
+# answered with the key beside the right one.
+wait    region 0 0 122 17 ~ "is?"               within 60s
+repeat  30
+  settle  300ms within 10s
+  capture Q region 0 0 78 17
+  nth     W "$WORDS" "$Q"
+  press-match "$W" 1 region 20 22 72 13 2 region 20 35 72 13 3 region 20 48 72 13
+  wait    screen changed within 10s
+  settle  500ms within 10s
+  break if not region 0 0 122 17 ~ "is?"
+end
 
-# The main menu of a unit with a seed (B3).
-wait    screen ~ "Ready To Sign"          within 60s
+# "Applying...", then the main menu of a unit with a seed.
+wait    region 0 0 122 64 ~ "To Sign"           within 90s
 png     onboarding-main-menu.png
-show
+
+# Advanced (fifth) -> View Identity (first): the master key fingerprint.
+run     500ms
+type    8888
+settle  300ms within 5s
+press   ok
+wait    region 0 0 122 17 ~ "View Identity"     within 10s
+run     300ms
+press   ok
+wait    region 0 14 122 13 ~ "Fingerprint:"     within 30s
+settle  500ms within 10s
+capture FP region 0 40 122 13 nospace
+btc     fingerprint "$WORDS" "$FP"
+png     onboarding-identity.png

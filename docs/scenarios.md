@@ -44,7 +44,7 @@ The four scenarios:
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
 | Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | boards boot (rsemu 0.0.27); the Safe 5 bootloader stops on "version_check.c:29", the Safe 3's OLED is not wired yet; OPTIGA |
 | Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |
-| Coldcard Mk3 | draft | draft | draft | draft (card half runs) | the factory flow runs and stock 4.2.0 draws its UI (rsemu 0.0.25); the drafts have not been run yet: factory mode, then the keypad |
+| Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN (scenarios/coldcard-mk3/README.md) |
 | Coldcard Mk4 / Mk5 | — | — | — | — | the factory bootloader's SE1 provisioning stops at a `GenDig` the ATECC model refuses (open); the main firmware after it |
 | Coldcard Q | — | — | — | — | as Mk4, plus the GPU (display path) |
 | OneKey Classic / Classic 1S | — | — | — | — | Classic: application 3.12.0 onboards to a generated recovery phrase (a valid BIP-39 mnemonic read off the screen); `up`/`down` not found, so its word check is not reached; 1S: application 3.21.0 in its SE handshake (rsemu#153 stop-gap) |
@@ -112,11 +112,12 @@ two drivers: the **on-device UI** (numpad, or the Q's keyboard) with the
 with Coinkite's `ckcc` CLI (MIT, run black-box) over `bridge ckcc` (the
 simulator's Unix datagram socket, 64-byte HID reports; the protocol is
 specified clean-room in `../coldcard/hw-reference/usb-ckcc-protocol.md`).
-Drafts: `scenarios/coldcard-mk3/` and `scenarios/coldcard-mk4/`
-(onboarding, restore, passphrase, sign-psbt; the Mk4's share
-`factory.inc`, the factory self-test and Ship W/O Bag), written against the
-stock menu maps; the host steps, verifiers and regtest tool of
-`scenarios/trezor-t1b1/tools/` fit them as they are.
+`scenarios/coldcard-mk3/` (onboarding, restore, passphrase, sign-psbt)
+run on the device and the card alone, checked with the `btc` steps
+(fingerprints, BIP-39, the signed PSBT finalized and its transaction
+verified); its README says what each proves. The ckcc half below is not
+written yet. Drafts: `scenarios/coldcard-mk4/` (the same four, sharing
+`factory.inc`, the factory self-test and Ship W/O Bag).
 
 | scenario | how it will be driven | needs |
 |---|---|---|
@@ -125,13 +126,12 @@ stock menu maps; the host steps, verifiers and regtest tool of
 | passphrase | on the device (the passphrase menu), or `ckcc pass TREZOR` over `bridge ckcc`, confirmed on the device; check the XFP and xpub (`ckcc xpub`) with embit | as above |
 | signing | a PSBT from the regtest node (`tools/regtest.py`, extended to write a PSBT): `ckcc sign` over USB, confirmed on the device; or `card put` it, sign from the menu, `card get *-signed.psbt`; `bitcoin-cli finalizepsbt` + `testmempoolaccept`. `ckcc msg` for a message | as above |
 
-Runnable today: the drafts' card half and the bridge (CatCard on the stock
-bootloader answers ckcc); on rsemu 0.0.25 the Mk3's stock UI draws, so
-the drafts are next (docs/wallets/coldcard.md). Mk4/Mk5/Q run the factory
-flow through SE provisioning and the replug on rsemu 0.0.27, and stop at the
-PSRAM on the second boot (rsemu#154). With that and the SysTick reference
-(rsemu#163) fixed, the Mk4/Mk5 firmware reaches its factory self-test;
-the Q (GPU absent) draws its status bar.
+Runnable today: the four Mk3 scenarios on stock 4.2.0, on an rsemu with
+#160 and #165 fixed (docs/wallets/coldcard.md, Mk3). Mk4/Mk5/Q run the
+factory flow through SE provisioning and the replug on rsemu 0.0.27, and stop
+at the PSRAM on the second boot (rsemu#154). With that and the SysTick
+reference (rsemu#163) fixed, the Mk4/Mk5 firmware reaches its factory
+self-test; the Q (GPU absent) draws its status bar.
 
 ## OneKey Classic / Classic 1S / Touch / Pro
 

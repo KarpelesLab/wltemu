@@ -117,16 +117,76 @@ rsemu 0.0.25, as of 2026-12-05:
   version and build date. v3.0.6 is the one Mk3 build that senses its keypad
   with the TSC (coldcard-emu `OPEN-ITEMS.md`), which rsemu does not model,
   so **use v4.1.9 or v4.2.0** as the Mk3 reference image.
-- **The next two gates** (coldcard-emu
-  `FIRMWARE-STARTUP.md`): with the bag number blank (offset 80 of the secrets
-  page) and RDP below 2 the firmware is in *factory mode* and starts its
-  self-test rather than the PIN screen; and the PIN prompt waits for the
-  keypad interrupts. Neither has been exercised yet on 0.0.25.
+- **From the factory to a wallet, on stock 4.2.0** (2026-12-06; rsemu
+  0.0.27 plus local fixes for rsemu#160 and #165, see below). The four
+  scenarios in `scenarios/coldcard-mk3/` run end to end; their README has
+  what each proves and how it is checked:
+  1. **Factory mode.** With the bag number blank and RDP below 2 (coldcard-emu
+     `FIRMWARE-STARTUP.md` §2) the firmware starts its self-test, about 10 s
+     after reset. It passes as on the bench: All on / All off (the first OK on
+     "All on?" is not taken), the microSD card out, in (tested) and out again,
+     the twelve keys in the order it asks for them, the genuine-light
+     questions (SE1's GPIO is not modelled, so those answers are the
+     operator's word), then "Serial Flash", then PASS and the Factory Menu.
+  2. **Leaving the factory: bagged over USB, as the jig does it.** One `bagi`
+     report (hw-reference `usb-ckcc-protocol.md` §3.1: flag `0x80 | len`,
+     `bagi`, the number) on the HID interface wltemu's USB host enumerated;
+     the firmware answers `asci` and the number, the bootloader writes the
+     bag number into the secrets page and programs **RDP level 2**
+     (`FLASH_OPTR` `0x…F8AA` → `0x…F8CC`), and the unit shows the number and
+     waits to be unplugged. The scenario's `power cycle` is the unplug. No
+     state is written by wltemu: the shipped state is what the bootloader
+     made. (`Ship W/O Bag` on the Factory Menu also works, via "Are you SURE",
+     "No Bag. DONE" and the same unplug, and then shows "NOT BAGGED"; that is
+     the dev-unit path, so the scenarios bag.)
+  3. **A shipped unit**: terms, the bag number story, Choose PIN, the warning
+     (read to the end, then 6), PIN prefix, the two anti-phishing words (from
+     SE1, so the emulator's own), the rest, all again, "Saving..." (about 10 s
+     of SE1 work) and the Empty Wallet menu, about 82 s of virtual time after
+     reset.
+  4. **New Wallet**: "Generating..." and 24 words a valid BIP-39 mnemonic,
+     the quiz on all 24, "Applying..." and the main menu. **Import Existing**
+     of "abandon … about" through the Seed Word Nest Menu shows fingerprint
+     73C5DA0A under View Identity. The passphrase editor takes "TREZOR".
+     **Ready To Sign** finds the PSBT on the card, shows amount, destination,
+     fee and change, and writes `<name>-signed.psbt` and `<name>-final.txn`.
+- **What it took, in rsemu** (filed; the STOP-GAP is in wltemu):
+  - **rsemu#160**, `stm32.sdio`: a polled card-to-host transfer latches
+    `DBCKEND`/`DATAEND` inside the write that starts it, before the guest has
+    read the FIFO. The L4 HAL's SCR read (`ACMD51`) then leaves its loop with
+    nothing read, sees no 4-bit support, and the card never mounts: the
+    self-test sits at "MicroSD Card: Testing". Fixed locally by latching the
+    two flags when the FIFO empties (a probe, not the fix the issue asks
+    for: pacing by `SDMMC_CK`).
+  - **rsemu#165**, `st.firewall`: once the unit has left the factory
+    (bagged, and also shipped without a bag: `SYSCFG_CFGR1.FWDIS` reads 0 on
+    both paths, where coldcard-emu `PERIPHERALS.md` §4 says only a bag
+    number enables it) the bootloader enables the firewall (CSSA `0x300`, CSL `0x7500`, NVDSSA
+    `0x7800`, NVDSL `0x800`), and its call gate runs a routine from its own
+    SRAM2 area (`0x1000_6000`). rsemu judged that fetch as leaving the
+    protected code with `FPA` clear and reset the machine: a
+    Verifying → splash → Verifying loop after the terms. RM0351 §4.3.1 and
+    Figure 7 put the firewall in front of the flash and SRAM1 only. Fixed
+    locally by judging only fetches in those two.
+  - **rsemu#162**, `st.exti` (`l4`): a reset clears EXTI's memory of each
+    line's level while SYSCFG keeps it, so after wltemu's replug the first
+    press on each keypad column raised no interrupt (the release did, and
+    scanned nothing). **STOP-GAP** in `Coldcard::power_cycle`
+    (`resync_exti`): `SYSCFG_EXTICRx` pointed away and back before the first
+    instruction, so SYSCFG drives every line again while no edge is armed.
+- **Seen, not explained**: some screens take one OK and ignore it when it
+  comes before they are ready (the bag-number story, Choose PIN, the
+  anti-phishing words, which appear a moment after their title). The
+  scenarios press again after 2.5 s, as a person would. Whether a real unit
+  drops the same presses is not established.
+- **v4.1.9** has not been run past the factory flow on these fixes; v3.0.6
+  needs the TSC (above).
 - Entropy meters (rsemu#73): the first boot reads ~1 MB from the STM32 RNG
   (256,192 draws by the end of the verify); SE1 delivers 64 B (two random
   Nonces on the second boot).
-- Speed: about x0.05 of real time (rsemu#87): the factory flow to the
-  firmware handover is ~8 s of virtual time, 2-3 minutes of host time.
+- Speed: on rsemu 0.0.27 a scenario's 2-3 minutes of virtual time take
+  about as long on the host (rsemu#124/#125 made the SPI and the RNG
+  cheap).
 - `tests/coldcard_mk3.rs` builds and runs the board on a synthetic image in
   CI. With `WLTEMU_MK3_DFU=<release.dfu>` it checks the stock first screen
   and the whole factory flow to the firmware handover.
@@ -357,9 +417,12 @@ reset, ~15 min of host time), then Settings → Debug:
   mode is its own protocol (`39F2:0401`); the stock protocol for `ckcc`
   needs Settings → Hardware → USB mode → ckcc (CatCard docs/USB.md).
 - **What runs now**: everything above about the card, the `card` scenario
-  steps, and the ckcc bridge's framing and socket (unit tests). Stock
-  firmware draws on 0.0.25 (rsemu#114). The four stock scenarios are still
-  drafts that have not been run against it.
+  steps, and the ckcc bridge's framing and socket (unit tests). On stock
+  4.2.0 the card is read and written by the self-test and by Ready To Sign
+  (with rsemu#160 fixed), and USB enumerates and carries the factory's
+  `bagi` report (the HID interface; stock firmware's configuration
+  descriptor is under 127 bytes, so CatCard's long-reply path below is not
+  exercised). The four stock scenarios run (Mk3 above).
 
 ## rsemu work
 
@@ -399,6 +462,12 @@ Open:
 - USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
   I/O above); not filed until the cause is traced to the model or the
   firmware.
+- `stm32.sdio`: a polled receive latches `DBCKEND`/`DATAEND` before the FIFO
+  is read (#160; local probe fix).
+- `st.exti` (`l4`/`f4`): line levels lost across a reset (#162; STOP-GAP in
+  wltemu).
+- `st.firewall`: fetches outside flash and SRAM1 judged as leaving the
+  protected code (#165; local probe fix).
 
 ## CatCard
 
@@ -441,6 +510,12 @@ the local #91 fix (both in 0.0.25 since):
 
 
 ## Open questions
+
+- Whether a real Mk3 drops an OK pressed just as the bag-number story, the
+  Choose PIN story or the anti-phishing words appear (the emulated one does;
+  Mk3 above).
+- The first OK on the self-test's "All on?" is not taken; whether that is
+  the test's own design (two confirmations) or an emulation artefact.
 
 - Whether the ATECC608 enforces `KeyConfig` (ReqAuth, ReqRandom) before
   its data zone is locked: the Mk4/Q factory bootloader's `GenDig` on slot
