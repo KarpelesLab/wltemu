@@ -25,7 +25,7 @@
 // panel shows, whichever transport produced them.
 
 import bundle from "virtual:wltemu-scenarios";
-import { download, listVersions, trezorDataFile } from "./firmware/index.js";
+import { bootCode, download, listVersions } from "./firmware/index.js";
 import { getFont } from "./fonts.js";
 
 export class ServerScenarios {
@@ -185,7 +185,7 @@ export class WasmScenarios {
       if (b === "none" || b === "direct") boot = new Uint8Array(0);
       else if (b === "auto") {
         if (!version) throw new Error("`bootloader auto` needs a published image (fw:<version>), not an upload");
-        boot = await download(trezorDataFile(await this.b.bootloaderAuto(model.id, version.note)));
+        boot = await bootCode(model, version, this.b);
       } else if (b) throw new Error(`bootloader ${b}: files are not bundled with the page`);
       if (this.#id !== id) return id; // stopped while fetching
       const req = { id, path, image: label, seed: opts.seed || null, speed: Number(opts.speed) || 0 };

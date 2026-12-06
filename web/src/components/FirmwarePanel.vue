@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { download, listVersions, sourceLabel, STOCK_BOOTLOADER, trezorDataFile } from "../firmware/index.js";
+import { bootCode, download, listVersions, needsBootCode, sourceLabel } from "../firmware/index.js";
 
 const props = defineProps({ model: Object, backend: Object, onImage: Function });
 const emit = defineEmits(["log"]);
@@ -73,26 +73,28 @@ async function use(name, bytes, boot) {
 async function fetchVersion(s, v) {
   const title = s.title;
   busy.value = v.url;
-  // A release that needs its stock bootloader boots on the one its manifest
-  // names, as a scenario's `bootloader auto` does.
-  const needsBoot = STOCK_BOOTLOADER.has(props.model.id) && s.src.source === "trezor-data";
+  // A release that needs its stock boot code boots on what `bootloader auto`
+  // means for it, as in a scenario: the bootloader a Model T release's
+  // manifest names, a KeepKey's bootstrap, bootloader and variant.
+  const needsBoot = needsBootCode(props.model, s.src);
   try {
     if (s.remote) {
       // The server downloads into its cache, checks, and keeps the bytes for
       // `openStaged`: nothing travels through this page.
       const r = await props.backend.firmwareFetch(props.model.id, s.index, v.file, needsBoot);
       emit("log", `${title} ${r.label}${r.note ? ` (${r.note})` : ""}: ${r.verified ? "SHA-256 verified" : "no published checksum, unverified"} (fetched by the server)`, r.verified ? "info" : "warn");
-      if (r.boot) emit("log", `${r.boot.file}: the bootloader ${r.label} names (unverified: no published checksum)`, "warn");
+      if (r.boot) {
+        if (props.model.vendor === "keepkey") emit("log", `${r.boot.file}: KeepKey's boot code for ${r.label} (SHA-256 verified)`, "info");
+        else emit("log", `${r.boot.file}: the bootloader ${r.label} names (unverified: no published checksum)`, "warn");
+      }
       report.value = (await props.onImage({ name: `${title} ${r.label}`, staged: r })) ?? null;
       return;
     }
     const bytes = await download(v);
     emit("log", `${title} ${v.label}${v.note ? ` (${v.note})` : ""}: ${v.sha256 ? "SHA-256 verified" : "no published checksum, unverified"}`, v.sha256 ? "info" : "warn");
     let boot;
-    if (needsBoot && props.backend?.bootloaderAuto) {
-      const f = trezorDataFile(await props.backend.bootloaderAuto(props.model.id, v.note));
-      boot = await download(f);
-      emit("log", `${f.label}: the bootloader ${v.label} names (unverified: no published checksum)`, "warn");
+    if (needsBoot && (props.model.vendor === "keepkey" || props.backend?.bootloaderAuto)) {
+      boot = await bootCode(props.model, v, props.backend, (text, level) => emit("log", text, level));
     }
     await use(`${title} ${v.label}`, bytes, boot);
   } catch (e) {

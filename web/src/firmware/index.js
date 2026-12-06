@@ -190,7 +190,112 @@ export async function listVersions(model, src) {
       };
     });
   }
+  if (src.source === "keepkey-releases") return keepkeyList(src.repo);
   return [];
+}
+
+// ---- KeepKey --------------------------------------------------------------
+
+// The asset names a release's firmware has had (src/firmware/sources.rs
+// `keepkey_release_entries`, the same list): `firmware.keepkey.bin` from 5.4,
+// `keepkey_main.bin` before, `keepkey.bin` once (4.0.3), and the bitcoin-only
+// build. Bootloader (`bl_*`), white-label (`wl_*`) and other tags carry none.
+const KK_ASSETS = {
+  "firmware.keepkey.bin": false,
+  "keepkey_main.bin": false,
+  "keepkey.bin": false,
+  "firmware.keepkey.bitcoin-only.bin": true,
+};
+
+/**
+ * KeepKey's GitHub releases, as `wltemu fw list` gives them: every `v<x.y.z>`
+ * release's firmware, GitHub's digest where the asset has one (2026 releases
+ * on) and otherwise offered unverified, as the CLI does (KeepKey published
+ * no checksums before; docs/firmware.md, *KeepKey*). Bytes through the proxy
+ * (GitHub's file host has no CORS).
+ */
+async function keepkeyList(repo) {
+  const rel = await cached(`https://api.github.com/repos/${repo}/releases?per_page=100`, (r) => r.json());
+  const out = [];
+  for (const r of rel) {
+    const version = /^v(\d+(?:\.\d+)*)$/.exec(r.tag_name)?.[1];
+    if (r.draft || !version) continue;
+    for (const a of r.assets) {
+      if (!(a.name in KK_ASSETS)) continue;
+      const digest = /^sha256:([0-9a-fA-F]{64})$/.exec(a.digest ?? "")?.[1]?.toLowerCase() ?? null;
+      const tags = [digest ? "" : "unverified", KK_ASSETS[a.name] ? "btc" : "", r.prerelease ? "pre" : ""];
+      out.push({
+        label: version,
+        date: (r.published_at ?? "").slice(0, 10),
+        url: `${PROXY}/${repo}/${encodeURIComponent(r.tag_name)}/${encodeURIComponent(a.name)}`,
+        sha256: digest,
+        note: tags.filter(Boolean).join(" "),
+      });
+    }
+  }
+  return out;
+}
+
+const KK_DIY = "https://raw.githubusercontent.com/keepkey/keepkey-diy/aa76a9e0a68e1fc727eabd4560df74cfaba40083/build_bl2.1.4_release";
+const KK_RELEASE = `${PROXY}/keepkey/keepkey-firmware`;
+// Each pinned by its SHA-256 (src/firmware/sources.rs `keepkey_boot`, the
+// same files and digests: keep the two in step).
+const KK_BOOT = {
+  bootstrap: { label: "bootstrap (bootloader 2.1.4 build)", url: `${KK_DIY}/bootstrap.bin`, sha256: "8e9b26d3f238a4c75835aaacf5b74e0a4bb8040bf9026b2c274b0f844180f768" },
+  variant: { label: "variant.keepkey.bin", url: `${KK_DIY}/variant.keepkey.bin`, sha256: "b03f72ec9be230ca779e2f9d9cab24b49358d72234f99acc054293f52bb69b4c" },
+  bl214: { label: "bootloader 2.1.4", url: `${KK_DIY}/bootloader.bin`, sha256: "645c93cf5dd0fb06c4974ff29029a572ca1be93268eb7d16b47817242586c596" },
+  bl200: { label: "bootloader 2.0.0 (bl_v2.0.0 blupdater.bin)", url: `${KK_RELEASE}/bl_v2.0.0/blupdater.bin`, sha256: "d4e420756648d45ef804410f2a9e373c23bb88b0cf725ae04b6dcc68f0b9ed04" },
+  bootstrap1: { label: "bootstrap 1.x (v4.0.1 bootstrap_main.bin)", url: `${KK_RELEASE}/v4.0.1/bootstrap_main.bin`, sha256: "410d29e9c13394c118021243534da53abfbbc39640626a5b93506d08b931afcb" },
+  bl110: { label: "bootloader 1.1.0 (bl_v1.1.0 blupdater.bin)", url: `${KK_RELEASE}/bl_v1.1.0/blupdater.bin`, sha256: "d7ce979601d2473fac7fbe35093edecf04fe9a1ef2fb8f8e94f1c6f762d9ae88" },
+};
+
+/**
+ * The boot code `bootloader auto` assembles for KeepKey release `version`
+ * (src/firmware/sources.rs `keepkey_boot`, the same rule): bootloader 2.1.4
+ * for 7.3 and later, 2.0.0 for 6.1 to 7.2, with the bootstrap and variant
+ * built with 2.1.4; 1.1.0 behind the 1.x bootstrap for 5.6 to 6.0. Throws for a release no published bootloader is known
+ * to run.
+ */
+export function keepkeyBootFiles(version) {
+  const [major, minor] = version.split(".").map(Number);
+  if (major > 7 || (major === 7 && minor >= 3)) return [KK_BOOT.bootstrap, KK_BOOT.bl214, KK_BOOT.variant];
+  if (major === 7 || (major === 6 && minor >= 1)) return [KK_BOOT.bootstrap, KK_BOOT.bl200, KK_BOOT.variant];
+  if ((major === 6 && minor === 0) || (major === 5 && minor >= 6)) return [KK_BOOT.bootstrap1, KK_BOOT.bl110];
+  throw new Error(`KeepKey ${version}: no published bootloader known to run it (docs/wallets/keepkey.md)`);
+}
+
+/** Whether a model's releases from `src` boot on stock boot code `bootCode` fetches. */
+export function needsBootCode(model, src) {
+  return src.source === "keepkey-releases" || (STOCK_BOOTLOADER.has(model.id) && src.source === "trezor-data");
+}
+
+/**
+ * The boot code `bootloader auto` means for listed version `v` of `model`, as
+ * bytes, every file checked against its pinned SHA-256 where it has one;
+ * `log(text, level)` hears what was fetched. A KeepKey's is its bootstrap,
+ * bootloader and variant, concatenated (what the emulator takes); a Model
+ * T's the bootloader its manifest names (`backend.bootloaderAuto`).
+ */
+export async function bootCode(model, v, backend, log = () => {}) {
+  if (model.vendor === "keepkey") {
+    const files = keepkeyBootFiles(v.label);
+    const parts = [];
+    for (const f of files) {
+      parts.push(await download(f));
+      log(`${f.label}: SHA-256 verified`, "info");
+    }
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      all.set(p, at);
+      at += p.length;
+    }
+    return all;
+  }
+  const f = trezorDataFile(await backend.bootloaderAuto(model.id, v.note));
+  const bytes = await download(f);
+  log(`${f.label}: the bootloader ${v.label} names (unverified: no published checksum)`, "warn");
+  return bytes;
 }
 
 /**
