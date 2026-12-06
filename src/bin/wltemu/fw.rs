@@ -10,8 +10,9 @@
 //!   or not; only the signed text is used.
 //! - GitHub releases (CatCard, OneKey): the API's per-asset `digest`; bytes
 //!   through the gh-release proxy.
-//! - Trezor: `releases.json`; no checksum is published, so these images are
-//!   **unverified**. The first download's SHA-256 is recorded beside it, so a
+//! - Trezor: `releases.json`, from Trezor's `trezor/data` GitHub repository
+//!   first and data.trezor.io as the fallback (lists and images); no checksum
+//!   is published, so these images are **unverified**. The first download's SHA-256 is recorded beside it, so a
 //!   cached copy that changes is still caught.
 //!
 //! Cache layout, under `$XDG_CACHE_HOME/wltemu/fw` (or `~/.cache/wltemu/fw`,
@@ -56,6 +57,8 @@ pub struct Entry {
     pub date: String,
     /// Where the bytes come from.
     pub url: String,
+    /// The same file elsewhere, tried in order when `url` fails.
+    pub mirrors: Vec<String>,
     /// The SHA-256 from a trusted list, or `None` (unverified).
     pub sha256: Option<String>,
     /// `edge`, `btc`, `pre`, `bootloader 1.8.0`...
@@ -101,7 +104,7 @@ impl Cache {
     fn list(
         &self,
         name: &str,
-        url: &str,
+        urls: &[String],
         headers: &[(&str, &str)],
         warn: &mut Vec<String>,
     ) -> Result<Vec<u8>, String> {
@@ -115,8 +118,8 @@ impl Cache {
         {
             return Ok(b);
         }
-        match http::get(url, headers) {
-            Ok(b) => {
+        match http::get_any(urls, headers) {
+            Ok((b, _)) => {
                 write_atomic(&path, &b)?;
                 Ok(b)
             }
@@ -164,14 +167,15 @@ fn coldcard_list(
         return Err("the pinned Coinkite key does not match its fingerprint".into());
     }
     let name = "coldcard-signatures.txt";
-    let raw = cache.list(name, sources::COLDCARD_SIGNATURES_URL, &[], warn)?;
+    let url = [sources::COLDCARD_SIGNATURES_URL.to_string()];
+    let raw = cache.list(name, &url, &[], warn)?;
     let text = match pgp::verify_clearsigned(&String::from_utf8_lossy(&raw), &key) {
         Ok(t) => t,
         Err(_) => {
             // A cached copy that no longer verifies is dropped and fetched
             // again, once; a fresh copy that fails is refused.
             let _ = std::fs::remove_file(cache.root.join("lists").join(name));
-            let raw = cache.list(name, sources::COLDCARD_SIGNATURES_URL, &[], warn)?;
+            let raw = cache.list(name, &url, &[], warn)?;
             pgp::verify_clearsigned(&String::from_utf8_lossy(&raw), &key).map_err(|e| {
                 format!("Coinkite's signed list failed its check, nothing from it is offered: {e}")
             })?
@@ -208,6 +212,7 @@ fn coldcard_list(
             file: file.into(),
             date: n.timestamp.get(..10).unwrap_or("").into(),
             url: sources::coldcard_image_url(&dir, file),
+            mirrors: Vec::new(),
             sha256: Some(sha.to_ascii_lowercase()),
             note: if edge { "edge".into() } else { String::new() },
         });
@@ -226,7 +231,7 @@ fn github_list(
     let name = format!("github-{}.json", repo.replace('/', "-"));
     let raw = cache.list(
         &name,
-        &sources::github_releases_url(repo),
+        &[sources::github_releases_url(repo)],
         &[("Accept", "application/vnd.github+json")],
         warn,
     )?;
@@ -284,6 +289,7 @@ fn github_list(
                     .unwrap_or("")
                     .into(),
                 url: sources::github_asset_url(repo, tag, an),
+                mirrors: Vec::new(),
                 sha256: Some(digest.to_ascii_lowercase()),
                 note: notes.join(" "),
             });
@@ -295,7 +301,7 @@ fn github_list(
 fn trezor_list(cache: &Cache, slug: &str, warn: &mut Vec<String>) -> Result<Vec<Entry>, String> {
     let raw = cache.list(
         &format!("trezor-{slug}.json"),
-        &sources::trezor_releases_url(slug),
+        &sources::trezor_releases_urls(slug),
         &[],
         warn,
     )?;
@@ -305,17 +311,41 @@ fn trezor_list(cache: &Cache, slug: &str, warn: &mut Vec<String>) -> Result<Vec<
     // page's too). `bootloader auto` reads it back from the note.
     Ok(sources::trezor_releases(&rel)
         .into_iter()
-        .map(|r| Entry {
-            source: "trezor".into(),
-            file: r.url.rsplit('/').next().unwrap_or(&r.url).into(),
-            date: String::new(),
-            url: sources::trezor_image_url(&r.url),
-            sha256: None,
-            note: format!("unverified; {}", r.note()),
-            factory: false,
-            version: r.version,
+        .map(|r| {
+            // GitHub's LFS host first, data.trezor.io as the fallback.
+            let [url, mirror] = sources::trezor_data_urls(&r.url);
+            Entry {
+                source: "trezor".into(),
+                file: r.url.rsplit('/').next().unwrap_or(&r.url).into(),
+                date: String::new(),
+                url,
+                mirrors: vec![mirror],
+                sha256: None,
+                note: format!("unverified; {}", r.note()),
+                factory: false,
+                version: r.version,
+            }
         })
         .collect())
+}
+
+/// The images one of the model's sources (an entry of its catalog
+/// `firmware`) lists.
+pub fn list_source(
+    cache: &Cache,
+    model: &Model,
+    src: &FirmwareSource,
+    warn: &mut Vec<String>,
+) -> Result<Vec<Entry>, String> {
+    match *src {
+        FirmwareSource::ColdcardArchive { .. } => coldcard_list(cache, model, warn),
+        FirmwareSource::GithubReleases {
+            label,
+            repo,
+            prefix,
+        } => github_list(cache, label, repo, prefix, warn),
+        FirmwareSource::TrezorData { slug } => trezor_list(cache, slug, warn),
+    }
 }
 
 /// Every image the model's sources list, vendor first. Sources that fail are
@@ -324,16 +354,7 @@ pub fn list(cache: &Cache, model: &Model, warn: &mut Vec<String>) -> Result<Vec<
     let mut out = Vec::new();
     let mut errors = Vec::new();
     for src in model.firmware {
-        let r = match *src {
-            FirmwareSource::ColdcardArchive { .. } => coldcard_list(cache, model, warn),
-            FirmwareSource::GithubReleases {
-                label,
-                repo,
-                prefix,
-            } => github_list(cache, label, repo, prefix, warn),
-            FirmwareSource::TrezorData { slug } => trezor_list(cache, slug, warn),
-        };
-        match r {
+        match list_source(cache, model, src, warn) {
             Ok(v) => out.extend(v),
             Err(e) => errors.push(e),
         }
@@ -392,7 +413,13 @@ pub fn fetch(cache: &Cache, e: &Entry) -> Result<(PathBuf, Vec<u8>), String> {
             None => {}
         }
     }
-    let b = http::get(&e.url, &[])?;
+    let urls: Vec<String> = std::iter::once(e.url.clone())
+        .chain(e.mirrors.iter().cloned())
+        .collect();
+    let (b, from) = http::get_any(&urls, &[])?;
+    if from > 0 {
+        eprintln!("{}: fetched from the mirror {}", e.file, urls[from]);
+    }
     let got = hex(&sha256(&b));
     if let Some(x) = &e.sha256
         && *x != got
@@ -407,6 +434,35 @@ pub fn fetch(cache: &Cache, e: &Entry) -> Result<(PathBuf, Vec<u8>), String> {
         write_atomic(&side, format!("{got}\n").as_bytes())?;
     }
     Ok((path, b))
+}
+
+/// `bootloader auto` for a published Trezor image: the stock bootloader the
+/// release's manifest names ([`sources::trezor_bootloader_auto`], the rule
+/// the browser build follows too), from Trezor's data tree (GitHub first,
+/// data.trezor.io as the fallback), cached and checked like an image
+/// (first-seen SHA-256: Trezor publishes no checksum for it).
+pub fn bootloader_auto(
+    cache: &Cache,
+    model: &Model,
+    image: &Entry,
+) -> Result<(Entry, Vec<u8>), String> {
+    let path = sources::trezor_bootloader_auto(model.internal, &image.note)
+        .map_err(|why| format!("{}: {why}", image.label()))?;
+    let v = sources::note_bootloader(&image.note).unwrap_or_default();
+    let [url, mirror] = sources::trezor_data_urls(&path);
+    let e = Entry {
+        source: "trezor".into(),
+        version: v.into(),
+        factory: false,
+        file: path.rsplit('/').next().unwrap_or(&path).to_string(),
+        date: String::new(),
+        url,
+        mirrors: vec![mirror],
+        sha256: None,
+        note: String::new(),
+    };
+    let (_, b) = fetch(cache, &e)?;
+    Ok((e, b))
 }
 
 fn model_arg(id: &str) -> Result<&'static Model, String> {
@@ -498,6 +554,7 @@ mod tests {
             file: file.into(),
             date: String::new(),
             url: String::new(),
+            mirrors: Vec::new(),
             sha256: None,
             note: String::new(),
         }

@@ -131,10 +131,9 @@ pub fn image_entry(
 
 /// The boot code a scenario's `bootloader` line asks for: `None` (the board
 /// chooses), a file (relative to the scenario), `none` (direct boot, an
-/// empty slice), or `auto`: the bootloader file data.trezor.io publishes for
-/// the version the image's manifest entry names (docs/firmware.md), cached
-/// and checked like an image (first-seen SHA-256: Trezor publishes no
-/// checksum for it either).
+/// empty slice), or `auto`: the bootloader file Trezor publishes for the
+/// version the image's manifest entry names ([`fw::bootloader_auto`],
+/// docs/firmware.md).
 pub fn bootloader(
     l: &Loaded,
     model: &str,
@@ -149,22 +148,7 @@ pub fn bootloader(
         "auto" => {
             let e = entry.ok_or("`bootloader auto` needs a published image (`image fw:...`)")?;
             let m = wltemu::catalog::model(model).ok_or("unknown model")?;
-            // The library's rule, which the browser build follows too.
-            let path = wltemu::firmware::sources::trezor_bootloader_auto(m.internal, &e.note)
-                .map_err(|why| format!("{}: {why}", e.label()))?;
-            let v = wltemu::firmware::sources::note_bootloader(&e.note).unwrap_or_default();
-            let file = path.rsplit('/').next().unwrap_or(&path).to_string();
-            let b = fw::Entry {
-                source: "trezor".into(),
-                version: v.into(),
-                factory: false,
-                url: format!("https://data.trezor.io/{path}"),
-                file,
-                date: String::new(),
-                sha256: None,
-                note: String::new(),
-            };
-            fw::fetch(cache, &b).map(|(_, bytes)| Some(bytes))
+            fw::bootloader_auto(cache, m, e).map(|(_, bytes)| Some(bytes))
         }
         path => {
             let p = if Path::new(path).is_absolute() {

@@ -10,7 +10,8 @@
 //!   from GitHub's releases API; the bytes come through `gh-release.tibane.net`,
 //!   a caching proxy that adds the CORS headers GitHub's file host leaves out.
 //!   The proxy is not trusted: a file that does not match the digest is refused.
-//! - Trezor: `data.trezor.io` answers browsers directly.
+//! - Trezor: the `trezor/data` GitHub repository (raw and LFS hosts), with
+//!   data.trezor.io as the fallback; no checksum is published.
 //!
 //! docs/firmware.md has the details.
 
@@ -39,9 +40,38 @@ pub fn coldcard_image_url(dir: &str, file: &str) -> String {
     format!("https://media.githubusercontent.com/media/{COLDCARD_ARCHIVE_REPO}/main/{dir}/{file}")
 }
 
+/// Trezor's own GitHub repository `trezor/data`, raw files: the same tree as
+/// data.trezor.io (manifests identical, checked 2026-12-05).
+pub const TREZOR_GH_RAW: &str = "https://raw.githubusercontent.com/trezor/data/master";
+
+/// `trezor/data` through GitHub's LFS host, which serves the images
+/// themselves (byte-identical to data.trezor.io's).
+pub const TREZOR_GH_MEDIA: &str = "https://media.githubusercontent.com/media/trezor/data/master";
+
 /// Trezor's release manifest for one model slug (`t1b1`, `t2t1`, ...).
 pub fn trezor_releases_url(slug: &str) -> String {
     format!("https://data.trezor.io/firmware/{slug}/releases.json")
+}
+
+/// Where a Trezor release manifest is read, in order: the `trezor/data`
+/// GitHub repository first, data.trezor.io as the fallback (docs/firmware.md,
+/// *Trezor fallback*; the web UI's order too).
+pub fn trezor_releases_urls(slug: &str) -> [String; 2] {
+    [
+        format!("{TREZOR_GH_RAW}/firmware/{slug}/releases.json"),
+        trezor_releases_url(slug),
+    ]
+}
+
+/// Where a file of Trezor's data tree (`firmware/t1b1/trezor-t1b1-1.14.3.bin`,
+/// `bootloader/t2t1/...`) is downloaded, in order: GitHub's LFS host first,
+/// data.trezor.io as the fallback.
+pub fn trezor_data_urls(path: &str) -> [String; 2] {
+    let path = path.trim_start_matches("data/");
+    [
+        format!("{TREZOR_GH_MEDIA}/{path}"),
+        format!("https://data.trezor.io/{path}"),
+    ]
 }
 
 /// A manifest entry's `url` field (`data/firmware/...`) as a full URL.
@@ -262,6 +292,19 @@ mod tests {
         assert_eq!(
             trezor_image_url("data/firmware/t1b1/trezor-t1b1-1.14.3.bin"),
             "https://data.trezor.io/firmware/t1b1/trezor-t1b1-1.14.3.bin"
+        );
+        let [gh, td] = trezor_data_urls("data/firmware/t1b1/trezor-t1b1-1.14.3.bin");
+        assert_eq!(
+            gh,
+            "https://media.githubusercontent.com/media/trezor/data/master/firmware/t1b1/trezor-t1b1-1.14.3.bin"
+        );
+        assert_eq!(
+            td,
+            trezor_image_url("data/firmware/t1b1/trezor-t1b1-1.14.3.bin")
+        );
+        assert_eq!(
+            trezor_releases_urls("t2t1")[0],
+            "https://raw.githubusercontent.com/trezor/data/master/firmware/t2t1/releases.json"
         );
     }
 }

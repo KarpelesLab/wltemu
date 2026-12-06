@@ -20,11 +20,12 @@ the bytes are not trusted. Checked on 2026-12-05.
 same `firmware/<slug>/releases.json` (identical for all six models, checked
 2026-12-05) and the same files in Git LFS
 (`media.githubusercontent.com/media/trezor/data/master/firmware/...`,
-byte-identical). The web UI uses it as the **primary** source for both the
-list and the download, with `data.trezor.io` as the fallback: some Chrome
-setups refuse the request to `data.trezor.io` (not reproduced; cause
-unknown), and GitHub's LFS host is the path the Coldcard archive already
-relies on.
+byte-identical). The web UI and the native fetcher both use it as the
+**primary** source for the list, the images and `bootloader auto`, with
+`data.trezor.io` as the fallback (`firmware::sources::trezor_releases_urls`,
+`trezor_data_urls`): some Chrome setups refuse the request to
+`data.trezor.io` (not reproduced; cause unknown), and GitHub's LFS host is
+the path the Coldcard archive already relies on.
 
 GitHub's release file host sends no CORS headers, so a page cannot read it;
 `gh-release.tibane.net` is a caching proxy that adds them. The archive's LFS
@@ -34,6 +35,9 @@ In the browser: `web/src/firmware/` (`pgp.ts` and `coinkite-key.ts` are
 catcard-mgr's, unchanged). In Rust: `src/firmware/sources.rs` has the URLs, and
 the native fetcher (`wltemu fw`, `src/bin/wltemu/fw.rs`, docs/automation.md)
 does the same checks, with `pgp.ts` ported to Rust (`src/bin/wltemu/pgp.rs`).
+Its HTTPS is [rsurl](https://crates.io/crates/rsurl) (`src/http.rs`, under
+the `cli` feature): `https://` only, redirects included, up to five, and
+the proxy from the environment (`https_proxy`, `no_proxy`, curl's rules).
 
 ## Coldcard
 
