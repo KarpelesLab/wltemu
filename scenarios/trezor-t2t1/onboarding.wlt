@@ -2,14 +2,21 @@
 #
 # wltemu is the host (`trezor` steps): `ResetDevice` (12 words, BIP-39);
 # the device's own screens are driven by touch: "Create wallet", the backup
-# intro, the 12 words on three pages (swiped), "hold to confirm", then the
-# backup check, where the device asks for word N among three answers: the
+# intro, the 12 words on swiped pages, "hold to confirm", then the backup
+# check, where the device asks for word N among three answers: the
 # scenario reads N and the three answers off the screen and taps the right
 # one. Checked by wltemu's own BIP-39/32: the words read are a valid
 # mnemonic and derive the address the device then reports.
 #
+# Releases before 2.6 (the older UI) show the words on four pages ("Recovery
+# seed: Write down these 12 words:", two words, then four, four and two
+# with "I wrote down all 12 words in order." and Hold to confirm), each
+# with an animated "Swipe" hint, so those pages never settle: the scenario
+# waits for the words instead. Their backup check ("Check seed: Select word
+# N of 12:") has its three answers lower on the screen, white on grey.
+#
 # The TFT's fonts are anti-aliased: a region is binarised against its own
-# background (dark text on the light answer buttons reads as ink), and
+# background (text on the grey answer buttons reads as ink), and
 # letters that touch in the bold face are learned as one glyph (`{ab}`).
 
 model      trezor-t2t1
@@ -31,37 +38,86 @@ trezor  expect EntropyRequest within 60s
 trezor  send   EntropyAck entropy=hex:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
 settle  500ms within 120s
 png     wallet-created.png
-# BACK UP, CONTINUE ("contains 12 words"), OK, I UNDERSTAND (2.6 and 2.7
-# have one screen fewer): until the first page of words ("1. ...").
-repeat  5
-  settle  500ms within 30s
-  break if region 0 45 215 105 ~ "1."
-  touch   172 207
-end
+touch   172 207                 # BACK UP
+# "Never make a digital copy ..." (before 2.8: OK, I UNDERSTAND; before
+# 2.6: "Caution", I understand), or 2.8's "contains 12 words" (CONTINUE).
+settle  500ms within 30s
+touch   172 207
+# Before 2.6 the words come next, under an animated hint that never
+# settles: a fixed time instead.
+run     1500ms
 
 env     WORDS ""
-append  WORDS region 0 45 215 105 words
-png     words-1.png
-swipe   120 180 120 40
-settle  500ms within 30s
-append  WORDS region 0 45 215 105 words
-png     words-2.png
-swipe   120 180 120 40
-settle  500ms within 30s
-append  WORDS region 0 45 215 105 words
-png     words-3.png
-btc     mnemonic "$WORDS" count 12
-touch   172 208 2500ms          # HOLD TO CONFIRM
-settle  500ms within 30s
-
-# Three questions for a 12-word backup.
-repeat  3
-  wait    region 0 30 240 28 ~ "of 12" within 30s
-  capture Q region 0 30 240 28
-  nth     W "$WORDS" $Q
-  png     check.png
-  tap-match $W region 16 82 208 32 region 16 138 208 32 region 16 194 208 32
+repeat  1                       # 2.6 and later
+  break if screen ~ "Swipe"
+  # 2.8 and later: OK, I UNDERSTAND first. Until the first page of words
+  # ("1. ...").
+  repeat  3
+    settle  500ms within 30s
+    break if region 0 45 215 105 ~ "1."
+    touch   172 207
+  end
+  append  WORDS region 0 45 215 105 words
+  png     words-1.png
+  swipe   120 180 120 40
   settle  500ms within 30s
+  append  WORDS region 0 45 215 105 words
+  png     words-2.png
+  swipe   120 180 120 40
+  settle  500ms within 30s
+  append  WORDS region 0 45 215 105 words
+  png     words-3.png
+  btc     mnemonic "$WORDS" count 12
+  touch   172 208 2500ms        # HOLD TO CONFIRM
+  settle  500ms within 30s
+  # Three questions for a 12-word backup.
+  repeat  3
+    wait    region 0 30 240 28 ~ "of 12" within 30s
+    capture Q region 0 30 240 28
+    nth     W "$WORDS" $Q
+    png     check.png
+    tap-match $W region 16 82 208 32 region 16 138 208 32 region 16 194 208 32
+    settle  500ms within 30s
+  end
+end
+repeat  1                       # before 2.6
+  break if not screen ~ "Swipe"
+  # Page 1: the title, "Write down these 12 words:", words 1 and 2.
+  wait    region 0 120 200 50 ~ "2" within 10s
+  run     500ms
+  append  WORDS region 0 120 200 50 words
+  png     words-1.png
+  swipe   120 180 120 40
+  wait    region 0 55 200 25 ~ "3" within 10s
+  run     500ms
+  append  WORDS region 0 55 200 108 words
+  png     words-2.png
+  swipe   120 180 120 40
+  wait    region 0 55 200 25 ~ "7" within 10s
+  run     500ms
+  append  WORDS region 0 55 200 108 words
+  png     words-3.png
+  swipe   120 180 120 40
+  # Words 11 and 12, then "I wrote down all 12 words in order." and Hold
+  # to confirm.
+  wait    region 0 55 200 25 ~ "11" within 10s
+  run     500ms
+  append  WORDS region 0 55 200 52 words
+  png     words-4.png
+  btc     mnemonic "$WORDS" count 12
+  touch   120 207 2500ms        # Hold to confirm
+  settle  500ms within 30s
+  # "Check seed: Select word N of 12:", the answers on three grey buttons
+  # (regions reaching the black panel on both sides, so the grey reads as
+  # background like the panel).
+  repeat  3
+    wait    region 0 55 240 25 ~ "of 12" within 30s
+    capture Q region 0 55 240 25 nospace   # "1 2": the gap in 12 is as wide as a space
+    nth     W "$WORDS" $Q
+    png     check.png
+    tap-match $W region 0 99 240 40 region 0 142 240 42 region 0 186 240 40
+    settle  500ms within 30s
+  end
 end
 # "You have finished verifying your wallet backup.", then "Your backup is
 # done.": CONTINUE on each until the device says Success.

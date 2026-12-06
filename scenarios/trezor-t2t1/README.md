@@ -60,12 +60,17 @@ wltemu matrix --scenario restore.wlt --model trezor-t2t1 \
   --jobs 4 --out /tmp/t2-matrix
 ```
 
-All five pass on 2.6.4 to 2.13.1; restore, passphrase and both signing
-scenarios on 2.1.8, 2.3.6, 2.4.3 and 2.5.3 too. Older releases draw other screens
-(the older UI before 2.6; a passphrase question and a passphrase-state
-exchange before 2.3): the scenarios follow them with `repeat 1` /
-`break if not <screen>` blocks, which act as an if. Not yet: onboarding
-before 2.6 (an animated "Swipe" hint on the backup pages, another flow).
+All five pass on 2.6.4 to 2.13.1, and on 2.1.8, 2.3.6, 2.4.3 and 2.5.3
+too. Older releases draw other screens (the older UI before 2.6; a
+passphrase question and a passphrase-state exchange before 2.3): the
+scenarios follow them with `repeat 1` / `break if not <screen>` blocks,
+which act as an if. Onboarding before 2.6 shows the words on four pages
+(two, four, four, two) under an animated "Swipe" hint, so they never
+settle: it waits for each page's first number instead, and reads the
+backup check ("Select word N of 12:", answers on grey buttons lower down)
+with regions that reach the black panel on both sides, so the grey is
+background; it reads the question `nospace`, as that face's "12" has a
+gap as wide as a space.
 The onboarding's backup check asks for a random word ("Select word N"): a
 font that has not met all ten digits of that bold face fails on `nth`
 until the missing one is learned from `final.png`.
@@ -107,4 +112,7 @@ matches "0 . 0009 BTC").
 Useful regions on 2.13.1: the title `0 0 240 30`; the body `0 60 240 110`;
 the confirm button `72 195 160 30`; the restore's "Type word N of 12"
 `0 15 240 35`; the onboarding's backup-check answers `16 82 208 32`,
-`16 138 208 32`, `16 194 208 32`.
+`16 138 208 32`, `16 194 208 32`. Before 2.6: the backup check's question
+`0 55 240 25` and answers `0 99 240 40`, `0 142 240 42`, `0 186 240 40`;
+the words, page 1 `0 120 200 50`, pages 2 and 3 `0 55 200 108`, page 4
+`0 55 200 52` (left of the page dots).
