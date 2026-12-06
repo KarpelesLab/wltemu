@@ -198,6 +198,18 @@ pub fn github_releases_url(repo: &str) -> String {
     format!("https://api.github.com/repos/{repo}/releases?per_page=100")
 }
 
+/// The OneKey Classic's stock bootloader is published only inside the
+/// `classic-boot` updater of release `classic/v3.0.0` (docs/wallets/onekey.md),
+/// an asset GitHub gives no `digest` for. `(repo, tag, asset, sha256)`: the
+/// SHA-256 recorded when it was first fetched (2026-12-06) stands in for
+/// the missing digest, so `bootloader auto` checks it like any listed image.
+pub const ONEKEY_CLASSIC_BOOT: (&str, &str, &str, &str) = (
+    "OneKeyHQ/firmware",
+    "classic/v3.0.0",
+    "classic-boot.2.0.0-0510-6d616dc.signed.bin",
+    "37992ee62eb67166ae53255fdd0fde0fdc4c210b2245ae7a66924246cc44a11b",
+);
+
 /// One release asset, through [`GH_RELEASE_PROXY`]. Check it against the
 /// release list's digest before use.
 pub fn github_asset_url(repo: &str, tag: &str, asset: &str) -> String {

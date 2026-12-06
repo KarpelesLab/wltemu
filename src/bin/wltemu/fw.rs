@@ -451,6 +451,9 @@ pub fn bootloader_auto(
     model: &Model,
     image: &Entry,
 ) -> Result<(Entry, Vec<u8>), String> {
+    if model.vendor == catalog::Vendor::OneKey {
+        return onekey_bootloader_auto(cache, model);
+    }
     let path = sources::trezor_bootloader_auto(model.internal, &image.note)
         .map_err(|why| format!("{}: {why}", image.label()))?;
     let v = sources::note_bootloader(&image.note).unwrap_or_default();
@@ -464,6 +467,33 @@ pub fn bootloader_auto(
         url,
         mirrors: vec![mirror],
         sha256: None,
+        note: String::new(),
+    };
+    let (_, b) = fetch(cache, &e)?;
+    Ok((e, b))
+}
+
+/// `bootloader auto` on a OneKey: the Classic's stock bootloader, from the
+/// one updater that carries it ([`sources::ONEKEY_CLASSIC_BOOT`], checked
+/// against its pinned SHA-256). The 1S's image carries its own; the Touch
+/// and Pro bootloaders are separate releases with no rule yet.
+fn onekey_bootloader_auto(cache: &Cache, model: &Model) -> Result<(Entry, Vec<u8>), String> {
+    if model.internal != "classic" {
+        return Err(format!(
+            "{}: no `bootloader auto` rule for this model",
+            model.id
+        ));
+    }
+    let (repo, tag, asset, sha) = sources::ONEKEY_CLASSIC_BOOT;
+    let e = Entry {
+        source: "onekey".into(),
+        version: "2.0.0".into(),
+        factory: false,
+        file: asset.into(),
+        date: String::new(),
+        url: sources::github_asset_url(repo, tag, asset),
+        mirrors: Vec::new(),
+        sha256: Some(sha.into()),
         note: String::new(),
     };
     let (_, b) = fetch(cache, &e)?;

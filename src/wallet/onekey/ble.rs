@@ -31,6 +31,7 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
+use alloc::vec;
 use alloc::vec::Vec;
 
 use rsemu::bus::uart::{LinkEnd, Side, links};
@@ -91,17 +92,42 @@ impl State {
             let (body, check) = frame.split_at(frame.len() - 1);
             if xor(body) == check[0] {
                 let payload = frame[4..frame.len() - 1].to_vec();
+                let reply = answer(&payload);
                 if self.log.len() < 4096 {
                     self.log.push(payload);
                 }
-                if let Some(answer) = self.scripted.pop_front() {
-                    self.tx.extend(answer);
+                if let Some(scripted) = self.scripted.pop_front() {
+                    self.tx.extend(scripted);
+                } else if let Some(reply) = reply {
+                    self.tx.extend(self::frame(&reply));
                 }
                 self.rx.drain(..4 + len);
             } else {
                 self.rx.drain(..2);
             }
         }
+    }
+}
+
+/// The version string the model reports [?]: the co-processor's real
+/// version is not known. The 1S application holds "1.5.1" and "1.5.3"
+/// beside its "Please update BLE"; 1.5.3 is the newest it names.
+pub const VERSION: &str = "1.5.3";
+
+/// The model's answer to a request (`CMD LEN ARG..`), as a payload.
+///
+/// Requests carry `CMD LEN ARG..` and so do answers: the 1S application
+/// reads an answer's byte 4 as its command, byte 5 as the length of what
+/// follows (docs/wallets/onekey.md, *BLE co-processor*).
+fn answer(request: &[u8]) -> Option<Vec<u8>> {
+    match request {
+        // Get version: the version string, at most 14 bytes.
+        [0x06, 0x01, 0x01] => {
+            let mut a = vec![0x06, VERSION.len() as u8];
+            a.extend_from_slice(VERSION.as_bytes());
+            Some(a)
+        }
+        _ => None,
     }
 }
 
@@ -300,5 +326,22 @@ mod tests {
         s.rx.extend_from_slice(&frame(&[0x05, 0x01, 0x01])[1..]);
         s.frames();
         assert_eq!(s.log, [vec![0x05, 0x01, 0x01]]);
+    }
+
+    #[test]
+    fn the_version_request_is_answered_with_the_version() {
+        let mut s = State::default();
+        s.rx.extend_from_slice(&frame(&[0x06, 0x01, 0x01]));
+        s.frames();
+        let tx: Vec<u8> = s.tx.iter().copied().collect();
+        // 5A A5, LEN = CMD + LEN + "1.5.3" + XOR, then CMD 06, LEN 05.
+        assert_eq!(&tx[..6], &[0x5A, 0xA5, 0x00, 0x08, 0x06, 0x05]);
+        assert_eq!(&tx[6..11], VERSION.as_bytes());
+        assert_eq!(tx[11], xor(&tx[..11]));
+        // Requests the model does not know get no answer.
+        let mut s = State::default();
+        s.rx.extend_from_slice(&frame(&[0x04, 0x01, 0x01]));
+        s.frames();
+        assert!(s.tx.is_empty());
     }
 }

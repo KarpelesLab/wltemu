@@ -216,6 +216,13 @@ const H7: Board = Board {
             replace: "  param lcd-height = 800",
             why: "the Touch and Pro panels are 480 x 800",
         },
+        // The application and bootloader keep frame buffers at 0xD0000000
+        // (SDNE1): an SDRAM on bank 2. Its size is not known [?].
+        Edit {
+            find: "  param sdram2 = 0",
+            replace: "  param sdram2 = 32M",
+            why: "SDRAM on SDNE1 (0xD0000000) [?]",
+        },
     ],
     wiring: include_str!("../../machines/onekey-h7.board"),
     flash: 2 << 20,
@@ -549,6 +556,21 @@ impl OneKey {
         mem.read(u64::from(addr), Width::U32, MemAttrs::DEBUG)
             .ok()
             .map(|v| v as u32)
+    }
+
+    /// Bring-up: a privileged data write of a 32-bit word into the MCU's
+    /// address space, as a debugger's would be (side effects included).
+    /// `false` where nothing takes it.
+    pub fn poke32(&self, addr: u32, value: u32) -> bool {
+        use rsemu::core::space::MemAttrs;
+        use rsemu::core::value::Width;
+        let Some(mem) = self.machine.space("mem") else {
+            return false;
+        };
+        let mut attrs = MemAttrs::DEFAULT;
+        attrs.privileged = true;
+        mem.write(u64::from(addr), Width::U32, u64::from(value), attrs)
+            .is_ok()
     }
 
     /// What the firmware wrote to each USART character port since the last
