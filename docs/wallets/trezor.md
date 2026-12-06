@@ -13,7 +13,7 @@ Every hardware fact below is `[?]` until a source is cited here.
 |---|---|---|---|---|---|
 | T1B1 | Model One | STM32F205 (RET6, later RGT6 [?]), 1 MiB of flash in use, 120 MHz | — | 128×64 OLED, SSD1306 command set, 4-wire SPI | 2 buttons |
 | T2T1 | Model T | STM32F427VI (Cortex-M4F) | — | 240×240 TFT (ST7789V-class, 8080 via FMC) | capacitive touch (FT6206-class), microSD |
-| T2B1 | Safe 3 rev. A | STM32F4-class | OPTIGA Trust M | 128×64 OLED | 2 buttons |
+| T2B1 | Safe 3 rev. A | STM32F42x/F43x-class (F427 [?]), the Model T's layout | OPTIGA Trust M [?] (0x30 on I2C2) | 128×64 OLED on SPI4, SSD1306-class [?] | 2 buttons |
 | T3B1 | Safe 3 rev. B | STM32U5 with the crypto blocks (U585 [?]), TrustZone on | OPTIGA Trust M [?] (0x30 on I2C1) | 128×64 OLED on SPI1, SSD1306-class [?] | 2 buttons |
 | T3T1 | Safe 5 | as the T3B1 | OPTIGA Trust M [?] (0x30 on I2C3) | 240×240 TFT, ST7789V-class [?], 8080 via FSMC | touch (FT6x06-class [?], 0x38 on I2C1), haptic |
 | T3W1 | Safe 7 | STM32U5-class | OPTIGA Trust M + TROPIC01 | colour, touch | touch, BLE, battery, wireless charging |
@@ -502,7 +502,7 @@ Model T's five, native, each on its stock bootloader (`bootloader auto`).
 |---|---|---|---|---|---|---|
 | Safe 5 | 2.11.1, 2.12.5, 2.13.1 | **pass** (2 min) | **pass** (2.5 min) | **pass** (2.7 min) | **pass** (2.7 min) | **pass** (2.9 min) |
 | Safe 3 | 2.12.5, 2.13.1 | **pass** (0.7 min) | **pass** (4.2 min) | **pass** (4.1 min) | **pass** (4 min) | **pass** (4.2 min) |
-| Safe 3 | 2.8.10, 2.10.0 | fail: the screen stays dark (below) | | | | |
+| Safe 3 | 2.8.10, 2.10.0 (bootloader 2.1.10) | **pass** (2.3–3 min) | **pass** (10–11 min) | **pass** (10–11 min) | **pass** (10–11 min) | **pass** (10–11 min) |
 
 What differs between releases: 2.12 shows page dots beside the Safe 3's
 first word line and titles its check "SELECT WORD N OF 12:"; its total
@@ -519,13 +519,48 @@ Older releases:
 - **Safe 3 2.8.10–2.10.0** run on their bootloader 2.1.10, which reads the
   RNG first thing without setting it up (it spins on `RNG_SR.DRDY` at
   `0x520C0804`): the boardloader must leave it clocked and enabled, and our
-  stand-in now does [?]. Past that, 2.1.10 verifies and starts the firmware
-  (2.10.0 enumerates on USB by 20 s of virtual time), but neither of them
-  ever configures the display: SPI1 and GPIOG stay at their reset values
-  (GPIOG unclocked), so the boardloader also brings the OLED up (its pins,
-  VDDIO2 for port G, SPI1, the panel's initialisation) and leaves it to them
-  [?]. That hand-off is not established; the screen stays dark. 2.8.3–2.8.9
-  name bootloader 2.1.8, not published.
+  stand-in does [?]. Past that, 2.1.10 verifies and starts the firmware,
+  and the firmware never sets up the display either (below, *The display
+  hand-off*). With both in the stand-in, all five scenarios pass on 2.8.10
+  and 2.10.0. 2.8.3–2.8.9 name bootloader 2.1.8, not published.
+
+#### The display hand-off (Safe 3 rev. B, 2.8.10–2.10.0)
+
+Found black-box on 2026-12-06 by comparing what 2.12.5/2.13.1 and 2.10.0
+leave in the registers (`WLTEMU_PEEK`) and send to the panel (an SPI tap,
+`WLTEMU_SPI=spi1`, which prints every burst on the bus's chip select 0):
+
+- 2.10.0 writes SPI1 41 times and then reads it 3.4 million times in 8 s:
+  SPI1 is not clocked (`RCC_APB2ENR` = 0), so its writes are lost and the
+  status it polls never changes. It sets `PWR_SVMCR.IO2SV` itself, but
+  never configures PG2/PG4 (SCK, MOSI), PG5, PG8 or PC8 (D/C): port G and
+  PC8 stay at their reset values.
+- 2.12.5 and 2.13.1 clock SPI1, configure those pins (PG2/PG4 on AF5,
+  PG5/PG8 outputs driven high, PC8 an output), leave `SPI1_CFG1` =
+  `0x30070007` and `CFG2` = `0x20420000`, and send the panel, before their
+  first frame, 25 command bytes: `AE D5 80 A8 3F D3 00 40 8D 14 20 00 A1 C8
+  DA 12 81 CF D9 F1 DB 40 A4 A6 AF` (display off; clock; multiplex 64;
+  offset 0; start line 0; charge pump on; **horizontal addressing**;
+  **segment remap and COM scan remapped**; COM pins; contrast; pre-charge;
+  VCOMH; display on: SSD1306 rev 1.1 §9–§10). Each frame is then `00 10 40`
+  and 8 × 128 bytes.
+- 2.10.0 sends only `00 10 40` and the 1024 bytes. With SPI1 merely clocked
+  the panel stays off; with display-on alone it draws in page mode, one
+  page; with horizontal addressing too, the picture is turned 180°; with
+  the remaps as well, it is right. So it relies on all 25 bytes having been
+  sent before it.
+
+The stand-in (`t3::HANDOFF_T3B1`, `t3::OLED_INIT`) leaves exactly that:
+the clocks, the pins, SPI1's configuration, and the 25 bytes sent with D/C
+low. That the real boardloader sends the same sequence is an inference
+[?] (it is what the same vendor's later firmware sends), not an
+observation. 2.12 and later redo it themselves.
+
+Bring-up knobs used here (native builds): `WLTEMU_PEEK=<hex>,...` adds
+the 32-bit words at those addresses to every diagnostics line (a debugger's
+read: no side effects), and `WLTEMU_SPI=<bus>` prints every burst on that
+transactional SPI bus's chip select 0 (`trezor/tap.rs`, `SpiLog`), both on
+every Trezor board.
 
 **No THP**: 2.13.1 on both answers a plain `Initialize` (wire id 0, `?##`
 framing on 64-byte reports) with `Features`, as the Model T does; nothing
@@ -614,6 +649,98 @@ rsemu 0.0.27 places the U5's I2C1–4, SPI1–3, OTG_FS, GPDMA1's request lines
 The OPTIGA is rsemu's model, minted from the machine seed; the firmware
 provisions what it needs on it at first boot (above).
 
+## Safe 3 rev. A (T2B1)
+
+`machines/trezor-t2b1.board` on rsemu's `stm32f427`; `src/wallet/trezor/t2b1.rs`
+(the Model T's flash layout from `t2.rs`, the shared OLED initialisation from
+`t3.rs`), `tests/trezor_t2t1.rs`. Status in the catalog: **Runs**. Learned
+black-box from firmware 2.13.1 and bootloaders 2.1.18 and 2.1.4 on
+2026-12-06.
+
+### Boot
+
+As the Model T's (*Model T, Boot*): the bootloader (`TRZB`, tag `T2B1`,
+header 0x400) in sector 5 at `0x08020000`, the firmware's vendor header
+(0x200 bytes) at `0x08040000`, its vector table at `0x08040600` after the
+`TRZF` header, the image past 768 KiB at `0x08120000`; our boardloader
+stand-in in sector 0. The bootloader's reset vector (`0x0802F5F1` in
+2.1.18) and the firmware's (`0x08051655` in 2.13.1) fall in their code
+with these bases, and 2.1.18 verifies and starts 2.13.1 placed so.
+
+The stand-in leaves (`t2b1::handoff`): the Model T's clock tree, the
+GPIO, CCM and RNG clocks, the RNG running, the FPU on; the OLED's pins and
+SPI4 as 2.13.1 leaves them, and the 25-byte panel initialisation the Safe
+3 rev. B's firmware sends (2.13.1 here sends the same bytes: `WLTEMU_SPI`
+with SPI4 made transactional for the observation), with D/C low and the
+select down; then SysTick at 1 ms. Bootloader 2.1.18 needs none of the
+display part. **Bootloader 2.1.4** (named by 2.6.3–2.8.0) needs both:
+
+- it never sets up the display (SPI4 unclocked, its pins at reset) and
+  polls SPI4 for good (9 million reads in 3 s); with the OLED left up it
+  draws;
+- it then waits in a loop touching no peripheral for good; with SysTick
+  left running (1 ms) it goes on and starts the firmware. So the
+  boardloader presumably leaves SysTick running [?].
+
+### Board facts and how each was established
+
+Black-box, from the published images running here: the registers they
+leave programmed (`WLTEMU_PEEK`), what they draw, and what stops them when
+a part is missing. Addresses and alternate functions are RM0090's and the
+STM32F427 datasheet's.
+
+| fact | evidence |
+|---|---|
+| An STM32 **F42x/F43x** (F427 here [?]) | the initial SP in CCM RAM (`0x10002800`); SPI4 and OTG HS in use; 2.13.1 programs `RCC_PLLCFGR = 0x2F415A04`, the Model T's 180 MHz (from an 8 MHz HSE, as there); an F401/F411 has SPI4 but no CCM or OTG HS, an F405/F407 no SPI4 |
+| Display on **SPI4**: PE2 (SCK), PE6 (MOSI), AF5; master, PCLK/16 | GPIOE `MODER = 0x2120`, `AFRL = 0x05000500`; `SPI4_CR1 = 0x15C`, `CR2 = 0x4` |
+| OLED select on **PE4**, D/C on **PD0**, RESET on **PD1** [?] | PE4, PD0, PD1 are the outputs the firmware drives around its transfers (`ODR`: PE4 high, PD1 high between them); with D/C on PD0 every screen reads with the SSD1306 command set |
+| The OLED: SSD1306-class [?], 128×64, mounted turned (A1, C8) | the command set fits, the 25-byte initialisation above; the part is not read off a board |
+| OPTIGA at **0x30 on I2C2**: PB10 (SCL), PB11 (SDA), AF4, open drain | GPIOB `AFRH = 0x00004400`, `OTYPER` bits 10/11; I2C2 the only I2C clocked; with nothing there the firmware stops on "Cannot initialize optiga" |
+| PD9: an output driven high once the OPTIGA is up | its reset or supply [?]; not wired |
+| Buttons on **PC10** (left) and **PE15** (right), to ground [?] | inputs with pull-ups (`PUPDR`); floating, the bootloader stays in its menu ("CONNECT"); right moves on in every scenario screen, both together select |
+| USB on **OTG HS** (`1209:53C1`) | the shared host on the machine's `usbhs` enumerates it; `Features` says model "Safe 3", internal_model `T2B1` |
+| PC6 on AF3 with TIM8 clocked | a PWM (TIM8_CH1), function unknown [?] |
+
+The I2C link is the MCU file's `transactional` one here (an edit of
+`i2clink`), so the board's OPTIGA tap (`trezor/tap.rs`: the rsemu#155
+stop-gap) sits on the named bus `i2c2`.
+
+### What runs (rsemu 0.0.27, 2026-12-06)
+
+| firmware | bootloader | result |
+|---|---|---|
+| 2.11.1, 2.12.5, 2.13.1 | 2.1.16, 2.1.18 | lock screen ("Trezor Safe 3"), USB configured, the wire protocol |
+| 2.8.7 – 2.10.0 | 2.1.8 named, not published (404) | on 2.1.16 instead: "Incompatible embedded bootloader" (as on the Safe 5) |
+| 2.6.3 – 2.8.0 | 2.1.4 | the bootloader draws and starts the firmware; the firmware stops on "optiga_random_buffer failed": **rsemu#182** (below) |
+
+Scenarios (`scenarios/trezor-t2b1/`: the rev. B's five, the model and
+font renamed; the font is a copy of `trezor-t3b1.glyphs`, the OLED's
+pictures being the same bitmaps):
+
+| firmware | bootloader | onboarding | restore | passphrase | sign-message | sign-btc |
+|---|---|---|---|---|---|---|
+| 2.11.1, 2.12.5, 2.13.1 | 2.1.16 / 2.1.18 | **pass** (27–31 s virtual) | **pass** (172 s) | **pass** (173 s) | **pass** (175 s) | **pass** (176–178 s) |
+| 2.6.3 – 2.8.0 | 2.1.4 | blocked: rsemu#182 | | | | |
+| 2.8.7 – 2.10.0 | 2.1.8 (unpublished) | not runnable | | | | |
+
+(`wltemu script`, rsemu 0.0.27, `seed 1`, 2026-12-06; 15 runs in parallel,
+3–12 min of host time each.) What the scenarios found about the emulation:
+nothing new beyond rsemu#182; the OPTIGA (through the rsemu#155 tap), USB
+on OTG HS, flash storage and the OLED behaved as the firmware and the host
+expect.
+
+**rsemu#182** (filed 2026-12-06): on the transactional I2C link, rsemu's
+`st.i2c` (v1) ignores `CR1.POS`, so RM0090's two-byte receive (POS and
+ACK, address, clear ADDR, clear ACK, wait for BTF, STOP, read DR twice)
+ends after one byte and `BTF` never sets. Found with the OPTIGA tap: on
+2.13.1 every read of the part's `DATA_REG_LEN` (register 0x81, 2 bytes)
+returns one byte, 11 times over, before the firmware goes on without it;
+2.6.3–2.8.0 give up. Reproduced by driving I2C2 from the host (the issue
+has the sequence); on the `wired` link the same firmware reads both bytes
+and goes on, to stop on "derive_key_set failed", the rsemu#155 that the
+tap cannot fix up on that link. So 2.6.3–2.8.0 wait for #182 (or for #155
+to be released, which would allow the wired link).
+
 ## rsemu work
 
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
@@ -623,6 +750,8 @@ provisions what it needs on it at first boot (above).
 - Model One: rsemu#157 (`dwc2` `DCTL` reset value on the F2/F4), a
   stop-gap in `t1.rs` until it is released.
 - Model T 2.5.x colours: rsemu#150 (`RAMCTRL.ENDIAN`), in 0.0.27.
+- Safe 3 rev. A: rsemu#182 (`st.i2c` v1 ignores `POS` on the
+  transactional link; 2.6.3–2.8.0 blocked), open.
 - Done, in 0.0.25: Model One rsemu#94, #96, #98, #107; Model T #101, #102,
   #99 (TE), #116; the TrustZone-enabled U585 #117.
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
@@ -656,19 +785,24 @@ provisions what it needs on it at first boot (above).
   fitted (Features says `sd_card_present: true`); the Safe 3's OLED
   controller part and its reset/supply pins; whether releases after 2.13.1
   need THP. Every `[?]` in their board files.
-- Safe 3 rev. A MCU part (inventory below: an STM32F4 with CCM RAM).
+- Safe 3 rev. A: the exact MCU part (an F42x/F43x), the OLED controller,
+  PE4/PD0/PD1 and the buttons against a board, PD9 and PC6's functions,
+  whether the boardloader leaves SysTick running (bootloader 2.1.4 needs
+  it, *Safe 3 rev. A, Boot*) and sends the panel the same 25 bytes as the
+  firmware.
 - Safe 7 MCU part, display resolution, BLE part; its secure-monitor image.
 
-## Safe 3 rev. A (T2B1) and Safe 7 (T3W1): inventory (2026-12-06)
+## Safe 7 (T3W1): inventory (2026-12-06)
 
-No board yet. What the published 2.13.1 images show, read as data:
+No board yet. What the published 2.13.1 image shows, read as data (the
+Safe 3 rev. A's column, from the same day, before its board was built):
 
 | | Safe 3 rev. A (T2B1) | Safe 7 (T3W1) |
 |---|---|---|
 | image | `TRZV` + `TRZF` (code at +0x600), model tag `T2B1`, 1.5 MiB | `TRZV` + `TRZF`, then at +0x800 a `TSEC` image tagged `T3W1` (a secure monitor [?]) with its own `TRZV`/`TRZF` further on (+0x3094, +0x9DBEC); 2.3 MiB |
 | MCU | an **STM32F4 with CCM RAM** (initial SP `0x10002800`; RCC `0x40023800` and the flash interface `0x40023C00` among its literals; reset vector `0x08051655`, so the firmware runs from `0x0804xxxx` as on the Model T); F427/F429 like the Model T [?] | an **STM32U5-class** part: RCC at `0x46020C00` and its Secure alias `0x56020C00` among the most used literals, both Non-secure (`0x4xxxxxxx`) and Secure (`0x5xxxxxxx`) peripheral aliases; which U5 (the U5G with its larger SRAM and display blocks?) is not settled [?] |
 | bootloader | published: `bootloader-t2b1-2.1.16.bin`, `-2.1.18.bin` answer at data.trezor.io | `bootloader-t3w1-2.1.17.bin` (what the manifest names): 404, not published |
-| can it boot here | likely, as a Model T board variant: the F4 machine, the OLED (on SPI, as the Model One's? not established) and an OPTIGA on I2C [?]. Not attempted | not without a bootloader: direct boot would also have to stand in for the secure monitor's hand-off. TROPIC01 and BLE parts on top |
+| can it boot here | yes: built the same day (*Safe 3 rev. A (T2B1)* above): the F4 machine, the OLED on SPI4, the OPTIGA on I2C2 | not without a bootloader: direct boot would also have to stand in for the secure monitor's hand-off. TROPIC01 and BLE parts on top |
 
 ## Wire protocol
 

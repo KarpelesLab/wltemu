@@ -41,9 +41,9 @@ The four scenarios:
 |---|---|---|---|---|---|
 | Trezor Model One (T1B1) | **runs** (native, all 38 releases) | **runs** (native, 1.6.0 – 1.14.3) | **runs** (native, 1.6.0 – 1.14.3) | **runs** (native: transaction 1.6.0 – 1.14.3, message on all 38) | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with BIP-39/32/script verification from outscript, offline. Before 1.6.0 no native segwit (the scenarios' BIP-84 steps) |
 | Trezor Model T (T2T1) | **runs** (native, 2.1.8 – 2.13.1) | **runs** (native: the device's multi-tap keyboard; 2.1.8 – 2.13.1) | **runs** (native, 2.1.8 – 2.13.1) | **runs** (native: transaction and message, 2.1.8 – 2.13.1) | — |
-| Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: an STM32F4 like the Model T's, OLED, OPTIGA (inventory in docs/wallets/trezor.md); its bootloaders are published |
+| Trezor Safe 3 rev. A (T2B1) | **runs** (native, 2.11.1 – 2.13.1) | **runs** (native: the carousel keyboard) | **runs** (native) | **runs** (native: transaction and message) | 2.6.3 – 2.8.0 boot on bootloader 2.1.4 and stop on the OPTIGA (rsemu#182); 2.8.7 – 2.10.0 need bootloader 2.1.8 (unpublished) |
 | Trezor Safe 5 (T3T1) | **runs** (native, 2.11.1 – 2.13.1) | **runs** (native: the multi-tap keyboard) | **runs** (native) | **runs** (native: transaction and message) | — older releases need unpublished bootloaders (2.1.6 – 2.1.10) |
-| Trezor Safe 3 rev. B (T3B1) | **runs** (native, 2.12.5 – 2.13.1) | **runs** (native: the carousel keyboard) | **runs** (native) | **runs** (native: transaction and message) | 2.8.10 – 2.10.0 run on bootloader 2.1.10 with the screen dark (the boardloader's display hand-off is not established); 2.8.3 – 2.8.9 need bootloader 2.1.8 (unpublished) |
+| Trezor Safe 3 rev. B (T3B1) | **runs** (native, 2.8.10, 2.10.0, 2.12.5, 2.13.1) | **runs** (native: the carousel keyboard) | **runs** (native) | **runs** (native: transaction and message) | 2.8.10 – 2.10.0 on bootloader 2.1.10, the OLED left up by the boardloader stand-in; 2.8.3 – 2.8.9 need bootloader 2.1.8 (unpublished) |
 | Trezor Safe 7 (T3W1) | — | — | — | — | no board: its bootloader is not published; a secure-monitor image; TROPIC01, BLE |
 | Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN (scenarios/coldcard-mk3/README.md) |
 | Coldcard Mk4 / Mk5 | runs to the quiz (rsemu master: the 12 words read off the OLED, valid BIP-39, quiz passed) | runs to the last word | runs to the restore | runs to the restore | on 0.0.27 the boot stops at the PSRAM (rsemu#154, fixed on master); on master the seed cannot be saved (the L4+ AES, rsemu#179) and the card test fails (rsemu#177), so the unit ships without a bag; NFC tap works (`nfc tap`, rsemu#176 stop-gap). `scenarios/coldcard-mk4/README.md` |
@@ -100,9 +100,10 @@ schema lacks; the scenarios follow both (`repeat 1` / `break if not ...`
 as an if). Results across releases: docs/wallets/trezor.md, *Model T
 scenarios*.
 
-## Trezor Safe 5 (T3T1) and Safe 3 rev. B (T3B1): runnable
+## Trezor Safe 5 (T3T1) and Safe 3 rev. A/B (T2B1, T3B1): runnable
 
-`scenarios/trezor-t3t1/` and `scenarios/trezor-t3b1/` (READMEs there), the
+`scenarios/trezor-t3t1/`, `scenarios/trezor-t3b1/` and `scenarios/trezor-t2b1/`
+(READMEs there; the rev. A's are the rev. B's, renamed: the same UI), the
 five scenarios of the Model T, native: wltemu is the host (`trezor` steps;
 2.13.1 speaks the plain wire protocol, no THP), each on its stock
 bootloader (`bootloader auto`), checked by wltemu's own BIP-39/32, script
