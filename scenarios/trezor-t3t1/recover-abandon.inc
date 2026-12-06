@@ -1,0 +1,57 @@
+# Trezor Safe 5: restore "abandon x11 about" (the BIP-39 test vector) on
+# the device's own multi-tap keyboard, natively: wltemu is the host
+# (`trezor` steps), each word asked for ("Word N of 12") is read off the
+# screen, its first four letters typed (BIP-39 words are unique in them)
+# and the suggestion above the keyboard taken. Shared by the scenarios that
+# need a known seed.
+
+model      trezor-t3t1
+image      fw:2.13.1
+bootloader auto
+font       trezor-t3t1.glyphs
+seed       1
+
+env     MNEMONIC "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+
+wait    screen lit  within 20s
+run     3s
+trezor  start
+trezor  send   Initialize
+trezor  expect Features initialized=false within 30s
+trezor  send   RecoveryDevice word_count=12 label=wltemu enforce_wordlist=true
+settle  500ms within 30s
+touch   120 228                 # the terms: Tap to continue
+settle  500ms within 30s
+touch   60 78                   # "Select the number of words": 12
+settle  500ms within 30s
+touch   120 228                 # "Enter each word of your wallet backup in order"
+repeat  12
+  wait    region 30 10 180 30 ~ "of 12" within 60s
+  settle  300ms within 10s      # a tap during the fade-in is lost
+  capture Q region 30 10 180 30
+  nth     W "$MNEMONIC" $Q
+  prefix  W4 $W 4
+  multitap $W4 abc=40,82 def=120,82 ghi=200,82 jkl=40,147 mno=120,147 pqr=200,147 stu=40,212 vwx=120,212 yz=200,212
+  run     300ms
+  touch   170 28                # the suggestion: the word typed
+  settle  300ms within 30s
+  # That tap completes the word in a green box (with a check mark); a
+  # second one takes it.
+  repeat  3
+    run     300ms
+    break if not region 70 16 130 24 ~ "$W"
+    touch   150 28
+    settle  500ms within 30s
+  end
+end
+png     words-entered.png
+# "Wallet recovered": tap on until the device says Success.
+repeat  4
+  settle  500ms within 120s
+  break if trezor received Success
+  png     after-recovery.png
+  touch   120 228
+end
+trezor  expect Success within 120s
+trezor  send   Initialize
+trezor  expect Features initialized=true label=wltemu within 30s
