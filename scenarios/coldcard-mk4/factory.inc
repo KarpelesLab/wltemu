@@ -4,9 +4,10 @@
 #
 # DRAFT. On rsemu 0.0.27 the boot stops at the PSRAM on the second boot
 # (rsemu#154). With that and the SysTick reference (rsemu#163) fixed in a
-# local copy of rsemu, the first five steps below were run on 2026-12-06
-# (v5.4.5 image, Mk4 board): "Selftest / All on?", "All off?", and the
-# PSRAM test's progress bar are what the unit shows. The rest is written
+# local copy of rsemu, the steps up to the NFC one were run on 2026-12-06
+# (v5.4.5 image, Mk4 board): "Selftest / All on?", "All off?", the PSRAM
+# test's progress bar, then the NFC step's tap-a-phone animation, where it
+# waits. The rest is written
 # from coldcard-emu BOOT-SEQUENCE.md §7 (the self-test's order, measured on
 # its emulator) and the menu map (hw-reference
 # menu-map-mk4-mk5-q1-v5.6.2.md, B0/B1), and has not been run.

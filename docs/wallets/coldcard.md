@@ -179,7 +179,11 @@ rsemu 0.0.27, as of 2026-12-06:
   virtual time after reset. This is factory mode (blank bag number, RDP 0;
   coldcard-emu `FIRMWARE-STARTUP.md` §2), the expected screen for a unit
   that has not been through the factory. v5.6.3 on the Mk5 board does the
-  same, at the Mk5's lower contrast.
+  same, at the Mk5's lower contrast. Driven with the numpad (`ok` twice) the
+  self-test passes "All on?", "All off?" and the PSRAM test (about 65 s of
+  virtual time), sets up the NFC tag, and stops on the NFC step's "tap a
+  phone" animation, about 85 s after reset: that step needs an RF tap, which
+  wltemu cannot give yet (NFC_ED below).
 - Two more rsemu gaps on that path, both worked around in wltemu with
   STOP-GAPs that name **rsemu#158**: the bootloader hashes 0x28 bytes of
   option bytes at `0x1FFF7800`/`0x1FFFF800` into its world digest (RM0432's
@@ -246,11 +250,14 @@ rsemu 0.0.27, as of 2026-12-06:
   SPI and ST7789 work since 0.0.24; wltemu changed nothing for it.
   `tests/coldcard_q1.rs` now checks that every pixel is in the amber hue.
 - **Past rsemu#154 and #163 (local copy):** the bootloader verifies and hands
-  over, and the firmware draws its status bar (the grey divider and the
-  USB-power plug icon at the right), then stays on the bootloader's "..."
-  with SysTick, PendSV and SPI1 DMA running and the LCD_TEAR interrupt
-  (EXTI11) not yet enabled. What it waits for is not established; the
-  next step is to look for a peripheral it polls.
+  over, and the firmware clears the screen, draws its status bar (the grey
+  divider and the USB-power plug icon at the right) and starts on the text
+  lines, **one 306×22 line every ~3 s of virtual time**. It is not stuck:
+  its SPI1 TX DMA goes through DMAMUX, and rsemu serves such a request one
+  4-byte FIFO fill per scheduler turn, about 4.5 KB per virtual second
+  against 7.5 MB/s on silicon (**rsemu#164**). A whole screen takes ~35 s.
+  The Mk4/Mk5 OLED (1 KiB a frame) suffers the same, less visibly: frames
+  captured mid-transfer show half-drawn.
 - The bootloader polls LCD_TEAR (PB11) before it draws, and the firmware
   clocks its keyboard scan from that interrupt. Since 0.0.25 the ST7789
   drives it from its own scan (rsemu#99; `te = true` on a 10 MHz clock in
@@ -382,6 +389,8 @@ Open:
 - SysTick: `CLKSOURCE = 0` counts the core clock, not the STM32's HCLK/8
   reference, so Mk4/Q firmware time runs 8x fast (#163). (#161, filed first
   as an ATECC timing issue, was this; closed.)
+- DMA through `st.dmamux` (every L4+ request): one FIFO fill per scheduler
+  turn, so SPI1 TX DMA runs at ~4.5 KB per virtual second (#164).
 - ST25DV: check the -64K variant's memory size.
 - ST7789: describe the glass. Done on rsemu master (`glass =
   "normally-black"`, #151); `q1_glass` until 0.0.28.
@@ -442,8 +451,5 @@ the local #91 fix (both in 0.0.25 since):
   flash tables put them at `0x1FF00000`. The boards alias the option-byte
   arrays there (rsemu#158). Only the world digest, and so the genuine light,
   depends on it.
-- What the Q firmware waits for after drawing its status bar (with rsemu#154
-  and #163 fixed locally): the LCD_TEAR EXTI is not yet enabled, SPI1 DMA
-  runs at ~37 transfers a second.
 - Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
 - The Q's two microSD slots share SDMMC1 through SD_MUX (PC13); the board models slot A only.
