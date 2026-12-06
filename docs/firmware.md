@@ -21,6 +21,8 @@ A source's asset `prefix` is a prefix, or a pattern with one `*`
 (`v*-founders-passport.bin`: Passport's asset names start with the version;
 `firmware::sources::asset_flavour`, and the page's copy of it).
 | Trezor | `data.trezor.io/firmware/<slug>/releases.json` | `data.trezor.io/firmware/<slug>/trezor-<slug>-<ver>.bin` | none published: shown as **unverified** |
+| Specter DIY | GitHub releases API, `cryptoadvance/specter-diy`, `initial_firmware_v*.bin` | `gh-release.tibane.net/...` | the asset's `digest` (only releases the API gives one for: 1.10.3, 1.10.5 as of 2026-12-06) |
+| BitBox02 / Nova | GitHub releases API, `BitBoxSwiss/bitbox02-firmware` (`firmware-bitbox02[nova]-*`, `firmware.v*`, `firmware-btc.v*`) | `gh-release.tibane.net/...` | the asset's `digest` (9.23.0 and later carry one) |
 
 **Trezor fallback.** Trezor's own GitHub repository `trezor/data` carries the
 same `firmware/<slug>/releases.json` (identical for all six models, checked

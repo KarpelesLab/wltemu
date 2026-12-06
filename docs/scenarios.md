@@ -52,6 +52,8 @@ The four scenarios:
 | OneKey Touch / Pro | — | — | — | — | nothing drawn: their unpublished boardloader sets up clocks, LTDC and SDRAM; with those set up by hand the Pro bootloader reaches the DSI host, which needs an H747/H757 machine (rsemu#174); the Touch also wants QUADSPI |
 | Foundation Passport (Founder's Edition) | — | draft (keypad) | — | — | v2.4.0 runs `main.py` and stops on its first SPI NOR read ([rsemu#169](https://github.com/KarpelesLab/rsemu/issues/169)); nothing drawn yet; direct boot (no bootloader published) |
 | Krux (M5StickV) | — | draft (camera QR) | — | — | MaixPy (v26.11.0) starts and stops formatting its SPIFFS on an SPI3 DMA read ([rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166), which also blocks Kboot); nothing drawn yet |
+| Specter DIY | — | — | — | — | the published initial firmware boots through its real bootloader to "Choose your PIN code" (`scenarios/specter-diy/boot.wlt`, ~145 s virtual); touch keyboard, QR (`qr` step, `Wallet::show_code`) and USB text commands next. Two stop-gaps (rsemu#153, #171) and slow first-start flash writes (rsemu#175) |
+| BitBox02 / Nova | — | — | — | — | bootloader 1.0.1 and firmware 9.23 run; the OLED controller (SH1107, rsemu#172) and the touch sliders (PTC, rsemu#173) are missing upstream; the secure chip unprovisioned; Noise host protocol not started |
 
 "—": not runnable yet, the plan below says how it will be driven.
 
