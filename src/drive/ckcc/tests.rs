@@ -94,7 +94,17 @@ impl Device {
                 self.waits = 2;
                 b"okay".to_vec()
             }
-            b"stok" | b"smok" if self.waits > 0 => {
+            b"pass" => {
+                self.waits = 1;
+                b"okay".to_vec()
+            }
+            b"pwok" if self.waits == 0 => {
+                let m = ExtendedPrivKey::from_seed(&btc::seed(WORDS, "TREZOR").unwrap()).unwrap();
+                let mut o = b"asci".to_vec();
+                o.extend_from_slice(m.neuter().encode(XPUB).as_bytes());
+                o
+            }
+            b"stok" | b"smok" | b"pwok" if self.waits > 0 => {
                 self.waits -= 1;
                 b"okay".to_vec()
             }
@@ -289,4 +299,21 @@ fn a_message_is_signed_after_polls() {
     assert_eq!(o.name, "msg");
     assert_eq!(field(&o, "address").text(), "bc1");
     assert_eq!(d.seen, ["smsg", "smok", "smok", "smok"]);
+}
+
+#[test]
+fn a_passphrase_is_applied_and_its_xpub_returned() {
+    let (mut s, mut d) = (Session::new(), Device::default());
+    s.queue(Op::Passphrase("TREZOR".into()));
+    assert_eq!(run(&mut s, &mut d, 5).name, "error", "needs the link");
+    s.queue(Op::Encrypt(2));
+    run(&mut s, &mut d, 10);
+    s.queue(Op::Passphrase("TREZOR".into()));
+    let o = run(&mut s, &mut d, 2000);
+    assert_eq!(o.name, "pass");
+    btc::check_xpub(WORDS, "TREZOR", "m", &field(&o, "xpub").text()).unwrap();
+    assert!(
+        d.seen
+            .ends_with(&["pass".into(), "pwok".into(), "pwok".into()])
+    );
 }

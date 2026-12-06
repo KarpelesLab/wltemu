@@ -247,6 +247,10 @@ pub enum Op {
     /// `smsg` (§3.4), then `smok` polled until the person at the device
     /// answers: ends in `msg` {address, signature}.
     SignMessage(u32, String, Vec<u8>),
+    /// `pass` (§3.8): apply a BIP-39 passphrase, then `pwok` polled until
+    /// the person at the device confirms: ends in `pass` {xpub}, the new
+    /// master xpub. Needs the encrypted link.
+    Passphrase(String),
     /// A PSBT uploaded (`upld`, §3.2), `stxn` with these flags (§3.3),
     /// `stok` polled until the person at the device answers, and the result
     /// downloaded (`dwld`): ends in `psbt` {psbt, sha256}, or `tx` {tx}
@@ -531,6 +535,12 @@ impl Session {
                     Stage::Poll(b"smok"),
                 )
             }
+            Op::Passphrase(p) => {
+                if self.link.is_none() {
+                    return self.fail("`pass` needs the encrypted link (`ckcc start`)");
+                }
+                (req(b"pass", &[p.as_bytes()]), Stage::Poll(b"pwok"))
+            }
             Op::SignPsbt(data, _) => {
                 if self.link.is_none() {
                     return self.fail("signing a PSBT downloads it, which needs the encrypted link (`ckcc start`)");
@@ -624,12 +634,17 @@ impl Session {
                     ),
                 }
             }
-            (op @ Op::SignMessage(..), Stage::Poll(p)) => match name.as_str() {
+            (op @ (Op::SignMessage(..) | Op::Passphrase(_)), Stage::Poll(p)) => match name.as_str()
+            {
                 "okay" => {
                     self.current = Some((op, Stage::Poll(p)));
                     self.due = Some((self.now_ns + POLL_NS, req(p, &[])));
                 }
                 "smrx" => self.done("msg", fields),
+                "asci" if p == b"pwok" => {
+                    let x = get("text").unwrap_or(Value::Str(String::new()));
+                    self.done("pass", alloc::vec![("xpub".into(), x)]);
+                }
                 _ => self.done(&name, fields),
             },
             (Op::SignPsbt(data, flags), Stage::Upload(at)) if name == "int1" => {
@@ -822,6 +837,7 @@ fn summary(msg: &[u8]) -> (String, Fields) {
                 Value::Str(String::from_utf8_lossy(args.get(4..).unwrap_or(&[])).into())
             )
         ],
+        "pass" => alloc::vec![("length".into(), Value::Int(args.len() as i64))],
         "smsg" => {
             let lp = u32le(args, 4).unwrap_or(0) as usize;
             let path = args.get(12..12 + lp).unwrap_or(&[]);

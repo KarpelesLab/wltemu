@@ -282,6 +282,8 @@ pub enum CkccStep {
     SignPsbt(String, bool),
     /// `ckcc mitm`: the device signs the session key; checked.
     Mitm,
+    /// `ckcc passphrase TEXT`: `pass`, then `pwok` polled.
+    Passphrase(String),
 }
 
 /// How `capture` keeps the text it read.
@@ -2310,7 +2312,7 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
 
 /// Parse a `ckcc` step.
 fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
-    let usage = "ckcc start [v1|v2|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm";
+    let usage = "ckcc start [v1|v2|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm|passphrase TEXT";
     Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
         (Some("start"), []) => CkccStep::Start(Some(1)),
         (Some("start"), [v]) => CkccStep::Start(match v.as_str() {
@@ -2342,6 +2344,7 @@ fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
         (Some("sign-psbt"), [f]) => CkccStep::SignPsbt(f.clone(), false),
         (Some("sign-psbt"), [f, x]) if x == "finalize" => CkccStep::SignPsbt(f.clone(), true),
         (Some("mitm"), []) => CkccStep::Mitm,
+        (Some("passphrase"), [p]) => CkccStep::Passphrase(p.clone()),
         _ => return Err(usage.into()),
     })
 }
@@ -2456,6 +2459,7 @@ fn ckcc_step(
             Op::SignPsbt(psbt, u32::from(*finalize))
         }
         CkccStep::Mitm => Op::Mitm,
+        CkccStep::Passphrase(p) => Op::Passphrase(st.expand(p)),
     };
     d.attachment_mut::<Session>()
         .ok_or_else(|| bad("a ckcc session (`ckcc start` first)", "none".into()))?

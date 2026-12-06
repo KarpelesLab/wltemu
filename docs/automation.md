@@ -344,6 +344,7 @@ png     after-pin.png
 | `ckcc msg PATH FORMAT TEXT` | `smsg`, then `smok` polled every 250 ms while the scenario approves on the device; outcome `msg` {address, signature} |
 | `ckcc sign-psbt FILE [finalize]` | the PSBT (binary, Base64 or hex) uploaded, `stxn`, `stok` polled while the scenario approves, the result downloaded and its SHA-256 checked; outcome `psbt` {psbt, sha256}, or `tx` {tx} with `finalize`. Needs the encrypted link |
 | `ckcc mitm` | the device signs the session key with its master key; outcome `mitm` once the signature checks against the xpub `mypb` gave |
+| `ckcc passphrase TEXT` | `pass` (a BIP-39 passphrase), then `pwok` polled while the scenario confirms on the device; outcome `pass` {xpub}, the new master xpub. Needs the encrypted link |
 | `capture NAME ckcc <field>[:base64]`, `break if ckcc received NAME` | a field of the last outcome `ckcc expect` took; an outcome waiting |
 
 The `btc` steps are `wltemu::drive::btc`, a thin layer over the outscript
