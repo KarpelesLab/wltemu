@@ -36,19 +36,13 @@ repeat  300
 end
 settle  800ms within 20s
 png     recovery-intro.png
-hold    confirm
-run     1200ms
-release confirm
-# 5.x wants the button held longer (about 3 s).
-settle  500ms within 20s
-repeat  1
-  break if trezor received CharacterRequest
-  break if trezor received WordRequest
-  break if not screen ~ "recoveryseed"
-  hold    confirm
-  run     3500ms
-  release confirm
-end
+include confirm.inc
 trezor  cipher $MNEMONIC
 trezor  send   Initialize
 trezor  expect Features initialized=true label=wltemu within 10s
+
+# The end of the shared prefix: with a prefix cache (`wltemu matrix`,
+# `wltemu script --prefix-state DIR`), the state here is kept and the
+# scenarios that include this resume from it (docs/automation.md, "Prefix
+# states").
+checkpoint restored

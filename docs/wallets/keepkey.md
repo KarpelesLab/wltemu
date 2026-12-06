@@ -138,6 +138,37 @@ cipher; 6.3 and 6.4 ask no confirmation of the passphrase; 6.7 to 7.2 and
 face; 7.9.x and 7.10.0 draw marks under part of a signed message, 7.14.x
 show its spaces as `\x20` and scroll its second line in.
 
+### Scrambled-word recovery (5.6.1 to 6.2.2)
+
+Observed on 6.2.2 (and run on every release from 5.6.1 to 6.2.2), with
+`RecoveryDevice word_count=12 enforce_wordlist=true`:
+
+- One intro to confirm ("When entering your recovery seed, enter the words
+  in the order that the device asks for them, not in the "normal" order.").
+- Then `WordRequest` (wire 46, no fields) 24 times, twice the word count:
+  each step, titled "DEVICE RECOVERY STEP n/24", names the word to type,
+  either a decoy outright (`Enter the word "nose".`) or a word of the seed
+  by its place (`Enter the 12th word of your recovery sentence.`). Each of
+  the twelve places came once, in a scrambled order, the twelve decoys
+  between them (wordlist words). The device sends the next `WordRequest`
+  before it draws that step.
+- The host answers `WordAck` (wire 47, the word as a string in field 1;
+  not in 7.14.2's message map, so the schema adds it from 6.2.2's,
+  tools/keepkey-schema/FORMAT.md, *Retired messages*). A word other than
+  the one named, decoy or not, ends the recovery at once with
+  `Failure DataError "Wrong word retyped"`.
+- After the 24th, `Success`; `Features` then reports `initialized`.
+
+`trezor words` (or `trezor cipher`: each answers either request) reads
+the step's body (`drive::keepkey::WORD_PROMPT`) and answers. 5.6.1 and
+5.7.0 have no native segwit: asked for a `SPENDWITNESS` address at
+`m/84'/0'/0'/0/0` they draw and answer the P2PKH address of that path
+(`1JaUQDVNRdhfNsVncGkXedaPSM5Gc54Hso` for "abandon x11 about", checked by
+`btc address ... script p2pkh`), and `sign-btc.wlt`'s P2WPKH spend
+(its input that legacy address, the plan's input `SPENDWITNESS`) stays on
+"PREPARING TRANSACTION..." until the step times out. Not investigated
+further: a P2PKH spend would be the scenario for those two.
+
 ## Release matrix
 
 Goal: every scenario on every KeepKey release a published bootloader runs
@@ -151,14 +182,20 @@ listed; `bootloader auto` has boot code for the 44 from 5.6.1):
 | 7.3.2 - 7.14.3 (15, bootloader 2.1.4) | pass | pass | pass | pass | pass |
 | 6.5.1 - 7.2.1 (11, bootloader 2.0.0) | pass | pass | pass | pass | pass |
 | 6.3.0, 6.4.0 (bootloader 2.0.0) | pass | pass | pass | pass | pass |
-| 6.1.0 - 6.2.2 (4, bootloader 2.0.0) | pass | scrambled-word recovery, not driven | (needs restore) | (needs restore) | (needs restore) |
-| 5.6.1 - 6.0.4 (12, bootloader 1.1.0) | pass | scrambled-word recovery, not driven | (needs restore) | (needs restore) | (needs restore) |
+| 6.1.0 - 6.2.2 (4, bootloader 2.0.0) | pass | pass (scrambled words) | pass | pass | pass |
+| 5.8.0 - 6.0.4 (10, bootloader 1.1.0) | pass | pass (scrambled words) | pass | pass | pass |
+| 5.6.1, 5.7.0 (bootloader 1.1.0) | pass | pass (scrambled words; BIP-84 asked, P2PKH answered) | pass | no native segwit (P2WPKH spend) | pass |
 | 1.0.3 - 5.5.0 (17) | no boot code (*Firmware before 6.1*) | | | | |
 
-So 28 releases run all five and 16 more run onboarding. What is left:
-driving the scrambled-word recovery (`WordRequest`/`WordAck` with the word
-the screen names, a step of its own for KeepKey's wording; the decoys are
-the device's), and the releases before 5.6.
+So 42 releases run all five, and 5.6.1 and 5.7.0 all but `sign-btc`
+(no native segwit: a P2PKH spend would be their test). The rows from
+5.6.1 to 6.2.2 were run 2026-12-06 with the scrambled-word recovery
+(`trezor words`; restore, passphrase, sign-btc, sign-message on all 16, and
+6.3.0, 6.5.1, 7.0.3, 7.9.3, 7.14.2 again after the scenarios changed),
+and again with `checkpoint restored` and a prefix cache: onboarding and
+restore on 5.6.1 to 7.1.0, the other three resumed from the prefix state
+on 5.6.1, 6.2.2 and 7.14.2.
+What is left: the releases before 5.6.
 
 ## Open questions
 

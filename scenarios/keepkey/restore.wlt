@@ -1,6 +1,7 @@
 # KeepKey: restore a known seed, check what it derives.
 #
-# "abandon x11 about" restored by cipher recovery (recover-abandon.inc),
+# "abandon x11 about" restored (recover-abandon.inc: by cipher, or by
+# scrambled words before 6.3),
 # then the BIP-84 and BIP-44 first receive addresses, each shown on the
 # OLED and confirmed there, and the BIP-84 account key. Checked against the
 # published BIP-84/BIP-44 vectors, and derived again from the mnemonic by
@@ -8,23 +9,29 @@
 
 include recover-abandon.inc
 
+# 5.6.1 and 5.7.0 have no native segwit: asked for SPENDWITNESS, they draw
+# and answer the P2PKH address of the path (1JaUQDVNRdhfNsVncGkXedaPSM5Gc54Hso),
+# checked as that; every later release the BIP-84 vector.
+env     KIND p2pkh
+mark    screen
 trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS show_display=true
-wait    screen ~ "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu" within 30s
+wait    screen changed within 30s
 settle  800ms within 30s
 png     address-84.png
-hold    confirm
-run     1200ms
-release confirm
-trezor  expect Address address=bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu within 30s
-btc     address "$MNEMONIC" m/84h/0h/0h/0/0 bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu
+repeat  1
+  break if not screen ~ "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+  env     KIND p2wpkh
+end
+include confirm.inc
+trezor  expect Address within 30s
+capture ADDR84 trezor address
+btc     address "$MNEMONIC" m/84h/0h/0h/0/0 $ADDR84 script $KIND
 
 trezor  send   GetAddress address_n=m/44h/0h/0h/0/0 script_type=SPENDADDRESS show_display=true
 wait    screen ~ "1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA" within 30s
 settle  800ms within 30s
 png     address-44.png
-hold    confirm
-run     1200ms
-release confirm
+include confirm.inc
 trezor  expect Address address=1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA within 30s
 btc     address "$MNEMONIC" m/44h/0h/0h/0/0 1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA
 

@@ -25,16 +25,12 @@ wait    screen ~ "0.0009 BTC to" within 60s
 settle  800ms within 30s
 expect  screen ~ "$TO"
 png     sign-btc-output.png
-hold    confirm
-run     1200ms
-release confirm
+include confirm.inc
 wait    screen ~ "0.00091 BTC" within 60s
 settle  800ms within 30s
 expect  screen ~ "fee of 0.00001 BTC"
 png     sign-btc-fee.png
-hold    confirm
-run     1200ms
-release confirm
+include confirm.inc
 trezor  expect TxRequest request_type=TXFINISHED within 60s
 capture TX trezor signed_tx
 btc     tx $TX spends $IN 100000 pays $TO 90000

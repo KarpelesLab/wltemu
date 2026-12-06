@@ -2201,7 +2201,15 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
             format!("btc: a valid {n}-word BIP-39 mnemonic")
         }
         ("address", [words, path, addr, ..]) => {
-            btc::check_address(words, &opt("passphrase"), path, addr, Network::Main)
+            let kind = match opt("script").as_str() {
+                "" => None,
+                "p2pkh" => Some(btc::ScriptType::P2pkh),
+                "p2sh-p2wpkh" => Some(btc::ScriptType::P2shP2wpkh),
+                "p2wpkh" => Some(btc::ScriptType::P2wpkh),
+                "p2tr" => Some(btc::ScriptType::P2tr),
+                k => return Err(check_failed(what, format!("unknown script type {k}"))),
+            };
+            btc::check_address_as(words, &opt("passphrase"), path, addr, Network::Main, kind)
                 .map_err(|e| check_failed(what.clone(), e))?;
             format!("btc: {addr} is the mnemonic's at {path}")
         }

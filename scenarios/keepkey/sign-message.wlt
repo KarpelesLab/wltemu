@@ -18,9 +18,7 @@ wait    screen ~ "wltemu:" within 30s
 settle  800ms within 30s
 expect  screen ~ "hardware"
 png     sign-message.png
-hold    confirm
-run     1200ms
-release confirm
+include confirm.inc
 trezor  expect MessageSignature address=1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA within 30s
 capture SIG trezor signature:base64
 btc     message 1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA $SIG "$MSG"

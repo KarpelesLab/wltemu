@@ -14,12 +14,15 @@ deterministic.
 | scenario | what it proves | independent check |
 |---|---|---|
 | `onboarding.wlt` | `ResetDevice` (12 words): the seed is generated on the device (with the host's `EntropyAck`); the backup words are read off the OLED, page by page, each page confirmed by holding the button | the words are a valid BIP-39 mnemonic and derive the address the device then reports |
-| `restore.wlt` | `RecoveryDevice`: "abandon ×11 about" entered through the device's substitution cipher, read off the screen for every letter (`trezor cipher`); the BIP-84 and BIP-44 addresses shown on the OLED (read there) and confirmed | the BIP-84/BIP-44 vector addresses, derived again by wltemu; the account zpub |
-| `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device; the passphrase `TREZOR` (sent on `PassphraseRequest`) shown by the device and confirmed; the BIP-84 address | derived from BIP-39's seed for that passphrase |
+| `restore.wlt` | `RecoveryDevice`: "abandon ×11 about" entered through the device's substitution cipher, read off the screen for every letter (6.3 on), or by the scrambled words each step names (5.6.1 to 6.2.2; `trezor cipher` does both); the BIP-84 and BIP-44 addresses shown on the OLED (read there) and confirmed | the BIP-84/BIP-44 vector addresses, derived again by wltemu; the account zpub |
+| `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device; the passphrase `TREZOR` (sent on `PassphraseRequest`) shown by the device and confirmed; the BIP-44 address | derived from BIP-39's seed for that passphrase |
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input, an external output, change); the session answers every `TxRequest` (legacy `TxAck`); the output address and amount, then the total and the fee, read on the OLED and confirmed | the input's signature verified against the spent output (BIP-143, Bitcoin Core's standard script rules); outputs and fee compared |
 | `sign-message.wlt` | `SignMessage`: the message shown on the device and confirmed | the signature verified by public-key recovery against the address |
 
-`recover-abandon.inc` is the restore the last four share (`include`).
+`recover-abandon.inc` is the restore the last four share (`include`), ending
+in `checkpoint restored` (a prefix cache resumes there); `confirm.inc` holds
+the button to confirm (1.2 s, again for 3.5 s on 5.x, which wants it held
+longer).
 
 ## Prerequisites
 
@@ -62,7 +65,10 @@ legacy address on the address screen is a bolder one; titles use a third
 - `Ping` with `button_protection=true` and a message of your choosing:
   `ABCDEFGHIJKLM`, `NOPQRSTUVWXYZ`, `0123456789`, punctuation;
 - backup pages (`1.essence 2.sport` ...) for the digits as drawn there;
-- the BIP-44 address screen of `restore.wlt` for the bold face.
+- the BIP-44 address screen of `restore.wlt` for the bold face;
+- 6.2.2's first scrambled-word step (`Enter the word "nose".`) for the
+  double quote, two one-column marks learned as `''` each (`--line 2
+  --text "Enter the word ''nose''."`).
 
 ```sh
 wltemu glyphs learn ~/.local/share/wltemu/glyphs/keepkey-k1-14.glyphs cipher.png --region 70,0,186,14 --text "abcdefghijklm"
@@ -80,8 +86,11 @@ wltemu glyphs learn ... ping.png --line 1 --text "ABCDEFGHIJKLM"
 - Across releases (`wltemu matrix --scenario X.wlt --model keepkey-k1-14
   --versions all`): the per-release table is in docs/wallets/keepkey.md,
   *Release matrix*. Releases before 6.3 recover by scrambled words typed
-  on the host, not the cipher, so the four scenarios that restore a seed
-  start at 6.3; onboarding runs from 5.6.
+  on the host, not the cipher: 24 steps, each naming a decoy (`Enter the
+  word "nose".`) or a word of the seed by its place; the same step reads
+  and answers them. 5.6.1 and 5.7.0 have no native segwit (they answer
+  the BIP-84 path with its P2PKH address, which `restore.wlt` checks as
+  such; `sign-btc.wlt` does not pass there).
 - 6.7 to 7.2 and 7.14.0/7.14.1 draw the amount and address of the
   transaction screen in a face of their own: learned from 6.7.0's
   "Send 0.0009 BTC to" screen (`--region` per line).
