@@ -58,7 +58,9 @@ device. When the secrets page turns valid during a run, wltemu leaves
 (`Coldcard::replug_if_asked`, through `Wallet::power_cycle`): flash and SE1
 keep their contents, everything else resets, and the next boot is a
 provisioned unit's. The diagnostics line says `replugs=1`. On the Mk3 the
-first boot costs about 3 s of virtual time.
+first boot costs about 5.7 s of virtual time on rsemu 0.0.27 (3.1 s when first
+measured, on an earlier rsemu): "Replug" is drawn at 5.67 s and checked by
+`scenarios/coldcard-mk3-boot.wlt` (text and frame hash).
 
 (B) is the faster start the web build will want, and is not done yet.
 rsemu 0.0.25 has what it needs, the ATECC's `eeprom` and `serial`
