@@ -2209,7 +2209,9 @@ fn trezor_step(
     match cmd {
         Command::TrezorStart => {
             if d.attachment_mut::<Session>().is_none() {
-                d.attach(alloc::boxed::Box::new(Session::new(&SCHEMA)));
+                let schema =
+                    crate::drive::keepkey::schema_for(d.wallet().model()).unwrap_or(&SCHEMA);
+                d.attach(alloc::boxed::Box::new(Session::new(schema)));
             }
             Ok(())
         }

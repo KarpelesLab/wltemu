@@ -344,7 +344,10 @@ pub fn history_json(s: &Session, from: usize) -> String {
 /// would print are dropped) on every call.
 pub fn call(d: Option<&mut Driver>, call: &str, args: &Json) -> Result<String, String> {
     if call == "schema" {
-        return Ok(schema_json(&SCHEMA));
+        let kk = d
+            .as_ref()
+            .and_then(|d| crate::drive::keepkey::schema_for(d.wallet().model()));
+        return Ok(schema_json(kk.unwrap_or(&SCHEMA)));
     }
     let Some(d) = d else {
         return match call {
@@ -359,7 +362,9 @@ pub fn call(d: Option<&mut Driver>, call: &str, args: &Json) -> Result<String, S
     match call {
         "start" => {
             if d.attachment_mut::<Session>().is_none() {
-                d.attach(alloc::boxed::Box::new(Session::new(&SCHEMA)));
+                let schema =
+                    crate::drive::keepkey::schema_for(d.wallet().model()).unwrap_or(&SCHEMA);
+                d.attach(alloc::boxed::Box::new(Session::new(schema)));
             }
             let s = d.attachment_mut::<Session>().expect("just attached");
             match args.get("autoAck") {

@@ -10,8 +10,10 @@
 //! | `TRZR` / `TRZF` / `TRZV` headers | Trezor `.bin` | [`trezor`] |
 //! | `SSAP` header | Foundation Passport `.bin` | [`passport`] |
 //! | zip: a release or a `kboot.kfpkg` | Krux (K210 boards) | `krux` |
+//! | `KPKY` header | KeepKey `.bin` | [`keepkey`] |
 
 pub mod dfuse;
+pub mod keepkey;
 #[cfg(feature = "krux")]
 pub mod krux;
 pub mod passport;
@@ -30,6 +32,8 @@ pub enum Image {
     /// A Krux release zip or `kboot.kfpkg`.
     #[cfg(feature = "krux")]
     Krux(krux::KruxImage),
+    /// A KeepKey image (`KPKY`).
+    KeepKey(keepkey::KeepKeyImage),
 }
 
 /// Recognise an image by its magic and parse it.
@@ -46,6 +50,9 @@ pub fn identify(bytes: &[u8]) -> crate::Result<Image> {
     #[cfg(feature = "krux")]
     if let Some(img) = krux::parse(bytes)? {
         return Ok(Image::Krux(img));
+    }
+    if let Some(img) = keepkey::parse(bytes)? {
+        return Ok(Image::KeepKey(img));
     }
     Err(crate::Error::BadImage("unrecognised firmware format"))
 }

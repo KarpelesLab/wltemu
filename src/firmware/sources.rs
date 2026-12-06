@@ -233,6 +233,100 @@ pub fn asset_flavour<'a>(pattern: &str, name: &'a str) -> Option<&'a str> {
     }
 }
 
+/// One asset straight from GitHub's release download host (which redirects
+/// to its file store): the fallback when the proxy fails. Checked like the
+/// proxy's bytes.
+pub fn github_download_url(repo: &str, tag: &str, asset: &str) -> String {
+    format!("https://github.com/{repo}/releases/download/{tag}/{asset}")
+}
+
+/// One firmware image of KeepKey's GitHub releases.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeepKeyRelease {
+    /// The release tag (`v7.14.2`).
+    pub tag: String,
+    /// The version (`7.14.2`).
+    pub version: String,
+    /// The asset's name on GitHub (`firmware.keepkey.bin`).
+    pub asset: String,
+    /// A name unique across releases, for the cache and the listing:
+    /// `keepkey-7.14.2.bin`, `keepkey-7.14.3-btc.bin`.
+    pub file: String,
+    /// `YYYY-MM-DD`.
+    pub date: String,
+    /// GitHub's SHA-256 of the asset, where it lists one (2026 releases on).
+    pub digest: Option<String>,
+    /// The bitcoin-only build.
+    pub btc: bool,
+    /// A pre-release.
+    pub pre: bool,
+}
+
+/// The firmware images a `keepkey/keepkey-firmware` release list (GitHub
+/// API) offers, newest first: each `v<x.y.z>` tag's main firmware asset,
+/// under each name it has had (`firmware.keepkey.bin` from 5.4,
+/// `keepkey_main.bin` before, `keepkey.bin` once, in 4.0.3), and the
+/// bitcoin-only build. Bootloader (`bl_*`), white-label (`wl_*`) and other
+/// tags carry no firmware and are skipped, as are unsigned and salt builds
+/// (docs/firmware.md, *KeepKey*).
+pub fn keepkey_release_entries(list: &crate::json::Value) -> alloc::vec::Vec<KeepKeyRelease> {
+    const NAMES: &[(&str, bool)] = &[
+        ("firmware.keepkey.bin", false),
+        ("keepkey_main.bin", false),
+        ("keepkey.bin", false),
+        ("firmware.keepkey.bitcoin-only.bin", true),
+    ];
+    let mut out = alloc::vec::Vec::new();
+    for r in list.arr() {
+        if r.get("draft").truthy() {
+            continue;
+        }
+        let tag = r.get("tag_name").str().unwrap_or("");
+        let Some(version) = tag.strip_prefix('v') else {
+            continue;
+        };
+        if !version
+            .split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()))
+        {
+            continue;
+        }
+        for a in r.get("assets").arr() {
+            let name = a.get("name").str().unwrap_or("");
+            let Some(&(_, btc)) = NAMES.iter().find(|(n, _)| *n == name) else {
+                continue;
+            };
+            let digest = a
+                .get("digest")
+                .str()
+                .and_then(|d| d.strip_prefix("sha256:"))
+                .filter(|d| d.len() == 64)
+                .map(|d| d.to_ascii_lowercase());
+            out.push(KeepKeyRelease {
+                tag: tag.into(),
+                version: version.into(),
+                asset: name.into(),
+                file: if btc {
+                    format!("keepkey-{version}-btc.bin")
+                } else {
+                    format!("keepkey-{version}.bin")
+                },
+                date: r
+                    .get("published_at")
+                    .str()
+                    .unwrap_or("")
+                    .get(..10)
+                    .unwrap_or("")
+                    .into(),
+                digest,
+                btc,
+                pre: r.get("prerelease").truthy(),
+            });
+        }
+    }
+    out
+}
+
 /// The pieces of a Coinkite release file name:
 /// `<UTC timestamp>-v<version>[-<board>]-coldcard[-factory].dfu`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -329,6 +423,35 @@ mod tests {
         assert_eq!(asset_flavour(pp, "v2.4.0-founders-passport.bin.sig"), None);
         assert_eq!(asset_flavour("krux-v*.zip", "krux-v26.11.0.zip"), Some(""));
         assert_eq!(asset_flavour("krux-v*.zip", "krux-v24.11.1.zip.sig"), None);
+    }
+
+    #[test]
+    fn keepkey_releases() {
+        let m = crate::json::parse(
+            br#"[{"tag_name":"v7.14.3","published_at":"2026-10-16T00:00:00Z","assets":[
+                   {"name":"firmware.keepkey.bitcoin-only.bin","digest":"sha256:74B6B2D03E38A00000000000000000000000000000000000000000000000000A"},
+                   {"name":"HASHES.txt","digest":"sha256:00"}]},
+                 {"tag_name":"emulator-dylib-latest","assets":[{"name":"libkkemu.dylib"}]},
+                 {"tag_name":"bl_v2.0.0","assets":[{"name":"blupdater.bin"}]},
+                 {"tag_name":"v7.10.0","published_at":"2025-02-12T00:00:00Z","assets":[{"name":"firmware.keepkey.bin","digest":null}]},
+                 {"tag_name":"v4.0.1","assets":[{"name":"bootloader_main.bin"},{"name":"keepkey_main.bin"}]},
+                 {"tag_name":"v3.1.0","assets":[{"name":"keepkey_main_unsigned.bin"}]}]"#,
+        )
+        .unwrap();
+        let r = keepkey_release_entries(&m);
+        let files: alloc::vec::Vec<_> = r.iter().map(|e| e.file.as_str()).collect();
+        assert_eq!(
+            files,
+            [
+                "keepkey-7.14.3-btc.bin",
+                "keepkey-7.10.0.bin",
+                "keepkey-4.0.1.bin"
+            ]
+        );
+        assert!(r[0].btc && r[0].digest.as_deref().is_some_and(|d| d.ends_with('a')));
+        assert_eq!(r[1].date, "2025-02-12");
+        assert_eq!(r[1].digest, None);
+        assert_eq!(r[2].asset, "keepkey_main.bin");
     }
 
     #[test]

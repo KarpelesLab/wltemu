@@ -1,0 +1,57 @@
+  # KeepKey (k1-14): the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32f205` machine by src/board (board::compose),
+  # with the flash raised to 1 MiB by an edit in src/wallet/keepkey.rs.
+  # Every name below not declared here (gpioa, gpiob, otgfs) is the MCU
+  # file's.
+  #
+  # Sources (clean room, CLAUDE.md): the KeepKey DIY guide
+  # (github.com/keepkey/keepkey-diy, MIT, readme.md, *Assembly*), which
+  # lists the pins the stock firmware drives the display and the button on
+  # -- a DIY board built to it runs the stock bootloader and firmware, so it
+  # is the retail board's pin map as the firmware sees it; the SSD1322
+  # datasheet (Solomon Systech, Rev 1.2, §8.1.2 and Table 7-2) for the 8080
+  # interface; ST RM0033 for the pins. Each fact was then confirmed
+  # black-box: the stock bootloader programs exactly these pins
+  # (docs/wallets/keepkey.md).
+  #
+  # Not here:
+  #   * USB VBUS sensing [?]: rsemu's OTG FS takes the session as always
+  #     valid (a cable always plugged in), as on the Trezor Model One.
+  #   * The display's power rails and its 12 V supply enable, if a GPIO
+  #     switches one [?]: no such pin is in the DIY map.
+
+  # -- OLED: SSD1322 256x64 on the 8080 bus, bit-banged on GPIO (an F205 in
+  # LQFP64 has no FSMC, DS6329 Table 2). DIY guide, *Display*:
+  #   PA0..PA7  D0..D7     PA8  E/RD (RD#)    PA9  R/W (WR#)
+  #   PB1       D/C        PB5  RES           PA10 CS
+  object oled "solomon.ssd1322" {
+    interface = "i8080"
+    width     = 256
+    height    = 64
+  }
+  # Bidirectional data lines: wired both ways, resolved, pulled up
+  # (rsemu's bus::i8080::pins).
+  for n in 0..8 {
+    wire gpioa.p${n}  -> oled.d${n} { pull = "up" }
+    wire oled.d${n}   -> gpioa.in${n}
+  }
+  # Pulled up so a GPIO pin's input state out of reset is not a strobe.
+  wire gpioa.p10 -> oled.csx { pull = "up" }
+  wire gpiob.p1  -> oled.dcx { pull = "up" }
+  wire gpioa.p9  -> oled.wrx { pull = "up" }
+  wire gpioa.p8  -> oled.rdx { pull = "up" }
+  wire gpiob.p5  -> oled.res { pull = "up" }
+
+  # -- Button: one switch to ground on PB7, with a pull-up on the board:
+  # the DIY guide says the firmware enables no internal pull ("you need to
+  # provide your own Pullup"). A 1x1 keypad.matrix whose row is the ground
+  # rail; the net's pull is that resistor.
+  object buttons "keypad.matrix" {
+    rows   = 1
+    cols   = 1
+    diodes = false
+    layout = "confirm"
+  }
+  wire gnd          -> buttons.row0
+  wire buttons.col0 -> gpiob.in7 { pull = "up" }

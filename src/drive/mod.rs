@@ -33,6 +33,7 @@ use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 #[cfg(feature = "btc")]
 pub mod btc;
 pub mod glyph;
+pub mod keepkey;
 pub mod library;
 pub mod png;
 pub mod proto;

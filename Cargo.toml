@@ -30,7 +30,7 @@ required-features = ["cli"]
 [features]
 # The binary's set: the CLI and every wallet family. An embedder turns the
 # defaults off and names the wallets it wants.
-default = ["cli", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter"]
+default = ["cli", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter", "keepkey"]
 
 # The standard library. Everything under `src/` except the CLI and the host
 # glue is meant to stay `no_std + alloc`, like rsemu's emulation core.
@@ -181,6 +181,16 @@ specter = [
     "rsemu/dev-usb-dwc2",
 ]
 
+# KeepKey: the STM32F205RG (Cortex-M3) with its OTG FS, the SSD1322 256x64
+# greyscale OLED on an 8080 bus bit-banged from GPIO, and one button (a
+# keypad.matrix). machines/keepkey-k1-14.board, docs/wallets/keepkey.md.
+keepkey = [
+    "rsemu/machine-stm32f205",
+    "rsemu/dev-ssd1322",
+    "rsemu/dev-usb-dwc2",
+    "rsemu/dev-keypad-matrix",
+]
+
 # FAT card images (`wltemu::fat`): put files on an SD card image and take
 # them off, for the scenario `card` steps and `wltemu run --card`. Native
 # only (see the fstool comment below).
@@ -191,7 +201,7 @@ fat = ["dep:fstool"]
 wasm = ["std"]
 
 # What the GitHub Pages site is built with: the boundary plus every wallet.
-web = ["wasm", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter", "btc"]
+web = ["wasm", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter", "keepkey", "btc"]
 
 [dependencies]
 # The emulation framework: CPU cores, buses, the machine-description language,

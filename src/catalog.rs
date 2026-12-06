@@ -27,6 +27,8 @@ pub enum Vendor {
     BitBox,
     /// Crypto Advance (Specter DIY).
     CryptoAdvance,
+    /// KeepKey (ShapeShift, now KeepKey LLC).
+    KeepKey,
 }
 
 impl Vendor {
@@ -40,6 +42,7 @@ impl Vendor {
             Vendor::Krux => "Krux",
             Vendor::BitBox => "BitBox Swiss",
             Vendor::CryptoAdvance => "Crypto Advance",
+            Vendor::KeepKey => "KeepKey",
         }
     }
 
@@ -53,6 +56,7 @@ impl Vendor {
             Vendor::Krux => "krux",
             Vendor::BitBox => "bitbox",
             Vendor::CryptoAdvance => "cryptoadvance",
+            Vendor::KeepKey => "keepkey",
         }
     }
 }
@@ -77,6 +81,8 @@ pub enum PixelFormat {
     Mono,
     /// 16-bit RGB565 (TFT/LCD).
     Rgb565,
+    /// 4 bits of grey per pixel (SSD1322 OLED).
+    Gray4,
 }
 
 impl PixelFormat {
@@ -85,6 +91,7 @@ impl PixelFormat {
         match self {
             PixelFormat::Mono => "mono",
             PixelFormat::Rgb565 => "rgb565",
+            PixelFormat::Gray4 => "gray4",
         }
     }
 }
@@ -143,6 +150,15 @@ pub enum FirmwareSource {
         repo: &'static str,
         /// Asset name prefix (`classic1s.`, `catcard-mk3-`, ...).
         prefix: &'static str,
+    },
+    /// The GitHub releases of `keepkey/keepkey-firmware`: the firmware
+    /// asset of each `v*` tag, whatever it was named that year
+    /// (`firmware.keepkey.bin`, `keepkey_main.bin`, `keepkey.bin`). Only
+    /// the 2026 releases carry a GitHub digest; the rest are listed
+    /// **unverified**, as Trezor's are (docs/firmware.md, *KeepKey*).
+    KeepKeyReleases {
+        /// `owner/name`.
+        repo: &'static str,
     },
 }
 
@@ -1054,6 +1070,43 @@ pub static MODELS: &[Model] = &[
         }],
         status: Status::Planned,
     },
+    // ---- KeepKey -----------------------------------------------------------
+    // Firmware LGPL-3.0, derived from Trezor's GPL code: never read
+    // (CLAUDE.md). Hardware from the KeepKey DIY guide (keepkey/keepkey-diy,
+    // MIT: the display, its pin map, the button pin, the flash map, "stock
+    // firmware" requirements) and the published teardowns
+    // (docs/wallets/keepkey.md); confirmed black-box by the stock bootloader
+    // and firmware driving that wiring.
+    Model {
+        id: "keepkey-k1-14",
+        vendor: Vendor::KeepKey,
+        name: "KeepKey",
+        // `k114` in the white-label release tag `wl_k114wlfox_v2`; the
+        // retail box's "K1-14AM" [?].
+        internal: "k1-14",
+        year: 2015,
+        // RGT6 per a published teardown (docs/wallets/keepkey.md); 1 MiB is
+        // what the flash map needs (firmware at 0x0806_0000, up to 640 KiB).
+        mcu: Chip {
+            part: "STM32F205RGT6",
+            role: "Cortex-M3 @ 120 MHz, 1 MiB flash",
+            trng: true,
+        },
+        secure: &[],
+        other: &[],
+        display: Display {
+            controller: "SSD1322",
+            width: 256,
+            height: 64,
+            format: PixelFormat::Gray4,
+        },
+        // One confirm button, PB7 (DIY guide).
+        input: &[Input::Buttons(&["confirm"])],
+        firmware: &[FirmwareSource::KeepKeyReleases {
+            repo: "keepkey/keepkey-firmware",
+        }],
+        status: Status::Planned,
+    },
 ];
 
 impl Model {
@@ -1088,6 +1141,7 @@ mod tests {
                 Vendor::Krux => "krux-",
                 Vendor::BitBox => "bitbox02",
                 Vendor::CryptoAdvance => "specter-",
+                Vendor::KeepKey => "keepkey-",
             };
             assert!(m.id.starts_with(family), "{}", m.id);
             assert!(

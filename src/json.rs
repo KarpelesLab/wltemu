@@ -132,6 +132,11 @@ fn firmware_source(out: &mut String, f: &FirmwareSource) {
             string(out, prefix);
             out.push('}');
         }
+        FirmwareSource::KeepKeyReleases { repo } => {
+            out.push_str("{\"source\":\"keepkey-releases\",\"label\":\"KeepKey\",\"repo\":");
+            string(out, repo);
+            out.push('}');
+        }
     }
 }
 
@@ -227,6 +232,20 @@ pub fn image_report(bytes: &[u8]) -> String {
                     out.push_str(",\"boards\":");
                     list(&mut out, boards, |out, b| string(out, b));
                 }
+            }
+            out.push('}');
+        }
+        Ok(Image::KeepKey(k)) => {
+            let _ = write!(
+                out,
+                "{{\"format\":\"keepkey\",\"codeOffset\":{},\"codeLen\":{},\"updater\":{}",
+                crate::firmware::keepkey::HEADER_LEN,
+                k.code_len,
+                k.updater
+            );
+            if let Some(v) = &k.version {
+                out.push_str(",\"version\":");
+                string(&mut out, v);
             }
             out.push('}');
         }

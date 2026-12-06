@@ -334,6 +334,47 @@ fn trezor_list(cache: &Cache, slug: &str, warn: &mut Vec<String>) -> Result<Vec<
         .collect())
 }
 
+/// KeepKey's GitHub releases ([`sources::keepkey_release_entries`]): the
+/// list from the API, the bytes through the proxy with GitHub itself as the
+/// mirror; GitHub's digest where the asset has one, else unverified
+/// (first-seen SHA-256, as for Trezor).
+fn keepkey_list(cache: &Cache, repo: &str, warn: &mut Vec<String>) -> Result<Vec<Entry>, String> {
+    let name = format!("github-{}.json", repo.replace('/', "-"));
+    let raw = cache.list(
+        &name,
+        &[sources::github_releases_url(repo)],
+        &[("Accept", "application/vnd.github+json")],
+        warn,
+    )?;
+    let rel = jsonv::parse(&raw)?;
+    Ok(sources::keepkey_release_entries(&rel)
+        .into_iter()
+        .map(|r| {
+            let mut note = Vec::new();
+            if r.digest.is_none() {
+                note.push("unverified");
+            }
+            if r.btc {
+                note.push("btc");
+            }
+            if r.pre {
+                note.push("pre");
+            }
+            Entry {
+                source: "keepkey".into(),
+                url: sources::github_asset_url(repo, &r.tag, &r.asset),
+                mirrors: vec![sources::github_download_url(repo, &r.tag, &r.asset)],
+                file: r.asset,
+                version: r.version,
+                factory: false,
+                date: r.date,
+                sha256: r.digest,
+                note: note.join(" "),
+            }
+        })
+        .collect())
+}
+
 /// The images one of the model's sources (an entry of its catalog
 /// `firmware`) lists.
 pub fn list_source(
@@ -350,6 +391,7 @@ pub fn list_source(
             prefix,
         } => github_list(cache, label, repo, prefix, warn),
         FirmwareSource::TrezorData { slug } => trezor_list(cache, slug, warn),
+        FirmwareSource::KeepKeyReleases { repo } => keepkey_list(cache, repo, warn),
     }
 }
 

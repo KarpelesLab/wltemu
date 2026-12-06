@@ -21,6 +21,8 @@ use crate::{Error, Result};
 pub mod bitbox;
 #[cfg(feature = "coldcard")]
 pub mod coldcard;
+#[cfg(feature = "keepkey")]
+pub mod keepkey;
 #[cfg(feature = "krux")]
 pub mod krux;
 #[cfg(feature = "onekey")]
@@ -39,7 +41,8 @@ pub mod trezor;
     feature = "coldcard",
     feature = "trezor",
     feature = "specter",
-    feature = "bitbox"
+    feature = "bitbox",
+    feature = "keepkey"
 ))]
 pub(crate) mod usb;
 
@@ -445,11 +448,11 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
     if seed.is_some()
         && !matches!(
             model.vendor,
-            catalog::Vendor::SatoshiLabs | catalog::Vendor::OneKey
+            catalog::Vendor::SatoshiLabs | catalog::Vendor::OneKey | catalog::Vendor::KeepKey
         )
     {
         return Err(Error::Unimplemented(
-            "a machine seed on this board (only the Trezor and OneKey boards take one yet)",
+            "a machine seed on this board (only the Trezor, OneKey and KeepKey boards take one yet)",
         ));
     }
     // Boards whose images have no container `firmware::identify` knows:
@@ -480,6 +483,8 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
         catalog::Vendor::Foundation => passport::open(model, image, bytes),
         #[cfg(feature = "krux")]
         catalog::Vendor::Krux => krux::open(model, image, bytes),
+        #[cfg(feature = "keepkey")]
+        catalog::Vendor::KeepKey => keepkey::open(model, image, bytes, boot, seed),
         #[allow(unreachable_patterns)]
         _ => {
             let _ = image;
