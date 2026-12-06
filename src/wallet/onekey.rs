@@ -103,6 +103,18 @@ const CLASSIC1S: Board = Board {
             replace: "  param i2clink = \"transactional\"",
             why: "the SE model is a byte-level I2C target",
         },
+        // STOP-GAP (rsemu#153): the bootloader bounds its wait for `ADDR` to
+        // ~1000 `SR1` reads. On the part (core 120 MHz, APB1 30 MHz, 100 kHz
+        // bus, an APB read costing at least 8 core cycles) that outlasts the
+        // address phase; here the core runs at 168 MHz whatever RCC says and
+        // an APB read costs one cycle, so it does not, and the SE is never
+        // reached. Clocking I2C1 at twice the machine's APB1 rate restores
+        // the margin. Remove when rsemu#153 is fixed.
+        Edit {
+            find: "  object i2c1 \"st.i2c\" {\n    clock = hse * 21 / 4",
+            replace: "  object i2c1 \"st.i2c\" {\n    clock = hse * 21 / 2",
+            why: "rsemu#153 stop-gap: the bootloader's bounded ADDR poll",
+        },
         Edit {
             find: "  object lcd \"sitronix.st77xx\" {\n    variant   = \"st7789v\"\n    interface = lcd-interface\n    dcx-bit   = lcd-dcx-bit\n    width     = 240\n    height    = 240\n  }\n  map fmcbus 0 size 64M = mirror(lcd.i8080)   # NE1\n",
             replace: "  # (no TFT on the FMC: the Classic 1S has an OLED, see the board file)\n",
@@ -136,6 +148,11 @@ const CLASSIC: Board = Board {
             find: "flash-kb = 512,",
             replace: "flash-kb = 1024,",
             why: "the flash-size word of a 1 MiB part",
+        },
+        Edit {
+            find: "  object i2c1 \"st.i2c\"    { clock = pclk1, link = \"wired\" }",
+            replace: "  object i2c1 \"st.i2c\"    { clock = pclk1, link = \"transactional\", bus = \"i2c1\" }",
+            why: "the SE model is a byte-level I2C target",
         },
         Edit {
             find: "    part          = \"cortex-m3\"",
@@ -472,6 +489,18 @@ impl OneKey {
     /// The core, for bring-up tools (registers, PC).
     pub fn cpu(&self) -> &Arc<ArmV7m> {
         &self.cpu
+    }
+
+    /// Bring-up: hold or release any line of the board's input keypad by its
+    /// layout name (a button, or one of the pulled-up inputs whose function
+    /// is still open), to find out which is which.
+    pub fn press_line(&self, name: &str, down: bool) {
+        self.keys.press(name, down);
+    }
+
+    /// The secure elements (bring-up).
+    pub fn ses(&self) -> &[Arc<thd89::Thd89>] {
+        &self.ses
     }
 
     /// What the firmware said to the secure elements since the last call,

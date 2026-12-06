@@ -47,7 +47,7 @@ The four scenarios:
 | Coldcard Mk3 | draft | draft | draft | draft (card half runs) | the factory flow runs and stock 4.2.0 draws its UI (rsemu 0.0.25); the drafts have not been run yet: factory mode, then the keypad |
 | Coldcard Mk4 / Mk5 | — | — | — | — | the factory bootloader's SE1 provisioning stops at a `GenDig` the ATECC model refuses (open); the main firmware after it |
 | Coldcard Q | — | — | — | — | as Mk4, plus the GPU (display path) |
-| OneKey Classic / Classic 1S | — | — | — | — | Classic stays in its bootloader (open); 1S: rsemu#104 (I2C STOP in EV6) |
+| OneKey Classic / Classic 1S | — | — | — | — | Classic: application 3.12.0 on its first onboarding screens (SE model, rsemu#159 worked around), button mapping open; 1S: application 3.21.0 in its SE handshake (rsemu#153 stop-gap) |
 | OneKey Touch / Pro | — | — | — | — | nothing drawn yet on rsemu 0.0.25 (DMA2D, LTDC and SDRAM are there now); SDRAM size open |
 
 "—": not runnable yet, the plan below says how it will be driven.
@@ -132,7 +132,7 @@ absent.
 ## OneKey Classic / Classic 1S / Touch / Pro
 
 OneKey's firmware descends from Trezor's (treated as GPL: never read). The
-Classic and 1S are two-button OLED devices like the T1, the Touch and Pro
+Classic and 1S are four-button OLED devices, the Touch and Pro
 touch devices like the T. Whether trezorctl speaks to them unchanged over
 the UDP bridge (a USB VID/PID check does not apply on UDP) is to be found
 out black-box when one boots; OneKey's own host tools are the fallback.
@@ -144,5 +144,6 @@ out black-box when one boots; OneKey's own host tools are the fallback.
 | passphrase | on the device or the host | as above |
 | signing | trezorctl or OneKey's tool, regtest as for the Trezors | as above, plus the SE (THD89) model's signing path |
 
-Runnable today: none (docs/wallets/onekey.md: the Classic stays in its
-bootloader; the 1S and the Pro draw nothing yet on rsemu 0.0.25).
+Runnable today: none (docs/wallets/onekey.md: the Classic reaches its
+language screen and the next one, the 1S its SE handshake; the Touch and Pro
+draw nothing, their unpublished boardloader sets up the display).

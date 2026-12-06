@@ -14,21 +14,39 @@ it programs, which buses it drives, what it draws).
 
 | model | status | what runs | where it stops |
 |---|---|---|---|
-| Classic | boots | the stock **bootloader 2.0.0** (from the `classic-boot` updater) draws its first screen: logo, "Bootloader 2.0.0" | stays in its bootloader screen; does not hand over to the application yet (open question) |
-| Classic 1S | boots | the stock **bootloader the 3.21.0 application carries**: clocks, GPIO, SPI1 OLED init and clear, USB, then its SE wake-up ping on I2C1 (0x10) | on rsemu 0.0.24, that ping: a STOP during EV6 that rsemu's I2C never generated (**rsemu#104**, fixed in 0.0.25). On 0.0.25 the OLED is still blank after 5 s; not investigated yet |
-| Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published), clocks and RNG, and since rsemu 0.0.25 past its first DMA2D access without a fault | draws nothing yet; not investigated. rsemu's H743 has DMA2D, LTDC and FMC SDRAM since 0.0.25 (#102, #106); the board fits no SDRAM (its size is open) |
-| Touch | boots | the published **bootloader 2.5.2**, clocks, a USART, timers | the bootloader settles in a wait loop (cause open); the direct-booted application stopped at DMA2D on 0.0.24 (**rsemu#102**, fixed in 0.0.25), not re-tried |
+| Classic | **application UI** | the stock **bootloader 2.0.0** (from the `classic-boot` updater) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model and draws its first onboarding screen, the language choice ("English" / "简体中文"), about 12 s in; holding PC2 moves on to the next screen ("Press … key to go back / … to continue") | the button mapping (PC2, PC3, PC5 seen by the firmware; a fourth not found) and the onboarding past that screen. Before rsemu#159 was worked around, the floating buttons read as held and kept it in its bootloader |
+| Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo and walks the SE handshake: state, version, a 64-byte public key | the SE handshake's next command, `00 F5 00 06 00` (open), and after it whether the firmware checks the SE's keys against a OneKey root. Before the rsemu#153 stop-gap the bootloader never reached the SE and the OLED stayed blank |
+| Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published) | it reads `RCC_CR`, `CFGR`, `D1CFGR`, writes nothing, and then polls `LTDC_CDSR` (0x50001048) for ever (traced: ~900 000 reads in 300 ms) with the LTDC's clock off: it relies on the unpublished boardloader to have set up the clocks, the display pipeline and (presumably) SDRAM. The direct-booted 4.21.0 application does the same |
+| Touch | boots | the published **bootloader 2.5.2**: clocks, a USART, a timer | it settles at one PC with no peripheral access (cause open). The direct-booted 4.12.0 application touches QUADSPI (20 reads, 12 writes) and then stops at one PC as well: an external flash is probably expected [?] |
 
-A screen dump of the Classic (`OneKey::open_with_bootloader("onekey-classic",
-classic.3.12.0…, classic-boot.2.0.0…)`, 1.5 s):
+The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
+classic.3.12.0…, classic-boot.2.0.0…)`, 16 s; 128 x 64, two pixel rows per
+line):
 
 ```
-|                         ▄▄██████████▄▄           █▄▄▄▀ ▄▀▀▀▄ ▄▀▀▀▄ ▀█▀▀  █  ▄▀▀▀▄  ▀▀▀█ ▄▀▀▀█ ▄▀▀▀▄ █▀▀▄ |
-|                      ▄██████████████████▄        █   █ █   █ █   █  █    █  █   █ ▄▀▀▀█ █   █ █▀▀▀▀ █    |
-|                     ▄████████▀▀▀█████████▄       ▀▀▀▀   ▀▀▀   ▀▀▀    ▀▀  ▀▀  ▀▀▀   ▀▀▀▀  ▀▀▀▀  ▀▀▀▀ ▀    |
-|                    ███████████  ███████████      ▄▀▀▀▄   ▄▀▀▀▄   ▄▀▀▀▄                                   |
-|                    ███████████  ███████████         ▄▀   █ ▄▀█   █ ▄▀█                                   |
-|                    ████████  ████  ████████      ▀▀▀▀▀ ▀  ▀▀▀  ▀  ▀▀▀                                    |
+| ▄▄██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████▄▄ |
+|▄████████████████████████▀▄▄▄▄███████▄ ██████████████ █████ ███████████████████████████████████████████████████████████████████▄|
+|█████████████████████████▄▀▀▀██▀▄▄▄▀██ ██▀▄▄▄▀█▀▄▄▄█▄ ▄▄███ █████▄▄▄ █ ▄▄▀█▀▄▄▄ █ ██ ██▄▄▄ █▀▄▄▄ █▀▄▄▄▀█████████████████████████|
+|█████████████████████████████ █ ▄▄▄▄██ ██ ▄▄▄▄█ █████ █████ ████▀▄▄▄ █ ██ █▄▀▀▀ █ ██ █▀▄▄▄ █▄▀▀▀ █ ▄▄▄▄█████████████████████████|
+| ████████████████████████▄▄▄▄███▄▄▄▄██▄▄██▄▄▄▄██▄▄▄███▄▄███▄▄▄▄██▄▄▄▄█▄██▄██▀▀▀▄██▄▄▄██▄▄▄▄██▀▀▀▄██▄▄▄▄████████████████████████ |
+|   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀   |
+|                                            ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                            |
+|                                            ███▀▀▀▀▀████████████▀▀███▀███████▀██████                                            |
+|                                            ███ █████▀▀▀███▀▀▀▀██ ██▀▀██▀▀▀▀█ █▀████                                            |
+|                                            ███ ▄▄▄██ ██ █ ███ ██ ███ █▄▀▀▀██ ▄█ ███                                            |
+|                                            ███ ▀▀▀▀█ ██ ██▄▄▄ ██ ▀██ █▀▀▀▀▄█ ██ ███                                            |
+|                                            ███████████████▄▄▄██████████████████████                                            |
+|                                            ▄▀▀█▀▄▀█▀   █  █        █        ▀▄                                                 |
+|                                             ▀ ▄███▀█ ▄█ ▀██▀▀▀ █▀▀▀█▀▀▀█ ▀▀█▀▀▀█▀▀                                             |
+|                                             █ █▄▄█ █  █ ▄▀█▀▄  █▄▄▄█▄▄▄█   ▀▄ ▄▀                                               |
+|                                             █ █▄▄█ █  █▀ ▀█▀ ▀     █        ▄▀▄                                                |
+|                                             ▀     ▀▀  ▀   ▀        ▀     ▀▀▀   ▀▀▀                                             |
+|                                                                                                                   ▄▄▄▄▄▄▄▄▄▄   |
+|                                                                                                                   █████▀▀█████ |
+|                                                                                                                   ██████▄ ▀████|
+|                                                                                                                   ██▄▄▄▄▄  ▄███|
+|                                                                                                                   █████▀ ▄████▀|
+|                                                                                                                   ██████████▀▀ |
 ```
 
 Tests: `tests/onekey_boards.rs` (synthetic images in CI; real releases with
@@ -91,30 +109,82 @@ drive. Classic and Classic 1S bootloaders program the same pins:
 | function | pins | evidence |
 |---|---|---|
 | OLED 128x64 | SPI1: SCK PA5, MOSI PA7 (AF5); D/C PB0; RESET PB1; CS PA4 on the Classic (output), none configured on the 1S | ~1 KiB per frame over SPI1; the Classic's picture is right through rsemu's SSD1306 |
-| secure element | Classic 1S: I2C1 PB6/PB7 (AF4), 7-bit address **0x10** | the bootloader's first transfer after the display |
+| secure element | 7-bit address **0x10**: Classic 1S I2C1 on PB6/PB7 (AF4), Classic I2C1 on PB8/PB9 (AF4, the application only) | the 1S bootloader's first transfer after the display; the Classic application's first I2C transfer |
 | second I2C | I2C2 PB10/PB11 (AF4) | initialised by both bootloaders, not addressed during boot |
 | BLE co-processor | USART2 PA2/PA3 (AF7) | the Classic bootloader sends `5A A5 00 04 cc 01 01 ss` frames (cc = 04, 06, 05; ss = a checksum) and gets no answer |
 | USB | OTG FS PA11/PA12 (AF10) | enumeration set-up |
 | outputs | PA0, PB13, PC4, PC9 | function unknown |
-| internal pull-ups | PC2, PC3, PC5 (pull-down PC11) | candidates for buttons |
+| buttons | PC2, PC3, PC5 (internal pull-ups), switches to ground | below |
+| pull-down input | PC11 | function unknown |
 
-The bootloaders also poll inputs that they give no pull (PA1, PA6, PA8, PA9,
-PC0, PC1, PC6-PC8, PC10, PC12). Left floating they read low and the 1S
-bootloader waits on them for ever, so the boards pull them up [?]. With the
+**Buttons.** PC2, PC3 and PC5 are the only inputs the firmware gives an
+internal pull-up. rsemu ignores a pull-up on an unwired pin (**rsemu#159**),
+so they read low: on the Classic, its bootloader then never left its own
+screen (the "stays in its bootloader" of earlier notes). Held one at a time
+at power-on, only PC5 keeps the bootloader there, as a held button does. The
+boards wire each pin's `p{n}` into the keypad net with `pull = "none"`, so
+the pad's own pull-up holds it high and a press pulls it low. The Classic
+application reads GPIOC at about 600 Hz and sees a press (traced `IDR`:
+`15ff` → `15f7` while PC3 is held), but no single press of PC2, PC3, PC5, or of
+any of the inputs below, moves its language screen: which pin is which
+button, and where the fourth button is, are open. The catalog labels are
+assigned in pin order (`up` PC2, `down` PC3, `back` PC5) until then [?].
+
+The firmware also polls inputs it gives no pull (PA1, PA4 on the 1S, PA6,
+PA8, PA9, PC0, PC1, PC6-PC8, PC10, PC12). Left floating they read low and the
+1S bootloader waits on them for ever, so the boards pull them up [?]. With the
 pull-ups the Classic bootloader draws a battery icon instead of a USB plug:
-one of the GPIOC pins senses power [?]. **The four buttons are not identified
-yet**: the input labels are wired to nothing.
+one of the GPIOC pins senses power [?].
 
 ## Secure element
 
 Releases include the SE application (`thd89_app_*.enc*.bin`), encrypted. It
-cannot run as code in the emulator, so the THD89 will be a **protocol-level**
-model. Today `onekey.thd89` (src/wallet/onekey/thd89.rs) is a **stub**: it
-acknowledges its address, records every transfer (`OneKey::se_log`) and reads
-back 0xFF. No protocol is modelled yet: the only traffic seen so far is the
-address-only wake-up ping, after which rsemu#104 stops the bootloader. THD89 is
-a vendor-specific part (no public datasheet found), so it stays in wltemu; no
-rsemu issue.
+cannot run as code in the emulator, so `onekey.thd89`
+(src/wallet/onekey/thd89.rs) is a **protocol-level model**, learned from what
+the firmware sends and how it reacts to answers. THD89 is a vendor-specific
+part (no public datasheet found), so it stays in wltemu; no rsemu issue. Both
+the Classic (application, I2C1 on PB8/PB9) and the Classic 1S (bootloader and
+application, I2C1 on PB6/PB7) address it at 7-bit **0x10**, with one framing.
+
+**Framing** (both directions; `XOR` is the exclusive-or of every byte before
+it):
+
+```
+MCU -> SE (one I2C write)   LEN_HI LEN_LO  APDU[LEN]          XOR
+SE -> MCU (one I2C read)    LEN_HI LEN_LO  DATA SW1 SW2       XOR   (LEN counts SW1 SW2)
+```
+
+Evidence: the 1S bootloader's first command is `00 05 80 ca 00 00 00 4f`
+(`80 CA 00 00 00`, length 5, `4f` the XOR of the six bytes before it); the
+firmware reads three bytes of an answer, then `LEN - 1` more and the
+checksum, and abandons a frame whose `LEN` is larger than the answer it
+expects (seen with lengths 4-6 to a command that wants 3, and 0x43 to one
+that wants 0x42). The APDUs are ISO 7816-4 shaped and `90 00` is success.
+
+**Commands** seen so far, and what the model answers. Everything the model
+does not know is answered `6D 00` (instruction not supported) so it shows up
+in the log and on the firmware's own error path, never as a made-up success.
+
+| APDU | who sends it | answer | how it was learned |
+|---|---|---|---|
+| `80 CA 00 00 00` | 1S bootloader, first; 1S application | one state byte, `55` | `00`: the bootloader shows "SE in boot state" and stays; `33` or `55`: it boots the firmware; anything else (01-0F, 5A, A5, AA, FF tried): "FATAL ERROR, Expr: sectrue == se_get_st…". `55` rather than `33` [?] |
+| `00 F7 00 00 00` | 1S application | ASCII version, `1.3.2` | "1.0.0" or an empty answer: "SE firmware error … Version: 1.3.2"; "1.3.2" and "1.9.9" pass. The SE's real version [?] |
+| `00 F7 00 00 02` | Classic application, first | the same version as two bytes | no SE: "Get SE version failed" |
+| `00 84 00 00 Le` | Classic application | `Le` bytes from the model's generator | ISO 7816-4 GET CHALLENGE |
+| `80 E1 P1 01 20` + 32 bytes | Classic application, `P1` = 80 then 81, each after a challenge | stored; `90 00` [?] | the application goes on |
+| `00 FA 00 00 00`; `00 FA 01 00 50` + 80 bytes | Classic application | `90 00` [?] | the application goes on |
+| `00 F8 04 00 01` | Classic application | `90 00` [?] | the application goes on, to its language screen |
+| `00 F5 00 05 00`, `00 F5 00 06 00` | 1S application | not modelled yet (`6D 00`) | `6D 00` to the first: "FATAL ERROR, Expr: se_get_ecdh_pubke…". A 64-byte answer (X ‖ Y of a point) is taken; 65 bytes (with the `04` prefix) are refused as too long |
+
+The SE's challenge generator is splitmix64 seeded per device (`seed`,
+minted by the emulator), so a run replays bit for bit.
+
+**Not modelled**: the SE's processing time (it answers at once), what it does
+while busy (a real part presumably NACKs), whatever secure channel the
+Classic's `E1`/`FA` exchange sets up, and every command not in the table.
+
+`OneKey::se_log` returns the traffic; `Thd89::script_answer` lets a bring-up
+tool answer the next command by hand, which is how the table was learned.
 
 ## rsemu issues
 
@@ -126,11 +196,28 @@ SPI1-6, I2C2/3, GPIOF-K, USARTs), #101 (`stm32f427` OTG FS/HS, OTP), #94
 rail). The H7 boards set the MCU file's `lcd-height` to 800 for the
 catalog's 480 x 800 panel.
 
-Still open: DSI (#106); the Pro and Touch draw nothing yet on 0.0.25.
+Open, filed from this bring-up:
 
-No display or touch controller issue yet: the OLED is SSD1306-compatible
-(rsemu has it), and the Touch/Pro panels and touch controllers are not reached
-before the display pipeline stops them.
+- **#153**: `stm32f427` keeps the core at 168 MHz and I2C1 at 42 MHz whatever
+  RCC is programmed to (the 1S runs 120 MHz / APB1 30 MHz: `RCC_PLLCFGR` =
+  0x05403C19, `RCC_CFGR` = 0x940A), and an APB access costs the core one
+  cycle. The 1S bootloader bounds its wait for `ADDR` to ~1000 `SR1` reads
+  (traced: 218 reads to `SB`, then 1001 reads of 0, then STOP), which the
+  part's slower APB reads outlast and the emulator's do not: the SE was never
+  reached, and the bootloader retried for ever with a blank screen. **Stop-gap**
+  (`CLASSIC1S` in src/wallet/onekey.rs): I2C1 clocked at twice the machine's
+  APB1 rate. The threshold is between 4/3 (passes) and 1 (fails).
+- **#159**: `st.gpio` ignores an unwired input pin's `PUPDR` pull-up (it reads
+  0). The Classic's buttons (PC2, PC3, PC5, internal pull-ups) all read as
+  held, which is why its bootloader never handed over to the application.
+  Worked around by wiring each button pin's `p{n}` into the keypad net with
+  `pull = "none"`, so the pad's own resistor decides (machines/onekey-*.board);
+  that is also the honest wiring for a switch to ground.
+
+DSI: the H743 has none (rsemu is right), and the Touch/Pro images hold DSI
+constants, so their part is an H747/H757 [?]; rsemu 0.0.27's DSI host is on
+`stm32f469` only. Not filed yet: neither image reaches the display (below), so
+nothing yet says which DSI programming it needs.
 
 ## Image format
 
@@ -152,13 +239,21 @@ before the display pipeline stops them.
 ## Open questions
 
 - Licence.
-- Why the Classic bootloader 2.0.0 stays in its own screen with a 3.12.0
-  application present (an old bootloader with a newer image, the BLE
-  co-processor not answering, or the inputs).
-- The buttons' pins, the power-sense pin, the outputs PA0/PB13/PC4/PC9.
+- The Classic's button mapping: PC2 (held) moves past the language screen;
+  what PC3 and PC5 do there, and where the fourth button is (a GPIO not yet
+  tried, or the BLE co-processor reporting it over USART2).
+- The power-sense pin, the pull-down input PC11, the outputs PA0/PB13/PC4/PC9.
+- The SE: the 1S's `00 F5 00 06 00` and everything after it; what the
+  Classic's `80 E1` / `00 FA` / `00 F8` exchange is (a pairing or a secure
+  channel: if the firmware later checks a MAC or signature made with what it
+  sent, the model has to reproduce it); the SE's real version and state byte.
+- The BLE co-processor (USART2 frames `5A A5 …`): never answered here.
 - Where the Pro's image beyond 2 MiB lives on the device.
+- The Touch and Pro boardloader: unpublished, and both later stages rely on
+  it for clocks, the display (LTDC, DSI on an H747/H757 [?]) and probably
+  SDRAM. Without it they need a declared stand-in that sets all of that up.
 - The exact MCU part numbers; the H7 boards' displays and touch controllers.
 - The Touch and Pro SDRAM: whether fitted, on which bank, and its size.
-- What the Touch bootloader waits for after configuring a USART and a timer.
+- What the Touch bootloader and application stop on (QUADSPI flash [?]).
 - The OneKey Mini (`mini.*`, STM32F2-class like the Classic) has no catalog
   entry.

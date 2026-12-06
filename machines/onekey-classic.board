@@ -17,25 +17,48 @@
   wire gpiob.p0  -> oled.dc
   wire gpiob.p1  -> oled.res { pull = "up" }
 
-  # -- Inputs the bootloader leaves without an internal pull: external
-  # pull-ups [?], as on the Classic 1S board (its notes). With them the
-  # bootloader draws a battery icon instead of a USB one, so one of the
-  # GPIOC pins senses power [?]. The buttons are not identified yet.
-  object pullups "keypad.matrix" {
+  # -- Buttons: PC2, PC3 and PC5, the three inputs the firmware gives an
+  # internal pull-up (PUPDR = 01), each a switch to ground. Evidence: left
+  # floating (rsemu#159: an unwired pin ignores its pull-up) they read low,
+  # and the Classic's bootloader then stays in its own screen as on a held
+  # button; held one at a time at power-on, only PC5 keeps it there. Each
+  # pin's p{n} is on the switch's net with no board resistor (`pull =
+  # "none"`), so the pad's own pull-up holds it high. Which button is which:
+  # docs/wallets/onekey.md.
+  #
+  # -- Inputs the firmware leaves without an internal pull and polls: given
+  # external pull-ups [?]. Left floating they read low and the 1S bootloader
+  # waits on them for ever; with them the Classic bootloader draws a battery
+  # icon instead of a USB one, so one of the GPIOC pins senses power [?].
+  # They share the one host keypad with the buttons (one keypad per keys
+  # port); nothing ever presses them.
+  object inputs "keypad.matrix" {
     rows   = 1
-    cols   = 12
+    cols   = 14
     diodes = false
-    layout = "a1,a4,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
+    layout = "up,down,back,a1,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
   }
-  wire gnd -> pullups.row0
-  wire pullups.col0  -> gpioa.in1  { pull = "up" }
-  wire pullups.col2  -> gpioa.in6  { pull = "up" }
-  wire pullups.col3  -> gpioa.in8  { pull = "up" }
-  wire pullups.col4  -> gpioa.in9  { pull = "up" }
-  wire pullups.col5  -> gpioc.in0  { pull = "up" }
-  wire pullups.col6  -> gpioc.in1  { pull = "up" }
-  wire pullups.col7  -> gpioc.in6  { pull = "up" }
-  wire pullups.col8  -> gpioc.in7  { pull = "up" }
-  wire pullups.col9  -> gpioc.in8  { pull = "up" }
-  wire pullups.col10 -> gpioc.in10 { pull = "up" }
-  wire pullups.col11 -> gpioc.in12 { pull = "up" }
+  wire gnd -> inputs.row0
+  wire gpioc.p2 -> inputs.col0 { pull = "none" }
+  wire inputs.col0 -> gpioc.in2
+  wire gpioc.p3 -> inputs.col1 { pull = "none" }
+  wire inputs.col1 -> gpioc.in3
+  wire gpioc.p5 -> inputs.col2 { pull = "none" }
+  wire inputs.col2 -> gpioc.in5
+  wire inputs.col3  -> gpioa.in1  { pull = "up" }
+  wire inputs.col4  -> gpioa.in6  { pull = "up" }
+  wire inputs.col5  -> gpioa.in8  { pull = "up" }
+  wire inputs.col6  -> gpioa.in9  { pull = "up" }
+  wire inputs.col7  -> gpioc.in0  { pull = "up" }
+  wire inputs.col8  -> gpioc.in1  { pull = "up" }
+  wire inputs.col9  -> gpioc.in6  { pull = "up" }
+  wire inputs.col10 -> gpioc.in7  { pull = "up" }
+  wire inputs.col11 -> gpioc.in8  { pull = "up" }
+  wire inputs.col12 -> gpioc.in10 { pull = "up" }
+  wire inputs.col13 -> gpioc.in12 { pull = "up" }
+
+  # -- Secure element: the application drives I2C1 on PB8/PB9 (AF4) and
+  # addresses 7-bit 0x10 with the same framing as the Classic 1S's THD89
+  # (src/wallet/onekey/thd89.rs); with nothing there it shows "Get SE
+  # version failed". THD89 [?] (the release assets name only that SE).
+  object se1 "onekey.thd89" { bus = "i2c1", address = 0x10 }
