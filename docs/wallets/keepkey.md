@@ -23,6 +23,7 @@ observation of the published images running on rsemu.
 | Flash map: bootstrap `0x0800_0000`, variant `0x0801_0000`, bootloader `0x0802_0000` (256 KiB), firmware `0x0806_0000` (its 256-byte header first) | DIY guide, *Debug Build and Flash*; confirmed by every published image's reset vector (`0x0806_0xxx`) and the bootloader's (`0x0802_xxxx`) | high |
 | Storage in flash sectors 1-3 (`0x0800_4000`-`0x0800_FFFF`) | the firmware writes its first record at `0x0800_8000` on first boot | medium (observed) |
 | The display shows rsemu's SSD1322 frame upside down | every screen reads upright only with the rows flipped (`src/wallet/keepkey.rs`, `flip_rows`) | **[?]** see *Open questions* |
+| OTP (RM0033 §2.3.3, `0x1FFF7800`): block 0 holds `0x08012015`, block 1 the model name (`K1-14AM`, zero-padded to 32 bytes), both locked | the firmware (6.x, 7.x) compares block 0 with that word and, when it differs, takes the board for one on the production line: it fills the panel white inside a one-pixel border (a display test; `main` at `0x0806040e` in 7.14.2) and its `Ping` handler (`0x08068924`) writes the word and the model it is sent (one of `K1-14AM`, `K1-14WL-S`/`-FOX`/`-KA`/`-BP`/`-DA`) to blocks 0 and 1 and locks them; the `bl_v1.1.0` and `bl_v2.0.0` updaters carry the same word beside `0x1FFF7800`. So a device as sold has them; the board programs both through the debug port before the core runs (`provision_otp`), and `Features.model` reads `K1-14AM` | high (observed); the model name of a retail unit [?] |
 | Bootloader 2.x sets RDP level 2 and write-protects sectors 0, 5, 6 | `FLASH_OPTCR = 0xFF9E_CCFC` after it ran | high (observed) |
 
 Save states: the machine and the USB host model (`save_board`; tests/save_state.rs forks a synthetic board and, with `WLTEMU_KK_FW`/`WLTEMU_KK_BOOT`, 7.14.2 up on USB).
@@ -45,8 +46,8 @@ boot code comes from:
 |---|---|---|
 | bootloader 2.1.4 | `keepkey-diy/build_bl2.1.4_release/bootloader.bin`; also carried verbatim by the `v7.3.2` release's `blupdater.bin` (at file offset `0x3204`) | byte-identical; double SHA-256 `fe98454e…02cf3eb` is the hash the 7.x firmware reports for it in `Features.bootloader_hash` |
 | bootloader 2.0.0 | carried by `bl_v2.0.0/blupdater.bin` (offset `0x2EDF`) | |
-| bootloader 1.1.0 | carried by `bl_v1.1.0/blupdater.bin` (offset `0x2738`, 175,872 bytes) | not 256 KiB: not found by the board's search, and untried |
-| bootloader 1.0.x | `v4.0.1/bootloader_main.bin` (152,264 bytes) | untried |
+| bootloader 1.1.0 | carried by `bl_v1.1.0/blupdater.bin` (offset `0x2738`, 175,872 bytes: the updater's literal pool holds the length `0x2AF00`, the destination `0x0802_0000` and the blob's end, where its SHA-256 follows) | runs 5.6 to 6.0 (`kk::carried_len` finds the length) |
+| bootloader 1.0.x | `v4.0.1/bootloader_main.bin` (152,264 bytes; shows "SALT", a white label) | boots; no release answers on it (*Firmware before 6.1*) |
 | bootstrap | `keepkey-diy/build_bl2.1.4_release/bootstrap.bin` (816 bytes); `v4.0.1/bootstrap_main.bin` (552 bytes) | |
 | variant (logo, name) | `keepkey-diy/build_bl2.1.4_release/variant.keepkey.bin` (`KKWL`) | the firmware shows the same screens without it |
 
@@ -62,7 +63,31 @@ first screen. USB is configured by then.
 
 Bootloader / firmware pairing: firmware that predates a bootloader refuses
 it with "Unknown bootloader. Contact support." (6.0.4 on 2.0.0 and 2.1.4;
-6.7.0, 7.0.3, 7.1.8 and 7.2.1 on 2.1.4), as the device does. 6.1.0 to 7.2.1 run on 2.0.0, 7.3.2 and later on 2.1.4.
+6.7.0, 7.0.3, 7.1.8 and 7.2.1 on 2.1.4; 5.1 to 5.4 on 1.1.0), as the
+device does. 6.1.0 to 7.2.1 run on 2.0.0, 7.3.2 and later on 2.1.4, 5.6.1
+to 6.0.4 on 1.1.0 (`bootloader auto` picks each).
+
+### Firmware before 6.1
+
+Tried on both 1.x bootloaders (boot, `Initialize`, `Features`), behind
+`v4.0.1/bootstrap_main.bin`:
+
+| firmware | bootloader 1.1.0 | bootloader 1.0.x (`v4.0.1`) |
+|---|---|---|
+| 5.6.1 - 6.0.4 | **runs**: home screen, `Features` | "Please update your bootloader." |
+| 5.5.0 | logo, no answer on USB | "Hotpatch failed. Contact support." |
+| 5.1.0 - 5.4.1 | "Unknown bootloader. Contact support." | "Hotpatch failed. Contact support." |
+| 5.0.0 (pre-release) | "BOOT ABORTED" | "UNOFFICIAL FIRMWARE" (asks to continue) |
+| 1.0.3 - 5.0.1 | logo, no answer on USB | the "SALT" logo, no answer on USB |
+
+So `bootloader auto` covers 5.6 and later. The releases before answer no
+host message on either: unexplained (an older USB descriptor or transport
+the session does not speak, or a bootloader they need that KeepKey never
+published; *Open questions*).
+
+The web page's firmware panel lists the same releases and fetches the same
+boot code (`web/src/firmware`, `keepkeyBootFiles`, pinned digests), in the
+browser or through `wltemu serve` (`firmwareFetch` with `bootloader`).
 
 Holding the button through reset enters the bootloader's update mode
 ("FIRMWARE UPDATE MODE", its version and the device serial).
@@ -102,6 +127,39 @@ Observed on 7.14.2, all through the native session:
 
 Scenarios: `scenarios/keepkey/` (all five pass on 7.14.2).
 
+Older releases differ (observed across the matrix below): 5.x wants the
+confirmation held about 3 s; 5.6-6.4 show all twelve backup words on one
+page across the panel (6.0 shows it twice, the second time under a check
+mark), 6.5 on pages of four or five; 6.1 has no backup intro; before 6.3
+`RecoveryDevice` asks for scrambled words typed on the host ("DEVICE
+RECOVERY STEP 1/24, Enter the word ...", the decoys among them), not the
+cipher; 6.3 and 6.4 ask no confirmation of the passphrase; 6.7 to 7.2 and
+7.14.0/7.14.1 draw the transaction's amount and address in their own
+face; 7.9.x and 7.10.0 draw marks under part of a signed message, 7.14.x
+show its spaces as `\x20` and scroll its second line in.
+
+## Release matrix
+
+Goal: every scenario on every KeepKey release a published bootloader runs
+(`wltemu matrix --scenario X.wlt --model keepkey-k1-14 --versions all
+--jobs 4`), the scenarios tolerant of what each release draws differently
+rather than pinned to one. Run 2026-12-06 on rsemu 0.0.27 (61 releases
+listed; `bootloader auto` has boot code for the 44 from 5.6.1):
+
+| releases | onboarding | restore | passphrase | sign-btc | sign-message |
+|---|---|---|---|---|---|
+| 7.3.2 - 7.14.3 (15, bootloader 2.1.4) | pass | pass | pass | pass | pass |
+| 6.5.1 - 7.2.1 (11, bootloader 2.0.0) | pass | pass | pass | pass | pass |
+| 6.3.0, 6.4.0 (bootloader 2.0.0) | pass | pass | pass | pass | pass |
+| 6.1.0 - 6.2.2 (4, bootloader 2.0.0) | pass | scrambled-word recovery, not driven | (needs restore) | (needs restore) | (needs restore) |
+| 5.6.1 - 6.0.4 (12, bootloader 1.1.0) | pass | scrambled-word recovery, not driven | (needs restore) | (needs restore) | (needs restore) |
+| 1.0.3 - 5.5.0 (17) | no boot code (*Firmware before 6.1*) | | | | |
+
+So 28 releases run all five and 16 more run onboarding. What is left:
+driving the scrambled-word recovery (`WordRequest`/`WordAck` with the word
+the screen names, a step of its own for KeepKey's wording; the decoys are
+the device's), and the releases before 5.6.
+
 ## Open questions
 
 - **Display orientation.** rsemu's SSD1322 renders the stock screens upside
@@ -111,18 +169,37 @@ Scenarios: `scenarios/keepkey/` (all five pass on 7.14.2).
   way, or dual COM line mode (which rsemu records and does not apply) maps
   the rows so. A photo of the module's flex orientation, or the module's
   datasheet, settles it. Filed upstream as [rsemu#178](https://github.com/KarpelesLab/rsemu/issues/178).
-- **First screen after boot.** Until the host sends a message, every
-  firmware tried (6.1.0, 7.3.2, 7.5.2, 7.10.0, 7.14.2) shows a white panel
-  with a one-pixel black border (the firmware's canvas really holds that);
-  after the first message it draws its home screen (the KeepKey logo on
-  black, a padlock icon). Whether a device does the same is unchecked.
-- **Backup pages.** The words sit on the left half of the panel and the
-  right half holds the same picture inverted; the firmware's canvas in RAM
-  holds exactly that. A firmware quirk, or an instruction the emulated core
-  gets wrong on the way (the first screen above has an inversion in it
-  too)? Unchecked against a device.
-- Bootloaders 1.x (`bootloader_main.bin`, the 1.1.0 updater) have not been
-  booted; the firmware releases from before 6.1 need them.
 - The retail model name "K1-14AM" is from the white-label release tag
   (`wl_k114wlfox_v2`) and the strings in the image (`K1-14WL-*`), not a
-  board photo.
+  board photo; it is the name the board now writes to OTP block 1.
+- **Firmware before 5.6** (*Firmware before 6.1* above): whether the
+  "Hotpatch failed" of 5.1-5.5 on bootloader 1.0.x is what a device does
+  with that bootloader (it is the SALT-branded one) or a flash write the
+  emulated part refuses; which bootloader 1.0.x a KeepKey shipped with,
+  and where KeepKey published it.
+
+## Investigated: the first screen and the backup pages
+
+Both looked like display or core bugs; neither is. Found by watching the
+firmware's canvas (a 256 x 64 byte-per-pixel buffer at `0x2000EF80` in
+7.14.2) and single-stepping the writes into it, against the disassembly of
+the published image. rsemu's SSD1322 shows what the firmware sends.
+
+- **The white first screen** every release drew until the host spoke was
+  the firmware's own display test for a board whose OTP block 0 is blank:
+  `main` calls a check of `0x1FFF7800` against `0x08012015` and, when it
+  differs, fills the canvas with `0xFF` inside a one-pixel border
+  (`draw_box(canvas, 0xFF, 1, 1, 256, 64)`, `0x08060c10`). A device leaves
+  the factory with that word set (*Board*, OTP), so the board now
+  programs it; the first screen is then the home screen ("WELCOME
+  keepkey.com/get-started" before setup).
+- **Backup pages** (6.5 and later): the backup flow sets a display flag
+  (`0x0806c57e`, the byte after the canvas), and while it is set the
+  refresh routine (`0x08083898`) overwrites the left half of every row
+  with the complement of its right half (`canvas[x - 128] = ~canvas[x]`)
+  before sending the frame. So one half shows the words and the other its
+  complement, and every row lights the same number of pixels whatever the
+  words are: a countermeasure against reading the seed off the display's
+  supply current, by our reading (the firmware says nothing of its
+  purpose). Firmware behaviour; a device shows it too. 6.1-6.4 show all
+  twelve words on one page across the panel, with no complement.

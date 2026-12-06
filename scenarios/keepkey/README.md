@@ -71,12 +71,17 @@ wltemu glyphs learn ... ping.png --line 1 --text "ABCDEFGHIJKLM"
 
 ## Notes
 
-- The backup pages show the words on the left half of the panel; the right
-  half holds the same, inverted (docs/wallets/keepkey.md, *Open
-  questions*). The scenario reads the left half.
-- `SignMessage` shows the message with its spaces as `\x20` (7.14.2).
-- Run with `--image fw:<version>`: onboarding passes on 6.7.0, 7.2.1,
-  7.5.2, 7.10.0 and 7.14.2; restore on 6.7.0, 7.2.1 and 7.14.2 (6.x-7.2 on
-  bootloader 2.0.0, which `bootloader auto` picks). sign-btc on 6.7.0 and
-  7.2.1 signs but its screen check stops at "Send 0.0009 BTC to": those
-  releases draw the amount in a face the font has not learned yet.
+- From 6.5 the backup pages show the words on one half of the panel and
+  their complement on the other, so every row lights as many pixels
+  whatever the words (firmware behaviour, docs/wallets/keepkey.md,
+  *Investigated*); the scenario reads the left half there, and the whole
+  width before 6.5, where all twelve words are on one page.
+- `SignMessage` shows the message with its spaces as `\x20` on 7.14.x.
+- Across releases (`wltemu matrix --scenario X.wlt --model keepkey-k1-14
+  --versions all`): the per-release table is in docs/wallets/keepkey.md,
+  *Release matrix*. Releases before 6.3 recover by scrambled words typed
+  on the host, not the cipher, so the four scenarios that restore a seed
+  start at 6.3; onboarding runs from 5.6.
+- 6.7 to 7.2 and 7.14.0/7.14.1 draw the amount and address of the
+  transaction screen in a face of their own: learned from 6.7.0's
+  "Send 0.0009 BTC to" screen (`--region` per line).

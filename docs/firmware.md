@@ -205,8 +205,13 @@ variant or bootloader. KeepKey publishes its release build of bootloader
 and checks those digests. That `bootloader.bin` is byte for byte the
 bootloader `v7.3.2/blupdater.bin` carries. Bootloader 2.0.0 comes from
 `bl_v2.0.0/blupdater.bin` (no digest published; pinned at first download),
-which carries it. Firmware 7.3 and later gets 2.1.4, 6.1 to 7.2 (which refuse 2.1.4) 2.0.0; earlier
-releases need a 1.x bootloader and have no `auto` (docs/wallets/keepkey.md).
+which carries it. Firmware 7.3 and later gets 2.1.4, 6.1 to 7.2 (which refuse 2.1.4) 2.0.0;
+5.6 to 6.0 (which refuse 2.x) get bootloader 1.1.0 from `bl_v1.1.0/blupdater.bin`
+(175,872 bytes inside it) behind the 1.x bootstrap `v4.0.1/bootstrap_main.bin`,
+and no variant (both pinned at first download). Earlier releases have no
+`auto` (docs/wallets/keepkey.md, *Firmware before 6.1*). The web page lists
+and fetches the same, with the same digests (`web/src/firmware`,
+`keepkeyBootFiles`).
 
 ## CatCard
 
