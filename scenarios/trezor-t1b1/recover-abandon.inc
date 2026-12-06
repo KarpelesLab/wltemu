@@ -32,4 +32,8 @@ trezor  matrix $MNEMONIC
 trezor  send   Initialize
 trezor  expect Features initialized=true label=wltemu within 10s
 
+# The end of the shared prefix: with a prefix cache (`wltemu matrix`,
+# `wltemu script --prefix-state DIR`), the state here is kept and the
+# scenarios that include this resume from it (docs/automation.md, "Prefix
+# states").
 checkpoint restored

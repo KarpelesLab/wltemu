@@ -99,7 +99,9 @@ let e = d.entropy_since_mark();               // per Model::entropy_sources
   `entropy_since_mark` give deltas.
 - **Save states**: `save_state()` and `load_state(&bytes)` write and load
   the wallet's whole state with the driver's virtual clock ("Save states"
-  below); the scenario steps are `snapshot <name>` and `restore <name>`.
+  below); the scenario steps are `snapshot <name>` and `restore <name>`,
+  `state save <file>` and the `state <file>` header ("Scenarios from a
+  state"), and `checkpoint <name>` ("Prefix states").
 
 ## Save states
 
@@ -165,6 +167,109 @@ either. An image goes by itself when the last state taken on it is deleted,
 and the panel drops any image no state needs when it opens (images kept by
 earlier pages). Deleting an image a state still needs is allowed: that
 state then loads only while the image is open (`web/src/states.js`).
+
+### Scenarios from a state
+
+A scenario can start where another left off instead of at power-on:
+
+```text
+model   trezor-t1b1
+image   fw:1.14.3
+font    trezor-t1b1.glyphs
+state   restored.wltstate          # header: start from this state
+
+trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS
+...
+```
+
+and writes such a state with `state save <file>` (the CLI puts it in
+`--out`; a run in the web UI shows it with the run's files to download, and
+the browser build also keeps it with its image in the *Save state*
+panel's IndexedDB store). `wltemu script X.wlt --load-state FILE` is the
+header given on the command line (relative to the current directory, where
+the header is relative to the scenario). The state must be of the
+scenario's model and image (and bootloader, machine seed, wltemu and rsemu
+versions): anything else is refused before the first step, as the
+`Save states` refusals say, with the file named
+(`state p.wltstate: this save state was taken on another firmware image
+...`).
+
+A **run state** is a `.wltstate` with one more section, `script`
+(`src/drive/script/runstate.rs`): what the runner carries between steps
+beyond the wallet and the clock. So the scenario that starts from it sees
+what the steps after a `state save` in the original would have seen:
+
+| in a run state | |
+|---|---|
+| the wallet, the driver's clock | the `board` and `driver` sections, as any save state |
+| variables | every `env`/`capture` value (`$MNEMONIC` after `include recover-abandon.inc`) |
+| the screen mark | what `screen changed` compares with |
+| the last `trezor expect` / `ckcc expect` fields, the last `rpc` result | for `capture` |
+| `keytime`, `host timeout` | as set |
+| `snapshot`s | the in-memory ones, for `restore` |
+| a Trezor (or KeepKey) host session | its settings (auto `ButtonAck`, passphrase) and clock; it is attached again on load. It must be idle: nothing queued, half-received or received and not taken, no `sign-tx` in progress, or the save is refused saying which |
+
+Not in it: a ckcc session, a bridge, host processes (a save with any of
+them attached is refused), the entropy counters (they start at zero in the
+run that loads it, so `expect entropy` counts from there), and the steps
+that produced it. Any save state loads as a scenario's `state` (one from
+the web UI's panel or `wltemu run --save-state`: no variables, no session),
+and a run state loads anywhere a save state does (its extra section is
+ignored).
+
+### Prefix states: `checkpoint`
+
+Scenarios of one wallet often share a long beginning: the four Model One
+scenarios that need a seed first restore "abandon x11 about" by matrix
+recovery (`include recover-abandon.inc`, about 23 s of virtual time and
+40 s of host time, of which the rest of each scenario is a few seconds).
+A `checkpoint <name>` step marks the end of such a prefix. When the front
+end keeps a **prefix cache**, the run state reached there is kept, keyed by
+everything that decides it, and any later run of any scenario with the
+same prefix continues from it instead of running it:
+
+```sh
+wltemu script restore.wlt    --prefix-state ~/.cache/wltemu/prefix   # runs the prefix, keeps it
+wltemu script sign-btc.wlt   --prefix-state ~/.cache/wltemu/prefix   # resumes at the checkpoint
+```
+
+The key is an FNV-1a 128 of: the wltemu and rsemu versions; the wallet's
+identity (model, image, bootloader, machine seed); the glyph font; the
+state the run started from (`state` header), if any; the driver's timings
+and clock at the start; and every step up to the checkpoint **as parsed**
+(the command, not its spelling: comments, spacing and the line it sits on
+do not matter, so the same `include` at another line of another scenario
+shares it). The CLI's cache also folds in a hash of the running
+executable, so a rebuilt wltemu never resumes from an older build's
+states. Without a cache a `checkpoint` does nothing; it may not sit inside
+a `repeat`.
+
+A resumed run is **the same run**: the steps before the checkpoint are
+reported with the results and virtual times the run that kept them had
+(as this scenario spells them), their log lines are in the report, and
+the wallet, the clock, the variables and the Trezor session continue
+bit for bit: a resumed run's final screen, diagnostics, step list, log and
+whole save state equal a straight run's (`tests/drive.rs`, `run_states`:
+on a synthetic Model One always, and on the published 1.14.3 image running
+`scenarios/trezor-t1b1/restore.wlt`, its session in the state, given
+`WLTEMU_T1_FW`). The log says which happened: `checkpoint restored: prefix
+state kept (558 KiB at 22980 ms)` or `checkpoint restored: resumed from
+the prefix state at 22980 ms (the first 19 steps not run)`.
+
+A checkpoint keeps nothing (and says why in the log, without failing) when
+a step before it reached outside the machine, since then the steps alone
+do not decide the state: a host command, a bridge, an `rpc`, a `card
+insert`/`card put` of a file, a `camera` picture from a file; nor when the
+save itself is refused (a ckcc session or a bridge attached, a busy Trezor
+session, the USB host enumerating).
+
+`Host::prefix_enabled` / `prefix_load` / `prefix_save` are the front end's
+side: the CLI's `DirHost` keeps one `.wltstate` per key in a directory
+(written aside and renamed, so concurrent runs never read half a file);
+`MemoryHost { prefixes: Some(..) }` keeps them in memory. The server's and
+the browser's scenario runs keep none yet. Delete the directory to drop
+the states (each is about 0.5 MB for a Model One; old builds' states are
+never read again).
 
 ## Reading text: glyph templates
 
@@ -274,6 +379,7 @@ png     after-pin.png
 | command | meaning |
 |---|---|
 | `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none>` | header (any line; applied before the steps) |
+| `state <file.wltstate>` | header: start from this state instead of power-on (a `state save` file or any save state of the same model and image; "Scenarios from a state") |
 | `run <time>` | advance virtual time |
 | `press <key>`, `hold <key>`, `release <key>` | keys by label |
 | `type <text>` | one key per character |
@@ -300,6 +406,8 @@ png     after-pin.png
 | `camera <file.png>` / `camera none` | a picture from a file instead / nothing in front of the lens |
 | `qr <text>` | hold a code up to a QR *scanner module* (`Wallet::show_code`; Specter DIY's GM65): `text` is what the module decodes, verbatim, no picture is drawn. Codes shown faster than the firmware reads them queue, so the parts of an animated QR can follow one another. The web UI's way in is the server's `showCode` call (`{code: "text"}`, or `{upload: true}` for the binary message sent just before, a code that is not text; answers `null` or the board's refusal) and wasm's `wltemu_show_code(ptr, len)` (`null` or the error as a JSON string in the result buffer) |
 | `snapshot <name>` | keep the wallet's save state and the virtual clock under `name` (in memory; fails while the USB host is enumerating, see "Save states") |
+| `state save <file>` | write the run state (the wallet, the clock, the variables, an idle Trezor session) for another scenario's `state` header; fails when it cannot be taken (a ckcc session or bridge attached, a busy session, USB enumerating) |
+| `checkpoint <name>` | the end of a shared prefix: with a prefix cache (`--prefix-state`, the matrix), the run state here is kept, and runs of any scenario with the same steps so far resume from it ("Prefix states"); otherwise nothing. Not inside `repeat` |
 | `restore <name>` | continue from that snapshot: the wallet, its screen and the clock as they were, so one scenario forks from a shared prefix (variables are not rewound; a Trezor host session stops) |
 | `settle <time> [within <time>]` | run until the screen has not changed for that long (an animation is over; default limit 10 s) |
 | `bridge <spec>` | open a bridge (`udp:0`: a free port) and pump it as virtual time passes; sets `$BRIDGE` (`udp:127.0.0.1:<port>`) |
@@ -367,8 +475,12 @@ first failing step and reports its line, the condition, and what the screen
 showed (its hash, and its text when a font is loaded).
 
 ```sh
-wltemu script scenarios/coldcard-mk3-boot.wlt [--image PATH|fw:V] [--font F] [--out DIR] [--cache DIR]
+wltemu script scenarios/coldcard-mk3-boot.wlt [--image PATH|fw:V] [--font F] [--out DIR] [--cache DIR] [--load-state FILE] [--prefix-state DIR]
 ```
+
+`--load-state FILE` starts from a state (as a `state` header);
+`--prefix-state DIR` keeps and resumes prefix states at `checkpoint` steps
+in DIR ("Prefix states").
 
 Exit status 0 if every step passed, 1 otherwise. `show` lines and the step
 list go to stderr; `png`, `card get`/`card save` files and `final.png` (the
@@ -779,7 +891,12 @@ another image ends the session.
 ```sh
 wltemu matrix --scenario scenarios/coldcard-mk3-boot.wlt --versions all --jobs 8 --out mk3-matrix
 wltemu matrix --scenario s.wlt --model coldcard-mk4 --versions 5.4.5,5.4.4 --factory
+cd scenarios/trezor-t1b1 && wltemu matrix --versions 1.14.3,1.12.1 --out /tmp/t1 \
+    --scenario onboarding.wlt,restore.wlt,passphrase.wlt,sign-btc.wlt,sign-message.wlt
 ```
+
+`--scenario` takes several files (comma-separated, or the option given
+again); each then reports under `--out/<scenario>/`.
 
 Lists the model's images (the vendor's own source unless `--source`;
 `--factory` for `-factory` images; `--edge` includes Coldcard Edge builds),
@@ -798,6 +915,35 @@ scenario is ignored. Writes:
 Exit status 0 if every version passed. The final hash per version is what a
 nightly job diffs: a release that changes behaviour shows as a changed hash
 or a new failure.
+
+**Prefix states.** The matrix keeps a prefix cache ("Prefix states") in
+`--prefix-state DIR` (default `<cache>/prefix-states`, i.e.
+`~/.cache/wltemu/fw/prefix-states`; `--no-prefix-state` runs every step of
+every run). Per version, scenarios whose steps up to their first
+`checkpoint` are the same form a group: the first of each group runs
+first, and the others start once it kept the prefix state (or found it
+kept by an earlier matrix, or ended without one), then resume from it.
+Each version is its own image, so its own states. A run that resumed says
+`(from a prefix state)` after its time. The reports are those of full runs
+(the skipped steps keep their results and virtual times).
+
+On the Trezor Model One 1.14.3, the five scenarios of
+`scenarios/trezor-t1b1` (four of which `include recover-abandon.inc`, which
+ends with `checkpoint restored`), on an 18-core Mac (release build, wall time):
+
+| | `--jobs 1` | default `--jobs` |
+|---|---|---|
+| `--no-prefix-state` | 222 s | 65 s |
+| prefix cache empty (restore runs the prefix, three resume) | 88 s | 60 s |
+| prefix cache kept from an earlier matrix (four resume) | 48 s | 36 s |
+
+With one job, the shared prefix runs once instead of four times (each
+resumed scenario takes 2.5-7 s instead of 41-54 s); with a job per
+scenario, the first of the group still runs the prefix while the others
+wait for it, so the wall time is bounded by the longest scenario
+(`onboarding.wlt`, 32-37 s, which shares nothing), and the gain is the
+CPU time. The reports of all six runs are identical but for their wall
+times.
 
 ## The camera and the QR scanner
 
@@ -853,6 +999,13 @@ diagnostics and the whole state with a straight run; it checks the refusals
 and the `snapshot`/`restore` steps, and, given `WLTEMU_T1_FW`,
 `WLTEMU_T2T1_BIN`, `WLTEMU_MK3_DFU` or `WLTEMU_ONEKEY_CLASSIC1S`, does the
 same on published firmware (the Model One saved with its USB configured).
+`tests/drive.rs` (`run_states`) runs scenarios straight, keeping a
+prefix state at a `checkpoint`, and resumed from it (the same scenario and
+another sharing the prefix), and from a `state save` file through a `state`
+header, and compares steps, log, clock, screen, diagnostics and the whole
+state; it checks the cache misses on another prefix or image and the
+refusal of another image's state, and, given `WLTEMU_T1_FW`, does it with
+`scenarios/trezor-t1b1/restore.wlt` on the published image.
 `tests/serve.rs` covers the server's `saveState`/`loadState`/`stateInfo`
 and `camera`. No test needs firmware or the network.
 
@@ -870,11 +1023,18 @@ and skip without it.
 
 ## Open points
 
-- Save states are per run: a scenario's `snapshot` lives in memory, and
-  `wltemu matrix` does not yet share a boot prefix between versions (each
-  version is its own image, so its own states). Model One scenarios that
-  need a seed still restore it first (`include recover-abandon.inc`); a
-  state taken after that include, kept beside the scenario, would skip it.
+- Prefix states are kept by the CLI (`wltemu script --prefix-state`,
+  `wltemu matrix`) only: the server's and the browser's scenario runs have
+  no prefix cache yet (`Host::prefix_*` in `wltemu serve`'s `DirHost`, and
+  IndexedDB behind the browser's `BundleHost`), and a browser run cannot
+  take a `state` header (the bundle holds only `.wlt`/`.inc` files).
+- A run state keeps a Trezor host session only when it is idle, and no
+  ckcc session, bridge or host process at all, so Coldcard scenarios that
+  talk ckcc before their checkpoint keep nothing yet. Only the Model One's
+  `recover-abandon.inc` ends with a `checkpoint` so far; the other Trezor
+  models' includes would take one the same way.
+- The prefix cache is never pruned: delete its directory to drop old
+  builds' states.
 - A save is refused while the USB host is enumerating (rsemu#167).
 - `usb` steps are raw payloads; vendor tools go through bridges (`ckcc`,
   `udp`). The web UI has no bridge or card controls yet (the local server

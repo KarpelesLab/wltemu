@@ -17,7 +17,12 @@ The scenarios are offline and deterministic: no step talks to a node.
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input from a made-up previous transaction, an external output, change); the session answers every `TxRequest`; the output address and amount, the total and the fee confirmed on the device, as shown | the input's scripts and signature verified against the spent output (BIP-143 sighash, ECDSA, Bitcoin Core's standard script rules); outputs and fee compared |
 | `sign-message.wlt` | `SignMessage`, the message and address confirmed on the device | the signature verified by public-key recovery (SEC 1) against the address |
 
-`recover-abandon.inc` is the restore part the last three share (`include`).
+`recover-abandon.inc` is the restore part the last four share (`include`).
+It ends with `checkpoint restored`: with a prefix cache (`wltemu script
+--prefix-state DIR`, and `wltemu matrix` by default) the state reached there
+is kept, and the other scenarios resume from it instead of restoring again
+(docs/automation.md, *Prefix states*): the five scenarios take 48 s with one
+job instead of 222 s.
 
 ## Prerequisites
 
@@ -39,6 +44,10 @@ wltemu script restore.wlt      --out /tmp/t1-restore
 wltemu script passphrase.wlt   --out /tmp/t1-passphrase
 wltemu script sign-btc.wlt     --out /tmp/t1-sign-btc
 wltemu script sign-message.wlt --out /tmp/t1-sign-message
+
+# all five, the restore prefix run once and shared:
+wltemu matrix --versions 1.14.3 --out /tmp/t1 \
+    --scenario onboarding.wlt,restore.wlt,passphrase.wlt,sign-btc.wlt,sign-message.wlt
 ```
 
 Or from the web UI: `wltemu serve --scenarios scenarios`, then the
