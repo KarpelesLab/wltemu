@@ -84,19 +84,19 @@ fn a_plain_mk4_release_is_refused_with_a_pointer_to_the_factory_image() {
     assert!(e.contains("-factory"), "{e}");
 }
 
-/// A stock factory image boots its real bootloader, which provisions the
-/// secure elements as far as the models let it, writes the pairing secret
-/// and draws a screen. Runs only when `WLTEMU_MK4_FACTORY_DFU` names a
-/// Mk4/Mk5 `-factory.dfu`.
+/// A stock factory image boots its real bootloader, which provisions both
+/// secure elements, commits the pairing secret and asks for a replug; wltemu
+/// replugs it and the second boot draws "Verifying". Runs only when
+/// `WLTEMU_MK4_FACTORY_DFU` names a Mk4/Mk5 `-factory.dfu`.
 #[test]
-fn a_stock_mk4_bootloader_provisions_and_draws_a_screen() {
+fn a_stock_mk4_bootloader_provisions_replugs_and_verifies() {
     let Some(path) = std::env::var_os("WLTEMU_MK4_FACTORY_DFU") else {
         return;
     };
     let img = std::fs::read(path).unwrap();
     for model in ["coldcard-mk4", "coldcard-mk5"] {
         let mut w = open(model, &img).unwrap();
-        for _ in 0..20 {
+        for _ in 0..65 {
             w.run_for(100_000_000).unwrap();
         }
         // Mono OLED: lit pixels are the contrast level, which is low on the
@@ -108,6 +108,7 @@ fn a_stock_mk4_bootloader_provisions_and_draws_a_screen() {
             w.diag()
         );
         let d = w.diag();
-        assert!(!d.contains("secrets=blank"), "{model}: {d}");
+        assert!(d.contains("secrets=ok"), "{model}: {d}");
+        assert!(d.contains("replugs=1"), "{model}: {d}");
     }
 }

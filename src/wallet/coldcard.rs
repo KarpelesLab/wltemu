@@ -25,12 +25,15 @@
 //! single-wire link, the DS28C36B on I2C2, the ST25DV64K on the bit-banged
 //! I2C1, the PSRAM on OCTOSPI1 and the microSD slot. Plain Mk4+ releases carry
 //! no bootloader, so these boot from a `-factory` image. Its bootloader
-//! provisions the secure elements, writes the pairing secret and asks for a
-//! replug; SE1's half of that stops at a `GenDig` the model refuses
-//! (docs/wallets/coldcard.md, open question).
+//! provisions both secure elements, writes the pairing secret and asks for a
+//! replug, which wltemu gives it as it does the Mk3's; the second boot stops
+//! where rsemu still falls short (docs/wallets/coldcard.md, "Bring-up
+//! status").
 //!
 //! **Q** is built on the same MCU wiring, with the ST7789 on SPI1 and the
 //! 10x6 keyboard; its GPU co-processor is absent (docs/wallets/coldcard.md).
+//! Its bootloader powers the unit off where the Mk4's asks for a replug; the
+//! replug wltemu gives it stands for the press of POWER that follows.
 //!
 //! **Host I/O**, on every generation: the MCU's OTG FS core is on a USB bus
 //! with wltemu's small host ([`super::usb`]) at the other end, which moves
@@ -119,11 +122,27 @@ const MK4_BOARD: &str = include_str!("../../machines/coldcard-mk4.board");
 /// The Mk4's UART4 edit, as the Mk3's: SE1's single-wire link. The kernel
 /// clock is PCLK1 at the 120 MHz the Mk4 bootloader sets (HSE 8 MHz, M=2,
 /// N=60, R=2, APB1 /1; hw-reference platform.md §1).
-const MK4_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
-    find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"u5\", port = \"uart4\" }",
-    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 120000000 }",
-    why: "SE1 is on UART4, single-wire",
-}];
+const MK4_EDITS: &[crate::board::Edit] = &[
+    crate::board::Edit {
+        find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"u5\", port = \"uart4\" }",
+        replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 120000000 }",
+        why: "SE1 is on UART4, single-wire",
+    },
+    // STOP-GAP (rsemu#158): the stock firmware reads the 16-bit flash size
+    // at FLASHSIZE_BASE (0x1FFF75E0) with a 32-bit load, which runs past the
+    // MCU file's 0xE2-byte signature block and bus-faults. Two more bytes of
+    // the block (they read zero) until the MCU file covers them.
+    crate::board::Edit {
+        find: "size = 0xe2, flash-kb = 2048",
+        replace: "size = 0xe4, flash-kb = 2048",
+        why: "a word load at FLASHSIZE_BASE (rsemu#158)",
+    },
+    crate::board::Edit {
+        find: "map mem 0x1fff7500  size 0xe2  = devinfo",
+        replace: "map mem 0x1fff7500  size 0xe4  = devinfo",
+        why: "a word load at FLASHSIZE_BASE (rsemu#158)",
+    },
+];
 /// The Mk5 is the Mk4 board with its panel mounted the other way round and
 /// STRAP_MK5 (PE0) tied low (hw-reference gpio.md, display.md).
 const MK5_PARAMS: &[(&str, &str)] = &[("oled-mount", "normal"), ("strap-mk5", "down")];
@@ -225,7 +244,7 @@ pub(crate) fn open(
             } else {
                 &[]
             };
-            Ok(Box::new(Coldcard::build_with(
+            let mut cc = Coldcard::build_with(
                 model,
                 Board {
                     mcu: MK4_MCU,
@@ -236,7 +255,9 @@ pub(crate) fn open(
                 },
                 flash,
                 None,
-            )?))
+            )?;
+            cc.auto_replug = true;
+            Ok(Box::new(cc))
         }
         "q1" => {
             let flash = program(&dfu, MK4_FLASH)?;
@@ -245,7 +266,7 @@ pub(crate) fn open(
                     "no bootloader at 0x08000000: a plain Q release carries the application only; open the -factory image of the same release",
                 ));
             }
-            Ok(Box::new(Coldcard::build_with(
+            let mut cc = Coldcard::build_with(
                 model,
                 Board {
                     mcu: MK4_MCU,
@@ -256,7 +277,9 @@ pub(crate) fn open(
                 },
                 flash,
                 None,
-            )?))
+            )?;
+            cc.auto_replug = true;
+            Ok(Box::new(cc))
         }
         _ => Err(Error::WrongModel),
     }

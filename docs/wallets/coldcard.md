@@ -132,7 +132,7 @@ rsemu 0.0.25, as of 2026-12-05:
   and the whole factory flow to the firmware handover.
 
 **Mk4 and Mk5** (`machines/coldcard-mk4.board`, `src/wallet/coldcard.rs`), on
-rsemu 0.0.25, as of 2026-12-05:
+rsemu 0.0.27, as of 2026-12-06:
 
 - One board for both. It is rsemu's `stm32l4s5` (STM32L4S5VI, rsemu#63) plus our
   wiring:
@@ -152,37 +152,63 @@ rsemu 0.0.25, as of 2026-12-05:
 - **Plain Mk4+ releases carry no bootloader**, so a board boots from a
   `-factory` image. Opening a plain release fails with an error that says so.
   On the web: `?model=coldcard-mk4&version=5.6.3 (factory)`.
-- **The stock v5.6.3 (`mk`) and v5.4.5 (`mk4`) factory bootloaders run.** In
-  about 1.7 s of virtual time they bring up the 120 MHz clock tree, read the
-  MCU RNG, find the secrets page blank, and self-provision. They talk to SE2,
-  which draws its ROM-options random and generates a key (8 B delivered,
-  32 B internal). They write the pairing secret and its complement to
-  `0x0801c000`, and draw **"Replug"**: upright on the Mk4, and upright
-  through the other mount on the Mk5. The Mk5 bootloader reads the strap and
-  uses the Mk5 panel settings (lower contrast, remaps 0).
-- **SE1 now answers (rsemu#110), and provisioning stops at a `GenDig`.**
-  On 0.0.25 the v5.6.3 factory bootloader reads SE1's serial, writes its
-  config and data slots and locks two slots (`Lock` p1=0A and p1=12, every
-  status `00`). It then sends `Nonce` (pass-through), and `GenDig` on the data
-  zone, slot 3, which rsemu's ATECC answers `0F` (execution error). The
-  bootloader draws a short error code and stops, `secrets=pending`. Same
-  on 0.0.26: the model enforces slot 3's ReqAuth before the data zone is
-  locked (rsemu#126). PSRAM setup comes after this step and has
-  not run yet (rsemu#95, `02h` in QPI mode, is fixed in 0.0.25).
+- **The factory flow runs to the second boot on the released rsemu.** The
+  stock v5.4.5 (`mk4`) and v5.6.3 (`mk`) factory bootloaders, on both
+  boards:
+  1. bring up the 120 MHz clock tree, read the MCU RNG, find the secrets page
+     blank, and self-provision: SE2 (ROM options, a generated key), then SE1
+     (config, config lock, the data slots, `Lock` on slots 0, 2 and 4, the
+     data lock: every status `00` since rsemu#126 in 0.0.27). The `GenDig`
+     on slot 3 that stopped it before 0.0.27 now passes;
+  2. commit the pairing secret and its complement to `0x0801c000`
+     (`secrets=ok`) and draw **"Replug"**, about 4 s of virtual time after
+     reset. wltemu replugs as on the Mk3 (`replugs=1`);
+  3. the second boot draws "Verifying", sets the genuine light red
+     (`Info` mode 3), and starts the PSRAM, and **stops there** on 0.0.27:
+     the bootloader's HAL configures the `9Fh` read-ID with `FMODE` at
+     indirect *write*, and rsemu's OCTOSPI opens a write transaction on that
+     `AR` write, so the read that follows never starts (**rsemu#154**,
+     RM0432 §19.4.8: a write with a data phase starts on `DR`).
+- **Past rsemu#154 (checked with that fix and rsemu#163's applied to a local
+  copy of 0.0.27):** PSRAM comes up, the bootloader verifies the firmware
+  (progress bar), passes the pairing check, gets `01` from the genuine-light
+  check (slot 14 unblessed, as on the Mk3) and hands over. **The stock
+  firmware draws "COLDCARD Wallet", its version and build date, then the
+  factory self-test, "Selftest / All on?"** (all pixels lit), about 8 s of
+  virtual time after reset. This is factory mode (blank bag number, RDP 0;
+  coldcard-emu `FIRMWARE-STARTUP.md` §2), the expected screen for a unit
+  that has not been through the factory. v5.6.3 on the Mk5 board does the
+  same, at the Mk5's lower contrast.
+- Two more rsemu gaps on that path, both worked around in wltemu with
+  STOP-GAPs that name **rsemu#158**: the bootloader hashes 0x28 bytes of
+  option bytes at `0x1FFF7800`/`0x1FFFF800` into its world digest (RM0432's
+  memory map puts them there; the MCU file maps them only at `0x1FF00000`),
+  which the boards alias with a `map`; and the firmware reads the 16-bit
+  `FLASHSIZE_BASE` with a 32-bit load that runs past the MCU file's
+  signature block, which an edit of the MCU file in `coldcard.rs` widens.
+- **SysTick runs 8x fast in the firmware (rsemu#163).** Both the Mk4 and
+  the Q firmware run SysTick off the STM32's HCLK/8 reference (`CLKSOURCE =
+  0`, `SYST_RVR = 14999`, 1 kHz on silicon); rsemu counts the core clock for
+  it. Every firmware timeout is then an eighth of what it should be. The
+  first casualty is SE1: called from the firmware, the bootloader's driver
+  gives up on `Nonce` after eight polls about 1.4 ms apart (8 ms on
+  silicon) and the unit stops on `-/-` (`fatal_mitm`). With rsemu#163 fixed
+  locally the SE1 traffic passes (`Nonce`, `CheckMac`, `GenDig`, `MAC`,
+  `Counter`). There is no board-side workaround.
 - `wltemu run` prints `secrets=blank|pending|no-se1-serial|ok|zero|corrupt`
   in its diagnostics. These are the bootloader's own acceptance rules
   (platform.md), read black-box from the flash array.
 - Entropy meters in `Model::entropy_sources` order: `rng`, `se1`, `se2`.
 - Not modelled: V12EN (PC1; the SSD1306 model has no supply pin), the SD
-  card-detect and activity LEDs (PC13, PC6, PC7), NFC_ED (PC4), and the
-  genuine light (SE1's GPIO: rsemu 0.0.25 has it, not wired yet).
+  activity LEDs (PC6, PC7), NFC_ED (PC4, the ST25DV's GPO), and the genuine
+  light (SE1's GPIO: rsemu has it, not wired yet).
 - `tests/coldcard_mk4.rs` builds and runs both boards on a synthetic factory
   image in CI, checks that a plain release is refused, and checks a power
-  cycle. With `WLTEMU_MK4_FACTORY_DFU=<factory.dfu>` it also boots the stock
-  bootloader on both boards and checks that a screen is drawn and the
-  secrets page is written.
+  cycle. With `WLTEMU_MK4_FACTORY_DFU=<factory.dfu>` it also runs the stock
+  factory flow on both boards to the replug and the second boot's screen
+  (`secrets=ok`, `replugs=1`).
 
-**Q** (`machines/coldcard-q1.board`), on rsemu 0.0.25, as of 2026-12-05:
+**Q** (`machines/coldcard-q1.board`), on rsemu 0.0.27, as of 2026-12-06:
 
 - The board is the Mk4's MCU, SE1, SE2, NFC and PSRAM wiring, plus:
   - the ST7789 (`sitronix.st77xx`, 240×320 glass) on SPI1, with the same
@@ -197,36 +223,63 @@ rsemu 0.0.25, as of 2026-12-05:
   is one physical key, and the firmware does its own SHIFT/SYMBOL. POWER is
   PWR_BTN, not a matrix key, and is not wired yet.
 - **The GPU co-processor is absent.** Its firmware ships inside the Q's main
-  firmware and is installed through the STM32C011's ST ROM I²C bootloader,
-  which rsemu does not model (rsemu#103).
+  firmware and is installed through the STM32C011's ST ROM I²C bootloader.
   With nothing at 0x64/0x65, stock firmware takes its documented "co-MCU
   absent" path (gpu.md): no cursor and no busy bar, and the main MCU keeps
-  the LCD.
-- **The stock v1.5.3Q factory bootloader runs.** It provisions SE2, writes
-  the pairing secret, and stops at the same SE1 `GenDig` as the Mk4
-  (`secrets=pending`). On 0.0.24 it drew a clock icon and "SE Setup:
-  Wait…", but **the picture was not right**:
-  - the icon and text appear about four times across the width;
-  - anti-aliased pixels come out in false colours.
-
-  The cause is not established; the next suspect is how the RGB565 stream
-  reaches the controller.
+  the LCD. Wiring it is evaluated below ("The Q's GPU").
+- **The stock v1.5.3Q factory bootloader runs the factory flow** as the
+  Mk4's does: it provisions SE2 and SE1, commits the pairing secret, and
+  powers itself off where the Mk4 asks for a replug (BOOT-SEQUENCE.md §3);
+  wltemu's replug stands for the press of POWER that follows. The second
+  boot draws the clock icon and "Verifying..." and stops at the PSRAM
+  (rsemu#154), as the Mk4 does.
+- **The picture is right on 0.0.27.** The icon repeated four times across
+  and the false colours seen on 0.0.24 are gone: the "Verifying..." screen
+  is the stock amber (`FD60h`, which the model's `EPF = 11` expands to
+  `FF AE 04`) on black, one copy, in place. The fix came with rsemu's
+  SPI and ST7789 work since 0.0.24; wltemu changed nothing for it.
+  `tests/coldcard_q1.rs` now checks that every pixel is in the amber hue.
+- **Past rsemu#154 and #163 (local copy):** the bootloader verifies and hands
+  over, and the firmware draws its status bar (the grey divider and the
+  USB-power plug icon at the right), then stays on the bootloader's "..."
+  with SysTick, PendSV and SPI1 DMA running and the LCD_TEAR interrupt
+  (EXTI11) not yet enabled. What it waits for is not established; the
+  next step is to look for a peripheral it polls.
 - The bootloader polls LCD_TEAR (PB11) before it draws, and the firmware
   clocks its keyboard scan from that interrupt. Since 0.0.25 the ST7789
   drives it from its own scan (rsemu#99; `te = true` on a 10 MHz clock in
-  the board). The keyboard is not exercised yet: the bootloader stops at
-  SE1 first.
+  the board).
 - The capture is turned to landscape and un-inverted in wltemu
   (`q1_glass`). The panel is mounted landscape and driven with `MADCTL 60h`,
   and the IPS glass needs `INVON`, which the model shows as an inversion.
-  This is a workaround until the st77xx can describe its glass (#99, last
-  paragraph).
-- Not modelled: the QR scanner (USART2 is a bare port), the battery
-  (VIN_SENSE ADC, TURN_OFF), the second SD slot (SD_MUX), the backlight and
-  the activity LEDs.
+  rsemu master has `glass = "normally-black"` on the st77xx (rsemu#151),
+  which replaces `q1_glass` once it is released (0.0.28).
+- Not modelled: the QR scanner (USART2 is a bare port; the firmware's probe
+  is bounded, qr.md §2), the battery (VIN_SENSE ADC, TURN_OFF), the second
+  SD slot (SD_MUX), the backlight and the activity LEDs.
 - `tests/coldcard_q1.rs` builds and runs the board on a synthetic image in
-  CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock bootloader and
-  checks that it draws and writes the secrets page.
+  CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock factory flow to
+  the replug and checks the second boot's screen and its colours.
+
+**The Q's GPU** (STM32C011, gpu.md), evaluated 2026-12-06. rsemu 0.0.27 has
+the chip as a template (`stm32c011-chip.machine`, a board instantiates it)
+and its ST ROM I²C bootloader as a behavioural model (`st.sysboot`, AN4221
+at 0x64 on I2C1's *named* bus, rsemu#103). Wiring it onto the Q needs two
+things the parts do not offer yet, so it is not done:
+
+1. **The bus.** The main MCU reaches 0x64/0x65 by bit-banging PB6/PB7 (the
+   same open-drain pair as the ST25DV), which in rsemu is the *wired* I²C
+   link (`bus::i2c::wires`). The C011's I2C1 and `st.sysboot` answer on a
+   *transactional* named bus. A wired-to-named bridge (a target that sits on
+   the two nets and replays each transaction onto the named bus) would join
+   them; nothing in rsemu does that yet.
+2. **The LCD.** The GPU draws the cursor and the busy bar on the same ST7789
+   while the main MCU lets go of SPI1 (G_CTRL PE5 / G_BUSY PE2 arbitration,
+   gpu.md). Two masters on one set of SPI wires, with the idle one tri-stated,
+   is not something rsemu's SPI wiring models.
+
+Until both exist the absent-GPU path is the honest model: stock firmware
+treats it as a supported state, with no cursor and no busy bar.
 
 ## Host I/O: microSD, USB, ckcc
 
@@ -314,16 +367,20 @@ Open:
   on the L4 boards (`param engine`) reaches the same state but runs at half
   the interpreter's speed on aarch64 hosts (#128), so the boards keep the
   interpreter.
-- ATECC608: `GenDig` on data slot 3 (`KeyConfig` `0x01FC`: ReqAuth,
-  AuthKey 1) during the Mk4/Q bootloader's provisioning answers `0F`,
-  because the model enforces ReqAuth while the data zone is still unlocked
-  and no `CheckMac` has run (#126).
+- OCTOSPI: an `AR` write in indirect-write mode with a data phase opens a
+  transaction; RM0432 §19.4.8 starts that one on `DR`. Stops every Mk4/Mk5/Q
+  boot at the PSRAM (#154).
+- STM32L4S5: the option bytes at `0x1FFF7800`/`0x1FFFF800` (RM0432's memory
+  map) and a word read of `FLASHSIZE_BASE` bus-fault (#158; worked around
+  in the boards).
+- SysTick: `CLKSOURCE = 0` counts the core clock, not the STM32's HCLK/8
+  reference, so Mk4/Q firmware time runs 8x fast (#163). (#161, filed first
+  as an ATECC timing issue, was this; closed.)
 - ST25DV: check the -64K variant's memory size.
-- ST7789: describe the glass (rsemu#99, last paragraph); `q1_glass` until
-  then.
-- STM32C011: the ST ROM I²C bootloader, for the Q GPU firmware install
-  (rsemu#103). rsemu 0.0.25 has `st.sysboot` on its own `stm32c011` board;
-  not tried here yet.
+- ST7789: describe the glass. Done on rsemu master (`glass =
+  "normally-black"`, #151); `q1_glass` until 0.0.28.
+- STM32C011: `st.sysboot` (#103) is in 0.0.25+; the Q's GPU still needs a
+  wired-to-named I²C bridge and a shared LCD bus ("The Q's GPU" above).
 - USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
   I/O above); not filed until the cause is traced to the model or the
   firmware.
@@ -372,6 +429,15 @@ the local #91 fix (both in 0.0.25 since):
 
 - Whether the ATECC608 enforces `KeyConfig` (ReqAuth, ReqRandom) before
   its data zone is locked: the Mk4/Q factory bootloader's `GenDig` on slot
-  3 says it does not (rsemu#126, to be confirmed against DS20005927A).
+  3 says it does not, and rsemu 0.0.27 follows that (rsemu#126; to be
+  confirmed against DS20005927A).
+- What the STM32L4S5 returns at `0x1FFF7800`–`0x1FFF7827` and
+  `0x1FFFF800`–`0x1FFFF827`: RM0432's memory map says option bytes, its
+  flash tables put them at `0x1FF00000`. The boards alias the option-byte
+  arrays there (rsemu#158). Only the world digest, and so the genuine light,
+  depends on it.
+- What the Q firmware waits for after drawing its status bar (with rsemu#154
+  and #163 fixed locally): the LCD_TEAR EXTI is not yet enabled, SPI1 DMA
+  runs at ~37 transfers a second.
 - Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
 - The Q's two microSD slots share SDMMC1 through SD_MUX (PC13); the board models slot A only.

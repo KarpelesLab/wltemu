@@ -65,19 +65,30 @@ fn the_q_board_builds_and_runs_a_synthetic_image() {
     assert_eq!(w.entropy().len(), 3);
 }
 
-/// A stock Q factory image boots its bootloader, which provisions SE2 and
-/// writes the pairing secret. Runs only with `WLTEMU_Q1_FACTORY_DFU`.
+/// A stock Q factory image boots its bootloader, which provisions both
+/// secure elements, writes the pairing secret and powers off for a replug;
+/// the second boot draws "Verifying..." in the amber of the stock palette.
+/// Runs only with `WLTEMU_Q1_FACTORY_DFU`.
 #[test]
-fn a_stock_q_bootloader_provisions_and_draws() {
+fn a_stock_q_bootloader_provisions_replugs_and_draws_amber() {
     let Some(path) = std::env::var_os("WLTEMU_Q1_FACTORY_DFU") else {
         return;
     };
     let img = std::fs::read(path).unwrap();
     let mut w = open("coldcard-q1", &img).unwrap();
-    for _ in 0..20 {
+    for _ in 0..65 {
         w.run_for(100_000_000).unwrap();
     }
     let f = w.frame();
     assert!(f.rgba.chunks(4).any(|p| p[0] > 64), "blank: {}", w.diag());
-    assert!(!w.diag().contains("secrets=blank"), "{}", w.diag());
+    // The stock picture is amber on black (hw-reference display.md): red and
+    // green climb together and blue stays near zero. A pixel stream that
+    // lands a byte off shows up as blue.
+    assert!(
+        f.rgba.chunks(4).all(|p| p[2] <= 8 && p[1] <= p[0]),
+        "false colours on the Q's screen"
+    );
+    let d = w.diag();
+    assert!(d.contains("secrets=ok"), "{d}");
+    assert!(d.contains("replugs=1"), "{d}");
 }

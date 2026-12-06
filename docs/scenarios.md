@@ -125,9 +125,11 @@ and regtest tool of `scenarios/trezor-t1b1/tools/` fit them as they are.
 
 Runnable today: the drafts' card half and the bridge (CatCard on the stock
 bootloader answers ckcc); on rsemu 0.0.25 the Mk3's stock UI draws, so
-the drafts are next (docs/wallets/coldcard.md). Mk4/Mk5 run the factory
-bootloader into SE1 provisioning, where it stops; Q likewise, with its GPU
-absent.
+the drafts are next (docs/wallets/coldcard.md). Mk4/Mk5/Q run the factory
+flow through SE provisioning and the replug on rsemu 0.0.27, and stop at the
+PSRAM on the second boot (rsemu#154). With that and the SysTick reference
+(rsemu#163) fixed, the Mk4/Mk5 firmware reaches its factory self-test;
+the Q (GPU absent) draws its status bar.
 
 ## OneKey Classic / Classic 1S / Touch / Pro
 
