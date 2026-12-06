@@ -1167,3 +1167,56 @@ mod firmware {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// What the lens sees, over the WebSocket: `camera {qr}`, `camera {image}`
+/// with the pixels as the binary message before it, and `camera {}` to
+/// take it away; a board without a camera says so.
+#[test]
+fn the_camera_over_the_websocket() {
+    let addr = start(PathBuf::from("/nonexistent"));
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+    ws.call(1, "camera", "{\"qr\":\"hello\"}");
+    assert_eq!(ws.reply(1), "{\"id\":1,\"error\":\"no session\"}");
+
+    ws.send(2, &synthetic_mk3());
+    ws.call(2, "open", "{\"model\":\"coldcard-mk3\"}");
+    ws.reply(2);
+    ws.call(3, "camera", "{\"qr\":\"hello\"}");
+    let r = ws.reply(3);
+    assert!(r.contains("\"error\":") && r.contains("camera"), "{r}");
+
+    #[cfg(feature = "passport")]
+    {
+        // tests/passport.rs's image: a `b .` at its reset vector.
+        let mut code = vec![0u8; 0x44];
+        code[0..4].copy_from_slice(&0x2408_0000u32.to_le_bytes());
+        code[4..8].copy_from_slice(&0x0802_0841u32.to_le_bytes());
+        code[0x40..0x42].copy_from_slice(&[0xfe, 0xe7]);
+        let mut img = vec![0u8; 0x800];
+        img[..4].copy_from_slice(b"SSAP");
+        img[8..20].copy_from_slice(b"Dec 06, 2026");
+        img[0x16..0x1b].copy_from_slice(b"0.0.1");
+        img[0x1e..0x22].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        img.extend_from_slice(&code);
+        ws.send(2, &img);
+        ws.call(4, "open", "{\"model\":\"passport-founders\"}");
+        let r = ws.reply(4);
+        assert!(r.contains("\"ok\":true"), "{r}");
+
+        ws.call(5, "camera", "{\"qr\":\"UR:BYTES/HELLO\"}");
+        assert_eq!(ws.reply(5), "{\"id\":5,\"ok\":null}");
+        // A 4 x 2 RGB picture, a grey one, then one of neither size.
+        ws.send(2, &[0x80; 4 * 2 * 3]);
+        ws.call(6, "camera", "{\"image\":{\"width\":4,\"height\":2}}");
+        assert_eq!(ws.reply(6), "{\"id\":6,\"ok\":null}");
+        ws.send(2, &[0x80; 4 * 2]);
+        ws.call(7, "camera", "{\"image\":{\"width\":4,\"height\":2}}");
+        assert_eq!(ws.reply(7), "{\"id\":7,\"ok\":null}");
+        ws.send(2, &[0x80; 5]);
+        ws.call(8, "camera", "{\"image\":{\"width\":4,\"height\":2}}");
+        let r = ws.reply(8);
+        assert!(r.contains("grey or RGB"), "{r}");
+        ws.call(9, "camera", "{}");
+        assert_eq!(ws.reply(9), "{\"id\":9,\"ok\":null}");
+    }
+}

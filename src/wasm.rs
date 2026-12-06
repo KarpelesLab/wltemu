@@ -296,6 +296,40 @@ pub unsafe extern "C" fn wltemu_camera_qr(ptr: *const u8, len: u32) -> u32 {
     reply(out)
 }
 
+/// Hold a picture in front of the session's camera: `width` x `height`,
+/// row-major from the top, `len` bytes at `ptr` of one grey level per pixel
+/// or three (RGB). The reply is as [`wltemu_camera_qr`]'s. The same as the
+/// server's `camera {image}` and a scenario's `camera <file.png>`.
+///
+/// # Safety
+///
+/// `ptr` must point at `len` initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_camera_image(
+    width: u32,
+    height: u32,
+    ptr: *const u8,
+    len: u32,
+) -> u32 {
+    // SAFETY: the caller guarantees `len` readable bytes at `ptr`.
+    let px = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    let out = SESSION.with(|s| match s.borrow_mut().as_mut() {
+        None => String::from("\"no session\""),
+        Some(w) => match crate::wallet::CameraImage::from_pixels(width, height, px.to_vec()) {
+            None => String::from("\"not a width x height grey or RGB picture\""),
+            Some(img) => w.wallet_mut().camera(Some(img)).map_or_else(
+                |e| {
+                    let mut o = String::new();
+                    crate::json::string(&mut o, &alloc::format!("{e}"));
+                    o
+                },
+                |()| String::from("null"),
+            ),
+        },
+    });
+    reply(out)
+}
+
 /// The session's entropy counters as JSON
 /// (`[{"draws":..,"delivered":..,"internal":..}, ...]`), or `null`.
 #[unsafe(no_mangle)]

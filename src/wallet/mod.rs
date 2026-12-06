@@ -164,6 +164,21 @@ impl CameraImage {
         })
     }
 
+    /// A grey (`width * height` bytes) or RGB (`* 3`) picture; `None` if
+    /// `pixels` is neither, or the picture is empty.
+    pub fn from_pixels(
+        width: u32,
+        height: u32,
+        pixels: alloc::vec::Vec<u8>,
+    ) -> Option<CameraImage> {
+        let n = width as usize * height as usize;
+        (n > 0 && (pixels.len() == n || pixels.len() == n * 3)).then_some(CameraImage {
+            width,
+            height,
+            pixels,
+        })
+    }
+
     /// A QR code of `data` (byte mode, level M), black on white, centred in
     /// a 640 × 480 picture, the VGA frame the wallets' sensors deliver.
     /// `None` when it is too long for a QR code. What a scenario's `camera
