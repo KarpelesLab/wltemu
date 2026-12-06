@@ -5089,6 +5089,16 @@ static MESSAGES: &[Message] = &[
         fields: &[],
     },
     Message {
+        name: "WordAck",
+        wire_id: Some(47),
+        fields: &[Field {
+            name: "word",
+            tag: 1,
+            ty: Ty::Str,
+            repeated: false,
+        }],
+    },
+    Message {
         name: "WordRequest",
         wire_id: Some(46),
         fields: &[],

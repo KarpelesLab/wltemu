@@ -110,6 +110,59 @@ pub fn cipher_answer(
     })
 }
 
+/// Where a scrambled-word recovery (5.6.1 to 6.2.2) asks for its word
+/// (observed on 6.2.2): the body under the "DEVICE RECOVERY STEP n/24"
+/// title, left of the icon at the right edge.
+pub const WORD_PROMPT: Rect = Rect {
+    x: 0,
+    y: 14,
+    w: 215,
+    h: 50,
+};
+
+/// The word a scrambled-word recovery asks the host to type (KeepKey 5.6.1
+/// to 6.2.2, observed black-box): at each `WordRequest` the device names
+/// either a decoy outright (`Enter the word "nose".`) or a word of the
+/// seed by its place (`Enter the 12th word of your recovery sentence.`),
+/// over "DEVICE RECOVERY STEP n/24" (twice as many steps as words). `text`
+/// is the prompt as read (lines joined by ` | `; the face's spaces need
+/// not read, its double quote reads as `''`).
+pub fn word_asked(text: &str, mnemonic: &str) -> Result<String, String> {
+    let quote = |c: char| c == '\'' || c == '"';
+    let flat: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '|')
+        .collect();
+    let Some(at) = flat.find("word") else {
+        return Err(format!("no word asked on {text:?}"));
+    };
+    let (head, tail) = (&flat[..at], &flat[at + 4..]);
+    if tail.starts_with(quote) {
+        // A decoy: the letters between the quotes.
+        let rest = tail.trim_start_matches(quote);
+        let word: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
+        if word.is_empty() || !rest[word.len()..].starts_with(quote) {
+            return Err(format!("no whole word between the quotes of {text:?}"));
+        }
+        return Ok(word.to_lowercase());
+    }
+    // "the 12th word": the digits before the ordinal's suffix.
+    let n = ["st", "nd", "rd", "th"]
+        .iter()
+        .find_map(|s| head.strip_suffix(s))
+        .map(|h| &h[h.trim_end_matches(|c: char| c.is_ascii_digit()).len()..])
+        .and_then(|d| d.parse::<usize>().ok())
+        .ok_or_else(|| format!("neither a quoted word nor an Nth word on {text:?}"))?;
+    let words: alloc::vec::Vec<&str> = mnemonic.split_whitespace().collect();
+    n.checked_sub(1)
+        .and_then(|i| words.get(i))
+        .map(|w| w.to_lowercase())
+        .ok_or_else(|| format!("the device asks for word {n} of {}", words.len()))
+}
+
 /// The wire schema a host session on `model` speaks: KeepKey's on a
 /// KeepKey, `None` for the other families.
 pub fn schema_for(model: &Model) -> Option<&'static Schema> {
@@ -119,6 +172,22 @@ pub fn schema_for(model: &Model) -> Option<&'static Schema> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_asked() {
+        let m = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        // As 6.2.2 drew them (seed 1).
+        let w = |s| word_asked(s, m);
+        assert_eq!(w("Enter the word ''nose''.").as_deref(), Ok("nose"));
+        assert_eq!(w("Entertheword''sheriff''.").as_deref(), Ok("sheriff"));
+        let s = "Enter the 12th word of your recovery | sentence.";
+        assert_eq!(w(s).as_deref(), Ok("about"));
+        assert_eq!(w("Enterthe8thwordofyourrecovery").as_deref(), Ok("abandon"));
+        assert_eq!(w("Enter the 1st word of your").as_deref(), Ok("abandon"));
+        assert!(w("Enter the 13th word of your").is_err());
+        assert!(w("Enter the word ''no?e''.").is_err());
+        assert!(w("WELCOME").is_err());
+    }
 
     #[test]
     fn cipher_screens() {

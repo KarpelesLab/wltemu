@@ -498,9 +498,17 @@ fn split_beside_tall(
         }
     }
     ranges.extend(cur);
-    let stacked = ranges
-        .iter()
-        .any(|&(a, b, n)| (n > 1 || b - a >= h) && bands(bm, a, b, top, bottom).len() > 1);
+    // Stacked text is lines of letters; marks of two rows or fewer (a
+    // closing quote over a full stop, after a tall letter: KeepKey's
+    // `word "sheriff".`) are punctuation on one line.
+    let stacked = ranges.iter().any(|&(a, b, n)| {
+        (n > 1 || b - a >= h)
+            && bands(bm, a, b, top, bottom)
+                .iter()
+                .filter(|(t, e)| e - t > 2)
+                .count()
+                > 1
+    });
     if !stacked && !glyphs.iter().any(bar) {
         return false;
     }
@@ -1635,6 +1643,23 @@ pub(crate) mod tests {
         assert_eq!(read[..3], ["?", "HI", "OK"], "{read:?}");
         assert!(
             read[3].starts_with("OK") && read[3].ends_with("HI"),
+            "{read:?}"
+        );
+    }
+
+    #[test]
+    fn punctuation_after_a_tall_letter_is_one_line() {
+        // "H" fills the band; after it a one-row mark at the top (a closing
+        // quote) and an `_` at the bottom (a full stop), three blank rows
+        // apart: one line, not an icon beside two lines.
+        let (w, h) = (20, 7);
+        let mut px = render(w, h, &[(1, 1, "H"), (9, 1, "_")]);
+        let i = (w + 6) * 4;
+        px[i..i + 3].copy_from_slice(&[255, 255, 255]);
+        let read = toy_font().read(&Bitmap::from_rgba(w, h, &px));
+        assert_eq!(read.len(), 1, "{read:?}");
+        assert!(
+            read[0].starts_with('H') && read[0].ends_with('_'),
             "{read:?}"
         );
     }

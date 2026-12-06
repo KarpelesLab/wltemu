@@ -89,3 +89,16 @@ Confidence: the tables, high (every check above). Names from Trezor:
 medium (same id and wire types, not proof of the same meaning: a field
 named after Trezor's could mean something else on a KeepKey). Scenarios
 only rely on fields they check against the device's behaviour.
+
+## 4. Retired messages
+
+A message an older release has and 7.14.2 does not is added from
+`RETIRED` in the script, when the image read has no map entry at its id.
+One so far: **47, `WordAck`** {1 `word`: string}, the host's answer to
+`WordRequest` (46) in the scrambled-word recovery of 5.6.1 to 6.2.2. The
+6.2.2 image's map lists 47 host-to-device with one required
+length-delimited field, tag 1 (that image packs its field types one code
+lower than 7.14.2 from bytes up, as nanopb 0.2 did, which the script does
+not decode: it reads 47's string as `bytes`); on the emulator 6.2.2 takes
+the word its screen names in that field and moves to the next step, and
+answers `Failure "Wrong word retyped"` to another (docs/wallets/keepkey.md).

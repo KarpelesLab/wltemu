@@ -201,6 +201,19 @@ OBSERVED_FIELDS = {
 }
 
 
+# Messages older releases have and the image read may not (FORMAT.md,
+# *Retired messages*): added when its message map has no entry at that id.
+# 47: the answer to WordRequest (46) in the scrambled-word recovery of 5.6.1
+# to 6.2.2. 6.2.2's map lists it host-to-device with one required
+# length-delimited field, tag 1; on the emulator the device takes the word
+# its screen names in that field and moves to the next step, and answers
+# Failure "Wrong word retyped" to another. 7.x has no entry 47.
+RETIRED = {
+    47: ('WordAck', 'in', [{'name': 'word', 'tag': 1, 'ty': 'Str', 'ref': None,
+                            'repeated': False, 'label': 'required', 'ltype': 'string'}]),
+}
+
+
 def main():
     b = load(sys.argv[1])
     tmsgs, tenums = trezor_schema(sys.argv[2])
@@ -284,6 +297,11 @@ def main():
         entry = out['messages'].get(name) or {}
         entry['fields'] = fields
         out['messages'][name] = entry
+    have = {e['wire_id'] for e in ents}
+    for wid, (name, direction, fields) in sorted(RETIRED.items()):
+        if wid not in have and name not in out['messages']:
+            out['messages'][name] = {'wire_id': wid, 'dir': direction, 'fields': fields,
+                                     'retired': True}
     txack = [e['fields'] for e in ents if e['wire_id'] == 22]
     if txack:
         tx = (field_array(b, txack[0]) or [{}])[0]

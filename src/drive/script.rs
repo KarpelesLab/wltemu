@@ -269,6 +269,13 @@ pub enum Command {
     /// the screen at each `CharacterRequest` and answer `CharacterAck` with
     /// the next letter of the word through it (`drive::keepkey`).
     TrezorCipher(String),
+    /// `trezor words <mnemonic>`: a KeepKey scrambled-word recovery (5.6.1
+    /// to 6.2.2): at each `WordRequest` read the word the screen asks for
+    /// (a decoy by name, or the Nth word of the seed) and answer `WordAck`
+    /// with it (`drive::keepkey::word_asked`). It and `trezor cipher` each
+    /// answer whichever of the two the device asks, so one scenario
+    /// recovers on every release.
+    TrezorWords(String),
     /// `ckcc ...`: Coinkite's ckcc protocol on the device's USB, spoken
     /// natively (`drive::ckcc`).
     Ckcc(CkccStep),
@@ -2094,6 +2101,7 @@ fn step(
         | Command::TrezorAutoAck(_)
         | Command::TrezorMatrix(_)
         | Command::TrezorCipher(_)
+        | Command::TrezorWords(_)
         | Command::TrezorSignTx(_) => trezor_step(d, cmd, st, host),
         Command::Ckcc(c) => ckcc_step(d, c, st, host),
     };
@@ -2422,7 +2430,7 @@ fn base64(data: &[u8]) -> String {
 
 /// Parse a `trezor` step.
 fn trezor_command(w: &[String]) -> Result<Command, String> {
-    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off|matrix MNEMONIC|cipher MNEMONIC";
+    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off|matrix MNEMONIC|cipher MNEMONIC|words MNEMONIC";
     Ok(match w.get(1).map(String::as_str) {
         Some("start") if w.len() == 2 => Command::TrezorStart,
         Some("send") if w.len() >= 3 => Command::TrezorSend(w[2].clone(), w[3..].to_vec()),
@@ -2441,6 +2449,7 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
         Some("passphrase") if w.len() >= 3 => Command::TrezorPassphrase(w[2..].join(" ")),
         Some("matrix") if w.len() >= 3 => Command::TrezorMatrix(w[2..].join(" ")),
         Some("cipher") if w.len() >= 3 => Command::TrezorCipher(w[2..].join(" ")),
+        Some("words") if w.len() >= 3 => Command::TrezorWords(w[2..].join(" ")),
         Some("sign-tx") if w.len() >= 3 => Command::TrezorSignTx(w[2..].to_vec()),
         Some("autoack") => match w.get(2).map(String::as_str) {
             Some("on") => Command::TrezorAutoAck(true),
@@ -2832,11 +2841,17 @@ fn trezor_step(
                 }
             }
         }
-        Command::TrezorCipher(mnemonic) => {
-            // Answer every CharacterRequest through the cipher on the
-            // screen until the device says Success.
-            use super::keepkey::{CIPHER_ROWS, CipherAnswer, cipher_answer, cipher_table};
+        Command::TrezorCipher(mnemonic) | Command::TrezorWords(mnemonic) => {
+            // A KeepKey recovery, whichever way the release asks: answer
+            // every CharacterRequest through the cipher on the screen (6.3
+            // and later), every WordRequest with the word the screen names
+            // (5.6.1 to 6.2.2), until the device says Success.
+            use super::keepkey::{
+                CIPHER_ROWS, CipherAnswer, WORD_PROMPT, cipher_answer, cipher_table, word_asked,
+            };
             let mnemonic = st.expand(mnemonic);
+            // The prompt the last word was typed from.
+            let mut answered: Option<Vec<u8>> = None;
             loop {
                 let start = d.now_ns();
                 let got = loop {
@@ -2845,7 +2860,7 @@ fn trezor_step(
                     }
                     if d.now_ns() - start >= 120_000_000_000 {
                         return Err(DriveError::Timeout {
-                            what: "trezor CharacterRequest or Success".into(),
+                            what: "trezor CharacterRequest, WordRequest or Success".into(),
                             waited_ns: d.now_ns() - start,
                             seen: d.describe(),
                         });
@@ -2858,9 +2873,38 @@ fn trezor_step(
                         return Ok(());
                     }
                     "CharacterRequest" => {}
+                    "WordRequest" => {
+                        // The device asks for the next word before it
+                        // draws it: wait (a while) for the last prompt to go.
+                        if let Some(prev) = answered.take() {
+                            let since = d.now_ns();
+                            while d.frame().rgba == prev.as_slice()
+                                && d.now_ns() - since < 5_000_000_000
+                            {
+                                d.run(d.poll_ns)?;
+                            }
+                        }
+                        d.settle(300_000_000, 30_000_000_000)?;
+                        let text = read_text(d, Some(WORD_PROMPT), None)?;
+                        let w = word_asked(&text, &mnemonic).map_err(|e| DriveError::Failed {
+                            what: "a scrambled-word recovery prompt".into(),
+                            seen: e,
+                        })?;
+                        answered = Some(d.frame().rgba.to_vec());
+                        host.log(&format!("words: {text:?} -> {w}"));
+                        let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
+                        let f = alloc::vec![("word".into(), super::proto::Value::Str(w))];
+                        s.send("WordAck", f).map_err(proto_err)?;
+                        if let Some(s) = d.attachment_mut::<Session>() {
+                            for l in core::mem::take(&mut s.log) {
+                                host.log(&l);
+                            }
+                        }
+                        continue;
+                    }
                     other => {
                         return Err(DriveError::Failed {
-                            what: "trezor CharacterRequest or Success".into(),
+                            what: "trezor CharacterRequest, WordRequest or Success".into(),
                             seen: format!(
                                 "{other} {}",
                                 super::proto::Value::Msg(got.fields).text()
