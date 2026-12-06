@@ -25,6 +25,8 @@ observation of the published images running on rsemu.
 | The display shows rsemu's SSD1322 frame upside down | every screen reads upright only with the rows flipped (`src/wallet/keepkey.rs`, `flip_rows`) | **[?]** see *Open questions* |
 | Bootloader 2.x sets RDP level 2 and write-protects sectors 0, 5, 6 | `FLASH_OPTCR = 0xFF9E_CCFC` after it ran | high (observed) |
 
+Save states: the machine and the USB host model (`save_board`; tests/save_state.rs forks a synthetic board and, with `WLTEMU_KK_FW`/`WLTEMU_KK_BOOT`, 7.14.2 up on USB).
+
 Not modelled: VBUS sensing (the OTG core takes the session as valid: a
 cable always in), the display's supply rails.
 

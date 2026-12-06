@@ -467,6 +467,27 @@ impl Wallet for KeepKey {
     fn usb_ready(&self) -> bool {
         self.usb.ready()
     }
+
+    /// The machine (flash with the storage the firmware wrote, the option
+    /// bytes the bootloader locked, every device) and the USB host model.
+    /// The rest of the board is derived (`boot` from the boot code the
+    /// wallet was opened with, which the state's identity pins).
+    fn save_board(&self) -> Result<Vec<u8>> {
+        crate::wallet::state::board_section("keepkey-k1-14/1", &self.machine, |w| self.usb.save(w))
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        let usb = &mut self.usb;
+        crate::wallet::state::load_board_section(
+            "keepkey-k1-14/1",
+            bytes,
+            &mut self.machine,
+            |r| usb.load(r),
+        )?;
+        self.seen = u64::MAX;
+        self.refresh();
+        Ok(())
+    }
 }
 
 #[cfg(test)]

@@ -376,3 +376,65 @@ mod onekey {
         );
     }
 }
+
+#[cfg(feature = "keepkey")]
+mod keepkey {
+    use super::*;
+    use wltemu::wallet::open_with;
+
+    /// tests/keepkey.rs's synthetic `KPKY` image and 256 KiB bootloader,
+    /// behind the board's bootstrap stand-in.
+    fn kpky() -> Vec<u8> {
+        let mut code = vec![0u8; 0x104];
+        code[0..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+        code[4..8].copy_from_slice(&0x0806_0201u32.to_le_bytes());
+        code[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        let mut h = vec![0u8; 256];
+        h[..4].copy_from_slice(b"KPKY");
+        h[4..8].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        h[8..12].copy_from_slice(&[1, 2, 3, 1]);
+        h.extend_from_slice(&code);
+        h
+    }
+
+    fn bootloader() -> Vec<u8> {
+        let mut b = vec![0xffu8; 256 * 1024];
+        b[0..4].copy_from_slice(&0x2001_fee8u32.to_le_bytes());
+        for v in 1..7 {
+            b[4 * v..4 * v + 4].copy_from_slice(&0x0802_0201u32.to_le_bytes());
+        }
+        b[0x200..0x202].copy_from_slice(&[0xfe, 0xe7]);
+        b
+    }
+
+    #[test]
+    fn a_synthetic_keepkey_forks_identically() {
+        let (img, bl) = (kpky(), bootloader());
+        forks_identically(
+            &|| open_with("keepkey-k1-14", &img, Some(&bl)).unwrap(),
+            20_000_000,
+            20_000_000,
+            true,
+        );
+    }
+
+    /// A published image (`WLTEMU_KK_FW`, `WLTEMU_KK_BOOT`, as in
+    /// tests/keepkey.rs), saved once it is up on USB, forks identically.
+    #[test]
+    fn a_stock_keepkey_forks_identically() {
+        let (Some(fw), Some(boot)) = (
+            std::env::var_os("WLTEMU_KK_FW"),
+            std::env::var_os("WLTEMU_KK_BOOT"),
+        ) else {
+            return;
+        };
+        let (img, bl) = (std::fs::read(fw).unwrap(), std::fs::read(boot).unwrap());
+        let d = forks_identically(
+            &|| open_with("keepkey-k1-14", &img, Some(&bl)).unwrap(),
+            5_500_000_000,
+            1_000_000_000,
+            false,
+        );
+        assert!(d.contains("configured"), "{d}");
+    }
+}
