@@ -267,6 +267,10 @@ pub enum Op {
     /// `p2sh` with these arguments ([`p2sh_args`], §3.6): ends in `addr`
     /// {address}.
     P2sh(Vec<u8>),
+    /// A backup file uploaded and `rest` sent with its length, digest and
+    /// this flag byte (§3.5): ends in the reply, `okay` once the device has
+    /// taken the file and asks the person at it for the password.
+    Restore(Vec<u8>, u8),
 }
 
 /// The arguments of `p2sh` (§3.6) for the address of `ms` at `sub`:
@@ -595,7 +599,9 @@ impl Session {
                 }
                 (self.upload_block(data, 0), Stage::Upload(0))
             }
-            Op::Enroll(data) => (self.upload_block(data, 0), Stage::Upload(0)),
+            Op::Enroll(data) | Op::Restore(data, _) => {
+                (self.upload_block(data, 0), Stage::Upload(0))
+            }
             Op::Backup => {
                 if self.link.is_none() {
                     return self.fail(
@@ -712,9 +718,11 @@ impl Session {
                     _ => self.done(&name, fields),
                 }
             }
-            (op @ (Op::SignPsbt(..) | Op::Enroll(_)), Stage::Upload(at)) if name == "int1" => {
+            (op @ (Op::SignPsbt(..) | Op::Enroll(_) | Op::Restore(..)), Stage::Upload(at))
+                if name == "int1" =>
+            {
                 let data = match &op {
-                    Op::SignPsbt(d, _) | Op::Enroll(d) => d,
+                    Op::SignPsbt(d, _) | Op::Enroll(d) | Op::Restore(d, _) => d,
                     _ => unreachable!(),
                 };
                 let next = (at + BLOCK).min(data.len());
@@ -726,6 +734,10 @@ impl Session {
                 } else if let Op::SignPsbt(_, flags) = &op {
                     let r = req(b"stxn", &[&len, &flags.to_le_bytes(), &sha256(data)]);
                     self.current = Some((op, Stage::Sign));
+                    r
+                } else if let Op::Restore(_, flag) = &op {
+                    let r = req(b"rest", &[&len, &sha256(data), &[*flag]]);
+                    self.current = Some((op, Stage::Once));
                     r
                 } else {
                     let r = req(b"enrl", &[&len, &sha256(data)]);

@@ -441,7 +441,7 @@ png     after-pin.png
 | `usb send <hex>`, `usb expect <hex> [within <time>]` | raw USB payloads via `Wallet::usb_send/usb_take` |
 | `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |
 | `card eject` | take it out |
-| `card put <name> <file>` | card out (a blank one if the slot is empty), `file` written onto it as `name`, card back in |
+| `card put <name> <file>` | card out (a blank one if the slot is empty), `file` written onto it as `name`, card back in ; `file` = `ckcc:FIELD` writes a bytes field of the last `ckcc expect` outcome instead (`ckcc:backup`, a backup the device made) |
 | `card get <name-or-glob> <file>` | save the one file on the card matching (`*-signed.psbt`) as `file` |
 | `card expect <name-or-glob> [within <time>]` | exactly one file matches (polls every 500 ms of virtual time) |
 | `card save <file>` | the whole card image |
@@ -479,7 +479,7 @@ png     after-pin.png
 | `btc xpub WORDS PATH XPUB [passphrase P]` | the mnemonic derives that extended key |
 | `trezor sign-tx in PATH ADDRESS AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]` | send `SignTx` and answer every `TxRequest` from that plan (inputs funded by made-up previous transactions paying ADDRESS, never broadcast); `trezor expect TxRequest request_type=TXFINISHED` then has the signed transaction as `signed_tx` |
 | `btc tx HEX spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | every input verifies against the output it spends under Bitcoin Core's standard script rules (legacy, P2SH, BIP-143, BIP-341 key and script path), and the outputs include those |
-| `btc psbt TEXT spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | a signed PSBT (the file's text: Base64 or hex, as `host run base64 -w0 FILE` prints it) finalized (BIP-174 Input Finalizer, for inputs the signer left unfinalized), extracted, then checked as `btc tx` checks a transaction. `wltemu::drive::btc::psbt::unsigned` makes the unsigned PSBT a scenario hands the device |
+| `btc psbt TEXT spends ADDRESS AMOUNT ... pays ADDRESS AMOUNT ...` | a signed PSBT (the file's text: Base64 or hex, as `host run base64 -w0 FILE` prints it) finalized (BIP-174 Input Finalizer, for inputs the signer left unfinalized), extracted, then checked as `btc tx` checks a transaction. `wltemu::drive::btc::psbt::unsigned` makes the unsigned PSBT a scenario hands the device. Before `spends`: `signer WORDS` checks every input holds exactly one partial signature, by the key that wallet derives at the path the input records for its fingerprint (a cosigner's partial result); `cosign WORDS` has that wallet sign too (outscript's BIP-174 Signer) before finalizing, so a multisig threshold is met and the script interpreter checks the first signature with it. `psbt::multisig_unsigned` makes a multisig wallet's PSBT |
 | `btc message ADDRESS SIGNATURE MESSAGE` | a valid signed message (signature in Base64, or the device's 65 bytes in hex) |
 | `rpc METHOD ARGS... [== VALUE]` | optional, needs the network: a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it. No shipped scenario uses it (they stay offline and deterministic); it is there for a node's second opinion |
 | `break if trezor received MESSAGE` | (a loop condition) that message from the device is waiting |
@@ -489,6 +489,7 @@ png     after-pin.png
 | `char NAME TEXT N` | NAME is TEXT's Nth character (from 1; empty past its end); N may be a variable (`$N`, a loop's pass), expanded when the step runs: a letter at a time on a carousel keyboard |
 | `tap-match TEXT region X Y W H [region X Y W H ...]` | touch the centre of the region whose text (spaces ignored) is TEXT (a quiz answer) |
 | `press-match TEXT KEY region X Y W H [KEY region X Y W H ...]` | press the key of the region whose text (spaces ignored) is TEXT (a quiz on a keypad: Coldcard's "Word N is?") |
+| `nest-pick WORD [DOWN OK] [region X Y W H]` | pick WORD in a nested word menu (Coldcard's Seed Word Nest Menu): sorted entries, a prefix ending in `-` opens the next level, the selection a lit bar. The bar is found by its rows and the lines around it read band by band; the selection moves down (key `8`) while the entry below sorts at or before WORD, then OK (`ok`). The region leaves out a line the panel cuts off |
 | `capture NAME trezor <field>[:base64]` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
 | `ckcc start [v1\|v2\|clear]` | a native ckcc host session on a Coldcard's USB (below): the encrypted link first (`ncry`, version 1 unless named), or none with `clear` |
 | `ckcc send OPCODE [hex:BYTES \| TEXT]` | one request as is (`vers`, `blkc`, `ping hex:0102`); its reply is the next outcome |
@@ -500,6 +501,7 @@ png     after-pin.png
 | `ckcc passphrase TEXT` | `pass` (a BIP-39 passphrase), then `pwok` polled while the scenario confirms on the device; outcome `pass` {xpub}, the new master xpub. Needs the encrypted link |
 | `ckcc backup` | `back`, then `bkok` polled while the scenario takes the password words down and passes the quiz, the file downloaded (staging region 0 on the Mk3) and its SHA-256 checked; outcome `backup` {backup, sha256}. Needs the encrypted link |
 | `ckcc backup-check WORDS [contains TEXT]` | the last `backup` outcome is a 7-Zip archive (signature, header CRCs) encrypted with AES-256 under WORDS (the password the device showed), whose files decrypt and pass their CRCs (`drive::ckcc::backup`, from 7-Zip's published format); with `contains`, one holds TEXT |
+| `ckcc restore [FILE] [flag N]` | a backup file (or, without FILE, the last `backup` outcome) uploaded and `rest` (length, SHA-256, flag byte N, default 0; usb-ckcc-protocol.md §3.5); outcome its reply. Not in Mk3 firmware (4.2.0 answers `err_Unknown cmd`) |
 | `ckcc enroll FILE` | a multisig setup file (Coldcard's text format) uploaded and `enrl`; outcome its reply, `okay` while the device asks the person to approve |
 | `ckcc msck FILE`, `ckcc multisig-addr FILE SUBPATH` | `msck` with the file's M, N and fingerprints (outcome `int1` {value}: 1 once enrolled); `p2sh` for the file's address at SUBPATH (`0/0`): the script built from the xpubs (BIP-67 order) and each key's fingerprint and path, outcome `addr` {address} |
 | `ckcc save FIELD FILE` | a bytes field of the last outcome (`backup`, `psbt`, `tx`) written to FILE in `--out` |

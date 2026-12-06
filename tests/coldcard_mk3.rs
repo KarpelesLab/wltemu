@@ -296,3 +296,50 @@ fn the_multisig_fixture_is_the_generated_wallet() {
         "bc1qm43n7nnev58aj3nrznz2xscgv98t7gxycq5pmp20a5vzfp5t0q2s7r6twa"
     );
 }
+
+/// `scenarios/coldcard-mk3/multisig.psbt`, the PSBT `usb-multisig.wlt` has
+/// the device sign once it has enrolled `multisig.txt`: what
+/// `wltemu::drive::btc::psbt::multisig_unsigned` makes for that wallet, one
+/// input of 100,000 sat at its first receive address (0/0), 60,000 sat to the
+/// BIP-173 example P2WPKH address, 39,000 sat of change to the wallet's 1/0,
+/// 1,000 sat of fee. Signed offline by "abandon ... about" (the device's
+/// key) and then by "legal winner ... yellow", it finalizes to a transaction
+/// whose input verifies. `WLTEMU_WRITE_FIXTURES=1` rewrites it.
+#[cfg(feature = "btc")]
+#[test]
+fn the_multisig_psbt_fixture_is_the_generated_psbt() {
+    use wltemu::drive::btc::{Network, multisig, outscript::psbt::Psbt, psbt, tx};
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/scenarios/coldcard-mk3/");
+    let ms =
+        multisig::Multisig::parse(&std::fs::read_to_string(format!("{dir}multisig.txt")).unwrap())
+            .unwrap();
+    let u = psbt::multisig_unsigned(
+        &ms,
+        &[(vec![0, 0], 100_000)],
+        &[("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".into(), 60_000)],
+        &[(vec![1, 0], 39_000)],
+        Network::Main,
+    )
+    .unwrap();
+    let p = Psbt::parse(&u.psbt).unwrap();
+    let mut b64 = vec![0u8; u.psbt.len() * 2 + 8];
+    let n = p.encode_base64_to_slice(&mut b64).unwrap();
+    let text = format!("{}\n", std::str::from_utf8(&b64[..n]).unwrap());
+    let file = format!("{dir}multisig.psbt");
+    if std::env::var_os("WLTEMU_WRITE_FIXTURES").is_some() {
+        std::fs::write(&file, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+    // The addresses the scenario names.
+    assert_eq!(
+        ms.address(&[1, 0], Network::Main).unwrap(),
+        "bc1qy0qa9lx04k0lk9lrv4542ndehul9spkcafdtcpdv38qx6ft5km2ssnce5d"
+    );
+    let abandon = "abandon abandon abandon abandon abandon abandon \
+                   abandon abandon abandon abandon abandon about";
+    let legal = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+    let one = psbt::cosign(&u.psbt, abandon, "").unwrap();
+    assert_eq!(psbt::signed_by(&one, abandon, "").unwrap(), 1);
+    let t = psbt::signed_tx(&psbt::cosign(&one, legal, "").unwrap()).unwrap();
+    tx::verify(&t, &u.spent).unwrap();
+}

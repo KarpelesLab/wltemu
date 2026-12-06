@@ -244,6 +244,15 @@ pub enum Command {
     /// the key of the region whose text (spaces ignored) is TEXT: a quiz on
     /// a device with keys, each choice on its own line beside its key.
     PressMatch(String, Vec<(String, Rect)>),
+    /// `nest-pick WORD [DOWN OK] [region X Y W H]`: pick WORD in a nested word menu (the
+    /// Coldcard's Seed Word Nest Menu): a sorted list of entries, a prefix
+    /// ending in `-` opening the next level, the selected entry drawn
+    /// inverted (so not read). At each level the entry below the selection
+    /// is read and the selection moved down while that entry (without its
+    /// `-`) sorts at or before WORD; then OK. Keys `8` and `ok` by default;
+    /// the list read in the region (the whole screen by default: leave out a
+    /// line the screen cuts off).
+    NestPick(String, String, String, Option<Rect>),
     /// `trezor start`: a native Trezor host session on the device's USB.
     TrezorStart,
     /// `trezor send <Message> [name=value ...]`.
@@ -310,6 +319,10 @@ pub enum CkccStep {
     Backup,
     /// `ckcc enroll FILE`: a multisig setup file uploaded and `enrl`.
     Enroll(String),
+    /// `ckcc restore [FILE] [flag N]`: a backup file uploaded and `rest`
+    /// with flag byte N (default 0); without FILE, the backup the last
+    /// `ckcc expect backup` took.
+    Restore(Option<String>, u8),
     /// `ckcc multisig-addr FILE SUBPATH`: `p2sh` for the address of that
     /// setup file's wallet at SUBPATH (`0/0`).
     MultisigAddr(String, String),
@@ -825,6 +838,36 @@ fn command(w: &[String]) -> Result<Command, String> {
                 choices.push((c[0].clone(), r));
             }
             Command::PressMatch(w[1].clone(), choices)
+        }
+        "nest-pick" => {
+            let usage = "nest-pick WORD [DOWN-KEY OK-KEY] [region X Y W H]";
+            let (keys, region) = match w.iter().position(|x| x == "region") {
+                Some(i) => {
+                    let n = |k: usize| -> Result<u16, String> {
+                        w.get(i + k)
+                            .and_then(|v| v.parse().ok())
+                            .ok_or(usage.into())
+                    };
+                    if w.len() != i + 5 {
+                        return Err(usage.into());
+                    }
+                    let r = Rect {
+                        x: n(1)?,
+                        y: n(2)?,
+                        w: n(3)?,
+                        h: n(4)?,
+                    };
+                    (&w[..i], Some(r))
+                }
+                None => (w, None),
+            };
+            match keys {
+                [_, word] => Command::NestPick(word.clone(), "8".into(), "ok".into(), region),
+                [_, word, down, ok] => {
+                    Command::NestPick(word.clone(), down.clone(), ok.clone(), region)
+                }
+                _ => return Err(usage.into()),
+            }
         }
         "btc" if w.len() >= 3 => Command::Btc(w[1..].to_vec()),
         "rpc" if w.len() >= 2 => Command::Rpc(w[1..].to_vec()),
@@ -1504,6 +1547,168 @@ impl State {
     }
 }
 
+/// The first token of a menu line if it is an entry: letters, with a
+/// trailing `-` for a prefix (a `>` cursor before it dropped).
+fn nest_entry(line: &str) -> Option<String> {
+    let t = line.split_whitespace().next().unwrap_or("");
+    let t = t.strip_prefix('>').unwrap_or(t);
+    let t = if t.is_empty() {
+        line.split_whitespace().nth(1).unwrap_or("")
+    } else {
+        t
+    };
+    let body = t.strip_suffix('-').unwrap_or(t);
+    (!body.is_empty() && body.chars().all(|c| c.is_ascii_lowercase())).then(|| t.to_string())
+}
+
+/// The entries above a nested word menu's selection, the selected one,
+/// and those below.
+type NestScreen = (Vec<String>, Option<String>, Vec<String>);
+
+/// What a nested word menu shows: the entries above the selection, the
+/// selected one (drawn inverted: a lit bar across the list), and those
+/// below. The bar is found by its rows (most of their right half lit), and
+/// each part is read on its own, the bar against its own light background,
+/// so the inverted line reads like the others and a descender touching the
+/// bar does not join two lines.
+fn nest_screen(d: &Driver, region: Rect) -> Result<NestScreen, String> {
+    let font = d.font().ok_or("no font")?;
+    let bm = d.bitmap_in(region);
+    // A bar row: most of its right half lit (the entry's text is at the
+    // left, and a long one darkens much of a row).
+    let half = bm.width / 2;
+    let lit = |y: usize| {
+        bm.ink[y * bm.width + half..(y + 1) * bm.width]
+            .iter()
+            .filter(|&&i| i)
+            .count()
+            * 10
+            > (bm.width - half) * 6
+    };
+    let top = (0..bm.height).find(|&y| lit(y)).ok_or("no selection bar")?;
+    let bottom = (top..bm.height)
+        .take_while(|&y| lit(y))
+        .last()
+        .unwrap_or(top);
+    // The bar's own rows reach a little past its lit rows only where a
+    // glyph hole crosses a row; take the whole run of lit rows, and one row
+    // of margin each side.
+    let part = |y0: usize, y1: usize| -> Vec<String> {
+        if y1 <= y0 {
+            return Vec::new();
+        }
+        font.read(&d.bitmap_in(Rect {
+            x: region.x,
+            y: region.y + y0 as u16,
+            w: region.w,
+            h: (y1 - y0) as u16,
+        }))
+        .into_iter()
+        .filter(|l| !l.trim().is_empty())
+        .collect()
+    };
+    // The other entries sit one per band of the bar's height plus one row,
+    // the first below starting a row past the bar: read band by band, so a
+    // descender or an i's dot never lands in the neighbouring line.
+    let pitch = bottom - top + 2;
+    let band = |y0: usize| part(y0, (y0 + pitch).min(bm.height));
+    let mut above = Vec::new();
+    let mut y = top;
+    while y >= pitch {
+        y -= pitch;
+        above.splice(0..0, band(y));
+    }
+    let bar = part(top, bottom + 1);
+    let mut below = Vec::new();
+    let mut y = bottom + 2;
+    while y + pitch / 2 < bm.height {
+        below.extend(band(y));
+        y += pitch;
+    }
+    let check = |l: &String| -> Result<(), String> {
+        let t = l.split_whitespace().next().unwrap_or("");
+        let t = t.strip_prefix('>').unwrap_or(t);
+        if t.contains('?') && t.chars().any(|c| c.is_ascii_lowercase()) {
+            return Err(format!("an entry the font cannot read ({l:?})"));
+        }
+        Ok(())
+    };
+    for l in above.iter().chain(&bar).chain(&below) {
+        check(l)?;
+    }
+    Ok((
+        above.iter().filter_map(|l| nest_entry(l)).collect(),
+        bar.iter().find_map(|l| nest_entry(l)),
+        below.iter().filter_map(|l| nest_entry(l)).collect(),
+    ))
+}
+
+/// [`Command::NestPick`].
+fn nest_pick(
+    d: &mut Driver,
+    word: &str,
+    down: &str,
+    ok: &str,
+    region: Option<Rect>,
+) -> Result<(), DriveError> {
+    let fail = |seen: String| DriveError::Failed {
+        what: format!("nest-pick {word}"),
+        seen,
+    };
+    let quiet = super::ms(300);
+    let region = region.unwrap_or_else(|| {
+        let f = d.wallet().frame();
+        Rect {
+            x: 0,
+            y: 0,
+            w: f.width,
+            h: f.height,
+        }
+    });
+    let mut unread = 0;
+    // The entry the selection was moved onto, read below it the moment
+    // before: the inverted line itself may not read (a descender at the
+    // bar's edge).
+    let mut moved_onto: Option<String> = None;
+    for _ in 0..400 {
+        d.settle(quiet, super::ms(5000))?;
+        let (_above, sel, below) = nest_screen(d, region).map_err(&fail)?;
+        #[cfg(feature = "std")]
+        if std::env::var_os("WLTEMU_NEST").is_some() {
+            std::eprintln!("nest {word}: {_above:?} [{sel:?}] {below:?}");
+        }
+        let Some(sel) = sel.or_else(|| moved_onto.clone()) else {
+            // Still being drawn; or not a list at all.
+            unread += 1;
+            if unread > 20 {
+                return Err(fail("no selected entry to read".into()));
+            }
+            d.run(quiet)?;
+            continue;
+        };
+        unread = 0;
+        if let Some(n) = below.first()
+            && n.trim_end_matches('-') <= word
+        {
+            moved_onto = Some(n.clone());
+            d.press(down)?;
+            // The next look is at the screen this press made.
+            let _ = d.wait_until(&super::Predicate::Changed, super::ms(5000));
+            continue;
+        }
+        if !word.starts_with(sel.trim_end_matches('-')) || (!sel.ends_with('-') && sel != word) {
+            return Err(fail(format!("no entry for it: stopped at {sel}")));
+        }
+        moved_onto = None;
+        d.press(ok)?;
+        let _ = d.wait_until(&super::Predicate::Changed, super::ms(5000));
+        if !sel.ends_with('-') {
+            return Ok(());
+        }
+    }
+    Err(fail("no end after 400 moves".into()))
+}
+
 /// After a loop ends, `$N` is the enclosing loop's pass again.
 fn restore_pass(state: &mut State, loops: &[(usize, u32, u32)]) {
     state.pass = loops.last().map(|(_, count, left)| count - left + 1);
@@ -1941,6 +2146,17 @@ fn step(
                 })
             }
         }
+        // `card put NAME ckcc:FIELD`: a bytes field of the last outcome
+        // `ckcc expect` took (a backup the device made) onto the card.
+        Command::Card(CardOp::Put(name, f)) if f.starts_with("ckcc:") => {
+            match super::proto::get(&st.ckcc_last, &f["ckcc:".len()..]) {
+                Some(super::proto::Value::Bytes(b)) => {
+                    let b = b.clone();
+                    card_put(d, name, &b)
+                }
+                _ => Err(card_err(format!("no ckcc field {f} (`ckcc expect` first)"))),
+            }
+        }
         Command::Card(op) => card(d, op, host),
         Command::Camera(op) => {
             let op = match op {
@@ -2092,6 +2308,12 @@ fn step(
                 }),
             }
         }
+        Command::NestPick(word, down, ok, region) => {
+            let word = st.expand(word).to_lowercase();
+            nest_pick(d, &word, down, ok, *region)?;
+            host.log(&format!("nest-pick: {word}"));
+            Ok(())
+        }
         Command::Btc(args) => btc_step(args, st, host),
         Command::Rpc(args) => rpc_step(args, st, host),
         Command::TrezorStart
@@ -2170,11 +2392,48 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
     // `btc psbt FILE-TEXT spends ... pays ...`: a signed PSBT (Base64 or
     // hex, as a host command printed the file), finalized and extracted
     // here, then checked as `btc tx` checks a transaction.
+    // With `signer WORDS`, every input carries exactly one partial signature,
+    // that wallet's (a cosigner's partially signed result); with `cosign
+    // WORDS`, that wallet signs too before the PSBT is finalized, so a
+    // multisig threshold can be met and the first signature is checked by
+    // the script interpreter with the rest.
     if a[0] == "psbt" && a.len() > 1 {
+        let mut signer = None;
+        let mut cosigners = Vec::new();
+        while let Some(i) = a[2..]
+            .iter()
+            .position(|x| x == "signer" || x == "cosign")
+            .map(|i| i + 2)
+        {
+            if i + 1 >= a.len() {
+                return Err(check_failed(
+                    format!("btc psbt ... {}", a[i]),
+                    "WORDS after it",
+                ));
+            }
+            let words = btc::normalize(&a[i + 1]);
+            if a[i] == "signer" {
+                signer = Some(words);
+            } else {
+                cosigners.push(words);
+            }
+            a.drain(i..i + 2);
+        }
         let what = format!("btc psbt {}", a[2..].join(" "));
-        let t = btc::psbt::decode_file(a[1].trim().as_bytes())
-            .and_then(|p| btc::psbt::signed_tx(&p))
-            .map_err(|e| check_failed(what, e))?;
+        let mut p = btc::psbt::decode_file(a[1].trim().as_bytes())
+            .map_err(|e| check_failed(what.clone(), e))?;
+        if let Some(w) = &signer {
+            let n = btc::psbt::signed_by(&p, w, "")
+                .map_err(|e| check_failed(format!("{what}: signed by the signer only"), e))?;
+            host.log(&format!(
+                "btc: each of the {n} input(s) holds one partial signature, the signer's"
+            ));
+        }
+        for w in &cosigners {
+            p = btc::psbt::cosign(&p, w, "")
+                .map_err(|e| check_failed(format!("{what}: cosigned"), e))?;
+        }
+        let t = btc::psbt::signed_tx(&p).map_err(|e| check_failed(what, e))?;
         host.log(&format!(
             "btc: the PSBT finalizes to txid {}",
             btc::tx::txid_hex(&t)
@@ -2470,7 +2729,7 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
 
 /// Parse a `ckcc` step.
 fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
-    let usage = "ckcc start [v1|v2|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm|passphrase TEXT|backup|enroll FILE|multisig-addr FILE SUBPATH|msck FILE|save FIELD FILE|backup-check WORDS [contains TEXT]";
+    let usage = "ckcc start [v1|v2|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm|passphrase TEXT|backup|enroll FILE|restore [FILE] [flag N]|multisig-addr FILE SUBPATH|msck FILE|save FIELD FILE|backup-check WORDS [contains TEXT]";
     Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
         (Some("start"), []) => CkccStep::Start(Some(1)),
         (Some("start"), [v]) => CkccStep::Start(match v.as_str() {
@@ -2505,6 +2764,16 @@ fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
         (Some("passphrase"), [p]) => CkccStep::Passphrase(p.clone()),
         (Some("backup"), []) => CkccStep::Backup,
         (Some("enroll"), [f]) => CkccStep::Enroll(f.clone()),
+        (Some("restore"), rest) if rest.len() <= 3 => {
+            let (file, flag) = match rest {
+                [] => (None, 0),
+                [f] => (Some(f.clone()), 0),
+                [k, n] if k == "flag" => (None, n.parse().map_err(|_| usage)?),
+                [f, k, n] if k == "flag" => (Some(f.clone()), n.parse().map_err(|_| usage)?),
+                _ => return Err(usage.into()),
+            };
+            CkccStep::Restore(file, flag)
+        }
         (Some("multisig-addr"), [f, sub]) => CkccStep::MultisigAddr(f.clone(), sub.clone()),
         (Some("msck"), [f]) => CkccStep::Msck(f.clone()),
         (Some("save"), [field, f]) => CkccStep::Save(field.clone(), f.clone()),
@@ -2542,9 +2811,10 @@ fn ckcc_step(
         seen: e,
     };
     if let CkccStep::Start(v) = c {
-        if d.attachment_mut::<Session>().is_none() {
-            d.attach(alloc::boxed::Box::new(Session::new()));
-        }
+        // A new session each time: after a `restore` the device knows
+        // nothing of the old one's link.
+        d.detach::<Session>();
+        d.attach(alloc::boxed::Box::new(Session::new()));
         if let (Some(v), Some(s)) = (v, d.attachment_mut::<Session>()) {
             s.queue(Op::Encrypt(*v));
         }
@@ -2632,6 +2902,23 @@ fn ckcc_step(
             host.load(&st.expand(file))
                 .map_err(|e| bad("a multisig setup file", e))?,
         ),
+        CkccStep::Restore(file, flag) => {
+            let data = match file {
+                Some(f) => host
+                    .load(&st.expand(f))
+                    .map_err(|e| bad("a backup file", e))?,
+                None => match super::proto::get(&st.ckcc_last, "backup") {
+                    Some(super::proto::Value::Bytes(b)) => b.clone(),
+                    _ => {
+                        return Err(bad(
+                            "ckcc restore",
+                            "no backup (`ckcc expect backup` first, or name a file)".into(),
+                        ));
+                    }
+                },
+            };
+            Op::Restore(data, *flag)
+        }
         CkccStep::MultisigAddr(file, _) | CkccStep::Msck(file) => {
             let raw = host
                 .load(&st.expand(file))
@@ -3179,6 +3466,28 @@ fn card_files(_: &mut Driver, _: &CardOp, _: &mut dyn Host) -> Result<(), DriveE
     ))
 }
 
+/// `card put`: take the card out (or a blank one), write `data` onto it
+/// as `name`, push it back in.
+#[cfg(feature = "fat")]
+fn card_put(d: &mut Driver, name: &str, data: &[u8]) -> Result<(), DriveError> {
+    use crate::fat;
+    let mut img = match d.wallet().card(0) {
+        Some(_) => d.wallet_mut().eject_card(0).map_err(DriveError::Wallet)?,
+        None => fat::format(fat::DEFAULT_CARD, "").map_err(card_err)?,
+    };
+    fat::write(&mut img, name, data).map_err(card_err)?;
+    d.wallet_mut()
+        .insert_card(0, &img)
+        .map_err(DriveError::Wallet)
+}
+
+#[cfg(not(feature = "fat"))]
+fn card_put(_: &mut Driver, _: &str, _: &[u8]) -> Result<(), DriveError> {
+    Err(card_err(
+        "files on a card need the `fat` feature (not in the browser build)",
+    ))
+}
+
 /// The `card` steps that read or write files on the card.
 #[cfg(feature = "fat")]
 fn card_files(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), DriveError> {
@@ -3187,14 +3496,7 @@ fn card_files(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), Dr
     match op {
         CardOp::Put(name, f) => {
             let data = host.load(f).map_err(card_err)?;
-            let mut img = match d.wallet().card(0) {
-                Some(_) => d.wallet_mut().eject_card(0).map_err(DriveError::Wallet)?,
-                None => blank()?,
-            };
-            fat::write(&mut img, name, &data).map_err(card_err)?;
-            d.wallet_mut()
-                .insert_card(0, &img)
-                .map_err(DriveError::Wallet)
+            card_put(d, name, &data)
         }
         CardOp::Get(pattern, f) => {
             let img = d
@@ -3710,7 +4012,10 @@ mod tests {
              ckcc msck ms.txt\n\
              ckcc multisig-addr ms.txt 0/0\n\
              ckcc save backup b.7z\n\
-             power usb off\n",
+             power usb off\n\
+             ckcc restore\n\
+             ckcc restore b.7z flag 1\n\
+             nest-pick fever region 0 0 112 58\n",
         )
         .unwrap();
         let c = |i: usize| match &s.steps[i].command {
@@ -3727,6 +4032,12 @@ mod tests {
         assert_eq!(c(4), CkccStep::MultisigAddr("ms.txt".into(), "0/0".into()));
         assert_eq!(c(5), CkccStep::Save("backup".into(), "b.7z".into()));
         assert_eq!(s.steps[6].command, Command::ExternalPower(false));
+        assert_eq!(c(7), CkccStep::Restore(None, 0));
+        assert_eq!(c(8), CkccStep::Restore(Some("b.7z".into()), 1));
+        assert!(matches!(
+            &s.steps[9].command,
+            Command::NestPick(w, d, o, Some(r)) if w == "fever" && d == "8" && o == "ok" && r.h == 58
+        ));
         assert!(parse("power usb maybe").is_err());
     }
 

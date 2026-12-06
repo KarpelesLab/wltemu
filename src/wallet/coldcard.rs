@@ -762,9 +762,16 @@ impl Wallet for Coldcard {
         let mut left = ns;
         while left > 0 {
             let step = left.min(FRAME_NS);
+            let resets = self.machine.requested_resets();
             self.machine
                 .run_for(GlobalTime::from_nanos(step))
                 .map_err(rs)?;
+            // STOP-GAP (rsemu#162, as at a power cycle): a reset the
+            // firmware asks for (after a restore, a logout) loses the
+            // keypad's line levels the same way.
+            if self.machine.requested_resets() != resets {
+                self.resync_exti();
+            }
             self.usb.frame();
             self.since_replug_poll += step;
             if self.since_replug_poll >= REPLUG_POLL_NS {
@@ -1096,8 +1103,12 @@ impl Coldcard {
     /// SYSCFG drives each line's level again, and EXTI latches it while
     /// `RTSR`/`FTSR` are still zero, so nothing is pended. SYSCFG's clock
     /// (`RCC_APB2ENR.SYSCFGEN`, RM0351/RM0432 §6.4) is on for the writes and
-    /// off again: every register ends at its reset value. Remove when rsemu
-    /// keeps the levels across a reset.
+    /// off again, and each `EXTICRx` gets back the value it had: the reset
+    /// value at a power cycle, or what the firmware has chosen when this
+    /// runs within a millisecond after a reset it asked for (a restored
+    /// backup restarts the unit; the bootloader runs long before the
+    /// firmware programs EXTI). Remove when rsemu keeps the levels across a
+    /// reset.
     fn resync_exti(&mut self) {
         const RCC_APB2ENR: u64 = 0x4002_1060;
         const SYSCFG_EXTICR1: u64 = 0x4001_0008;
@@ -1111,10 +1122,18 @@ impl Coldcard {
         }
         let on = u32::from_le_bytes(enr) | 1;
         let _ = mem.write_bytes(RCC_APB2ENR, &on.to_le_bytes(), attrs);
-        for value in [0xffffu32, 0] {
-            for n in 0..4 {
-                let _ = mem.write_bytes(SYSCFG_EXTICR1 + 4 * n, &value.to_le_bytes(), attrs);
-            }
+        // After a reset the firmware asked for, it may already have chosen
+        // its lines' ports: put back what is there (at a power cycle, the
+        // reset values).
+        let mut was = [[0u8; 4]; 4];
+        for (n, w) in was.iter_mut().enumerate() {
+            let _ = mem.read_bytes(SYSCFG_EXTICR1 + 4 * n as u64, w, attrs);
+        }
+        for n in 0..4u64 {
+            let _ = mem.write_bytes(SYSCFG_EXTICR1 + 4 * n, &0xffffu32.to_le_bytes(), attrs);
+        }
+        for (n, w) in was.iter().enumerate() {
+            let _ = mem.write_bytes(SYSCFG_EXTICR1 + 4 * n as u64, w, attrs);
         }
         let _ = mem.write_bytes(RCC_APB2ENR, &enr, attrs);
     }

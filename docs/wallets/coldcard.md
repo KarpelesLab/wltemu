@@ -571,8 +571,54 @@ host:
   fingerprint+path entries in script order) shows the address on the OLED
   and returns `bc1qm43n7nne...r6twa`, the address wltemu derives from the
   three xpubs (`drive::btc::multisig`).
-- Not exercised yet: `rest` (restore a backup over USB), signing a
-  multisig PSBT, `hsms` (HSM; Mk4 and later), and the v3 link. ckcc's own
+- **A multisig PSBT signed over USB** (same scenario, step 6; rsemu probe
+  build, 2026-12-06): `multisig.psbt` (880 bytes, made offline by
+  `drive::btc::psbt::multisig_unsigned`: 100,000 sat at the wallet's 0/0,
+  60,000 sat to the BIP-173 example address, 39,000 sat of change to its
+  1/0, each input and change output with its witness script and the three
+  cosigners' BIP-32 derivations) is uploaded and `stxn`; the device shows
+  "TO SEND? 0.00060000 BTC" and treats the change as its own; OK, and the
+  994-byte download is partially signed: **one partial signature, by the
+  key "abandon ... about" derives at m/48'/0'/0'/2'/0/0** (`btc psbt ...
+  signer WORDS`). "legal winner ... yellow" then signs offline (`cosign
+  WORDS`, outscript's BIP-174 signer), and the PSBT finalizes to a
+  transaction whose P2WSH input verifies under Bitcoin Core's standard
+  script rules: CHECKMULTISIG accepts the device's signature (txid
+  3d99b7dc...c703, fee 1,000 sat, the two outputs as made).
+- **`rest` is not in the Mk3's firmware**: on stock 4.2.0 (the last Mk3
+  release) the backup uploads (`upld`, two blocks of the 1,686-byte
+  archive) and `rest` (length, SHA-256, flag 0) answers **`err_Unknown
+  cmd`** (2026-12-06, black-box). usb-ckcc-protocol.md has `rest` from
+  later firmware (it is not in ckcc's host packer either). wltemu speaks it
+  (`ckcc restore [FILE] [flag N]`, `drive::ckcc::Op::Restore`), for the
+  Mk4/Q when they can save a seed (rsemu#179). What the Mk3 can do is
+  restore the same archive from microSD, and that runs:
+- **The USB backup restored on a blank unit**
+  (`scenarios/coldcard-mk3/restore-backup.wlt`, rsemu probe build,
+  2026-12-06): the blank unit (factory, PIN) is kept as a snapshot; the
+  wallet is restored and backed up over USB exactly as in usb-backup.wlt;
+  the snapshot is put back (`mypb` reports fingerprint 00000000); the
+  archive goes on a card; Import Existing -> Restore Backup shows "Select
+  file containing the backup to be restored, and then enter the password",
+  the picker lists `backup.7z`, and the password is the twelve words read
+  off the screen at backup time, entered in the Seed Word Nest Menu
+  ("Word 1".."Word 12" at the top right) by `nest-pick`. Then
+  "Decrypting...", "Saving...", "Success! Everything has been
+  successfully restored". OK restarts the unit (a reset the firmware asks
+  for, which loses the keypad's line levels as a power cycle does,
+  rsemu#162; the STOP-GAP now runs after those too, or the first PIN digits
+  are lost); logged in with 12-3456, the main menu. Over USB `mypb` gives
+  **73C5DA0A**, and `xpub m/84'/0'/0'` is the words' account key
+  (`btc xpub`). PASSED, 264 s of virtual time, 303 s of host time.
+- `nest-pick WORD region X Y W H` (docs/automation.md) picks any word in
+  that menu: the entries are sorted, a prefix ends in `-`, and the
+  selection is a lit bar; the bar is found by its rows, the lines above and
+  below are read band by band (one bar height plus a row each: a `g`'s
+  descender otherwise touches the next line and an `i`'s dot the line
+  above), and the selection moves down while the entry below sorts at or
+  before the word. The region leaves out the line the panel cuts off at
+  the bottom (`0 0 112 58`).
+- Not exercised yet: `hsms` (HSM; Mk4 and later), and the v3 link. ckcc's own
   CLI through `--bridge ckcc` is a separate path, not run here (no host
   tools).
 
