@@ -80,6 +80,30 @@ offline. PASS on 2026-12-06:
 | `sign-btc.wlt` | `SignTx` (P2WPKH, one input, an output and change): "Send to:" with the address, "Amount:", "Total Amount:" and the fee confirmed on the device | the signed transaction verified against the spent output (BIP-143, ECDSA, Core's standard rules), outputs and fee |
 | `sign-message.wlt` | `SignMessage`: the address and the message shown and the signing confirmed | the signature, by public-key recovery |
 
+**Across releases** (2026-12-06; each on the stock bootloader 2.0.0, seed
+1). `wltemu matrix` ran 3.11.0 and 3.12.0, the only Classic assets with a
+GitHub digest (the fetcher lists nothing it cannot check); the older 3.x
+assets were fetched from the same release pages by hand (no digest: not
+verified) and run with `wltemu script --image`, the scenarios' `bootloader
+auto` replaced by the pinned `classic-boot.2.0.0` file:
+
+| release | onboarding | restore | passphrase | sign-btc | sign-message |
+|---|---|---|---|---|---|
+| 3.12.0, 3.11.0, 3.10.0 | pass | pass | pass | pass | pass |
+| 3.9.0, 3.8.0, 3.7.1, 3.6.0, 3.4.0, 3.3.0, 3.2.0, 3.1.0, 3.0.0 | pass | pass | pass | pass | pass |
+
+Sixty runs, all pass, after the scenarios learned three wording and order
+differences of the older releases (all on the device's own screens, none in
+what it signs): "**You** wallet is restored." up to 3.8.0 ("Your" by
+3.10.0); the transaction's "Amount:" **before** "Send to:", then a separate
+"Fee:" page, then "Total Amount:" last, up to 3.9.0 (3.10.0 on: "Send to:",
+"Amount:", "Total Amount:" with the fee on its second page); "**Signer:**"
+for "Signed by:", and the message shown wrapped with no "Message:" title, up
+to 3.9.0. The scenarios take either form, each checked where it shows.
+Not run: 3.5.x (no Classic asset published) and the 2.x line (2.3.0-2.11.0),
+whose `TRZF` headers carry no model tag, so the board refuses them; they
+predate bootloader 2.0.0 [?].
+
 **The flows** (`classic.3.12.0` on `classic-boot.2.0.0`, from power-on):
 "Select Language" (about 9 s in) → "Welcome to OneKey!" ("Press ⏻ key to go
 back / Press ○ key to continue") → "Quick Start" → "Set Up": "Create New

@@ -10,12 +10,17 @@ include recover-abandon.inc
 env     MSG "wltemu: real firmware, emulated hardware"
 trezor  send SignMessage address_n=m/44h/0h/0h/0/0 "message=$MSG" script_type=SPENDADDRESS
 wait    region 3 0 122 11 ~ "Bitcoin Message" within 30s
-wait    screen ~ "Signed by:" within 10s
+# "Signed by:" in 3.10.0 on, "Signer:" in 3.9.0.
+wait    screen ~ "Signe" within 10s
 expect  screen ~ "1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA"
 png     sign-message-address.png
 press   ok
-wait    screen ~ "Message:" within 10s
-expect  screen ~ "$MSG"
+# 3.10.0 on: under "Message:", whole; up to 3.9.0: with no title, wrapped.
+wait    screen ~ "wltemu: real firmware" within 10s
+repeat 1
+  break if screen ~ "$MSG"
+  expect  screen ~ "wltemu: real firmware, emul | ated hardware"
+end
 png     sign-message-text.png
 press   ok
 wait    screen ~ "Bitcoin message?" within 10s

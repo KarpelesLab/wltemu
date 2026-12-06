@@ -18,23 +18,48 @@ capture IN trezor address
 
 env     TO bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g
 trezor  sign-tx in m/84h/0h/0h/0/0 $IN 100000 out $TO 90000 change m/84h/0h/0h/1/0 9000
-wait    screen ~ "Send to:" within 60s
+# The address and the amount, each checked where it shows: 3.10.0 on show
+# "Send to:" then "Amount:", 3.0.0-3.9.0 "Amount:" then "Send to:".
+repeat 600
+  break if screen ~ "Send to:"
+  break if screen ~ "Amount:"
+  settle 100ms
+end
+repeat 1
+  break if screen ~ "Send to:"
+  expect  screen ~ "0.0009 BTC"
+  press   ok
+  wait    screen ~ "Send to:" within 10s
+end
 expect  screen ~ "$TO"
 png     sign-btc-output.png
 press   ok
-wait    screen ~ "Amount:" within 10s
-expect  screen ~ "0.0009 BTC"
-press   ok
-wait    screen ~ "Total Amount:" within 10s
-expect  screen ~ "0.00091 BTC"
-png     sign-btc-total.png
-# The total's second page: the fee.
-press   down
+wait    screen !~ "Send to:" within 10s
 settle  300ms
+# 3.10.0 on: "Amount:", then "Total Amount:" with the fee on its second
+# page; 3.0.0-3.9.0: "Fee:", then "Total Amount:" last.
+repeat 1
+  break if screen ~ "Fee:"
+  expect  screen ~ "Amount:"
+  expect  screen ~ "0.0009 BTC"
+  press   ok
+  wait    screen ~ "Total Amount:" within 10s
+  expect  screen ~ "0.00091 BTC"
+  png     sign-btc-total.png
+  press   down
+  settle  300ms
+end
 png     sign-btc-fee.png
 expect  screen ~ "Fee:"
 expect  screen ~ "0.00001 BTC"
 press   ok
+settle  500ms
+repeat 1
+  break if not screen ~ "Total Amount:"
+  expect  screen ~ "0.00091 BTC"
+  png     sign-btc-total.png
+  press   ok
+end
 trezor  expect TxRequest request_type=TXFINISHED within 60s
 capture TX trezor signed_tx
 btc     tx $TX spends $IN 100000 pays $TO 90000

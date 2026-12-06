@@ -48,7 +48,8 @@ append  ENTERED region 62 12 62 38 words
 btc     mnemonic "$ENTERED" count 12
 btc     address "$ENTERED" m/84h/0h/0h/0/0 bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu
 press   ok
-wait    screen ~ "Your wallet is restored."   within 60s
+# "You wallet is restored." in 3.0.0-3.8.0, "Your wallet ..." by 3.10.0.
+wait    screen ~ "wallet is restored."        within 60s
 press   ok
 wait    region 3 0 122 11 ~ "Set PIN"         within 10s
 press   ok
