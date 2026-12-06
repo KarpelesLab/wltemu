@@ -16,7 +16,7 @@
 # clocks are the W25Q's). Creating the default wallet fails with ENODEV. The
 # address and xpub checks below the stop wait for that fix.
 #
-# Slow: about 300 s of virtual time, 15 to 20 minutes on the interpreter.
+# Slow: about 295 s of virtual time, some 11 minutes on the interpreter.
 
 model   specter-diy
 image   fw:1.10.5

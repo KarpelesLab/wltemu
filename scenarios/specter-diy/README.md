@@ -20,7 +20,7 @@ wltemu script restore.wlt --out /tmp/specter-restore   # needs specter-diy.glyph
 `boot.wlt` is about 130 s of virtual time, eight to nine minutes of host
 time on the interpreter: most of it the first start's flash writes, which
 rsemu makes far slower than the part does (rsemu#175). `restore.wlt` is
-about 300 s, 15 to 20 minutes.
+about 295 s, some 11 minutes (an M-series Mac).
 
 Screens are compared by hash; the keypad order on the PIN screen comes
 from the MCU's TRNG and is the same on every run. `restore.wlt` reads the
