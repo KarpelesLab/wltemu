@@ -329,6 +329,9 @@ impl Wallet for Opened {
     fn model(&self) -> &'static Model {
         self.board.model()
     }
+    fn camera(&mut self, image: Option<CameraImage>) -> Result<()> {
+        self.board.camera(image)
+    }
     fn run_for(&mut self, ns: u64) -> Result<()> {
         self.board.run_for(ns)
     }
