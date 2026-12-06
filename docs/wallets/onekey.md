@@ -14,7 +14,7 @@ it programs, which buses it drives, what it draws).
 
 | model | status | what runs | where it stops |
 |---|---|---|---|
-| Classic | **application UI** | the stock **bootloader 2.0.0** (from the `classic-boot` updater) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model and draws its first onboarding screen, the language choice ("English" / "简体中文"), about 12 s in; holding PC2 moves on to the next screen ("Press … key to go back / … to continue") | the button mapping (PC2, PC3, PC5 seen by the firmware; a fourth not found) and the onboarding past that screen. Before rsemu#159 was worked around, the floating buttons read as held and kept it in its bootloader |
+| Classic | **onboarding, to the recovery phrase** | the stock **bootloader 2.0.0** (from the `classic-boot` updater) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model and draws its first onboarding screen, the language choice ("English" / "简体中文"), about 12 s in; `ok` (PC2) then walks the onboarding to a freshly generated 12-word recovery phrase, one word per screen (a valid BIP-39 mnemonic), and `back` (PA1) goes back | `up` and `down` (not found yet), which the word check after the recovery phrase needs. Before rsemu#159 was worked around, the floating buttons read as held and kept it in its bootloader |
 | Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo and walks the SE handshake (state, version, two `F5` reads), then asks the BLE co-processor for its version | the co-processor's answer (its format is open): "FATAL ERROR, Expr: ble_get_version…". Before the rsemu#153 stop-gap the bootloader never reached the SE and the OLED stayed blank |
 | Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published) | it reads `RCC_CR`, `CFGR`, `D1CFGR`, writes nothing, and then polls `LTDC_CDSR` (0x50001048) for ever (traced: ~900 000 reads in 300 ms) with the LTDC's clock off: it relies on the unpublished boardloader to have set up the clocks, the display pipeline and (presumably) SDRAM. The direct-booted 4.21.0 application does the same |
 | Touch | boots | the published **bootloader 2.5.2**: clocks, a USART, a timer | it settles at one PC with no peripheral access (cause open). The direct-booted 4.12.0 application touches QUADSPI (20 reads, 12 writes) and then stops at one PC as well: an external flash is probably expected [?] |
@@ -52,6 +52,32 @@ line):
 Tests: `tests/onekey_boards.rs` (synthetic images in CI; real releases with
 `WLTEMU_ONEKEY_CLASSIC1S`, `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT`,
 `WLTEMU_ONEKEY_PRO` + `WLTEMU_ONEKEY_PRO_BOOT`).
+
+## Classic onboarding (observed)
+
+With the SE model answering and `ok` (PC2) pressed for each step
+(`classic.3.12.0` on `classic-boot.2.0.0`; times are emulated, from
+power-on):
+
+| when | screen |
+|---|---|
+| ~12 s | "Select language": "English" (selected), "简体中文"; a → at the bottom right |
+| `ok` (held 1 s) | "Press … key to go back / Press … key to continue" |
+| `ok` | "New to OneKey? Follow these steps to set up your wallet. …" |
+| `ok` | a menu: "Create new wallet" (selected), "Import wallet", a ∨ below (`back` returns from here) |
+| `ok` | "Create new wallet: generating a new … recovery phrase" |
+| `ok` | "12 words" / "24 words" choice, 12 selected |
+| `ok` | "The next screen will display 12 words. Write down …" |
+| `ok` ×12 | "Word #1" … "Word #12", one word per screen in a large font |
+| `ok` | "Next, check the 12 words again" |
+| `ok` | the words as a scrolling list ("1. canvas … 4. adapt", a scroll bar) |
+
+The words come from the MCU: no SE command is sent while they are generated
+and shown. One run's twelve, read off the screen (`canvas problem relax adapt
+drip monster learn scan payment purity resource steak`), are a valid BIP-39
+mnemonic: the checksum of their 128-bit entropy (`21b56ed4…cade6a`) matches
+(checked with the English word list). The list screen needs `down` to
+scroll, which is not found yet, so the flow stops there.
 
 ## Identifying the MCUs
 
@@ -117,18 +143,27 @@ drive. Classic and Classic 1S bootloaders program the same pins:
 | buttons | PC2, PC3, PC5 (internal pull-ups), switches to ground | below |
 | pull-down input | PC11 | function unknown |
 
-**Buttons.** PC2, PC3 and PC5 are the only inputs the firmware gives an
-internal pull-up. rsemu ignores a pull-up on an unwired pin (**rsemu#159**),
-so they read low: on the Classic, its bootloader then never left its own
-screen (the "stays in its bootloader" of earlier notes). Held one at a time
-at power-on, only PC5 keeps the bootloader there, as a held button does. The
-boards wire each pin's `p{n}` into the keypad net with `pull = "none"`, so
-the pad's own pull-up holds it high and a press pulls it low. The Classic
-application reads GPIOC at about 600 Hz and sees a press (traced `IDR`:
-`15ff` → `15f7` while PC3 is held), but no single press of PC2, PC3, PC5, or of
-any of the inputs below, moves its language screen: which pin is which
-button, and where the fourth button is, are open. The catalog labels are
-assigned in pin order (`up` PC2, `down` PC3, `back` PC5) until then [?].
+**Buttons.** Two of the four are found, on the Classic application's
+onboarding (from a checkpoint at its language screen, one candidate per run):
+
+| button | pin | evidence |
+|---|---|---|
+| `ok` | PC2, internal pull-up | each press moves on a screen (language → … → the recovery words, one per press) |
+| `back` | PA1, no internal pull (an external pull-up [?]) | on the "Create new wallet / Import wallet" menu, goes back to the screen before |
+| `up`, `down` | not found | on that menu, nothing else moves the selection: not PC3, PC5, PA6, PA8, PA9, PC0, PC1, PC6-PC8, PC10, PC12 (pulled low one at a time). Left: PC11 (the firmware gives it a pull-down: an active-high switch [?]), PC13-PC15 |
+
+PC2, PC3 and PC5 are the only inputs the firmware gives an internal pull-up.
+rsemu ignores a pull-up on an unwired pin (**rsemu#159**), so they read low:
+on the Classic, its bootloader then never left its own screen (the "stays in
+its bootloader" of earlier notes). Held one at a time at power-on, only PC5
+keeps the bootloader there. The boards wire each pin's `p{n}` into the
+keypad net with `pull = "none"`, so the pad's own pull-up holds it high and
+a press pulls it low; PC3 and PC5 are labelled `c3` and `c5` until their
+function is known. The application reads GPIOC at about 600 Hz and GPIOA at
+about 160 Hz (MMIO counts on the language screen), and not GPIOB. A press is
+not taken at every moment: a 300 ms `ok` at 14.0 s on the language screen
+did nothing where one at 13.0 s worked [?]. The Classic 1S configures the
+same pins and gets the same wiring [?].
 
 The firmware also polls inputs it gives no pull (PA1, PA4 on the 1S, PA6,
 PA8, PA9, PC0, PC1, PC6-PC8, PC10, PC12). Left floating they read low and the
@@ -262,9 +297,9 @@ nothing yet says which DSI programming it needs.
 ## Open questions
 
 - Licence.
-- The Classic's button mapping: PC2 (held) moves past the language screen;
-  what PC3 and PC5 do there, and where the fourth button is (a GPIO not yet
-  tried, or the BLE co-processor reporting it over USART2).
+- The Classic's `up` and `down` buttons (PC11 and PC13-PC15 are left, see
+  *Buttons*; an active-high switch needs a model rsemu's keypad does not
+  have), and what PC3 and PC5 are.
 - The power-sense pin, the pull-down input PC11, the outputs PA0/PB13/PC4/PC9.
 - The SE: the 1S's `00 F5 00 06 00` and everything after it; what the
   Classic's `80 E1` / `00 FA` / `00 F8` exchange is (a pairing or a secure

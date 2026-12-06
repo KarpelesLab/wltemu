@@ -33,14 +33,16 @@
   # initialised but not addressed during boot.
   object se1 "onekey.thd89" { bus = "i2c1", address = 0x10 }
 
-  # -- Buttons: PC2, PC3 and PC5, the three inputs the firmware gives an
-  # internal pull-up (PUPDR = 01), each a switch to ground. Evidence: left
-  # floating (rsemu#159: an unwired pin ignores its pull-up) they read low,
-  # and the Classic's bootloader then stays in its own screen as on a held
-  # button; held one at a time at power-on, only PC5 keeps it there. Each
-  # pin's p{n} is on the switch's net with no board resistor (`pull =
-  # "none"`), so the pad's own pull-up holds it high. Which button is which:
-  # docs/wallets/onekey.md.
+  # -- Buttons, switches to ground (docs/wallets/onekey.md, *Buttons*):
+  # `ok` is PC2 and `back` PA1 (each moves the Classic application's
+  # onboarding on or back a screen); `up` and `down` are not found yet.
+  # PC2, PC3 and PC5 are the inputs the firmware gives an internal pull-up
+  # (PUPDR = 01): their p{n} is on the switch's net with no board resistor
+  # (`pull = "none"`), so the pad's own pull-up holds them high (rsemu#159:
+  # an unwired pin ignores it). PC3 and PC5 (`c3`, `c5`) are switches of
+  # unknown function: held at power-on, PC5 keeps the Classic bootloader in
+  # its own screen. PA1 has no internal pull, so an external pull-up [?].
+  # The Classic 1S configures the same pins; the same wiring is assumed [?].
   #
   # -- Inputs the firmware leaves without an internal pull and polls: given
   # external pull-ups [?]. Left floating they read low and the 1S bootloader
@@ -52,7 +54,7 @@
     rows   = 1
     cols   = 15
     diodes = false
-    layout = "up,down,back,a1,a4,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
+    layout = "ok,c3,c5,back,a4,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
   }
   wire gnd -> inputs.row0
   wire gpioc.p2 -> inputs.col0 { pull = "none" }
@@ -61,7 +63,7 @@
   wire inputs.col1 -> gpioc.in3
   wire gpioc.p5 -> inputs.col2 { pull = "none" }
   wire inputs.col2 -> gpioc.in5
-  wire inputs.col3  -> gpioa.in1  { pull = "up" }
+  wire inputs.col3 -> gpioa.in1 { pull = "up" }
   wire inputs.col4  -> gpioa.in4  { pull = "up" }
   wire inputs.col5  -> gpioa.in6  { pull = "up" }
   wire inputs.col6  -> gpioa.in8  { pull = "up" }
