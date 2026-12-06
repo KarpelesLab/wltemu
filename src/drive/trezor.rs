@@ -89,6 +89,11 @@ impl Reassembly {
         }
         done
     }
+
+    /// Nothing half-received: no partial report or message held.
+    pub fn is_idle(&self) -> bool {
+        self.head.is_none() && self.pending.is_empty()
+    }
 }
 
 /// Which way a message went.
@@ -326,6 +331,40 @@ impl Session {
     /// Advance the session's clock (the driver's virtual time).
     pub fn tick(&mut self, ns: u64) {
         self.now_ns += ns;
+    }
+
+    /// The session's clock: virtual time since it started.
+    pub fn clock_ns(&self) -> u64 {
+        self.now_ns
+    }
+
+    /// Set the session's clock (a session re-created from a run state).
+    pub fn set_clock_ns(&mut self, ns: u64) {
+        self.now_ns = ns;
+    }
+
+    /// Why the session cannot be written into a run state now, if it
+    /// cannot: only its settings and clock are kept, so it must hold
+    /// nothing in flight (no message queued, half-received or not taken,
+    /// no transaction being signed, no log line not yet given out).
+    pub fn busy(&self) -> Option<String> {
+        if !self.out.is_empty() {
+            return Some(format!("{} message(s) queued to send", self.out.len()));
+        }
+        if !self.rx.is_idle() {
+            return Some("a message half received".into());
+        }
+        if let Some(m) = self.inbox.front() {
+            return Some(format!("{} received and not taken", m.name));
+        }
+        #[cfg(feature = "btc")]
+        if self.sign.is_some() {
+            return Some("a transaction being signed".into());
+        }
+        if !self.log.is_empty() {
+            return Some("log lines not given out".into());
+        }
+        None
     }
 }
 

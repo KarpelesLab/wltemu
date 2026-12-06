@@ -335,6 +335,15 @@ impl Host for Proxy {
     fn load(&mut self, name: &str) -> Result<Vec<u8>, String> {
         self.with(|s| s.host.load(name))
     }
+    fn prefix_enabled(&self) -> bool {
+        self.with(|s| s.host.prefix_enabled())
+    }
+    fn prefix_load(&mut self, key: &str) -> Option<Vec<u8>> {
+        self.with(|s| s.host.prefix_load(key))
+    }
+    fn prefix_save(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        self.with(|s| s.host.prefix_save(key, bytes))
+    }
     fn log(&mut self, line: &str) {
         self.with(|s| {
             s.host.log(line);

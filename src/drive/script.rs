@@ -29,6 +29,9 @@ use alloc::vec::Vec;
 
 use super::{DriveError, Driver, Predicate, Rect};
 
+mod runstate;
+pub use runstate::prefix_group;
+
 /// A parse error, with its 1-based line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
@@ -147,6 +150,15 @@ pub enum Command {
     /// variables are not rewound, and a Trezor host session stops
     /// ([`Driver::load_state`]).
     Restore(String),
+    /// `checkpoint <name>`: where a run's prefix state may be kept, and
+    /// later runs of any scenario with the same steps up to here resume
+    /// from it, when the front end keeps a prefix cache
+    /// ([`Host::prefix_enabled`]); otherwise nothing.
+    Checkpoint(String),
+    /// `state save <file>`: write the run state (the wallet, the clock, the
+    /// variables, a Trezor host session's settings) for a scenario's
+    /// `state` header ([`Host::save`]).
+    StateSave(String),
     /// `usb send <hex>`.
     UsbSend(Vec<u8>),
     /// `usb expect <hex>`: the next bytes the device sends start with this.
@@ -409,6 +421,10 @@ pub struct Scenario {
     /// manifest names for the image (`auto`), or none (direct boot). The
     /// front end resolves it.
     pub bootloader: Option<String>,
+    /// `state <file>`: start from this save state (a `state save` file, or
+    /// any `.wltstate` of the same model and image) instead of power-on.
+    /// The runner reads it through [`Host::load`].
+    pub state: Option<String>,
     /// The steps, in order.
     pub steps: Vec<Step>,
 }
@@ -692,6 +708,7 @@ fn command(w: &[String]) -> Result<Command, String> {
         },
         "snapshot" => Command::Snapshot(one("name")?),
         "restore" => Command::Restore(one("name")?),
+        "checkpoint" => Command::Checkpoint(one("name")?),
         "trezor" => trezor_command(w)?,
         "ckcc" => Command::Ckcc(ckcc_command(w)?),
         "nth" => match w {
@@ -1102,6 +1119,15 @@ fn parse_depth(
             "image" => header(&mut s.image, &mut err),
             "font" => header(&mut s.font, &mut err),
             "bootloader" => header(&mut s.bootloader, &mut err),
+            "state" => match &w[..] {
+                [_, save, f] if save == "save" => s.steps.push(Step {
+                    line,
+                    source: raw.trim().into(),
+                    command: Command::StateSave(f.clone()),
+                }),
+                [_, f] if f != "save" => s.state = Some(f.clone()),
+                _ => err("state <file> (a header), or state save <file>".into()),
+            },
             "seed" => match w.get(1).and_then(|v| v.parse().ok()) {
                 Some(v) if w.len() == 2 => s.seed = Some(v),
                 _ => err("seed wants a number".into()),
@@ -1114,6 +1140,7 @@ fn parse_depth(
                             s.image = s.image.take().or(inner.image);
                             s.font = s.font.take().or(inner.font);
                             s.bootloader = s.bootloader.take().or(inner.bootloader);
+                            s.state = s.state.take().or(inner.state);
                             s.seed = s.seed.or(inner.seed);
                             for st in inner.steps {
                                 s.steps.push(Step {
@@ -1156,6 +1183,10 @@ fn parse_depth(
                 line: st.line,
                 msg: "`break` outside `repeat`".into(),
             }),
+            Command::Checkpoint(_) if !open.is_empty() => errors.push(ParseError {
+                line: st.line,
+                msg: "`checkpoint` inside `repeat`".into(),
+            }),
             _ => {}
         }
     }
@@ -1190,6 +1221,22 @@ pub trait Host {
     /// A line for the log (`show`, warnings).
     fn log(&mut self, line: &str) {
         let _ = line;
+    }
+    /// Whether this front end keeps a prefix cache (`checkpoint` steps:
+    /// docs/automation.md, "Prefix states"). Without one (the default),
+    /// a `checkpoint` does nothing.
+    fn prefix_enabled(&self) -> bool {
+        false
+    }
+    /// The prefix state kept under `key`, if any.
+    fn prefix_load(&mut self, key: &str) -> Option<Vec<u8>> {
+        let _ = key;
+        None
+    }
+    /// Keep a prefix state under `key`.
+    fn prefix_save(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        let _ = (key, bytes);
+        Err("this front end keeps no prefix states".into())
     }
     /// Start host command `cmd` (a shell command line) in the background as
     /// process `name`, with `env` added to its environment.
@@ -1246,6 +1293,9 @@ pub struct MemoryHost {
     pub log: Vec<String>,
     /// Files a scenario may read ([`Host::load`]), by name.
     pub inputs: Vec<(String, Vec<u8>)>,
+    /// A prefix cache (`checkpoint` steps), when `Some`: the states kept,
+    /// by key.
+    pub prefixes: Option<Vec<(String, Vec<u8>)>>,
 }
 
 impl Host for MemoryHost {
@@ -1262,6 +1312,19 @@ impl Host for MemoryHost {
     }
     fn log(&mut self, line: &str) {
         self.log.push(line.into());
+    }
+    fn prefix_enabled(&self) -> bool {
+        self.prefixes.is_some()
+    }
+    fn prefix_load(&mut self, key: &str) -> Option<Vec<u8>> {
+        let p = self.prefixes.as_ref()?;
+        p.iter().find(|(k, _)| k == key).map(|(_, b)| b.clone())
+    }
+    fn prefix_save(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        let p = self.prefixes.as_mut().ok_or("no prefix cache")?;
+        p.retain(|(k, _)| k != key);
+        p.push((key.into(), bytes.into()));
+        Ok(())
     }
 }
 
@@ -1335,6 +1398,25 @@ struct State {
     pass: Option<u32>,
     /// `snapshot` states by name, for `restore`.
     snapshots: Vec<(String, Vec<u8>)>,
+    /// The first step that reached outside the machine (a host command, a
+    /// bridge, an `rpc`, a file), if any: a prefix through it is not kept.
+    external: Option<String>,
+}
+
+impl State {
+    fn new() -> State {
+        State {
+            vars: Vec::new(),
+            host_timeout: 60_000_000_000,
+            logged: Vec::new(),
+            trezor_last: Vec::new(),
+            ckcc_last: Vec::new(),
+            rpc_last: String::new(),
+            pass: None,
+            snapshots: Vec::new(),
+            external: None,
+        }
+    }
 }
 
 impl State {
@@ -1790,6 +1872,18 @@ fn step(
                 },
             }),
         },
+        Command::Checkpoint(_) => Ok(()),
+        Command::StateSave(f) => {
+            let f = st.expand(f);
+            let bytes = runstate::save(d, st, None)?;
+            host.save(&f, &bytes).map_err(host_err)?;
+            host.log(&format!(
+                "state save {f}: {} bytes at {} ms",
+                bytes.len(),
+                d.now_ns() / 1_000_000
+            ));
+            Ok(())
+        }
         Command::UsbSend(b) => {
             d.wallet_mut().usb_send(b);
             Ok(())
@@ -2474,7 +2568,7 @@ fn trezor_step(
     st: &mut State,
     host: &mut dyn Host,
 ) -> Result<(), DriveError> {
-    use super::trezor::{Session, schema::SCHEMA};
+    use super::trezor::Session;
     let no_session = || DriveError::Failed {
         what: "a trezor session (`trezor start` first)".into(),
         seen: "none".into(),
@@ -2486,8 +2580,7 @@ fn trezor_step(
     match cmd {
         Command::TrezorStart => {
             if d.attachment_mut::<Session>().is_none() {
-                let schema =
-                    crate::drive::keepkey::schema_for(d.wallet().model()).unwrap_or(&SCHEMA);
+                let schema = runstate::session_schema(d);
                 d.attach(alloc::boxed::Box::new(Session::new(schema)));
             }
             Ok(())
@@ -3013,29 +3106,126 @@ pub fn run_observed(
     obs: &mut dyn Observer,
 ) -> Outcome {
     let mut out = Outcome::default();
-    let mut state = State {
-        vars: Vec::new(),
-        host_timeout: 60_000_000_000,
-        logged: Vec::new(),
-        trezor_last: Vec::new(),
-        ckcc_last: Vec::new(),
-        rpc_last: String::new(),
-        pass: None,
-        snapshots: Vec::new(),
+    let mut state = State::new();
+    // The step index of each of `out.steps` (a prefix state keeps them).
+    let mut indices: Vec<usize> = Vec::new();
+    let mut pc = 0;
+    let mut vars_seen: Vec<(String, String)> = Vec::new();
+
+    // `state <file>`: start from it.
+    let mut from = None;
+    if let Some(f) = &s.state {
+        let r = host
+            .load(f)
+            .map_err(DriveError::Host)
+            .and_then(|b| runstate::load(d, &mut state, &b).map(|_| b));
+        match r {
+            Ok(b) => {
+                from = Some(crate::wallet::state::fnv128(&b));
+                host.log(&format!(
+                    "state {f}: continuing at {} ms",
+                    d.now_ns() / 1_000_000
+                ));
+            }
+            Err(e) => {
+                out.steps.push(StepResult {
+                    line: 0,
+                    source: format!("state {f}"),
+                    at_ns: d.now_ns(),
+                    error: Some(format!("state {f}: {e}")),
+                });
+                return finish(out, d);
+            }
+        }
+    }
+
+    // The prefix cache: resume at the last `checkpoint` a state is kept for.
+    let keys: Vec<(usize, String)> = if host.prefix_enabled() {
+        s.steps
+            .iter()
+            .enumerate()
+            .filter(|(_, st)| matches!(st.command, Command::Checkpoint(_)))
+            .filter_map(|(i, _)| runstate::key(s, i, d, from).map(|k| (i, k)))
+            .collect()
+    } else {
+        Vec::new()
     };
+    for (i, k) in keys.iter().rev() {
+        let Some(bytes) = host.prefix_load(k) else {
+            continue;
+        };
+        let p = match runstate::load(d, &mut state, &bytes) {
+            Ok(Some(p)) if p.next == i + 1 => p,
+            Ok(_) => {
+                host.log(&format!(
+                    "prefix state {k}: not one of step {}; ignored",
+                    i + 1
+                ));
+                continue;
+            }
+            Err(e) => {
+                host.log(&format!("prefix state {k}: {e}; ignored"));
+                continue;
+            }
+        };
+        let mut at = 0;
+        for (idx, mut r) in p.results {
+            // As this scenario spells it (another one may have kept it).
+            let Some(st) = s.steps.get(idx) else { break };
+            r.line = st.line;
+            r.source.clone_from(&st.source);
+            obs.step_started(idx, st, at);
+            obs.step_finished(idx, &r);
+            at = r.at_ns;
+            indices.push(idx);
+            out.steps.push(r);
+        }
+        out.log = p.log;
+        let st = &s.steps[*i];
+        obs.step_started(*i, st, at);
+        let r = StepResult {
+            line: st.line,
+            source: st.source.clone(),
+            at_ns: d.now_ns(),
+            error: None,
+        };
+        for (n, v) in &state.vars {
+            obs.variable(n, v);
+        }
+        vars_seen.clone_from(&state.vars);
+        obs.step_finished(*i, &r);
+        indices.push(*i);
+        out.steps.push(r);
+        host.log(&format!(
+            "{}: resumed from the prefix state at {} ms (the first {} steps not run)",
+            st.source,
+            d.now_ns() / 1_000_000,
+            i + 1
+        ));
+        pc = i + 1;
+        break;
+    }
+
     // `repeat` blocks: (index of the `repeat`, its count, passes left).
     // `$N` is the innermost loop's pass, from 1.
     let mut loops: Vec<(usize, u32, u32)> = Vec::new();
-    let mut pc = 0;
-    let mut vars_seen: Vec<(String, String)> = Vec::new();
     while pc < s.steps.len() {
         let st = &s.steps[pc];
         obs.step_started(pc, st, d.now_ns());
+        if state.external.is_none() && runstate::external(&st.command) {
+            state.external = Some(st.source.clone());
+        }
         let mut r = if obs.stop_requested() {
             Err(DriveError::Stopped("by the front end".into()))
         } else {
             step(d, &st.command, host, &mut out.log, &mut state)
         };
+        if r.is_ok()
+            && let Command::Checkpoint(_) = &st.command
+            && let Some((_, k)) = keys.iter().find(|(i, _)| *i == pc)
+        {
+            keep_prefix(s, d, host, &state, &out, &indices, pc, k);
+        }
         // What the step said on the wire, before the step is reported done.
         d.flush_wire();
         let mut next = pc + 1;
@@ -3091,6 +3281,7 @@ pub fn run_observed(
         // Inside loops, a step's pass is recorded once per line, so a report
         // stays readable; failures are always recorded.
         if failed || loops.is_empty() || !out.steps.iter().any(|x| x.line == st.line) {
+            indices.push(pc);
             out.steps.push(result);
         }
         if failed {
@@ -3098,10 +3289,57 @@ pub fn run_observed(
         }
         pc = next;
     }
+    finish(out, d)
+}
+
+/// The end of a run: the clock and the last screen.
+fn finish(mut out: Outcome, d: &Driver) -> Outcome {
     out.virtual_ns = d.now_ns();
     out.final_hash = d.frame_hash();
     out.final_png = d.png();
     out
+}
+
+/// At `checkpoint` step `pc`: keep the run state under `key` in the front
+/// end's prefix cache, or say in the log why not. Never fails the step.
+#[allow(clippy::too_many_arguments)]
+fn keep_prefix(
+    s: &Scenario,
+    d: &Driver,
+    host: &mut dyn Host,
+    st: &State,
+    out: &Outcome,
+    indices: &[usize],
+    pc: usize,
+    key: &str,
+) {
+    let name = &s.steps[pc].source;
+    if let Some(why) = &st.external {
+        host.log(&format!(
+            "{name}: no prefix state kept: `{why}` reached outside the machine"
+        ));
+        return;
+    }
+    let p = runstate::Prefix {
+        next: pc + 1,
+        results: indices
+            .iter()
+            .copied()
+            .zip(out.steps.iter().cloned())
+            .collect(),
+        log: out.log.clone(),
+    };
+    match runstate::save(d, st, Some(&p)).map_err(|e| e.to_string()) {
+        Ok(bytes) => match host.prefix_save(key, &bytes) {
+            Ok(()) => host.log(&format!(
+                "{name}: prefix state kept ({} KiB at {} ms)",
+                bytes.len() / 1024,
+                d.now_ns() / 1_000_000
+            )),
+            Err(e) => host.log(&format!("{name}: no prefix state kept: {e}")),
+        },
+        Err(e) => host.log(&format!("{name}: no prefix state kept: {e}")),
+    }
 }
 
 #[cfg(test)]

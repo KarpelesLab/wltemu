@@ -31,3 +31,5 @@ end
 trezor  matrix $MNEMONIC
 trezor  send   Initialize
 trezor  expect Features initialized=true label=wltemu within 10s
+
+checkpoint restored

@@ -359,3 +359,211 @@ fn a_run_can_be_observed_step_by_step_and_stopped() {
     assert_eq!(f.error.as_deref(), Some("stopped: enough"));
     assert_eq!(d.now_ns(), ms(700));
 }
+
+/// Run states (`state` header, `state save`, `checkpoint`): a run resumed
+/// from a state is the run that went straight through, on a synthetic Model
+/// One (no firmware) and, given `WLTEMU_T1_FW`, on the published one.
+#[cfg(feature = "trezor")]
+mod run_states {
+    use wltemu::drive::Driver;
+    use wltemu::drive::script::{self, MemoryHost, Outcome, Scenario};
+    use wltemu::wallet::open;
+
+    /// tests/save_state.rs's synthetic `TRZF` image (direct boot), with
+    /// `tag` in its version so two images differ.
+    fn trzf(tag: u8) -> Vec<u8> {
+        let mut code = vec![0u8; 0x104];
+        code[0..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+        code[4..8].copy_from_slice(&0x0801_0501u32.to_le_bytes());
+        code[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        let mut h = vec![0u8; 1024];
+        h[..4].copy_from_slice(b"TRZF");
+        h[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        h[16..20].copy_from_slice(&[1, 99, tag, 0]);
+        h[24..28].copy_from_slice(b"T1B1");
+        h.extend_from_slice(&code);
+        h
+    }
+
+    type StepRow = (usize, String, u64, Option<String>);
+
+    fn steps(o: &Outcome) -> Vec<StepRow> {
+        o.steps
+            .iter()
+            .map(|s| (s.line, s.source.clone(), s.at_ns, s.error.clone()))
+            .collect()
+    }
+
+    /// Everything a run leaves that must not depend on how it got there.
+    fn same(a: &(Outcome, Driver), b: &(Outcome, Driver), what: &str) {
+        assert_eq!(steps(&a.0), steps(&b.0), "{what}: steps");
+        assert_eq!(a.0.log, b.0.log, "{what}: log");
+        assert_eq!(a.0.virtual_ns, b.0.virtual_ns, "{what}: virtual time");
+        assert_eq!(a.0.final_hash, b.0.final_hash, "{what}: final screen");
+        assert_eq!(a.1.wallet().diag(), b.1.wallet().diag(), "{what}: diag");
+        assert_eq!(
+            a.1.save_state().unwrap(),
+            b.1.save_state().unwrap(),
+            "{what}: the whole state"
+        );
+    }
+
+    const PREFIX: &str = "run 10ms\npress left\nenv A one\nkeytime 50ms 70ms\nrun 3ms\n";
+    const SUFFIX: &str = "press right\nrun 25ms\n";
+
+    fn run(img: &[u8], s: &Scenario, host: &mut MemoryHost) -> (Outcome, Driver) {
+        let mut d = Driver::new(open("trezor-t1b1", img).unwrap());
+        let o = script::run(s, &mut d, host);
+        (o, d)
+    }
+
+    fn resumed(host: &MemoryHost, from: usize) -> bool {
+        host.log[from..]
+            .iter()
+            .any(|l| l.contains("resumed from the prefix"))
+    }
+
+    #[test]
+    fn a_checkpoint_resumes_bit_identically() {
+        let img = trzf(0);
+        let s = script::parse(&format!("{PREFIX}checkpoint p\n{SUFFIX}")).unwrap();
+        // Without a prefix cache, a checkpoint does nothing.
+        let straight = run(&img, &s, &mut MemoryHost::default());
+        assert!(straight.0.passed(), "{:#?}", straight.0.steps);
+
+        let mut host = MemoryHost {
+            prefixes: Some(Vec::new()),
+            ..MemoryHost::default()
+        };
+        let first = run(&img, &s, &mut host);
+        same(&straight, &first, "the run that kept the prefix");
+        assert_eq!(host.prefixes.as_ref().unwrap().len(), 1, "{:?}", host.log);
+        assert!(!resumed(&host, 0));
+        let again = run(&img, &s, &mut host);
+        assert!(resumed(&host, 0), "{:?}", host.log);
+        same(&straight, &again, "the resumed run");
+
+        // Another scenario with the same prefix resumes from it too ...
+        let other = script::parse(&format!(
+            "# another scenario\n{PREFIX}checkpoint p\nrun 5ms\npress right\n"
+        ))
+        .unwrap();
+        let mut log = host.log.len();
+        let o = run(&img, &other, &mut host);
+        assert!(resumed(&host, log), "{:?}", host.log);
+        let full = run(&img, &other, &mut MemoryHost::default());
+        same(&full, &o, "a scenario sharing the prefix");
+
+        // ... and one whose prefix differs does not, nor another image.
+        let changed = script::parse(&format!("{PREFIX}run 1ms\ncheckpoint p\n{SUFFIX}")).unwrap();
+        log = host.log.len();
+        run(&img, &changed, &mut host);
+        assert!(!resumed(&host, log));
+        log = host.log.len();
+        run(&trzf(1), &s, &mut host);
+        assert!(!resumed(&host, log));
+        assert_eq!(host.prefixes.as_ref().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_state_file_starts_a_scenario_where_another_saved_it() {
+        let img = trzf(0);
+        let s = script::parse(&format!("{PREFIX}state save p.wltstate\n")).unwrap();
+        let mut host = MemoryHost::default();
+        let (o, _) = run(&img, &s, &mut host);
+        assert!(o.passed(), "{:#?}", o.steps);
+        let (name, bytes) = host.files.last().unwrap().clone();
+        assert_eq!(name, "p.wltstate");
+
+        // The scenario from the state ends where the whole one does; the
+        // variables and the key timing came along.
+        let straight = run(
+            &img,
+            &script::parse(&format!("{PREFIX}{SUFFIX}fail \"$A\"\n")).unwrap(),
+            &mut MemoryHost::default(),
+        );
+        let from = script::parse(&format!("state p.wltstate\n{SUFFIX}fail \"$A\"\n")).unwrap();
+        let mut host = MemoryHost {
+            inputs: vec![(name.clone(), bytes.clone())],
+            ..MemoryHost::default()
+        };
+        let resumed = run(&img, &from, &mut host);
+        assert_eq!(
+            resumed.0.failure().unwrap().error.as_deref(),
+            straight.0.failure().unwrap().error.as_deref()
+        );
+        assert_eq!(resumed.0.virtual_ns, straight.0.virtual_ns);
+        assert_eq!(resumed.0.final_hash, straight.0.final_hash);
+        assert_eq!(
+            resumed.1.save_state().unwrap(),
+            straight.1.save_state().unwrap()
+        );
+
+        // A state of another image is refused, saying so, before any step.
+        let mut host = MemoryHost {
+            inputs: vec![(name, bytes)],
+            ..MemoryHost::default()
+        };
+        let (o, _) = run(&trzf(1), &from, &mut host);
+        assert_eq!(o.steps.len(), 1);
+        let e = o.failure().unwrap().error.clone().unwrap();
+        assert!(
+            e.contains("state p.wltstate") && e.contains("another firmware image"),
+            "{e}"
+        );
+        // `checkpoint` may not sit inside a loop.
+        let e = script::parse("repeat 2\ncheckpoint x\nend\n").unwrap_err();
+        assert!(e[0].msg.contains("inside `repeat`"), "{e:?}");
+    }
+
+    /// The published Model One (`WLTEMU_T1_FW`, the 1.14.3 image; its font
+    /// in `~/.local/share/wltemu/glyphs`): scenarios/trezor-t1b1/restore.wlt
+    /// run straight, run keeping its restore prefix, and run resumed from
+    /// it (a Trezor host session in the state) end the same, bit for bit.
+    #[test]
+    fn a_stock_model_one_restore_resumes_bit_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_T1_FW") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        let home = std::env::var("HOME").unwrap();
+        let font = std::fs::read_to_string(format!(
+            "{home}/.local/share/wltemu/glyphs/trezor-t1b1.glyphs"
+        ))
+        .expect("the Model One font");
+        let font = wltemu::drive::glyph::Font::parse(&font).unwrap();
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/scenarios/trezor-t1b1");
+        let text = std::fs::read_to_string(format!("{dir}/restore.wlt")).unwrap();
+        let s = script::parse_with(&text, &mut |f| {
+            std::fs::read_to_string(format!("{dir}/{f}")).map_err(|e| e.to_string())
+        })
+        .unwrap();
+        let go = |host: &mut MemoryHost| {
+            let w = wltemu::wallet::open_opts(
+                "trezor-t1b1",
+                &img,
+                wltemu::wallet::OpenOptions {
+                    boot: None,
+                    seed: s.seed,
+                },
+            )
+            .unwrap();
+            let mut d = Driver::new(w);
+            d.set_font(Some(font.clone()));
+            let o = script::run(&s, &mut d, host);
+            assert!(o.passed(), "{:#?}", o.failure());
+            (o, d)
+        };
+        let straight = go(&mut MemoryHost::default());
+        let mut host = MemoryHost {
+            prefixes: Some(Vec::new()),
+            ..MemoryHost::default()
+        };
+        let first = go(&mut host);
+        same(&straight, &first, "the run that kept the prefix");
+        assert_eq!(host.prefixes.as_ref().unwrap().len(), 1, "{:?}", host.log);
+        let again = go(&mut host);
+        assert!(resumed(&host, 0), "{:?}", host.log);
+        same(&straight, &again, "the resumed run");
+    }
+}

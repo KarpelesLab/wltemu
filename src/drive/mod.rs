@@ -337,12 +337,18 @@ impl Driver {
     /// A save state of the wallet ([`Wallet::save_state`]) with the
     /// driver's own section: its virtual clock ([`Driver::now_ns`]).
     pub fn save_state(&self) -> Result<Vec<u8>, DriveError> {
+        self.save_state_with(&[])
+    }
+
+    /// [`Driver::save_state`] with the caller's own sections added (a
+    /// scenario's run state: `drive::script`).
+    pub fn save_state_with(&self, extra: &[(&str, &[u8])]) -> Result<Vec<u8>, DriveError> {
         let mut w = crate::wallet::state::Writer::new();
         w.u64(self.now_ns);
-        Ok(crate::wallet::state::save(
-            self.wallet.as_ref(),
-            &[("driver", &w.into_vec())],
-        )?)
+        let d = w.into_vec();
+        let mut sections: Vec<(&str, &[u8])> = alloc::vec![("driver", &d[..])];
+        sections.extend_from_slice(extra);
+        Ok(crate::wallet::state::save(self.wallet.as_ref(), &sections)?)
     }
 
     /// Continue from a save state ([`Wallet::load_state`]): the wallet as it
@@ -358,6 +364,15 @@ impl Driver {
     /// the far side sees the device as it was at the save. The screen mark
     /// is the restored screen; the entropy counters go on counting.
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), DriveError> {
+        self.load_state_file(bytes).map(|_| ())
+    }
+
+    /// [`Driver::load_state`], returning the file for the caller's own
+    /// sections.
+    pub fn load_state_file(
+        &mut self,
+        bytes: &[u8],
+    ) -> Result<crate::wallet::state::StateFile, DriveError> {
         let f = crate::wallet::state::load(self.wallet.as_mut(), bytes)?;
         if let Some(d) = f.section("driver") {
             let mut r = crate::wallet::state::Reader::new(d);
@@ -365,7 +380,19 @@ impl Driver {
         }
         self.detach::<trezor::Session>();
         self.mark();
-        Ok(())
+        Ok(f)
+    }
+
+    /// The screen [`Driver::mark`] remembered (RGBA; empty before the
+    /// first mark).
+    pub fn marked_screen(&self) -> &[u8] {
+        &self.mark_rgba
+    }
+
+    /// Remember `rgba` as the marked screen (a run state carries it, so
+    /// `screen changed` means after a resume what it meant before).
+    pub fn set_marked_screen(&mut self, rgba: Vec<u8>) {
+        self.mark_rgba = rgba;
     }
 
     /// Use this font for text conditions.

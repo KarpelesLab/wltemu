@@ -163,6 +163,41 @@ pub fn bootloader(
     }
 }
 
+/// A prefix cache on disk (`--prefix-state DIR`, docs/automation.md
+/// "Prefix states"): one `.wltstate` per key. The file name folds in a hash
+/// of the running executable, so a rebuilt wltemu (whose emulation may
+/// differ while its version does not) never resumes from an older build's
+/// states.
+#[derive(Clone)]
+pub struct PrefixDir {
+    pub dir: PathBuf,
+    /// Called after a state is kept (the matrix starts the scenarios that
+    /// share the prefix then).
+    pub on_save: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl PrefixDir {
+    pub fn new(dir: PathBuf) -> PrefixDir {
+        PrefixDir { dir, on_save: None }
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        let name = wltemu::wallet::state::fnv128(format!("{}/{key}", exe_salt()).as_bytes());
+        self.dir.join(format!("{name:032x}.wltstate"))
+    }
+}
+
+/// FNV-1a 128 of the running executable (once per process), hex.
+fn exe_salt() -> &'static str {
+    static SALT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SALT.get_or_init(|| {
+        let bytes = std::env::current_exe()
+            .and_then(std::fs::read)
+            .unwrap_or_default();
+        format!("{:032x}", wltemu::wallet::state::fnv128(&bytes))
+    })
+}
+
 /// Saves `png` outputs under a directory; runs host commands (`host ...`)
 /// from the scenario's directory; opens bridges (`bridge ...`).
 pub struct DirHost {
@@ -170,6 +205,8 @@ pub struct DirHost {
     pub echo: bool,
     /// Where host commands run: the scenario's directory.
     pub cwd: PathBuf,
+    /// The prefix cache, if one is kept.
+    pub prefix: Option<PrefixDir>,
     procs: HashMap<String, Proc>,
 }
 
@@ -188,6 +225,7 @@ impl DirHost {
             dir,
             echo,
             cwd,
+            prefix: None,
             procs: HashMap::new(),
         }
     }
@@ -367,6 +405,36 @@ impl Host for DirHost {
         std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))
     }
 
+    fn prefix_enabled(&self) -> bool {
+        self.prefix.is_some()
+    }
+
+    fn prefix_load(&mut self, key: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.prefix.as_ref()?.path(key)).ok()
+    }
+
+    fn prefix_save(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        let p = self.prefix.as_ref().ok_or("no prefix cache")?;
+        let path = p.path(key);
+        std::fs::create_dir_all(&p.dir).map_err(|e| format!("{}: {e}", p.dir.display()))?;
+        // Written aside and renamed, so a concurrent run never reads half.
+        let tmp = path.with_extension(format!(
+            "tmp.{}.{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        std::fs::write(&tmp, bytes)
+            .and_then(|()| std::fs::rename(&tmp, &path))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        if self.echo {
+            eprintln!("  prefix state: {}", path.display());
+        }
+        if let Some(f) = &p.on_save {
+            f();
+        }
+        Ok(())
+    }
+
     fn save(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         if name.contains("..") {
             return Err("file names may not contain `..`".into());
@@ -475,18 +543,26 @@ impl Observer for Progress {
     }
 }
 
-/// `wltemu script <file> [--model ID] [--image PATH|fw:V] [--font FILE] [--out DIR] [--cache DIR]`
+/// `wltemu script <file> [--model ID] [--image PATH|fw:V] [--font FILE] [--out DIR] [--cache DIR] [--load-state FILE] [--prefix-state DIR]`
 pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     let model = take_opt(&mut args, "--model");
+    let load_state = take_opt(&mut args, "--load-state");
+    let prefix = take_opt(&mut args, "--prefix-state");
     let image_over = take_opt(&mut args, "--image");
     let font_over = take_opt(&mut args, "--font");
     let out = take_opt(&mut args, "--out").unwrap_or_else(|| ".".into());
     let cache = Cache::new(take_opt(&mut args, "--cache").as_deref());
     let quiet = take_flag(&mut args, "--quiet");
     let [path] = &args[..] else {
-        return Err("usage: wltemu script <file.wlt> [--model ID] [--image PATH|fw:VERSION] [--font FILE] [--out DIR] [--cache DIR]".into());
+        return Err("usage: wltemu script <file.wlt> [--model ID] [--image PATH|fw:VERSION] [--font FILE] [--out DIR] [--cache DIR] [--load-state FILE] [--prefix-state DIR]".into());
     };
-    let l = load(path)?;
+    let mut l = load(path)?;
+    // `--load-state FILE`: as a `state FILE` header (relative to here, not
+    // to the scenario).
+    if let Some(f) = load_state {
+        let p = std::path::absolute(&f).map_err(|e| format!("{f}: {e}"))?;
+        l.scenario.state = Some(p.to_string_lossy().into_owned());
+    }
     let model = model
         .or_else(|| l.scenario.model.clone())
         .ok_or("no model: give `model <id>` in the scenario or --model")?;
@@ -494,6 +570,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     let boot = bootloader(&l, &model, &cache, entry.as_ref())?;
     let f = font(&l, font_over.as_deref())?;
     let mut host = DirHost::new(PathBuf::from(out), !quiet, l.dir.clone());
+    host.prefix = prefix.map(|d| PrefixDir::new(PathBuf::from(d)));
     eprintln!("{}: {model}, image {label}", l.name);
     let started = Instant::now();
     // `WLTEMU_PROFILE=1`: count MMIO accesses by region over the run (a
