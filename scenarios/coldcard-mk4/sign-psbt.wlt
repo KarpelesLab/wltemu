@@ -1,41 +1,51 @@
-# Coldcard Mk4, stock v5.6.3: clear-sign a PSBT from the microSD card.
-# The unsigned PSBT goes on a card, the person reviews the outputs on the
-# screen and approves, and the signed PSBT comes back off the card.
+# Coldcard Mk4, stock v5.6.3 (factory image): sign a PSBT from the microSD
+# card on the restored "abandon ... about" wallet. `unsigned.psbt` is the
+# Mk3's fixture (made by wltemu::drive::btc::psbt::unsigned; a test keeps
+# the two copies equal): one input, 100000 sat on the first BIP-84 address
+# of that seed (a made-up previous transaction, never broadcast), 60000 sat
+# out, 39000 back to change. The review is read off the screen; the signed
+# PSBT and the final transaction come back on the card and are checked by
+# wltemu (Bitcoin Core's standard script rules, BIP-174 finalizing),
+# offline.
 #
-# DRAFT, NOT RUN PAST THE SELF-TEST. See factory.inc and onboarding.wlt.
-# The card half runs today: the Mk4's socket and its SD_DETECT switch are
-# modelled, and the `card` steps work on any board with a socket
-# (docs/automation.md, "Cards").
+# DRAFT past restore-abandon.inc: the seed cannot be saved yet (rsemu#179),
+# and the card needs rsemu#177 (the L4+ SDMMC hands the SCR over before the
+# HAL reads it, so the firmware cannot use the card). README.md. The review
+# steps are the Mk3's (scenarios/coldcard-mk3/sign-psbt.wlt, which runs).
 #
-# Menu map (hw-reference menu-map-mk4-mk5-q1-v5.6.2.md) B3: Ready To Sign
-# finds a PSBT on the card (one file: it signs it; several: a file picker),
-# shows the transaction, and on OK writes `<name>-signed.psbt` (and the
-# final transaction, when it is complete) back to the card.
-#
-# `unsigned.psbt` beside this file is the PSBT to sign: it must spend from
-# the wallet on the unit (the restore.wlt one, "abandon ... about"). Make it
-# with any wallet watching that seed's xpub; it is not committed here.
-#
-#   wltemu script scenarios/coldcard-mk4/sign-psbt.wlt --out out/
+#   wltemu script scenarios/coldcard-mk4/sign-psbt.wlt --out /tmp/mk4-sign
 
 model   coldcard-mk4
 image   fw:5.6.3:factory
 font    coldcard-mk4.glyphs
 
-# TODO: the restore steps of restore.wlt, up to the main menu.
 include factory.inc
-wait    screen ~ "Ready To Sign"           within 300s
+include pin.inc
+include restore-abandon.inc
 
-# A card with the PSBT on it: card out, file on, card in.
 card    put unsigned.psbt unsigned.psbt
-
-# Ready To Sign is the first item.
+run     1s
 press   ok
-# The review: amount, destination, fee; recorded for the report.
-wait    screen ~ "OK TO SEND"              within 60s
+wait    region 0 0 122 17 ~ "TO SEND?"          within 60s
+settle  500ms within 10s
+expect  region 0 20 122 13 ~ "0.00060000 BTC"
 png     sign-review.png
+repeat  20
+  press   8
+  settle  300ms within 10s
+  break if region 0 14 122 13 ~ "0.00039000 BTC"
+end
+png     sign-review-change.png
 press   ok
-# The firmware writes the signed PSBT next to the unsigned one.
-card    expect *-signed.psbt               within 60s
-card    get *-signed.psbt signed.psbt
+wait    region 0 0 122 17 ~ "PSBT Signed"       within 60s
 png     sign-done.png
+
+card    expect unsigned-signed.psbt             within 10s
+card    get unsigned-signed.psbt signed.psbt
+card    get unsigned-final.txn final.txn
+host    run cat "$WLT_OUT/final.txn"
+capture TX host output
+btc     tx "$TX" spends bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu 100000 pays bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 60000 bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el 39000
+host    run cat "$WLT_OUT/signed.psbt"
+capture SIGNED host output
+btc     psbt "$SIGNED" spends bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu 100000 pays bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 60000 bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el 39000

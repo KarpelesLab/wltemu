@@ -1,68 +1,98 @@
-# Coldcard Mk4, stock v5.6.3: first use. A factory-fresh unit through its
-# factory self-test, choose a PIN, make a new 12-word wallet, answer the
-# quiz, and land on the main menu.
+# Coldcard Mk4, stock v5.6.3 (factory image): from the factory to a new
+# wallet. The unit runs its factory self-test and leaves the factory
+# (factory.inc), a person accepts the terms and chooses the PIN 12-3456
+# (pin.inc), asks for a new 12-word wallet, adds the user entropy the
+# firmware insists on (50 dice rolls, typed on the keypad), writes the
+# words down and passes the quiz on them, and the unit lands on its main
+# menu.
 #
-# DRAFT, NOT RUN PAST THE SELF-TEST (factory.inc says how far it has run,
-# and on what). Written against hw-reference menu-map-mk4-mk5-q1-v5.6.2.md
-# (A, B1, B2, the NEW-SEED flow); the screens' wording is the menu map's and
-# has not been read off this unit.
+# Checked independently of Coinkite's code: the 12 words read off the
+# screen are a valid BIP-39 mnemonic (wltemu::drive::btc, on outscript),
+# and the master key fingerprint the unit then shows under Advanced/Tools
+# -> View Identity is the one those words derive.
 #
-# Text checks need a glyph font learned from the stock screens, kept out of
-# the repository (docs/automation.md, "Reading text"):
-#   wltemu glyphs learn coldcard-mk4.glyphs <screen>.png --text "..."
+# The seed comes from the emulator's seeded TRNGs and the fixed dice rolls,
+# so it is the same on every run of this image; nothing below depends on
+# which words they are.
 #
-# Keys: `ok` is the check key, `x` cancel; in menus 8 moves down, 5 up
-# (hw-reference input.md: the Mk4 numpad is the Mk3's on new pins).
+#   wltemu script scenarios/coldcard-mk4/onboarding.wlt --out /tmp/mk4-onboarding
 #
-#   wltemu script scenarios/coldcard-mk4/onboarding.wlt
-#
-# The Mk5 runs the same image; `model coldcard-mk5` is the only change.
+# Needs rsemu master (README.md). Runs to the end of the quiz there; the
+# seed is then saved by the bootloader with the L4+ AES, which rsemu does
+# not have yet (rsemu#179), and the unit resets to its PIN prompt.
+# The Mk5 runs the same image: `model coldcard-mk5`.
 
 model   coldcard-mk4
 image   fw:5.6.3:factory
 font    coldcard-mk4.glyphs
 
 include factory.inc
+include pin.inc
 
-# Virgin System (B1): Choose PIN Code. The intro story, then the prefix, its
-# two anti-phishing words, the rest, and the whole PIN again.
+# Empty Wallet -> New Seed Words -> 12 Words: "Generating...", then the
+# entropy the user must add (hw-reference firmware-features.md §2): Dice
+# Rolls, its story, then 50 rolls.
+run     500ms
 press   ok
-wait    screen changed                     within 10s
+wait    region 0 0 122 64 ~ "24 Words"          within 10s
+run     500ms
 press   ok
-wait    screen ~ "PIN"                     within 10s
-type    12
+wait    region 0 0 122 64 ~ "Dice Rolls"        within 30s
+settle  500ms within 10s
+press   8
 press   ok
-wait    screen changed                     within 30s      # the words (SE1 work)
+wait    region 0 0 122 16 ~ "Dice Rolls"        within 20s
+settle  500ms within 10s
+press   ok
+wait    screen ~ "Roll Dice"                    within 20s
+settle  500ms within 10s
+type    12345612345612345612345612345612345612345612345612
+settle  500ms within 10s
+press   ok
+
+# The 12 words, with the entropy artwork beside them, moved a line at a
+# time with 8. Each word is read from the fourth line of the list (row 40),
+# the last one fully on the panel.
+wait    region 0 1 92 13 ~ "Record these"      within 60s
+settle  500ms within 10s
 png     onboarding-words.png
-press   ok
-type    3456
-press   ok
-wait    screen changed                     within 30s
-type    12
-press   ok
-wait    screen changed                     within 30s
-press   ok
-type    3456
+env     WORDS ""
+append  WORDS region 0 27 92 13 words
+append  WORDS region 0 40 92 13 words
+repeat  10
+  press   8
+  settle  300ms within 10s
+  append  WORDS region 0 40 92 13 words
+end
+btc     mnemonic "$WORDS" count 12
+repeat  6
+  press   8
+  settle  300ms within 10s
+  break if region 0 0 122 64 ~ "your notes."
+end
+png     onboarding-words-end.png
 press   ok
 
-# Empty Wallet (B2): New Seed Words -> 12 Words -> View TRNG Words. The
-# words come from the emulator's seeded TRNG, so they are the same on every
-# run of this image: record them once from onboarding-seed.png, then fill
-# in the quiz answers below.
-wait    screen ~ "New Seed Words"          within 60s
-press   ok
-wait    screen ~ "12 Words"                within 10s
-press   ok
-wait    screen ~ "View TRNG Words"         within 10s
-press   8
-press   8
-press   8
-press   ok
-wait    screen changed                     within 30s
-png     onboarding-seed.png
-# TODO when it draws: page through the words (8, ok), answer the quiz.
+# The quiz: "Word N is?" over three numbered choices, once for each word,
+# answered with the key beside the right one.
+wait    region 0 0 122 17 ~ "is?"               within 60s
+repeat  20
+  settle  300ms within 10s
+  capture Q region 0 0 78 17
+  nth     W "$WORDS" "$Q"
+  press-match "$W" 1 region 20 22 72 13 2 region 20 35 72 13 3 region 20 48 72 13
+  wait    screen changed within 10s
+  settle  500ms within 10s
+  break if not region 0 0 122 17 ~ "is?"
+end
 
-# The main menu of a unit with a seed (B3).
-wait    screen ~ "Ready To Sign"           within 60s
+# "Applying...", then the main menu of a unit with a seed.
+wait    region 0 0 122 64 ~ "To Sign"           within 90s
 png     onboarding-main-menu.png
-show
+
+# Advanced/Tools -> View Identity: the master key fingerprint, which must
+# be the one the words derive. (The fingerprint's row is the Mk3's; to be
+# confirmed when this step first runs.)
+include identity.inc
+capture FP region 0 40 122 13 nospace
+btc     fingerprint "$WORDS" "$FP"

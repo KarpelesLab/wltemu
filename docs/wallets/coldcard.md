@@ -242,8 +242,34 @@ rsemu 0.0.27, as of 2026-12-06:
   same, at the Mk5's lower contrast. Driven with the numpad (`ok` twice) the
   self-test passes "All on?", "All off?" and the PSRAM test (about 65 s of
   virtual time), sets up the NFC tag, and stops on the NFC step's "tap a
-  phone" animation, about 85 s after reset: that step needs an RF tap, which
-  wltemu cannot give yet (NFC_ED below).
+  phone" animation, about 85 s after reset (NFC_ED below).
+- **On rsemu master (2026-12-06; #154, #158, #163, #164 fixed there), the
+  stock v5.6.3 factory image runs the four scenarios' common part**, on the
+  Mk4 board and, to the Empty Wallet menu, on the Mk5 board
+  (`scenarios/coldcard-mk4/`, README there):
+  1. the self-test passes the display, the PSRAM (about 5 s with #163 and
+     #164), **the NFC step** (`nfc tap`: a phone's NDEF read finds "NFC is
+     working: e0:02:51:..." on the tag), the twelve keys, the light questions
+     and USB light, and **fails the microSD step** ("Test failed:
+     files.py:292"): the card is initialised twice (`CMD0` to `CMD7`, then
+     `ACMD13` and `ACMD51` with their data), but `ACMD6` never follows, so
+     the HAL read an SCR with no 4-bit support. The L4+ SDMMC model latches
+     `DATAEND` before the HAL's polled loop reads the FIFO (**rsemu#177**,
+     the `stm32.sdmmc` twin of #160);
+  2. the Factory Menu: a unit that failed cannot be bagged over USB (the
+     `bagi` answer is "err_Assertion usb.py:1059"), so it takes **Ship W/O
+     Bag**, which locks the part (RDP 2, firewall) with a blank bag number;
+     the replug brings the terms, "NOT BAGGED", the PIN (12-3456, the
+     anti-phishing words from SE1) and the Empty Wallet menu;
+  3. **New Seed Words -> 12 Words** asks for user entropy before it shows a
+     seed (hw-reference firmware-features.md §2); 50 dice rolls typed on the
+     keypad give it. The 12 words are read off the OLED, are a valid BIP-39
+     mnemonic, and the whole quiz is answered from them;
+  4. **saving the seed resets the unit**: the bootloader's call gate reads
+     the L4+ AES coprocessor at `0x50060000`, which rsemu's `stm32l4s5` does
+     not place, and the HardFault vector is then a fetch out of the open
+     firewall (**rsemu#179**). The unit comes back on its PIN prompt with no
+     seed, so restore, passphrase and signing stop at the same place.
 - Two more rsemu gaps on that path, both worked around in wltemu with
   STOP-GAPs that name **rsemu#158**: the bootloader hashes 0x28 bytes of
   option bytes at `0x1FFF7800`/`0x1FFFF800` into its world digest (RM0432's
@@ -265,9 +291,14 @@ rsemu 0.0.27, as of 2026-12-06:
   (platform.md), read black-box from the flash array.
 - Entropy meters in `Model::entropy_sources` order: `rng`, `se1`, `se2`.
 - NFC_ED (PC4; PD6 on the Q) is the ST25DV's open-drain GPO, pulled up.
-  rsemu's tag has an RF reader door (`st25dv-rf`), but wltemu offers no
-  `Wallet` method or scenario step for a tap yet, and the factory
-  self-test's NFC step waits for one (BOOT-SEQUENCE.md §7).
+  `Wallet::nfc_tap` (scenario step `nfc tap`) is a phone on rsemu's RF
+  reader door (`st25dv-rf`): field, Inventory, Read Multiple Blocks over the
+  first 256 bytes of user memory, field off, at one virtual instant. The
+  firmware enables only `RF_ACTIVITY` and `RF_WRITE` on GPO, and rsemu's
+  tag gives `RF_ACTIVITY` no width on the pin (a door command takes no
+  time), so the read alone raises no NFC_ED edge (**rsemu#176**). STOP-GAP:
+  the tap then writes block 0 back with the bytes it read, which changes
+  nothing in the tag and pulses GPO through `RF_WRITE`.
 - Not modelled: V12EN (PC1; the SSD1306 model has no supply pin), the SD
   activity LEDs (PC6, PC7), and the genuine light (SE1's GPIO: the part
   drives its `gpio` port, but rsemu has no LED class to hang on it and
@@ -327,6 +358,13 @@ rsemu 0.0.27, as of 2026-12-06:
   and the IPS glass needs `INVON`, which the model shows as an inversion.
   rsemu master has `glass = "normally-black"` on the st77xx (rsemu#151),
   which replaces `q1_glass` once it is released (0.0.28).
+- **On rsemu master (2026-12-06; #154, #163, #164 fixed there)** the Q's
+  screens draw whole within a second, and the stock v1.5.3Q factory image
+  goes from the replug to its factory self-test in about 10 s of virtual
+  time. The self-test opens on **"Battery Test: Connect 3.3v reference
+  cells. Remove USB plug."** and waits: the battery and its sense lines
+  (NOT_BATTERY, VIN_SENSE, hw-reference power.md) are not modelled, so the
+  Q stops there. That is the next Q piece of work, before its scenarios.
 - Not modelled: the QR scanner (USART2 is a bare port; the firmware's probe
   is bounded, qr.md §2), the battery (VIN_SENSE ADC, TURN_OFF), the second
   SD slot (SD_MUX), the backlight and the activity LEDs.
@@ -468,6 +506,16 @@ Open:
   wltemu).
 - `st.firewall`: fetches outside flash and SRAM1 judged as leaving the
   protected code (#165; local probe fix).
+- `st.flash` (`l4`/`l4plus`): the OTP area is a ROM, so the bootloader's
+  firmware-version high-water (callgate 21) is never recorded (#170).
+- `st.st25dv`: `RF_ACTIVITY` never reaches GPO (#176; STOP-GAP in
+  `nfc_tap`).
+- `stm32.sdmmc` (L4+): a polled receive latches `DATAEND` before the FIFO is
+  read; the Mk4's SCR reads as zeros and its microSD self-test fails (#177).
+- `stm32l4s5`: the AES coprocessor is not placed; the Mk4 bootloader uses it
+  to save a seed (#179).
+- #154, #158, #160, #162, #163, #164, #165 are fixed on rsemu master, not
+  released (0.0.27 is the latest).
 
 ## CatCard
 

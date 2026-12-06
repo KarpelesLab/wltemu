@@ -1,54 +1,71 @@
-# Coldcard Mk4, stock v5.6.3: apply a BIP-39 passphrase and see the
-# fingerprint change.
+# Coldcard Mk4, stock v5.6.3 (factory image): on the restored "abandon ...
+# about" wallet, type the BIP-39 test passphrase TREZOR in the passphrase
+# editor and apply it. The fingerprint the unit then shows must be the one
+# wltemu derives for it (B4E3F5ED), not 73C5DA0A.
 #
-# DRAFT, NOT RUN PAST THE SELF-TEST. See factory.inc and onboarding.wlt.
+# DRAFT past restore-abandon.inc: the seed cannot be saved yet (rsemu#179;
+# README.md). The editor steps are the Mk3's (scenarios/coldcard-mk3/
+# passphrase.wlt, which runs): letters picked with 8/5, 9 moves on; to be
+# checked against v5.6.3 once the seed is saved.
 #
-# Menu map (hw-reference menu-map-mk4-mk5-q1-v5.6.2.md) S2: Passphrase
-# (main menu, second item) -> its explanation story -> Edit Phrase, Add
-# Word, Add Numbers, Clear All, APPLY, CANCEL (the Mk4/Mk5 menu; the Q goes
-# straight to text entry). The phrase here is "1234", made with Add
-# Numbers.
-#
-# Starts from the wallet restore.wlt makes (the "abandon ... about" test
-# mnemonic, fingerprint 73c5da0a).
-#
-#   wltemu script scenarios/coldcard-mk4/passphrase.wlt
+#   wltemu script scenarios/coldcard-mk4/passphrase.wlt --out /tmp/mk4-passphrase
 
 model   coldcard-mk4
 image   fw:5.6.3:factory
 font    coldcard-mk4.glyphs
 
-# TODO: the restore steps of restore.wlt, up to the main menu (a shared
-# restore-abandon.inc once restore.wlt runs).
 include factory.inc
-wait    screen ~ "Ready To Sign"           within 300s
+include pin.inc
+include restore-abandon.inc
 
-# Passphrase, the second item of the main menu; past its story.
+# Passphrase, the second item of the main menu.
+run     500ms
 press   8
+settle  300ms within 5s
 press   ok
-wait    screen changed                     within 10s
+wait    region 0 1 122 13 ~ "You may add"       within 10s
+run     500ms
 press   ok
-wait    screen ~ "Edit Phrase"             within 10s
-# Add Numbers (the third item), type 1234, accept.
-press   8
-press   8
+wait    region 0 0 122 17 ~ "Edit Phrase"       within 10s
+run     300ms
 press   ok
-wait    screen changed                     within 10s
-type    1234
+settle  500ms within 10s
+type    8888888
+press   9
+press   1
+type    888888888
+press   9
+press   1
+type    5555
+press   9
+press   1
+press   8
+press   9
+press   1
+type    55555555555555
+press   9
+press   1
+type    888888888
+settle  300ms within 5s
+png     passphrase-typed.png
 press   ok
-# APPLY (two below Clear All).
-press   8
-press   8
-press   8
+settle  500ms within 10s
+repeat  8
+  break if region 0 0 122 64 ~ ">APPLY"
+  press   8
+  settle  300ms within 5s
+end
 press   ok
-# The firmware shows the new fingerprint before it switches.
-wait    screen changed                     within 30s
+wait    region 0 22 122 13 ~ "Above is the"      within 60s
+settle  500ms within 10s
 png     passphrase-applied.png
+capture XFP region 0 0 122 17 nospace
+btc     fingerprint "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" "$XFP" passphrase TREZOR
+run     500ms
 press   ok
-# Back on the main menu, the fingerprint is no longer 73c5da0a.
-wait    screen ~ "Ready To Sign"           within 30s
-expect  screen !~ "73C5DA0A"               within 10s
-png     passphrase-identity.png
-# TODO: read the first receive address off Address Explorer (B3) and check
-# it host-side: btc address "abandon ... about" m/84h/0h/0h/0/0 $ADDR
-# passphrase 1234.
+wait    region 0 0 122 64 ~ "To Sign"           within 30s
+
+include identity.inc
+expect  region 0 40 122 13 !~ "73C5DA0A"
+capture FP region 0 40 122 13 nospace
+btc     fingerprint "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" "$FP" passphrase TREZOR

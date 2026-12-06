@@ -46,8 +46,8 @@ The four scenarios:
 | Trezor Safe 3 rev. B (T3B1) | **runs** (native, 2.12.5 – 2.13.1) | **runs** (native: the carousel keyboard) | **runs** (native) | **runs** (native: transaction and message) | 2.8.10 – 2.10.0 run on bootloader 2.1.10 with the screen dark (the boardloader's display hand-off is not established); 2.8.3 – 2.8.9 need bootloader 2.1.8 (unpublished) |
 | Trezor Safe 7 (T3W1) | — | — | — | — | no board: its bootloader is not published; a secure-monitor image; TROPIC01, BLE |
 | Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN (scenarios/coldcard-mk3/README.md) |
-| Coldcard Mk4 / Mk5 | draft | draft | draft | draft | on 0.0.27 the factory flow stops at the PSRAM on the second boot (rsemu#154); with #154 and #163 fixed locally the firmware's self-test waits for an NFC tap, which no scenario step makes yet (`scenarios/coldcard-mk4/`) |
-| Coldcard Q | — | — | — | — | as Mk4; its screen DMA is ~35 s a frame (rsemu#164); GPU co-processor absent (a supported state) |
+| Coldcard Mk4 / Mk5 | runs to the quiz (rsemu master: the 12 words read off the OLED, valid BIP-39, quiz passed) | runs to the last word | runs to the restore | runs to the restore | on 0.0.27 the boot stops at the PSRAM (rsemu#154, fixed on master); on master the seed cannot be saved (the L4+ AES, rsemu#179) and the card test fails (rsemu#177), so the unit ships without a bag; NFC tap works (`nfc tap`, rsemu#176 stop-gap). `scenarios/coldcard-mk4/README.md` |
+| Coldcard Q | — | — | — | — | as Mk4; on rsemu master (#164 fixed) the self-test opens on its battery test, which needs the battery modelled; GPU co-processor absent (a supported state) |
 | OneKey Classic | **runs** (native, 3.12.0: generated on the device, words read off the OLED, the device's quiz, PIN) | **runs** (native: typed on the device letter by letter) | **runs** (native) | **runs** (native: transaction and message) | — stock bootloader 2.0.0 by `bootloader auto` (pinned SHA-256); SysTick stop-gap until rsemu#163 is released |
 | OneKey Classic 1S | — | — | — | — | 3.21.0 stops at its BLE co-processor: the model answers its version, but the application's USART2 receive DMA (byte-wide) faults on rsemu's F4 USART (rsemu#168); rsemu#153 stop-gap for its SE |
 | OneKey Touch / Pro | — | — | — | — | nothing drawn: their unpublished boardloader sets up clocks, LTDC and SDRAM; with those set up by hand the Pro bootloader reaches the DSI host, which needs an H747/H757 machine (rsemu#174); the Touch also wants QUADSPI |
@@ -133,8 +133,11 @@ specified clean-room in `../coldcard/hw-reference/usb-ckcc-protocol.md`).
 run on the device and the card alone, checked with the `btc` steps
 (fingerprints, BIP-39, the signed PSBT finalized and its transaction
 verified); its README says what each proves. The ckcc half below is not
-written yet. Drafts: `scenarios/coldcard-mk4/` (the same four, sharing
-`factory.inc`, the factory self-test and Ship W/O Bag).
+written yet. `scenarios/coldcard-mk4/` has the same four for the Mk4/Mk5
+(v5.6.3 factory image), sharing `factory.inc` (the self-test with an
+`nfc tap`, then bagged over USB or shipped without a bag), `pin.inc`,
+`restore-abandon.inc` and `identity.inc`; its README says how far each
+runs.
 
 | scenario | how it will be driven | needs |
 |---|---|---|
@@ -146,9 +149,13 @@ written yet. Drafts: `scenarios/coldcard-mk4/` (the same four, sharing
 Runnable today: the four Mk3 scenarios on stock 4.2.0, on an rsemu with
 #160 and #165 fixed (docs/wallets/coldcard.md, Mk3). Mk4/Mk5/Q run the
 factory flow through SE provisioning and the replug on rsemu 0.0.27, and stop
-at the PSRAM on the second boot (rsemu#154). With that and the SysTick
-reference (rsemu#163) fixed, the Mk4/Mk5 firmware reaches its factory
-self-test; the Q (GPU absent) draws its status bar.
+at the PSRAM on the second boot (rsemu#154). On rsemu master the Mk4/Mk5
+scenarios run the self-test (NFC tap included; the microSD step fails,
+rsemu#177), leave the factory without a bag, set the PIN, and onboarding
+reads 12 valid BIP-39 words and passes the quiz; saving any seed then
+resets the unit (the L4+ AES, rsemu#179). The Q (GPU absent) draws its
+status bar; on master its factory self-test opens on a battery test that
+waits for reference cells (the battery is not modelled).
 
 ## OneKey Classic / Classic 1S / Touch / Pro
 
