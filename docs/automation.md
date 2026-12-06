@@ -127,7 +127,7 @@ driver.load_state(&bytes)?;
 | **Refused** | a state of another model, of another image (FNV-1a 128 of the image, of the bootloader it was given, and the machine seed), or written by another wltemu or rsemu version, with a message naming both sides; the wallet runs on as it was. A truncated or malformed file is refused the same way. |
 | **Not at every instant** | while the USB host is enumerating the device (a control transfer under way; tens of ms after the firmware connects USB) a save is refused, saying so: rsemu cannot snapshot its `ControlTransfer` yet (rsemu#167). Run on a few ms and save again. |
 | **Not in a state** | the entropy counters (they keep counting), the frame `generation` (it moves on, so front ends redraw), and what runs beside a driver: a Trezor host session is stopped by a load (its half of the conversation belongs to the run replaced; start another), a USB bridge stays attached. Scenario variables are not rewound by `restore`. |
-| **Size** | about the flash size of the MCU plus RAM: 1.2 MB for a Model One. |
+| **Size** | sections are run-length coded, so erased flash and empty cards cost next to nothing: about 0.5 MB for a booted Model One, 1.5 MB for a Coldcard Mk4 or Q (whose socket model holds a 32 MiB card even when the slot is empty). |
 
 States cross hosts: one the CLI wrote loads in the browser build and runs
 on to the same state (rsemu's snapshot format is little-endian and

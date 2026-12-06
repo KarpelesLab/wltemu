@@ -23,10 +23,14 @@
 //! wltemu    str      the wltemu version that wrote it
 //! rsemu     str      the rsemu version it was linked against
 //! count     u32      sections
-//! section*           str name, bytes payload
+//! section*           str name, bytes packed payload
 //! ```
 //!
-//! `str` and `bytes` are a `u64` length and that many bytes. The sections
+//! `str` and `bytes` are a `u64` length and that many bytes. A section's
+//! payload is stored run-length coded ([`pack`]): a board's state is mostly
+//! erased flash and empty cards (a Coldcard's socket model holds a 32 MiB
+//! card even when the slot is empty), which this takes from tens of
+//! megabytes to what the firmware actually wrote. The sections
 //! are `board` (the board's own state, [`super::Wallet::save_board`]) and
 //! whatever the caller adds: the automation driver adds `driver` (its
 //! virtual clock, [`crate::drive::Driver::save_state`]).
@@ -159,7 +163,7 @@ impl StateFile {
         w.u32(self.sections.len() as u32);
         for (name, bytes) in &self.sections {
             w.str(name);
-            w.bytes(bytes);
+            w.bytes(&pack(bytes));
         }
         w.into_vec()
     }
@@ -187,7 +191,7 @@ impl StateFile {
         let mut sections = Vec::new();
         for _ in 0..count {
             let name = r.str()?;
-            let payload = r.bytes()?.to_vec();
+            let payload = unpack(r.bytes()?)?;
             sections.push((name, payload));
         }
         r.end()?;
@@ -302,6 +306,68 @@ pub fn load<W: super::Wallet + ?Sized>(w: &mut W, bytes: &[u8]) -> Result<StateF
         return Err(e);
     }
     Ok(f)
+}
+
+/// Runs shorter than this stay literal.
+const MIN_RUN: usize = 16;
+
+/// The largest payload [`unpack`] makes (a malformed file must not ask for
+/// unbounded memory): 1 GiB, far above any board's state.
+const MAX_UNPACKED: u64 = 1 << 30;
+
+/// Run-length code `data`: a sequence of `u32 literal length, the literal
+/// bytes, u32 run length, u8 run byte`, until the data ends (a trailing
+/// empty run is written as length 0). Deterministic: one input has one
+/// output.
+pub fn pack(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() / 8 + 16);
+    let mut lit = 0; // start of the pending literal
+    let mut i = 0;
+    while i < data.len() {
+        let b = data[i];
+        let mut j = i + 1;
+        while j < data.len() && data[j] == b && j - i < u32::MAX as usize {
+            j += 1;
+        }
+        let long_literal = i - lit >= u32::MAX as usize - MIN_RUN;
+        if j - i >= MIN_RUN || long_literal {
+            let run = if j - i >= MIN_RUN { j - i } else { 0 };
+            out.extend_from_slice(&((i - lit) as u32).to_le_bytes());
+            out.extend_from_slice(&data[lit..i]);
+            out.extend_from_slice(&(run as u32).to_le_bytes());
+            out.push(b);
+            i += run;
+            lit = i;
+        } else {
+            i = j;
+        }
+    }
+    if lit < data.len() || data.is_empty() {
+        out.extend_from_slice(&((data.len() - lit) as u32).to_le_bytes());
+        out.extend_from_slice(&data[lit..]);
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.push(0);
+    }
+    out
+}
+
+/// Undo [`pack`].
+pub fn unpack(packed: &[u8]) -> Result<Vec<u8>> {
+    let mut r = Reader::new(packed);
+    let mut out = Vec::new();
+    while !r.buf.is_empty() {
+        let n = r.u32()? as usize;
+        out.extend_from_slice(r.take(n)?);
+        let run = r.u32()?;
+        let b = r.u8()?;
+        if out.len() as u64 + u64::from(run) > MAX_UNPACKED {
+            return Err(Error::State(
+                "the save state unpacks to more than 1 GiB".into(),
+            ));
+        }
+        out.resize(out.len() + run as usize, b);
+    }
+    Ok(out)
 }
 
 /// Little-endian writer for a board's own section.
@@ -511,6 +577,30 @@ mod tests {
         let mut long = bytes.clone();
         long.push(0);
         assert!(StateFile::decode(&long).is_err());
+    }
+
+    #[test]
+    fn packing_round_trips() {
+        let mut big = alloc::vec![0xFFu8; 100_000];
+        big[5] = 1;
+        big[70_000..70_010].copy_from_slice(b"0123456789");
+        let cases: [&[u8]; 6] = [b"", b"a", &[7; 15], &[7; 16], b"abcabcabc", &big];
+        for c in cases {
+            let p = pack(c);
+            assert_eq!(unpack(&p).unwrap(), c, "{} bytes", c.len());
+        }
+        assert!(pack(&big).len() < 64, "{}", pack(&big).len());
+        // Malformed: truncated, or a run past the limit.
+        let p = pack(b"hello world");
+        assert!(unpack(&p[..p.len() - 1]).is_err());
+        let mut bomb = 0u32.to_le_bytes().to_vec();
+        bomb.extend_from_slice(&u32::MAX.to_le_bytes());
+        bomb.push(0);
+        let mut more = bomb.clone();
+        for _ in 0..2 {
+            more.extend_from_slice(&bomb);
+        }
+        assert!(unpack(&more).is_err());
     }
 
     #[test]
