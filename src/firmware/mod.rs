@@ -8,8 +8,13 @@
 //! |---|---|---|
 //! | DfuSe (ST UM0391) | Coldcard `.dfu`: app + bootloader elements | [`dfuse`] |
 //! | `TRZR` / `TRZF` / `TRZV` headers | Trezor `.bin` | [`trezor`] |
+//! | `SSAP` header | Foundation Passport `.bin` | [`passport`] |
+//! | zip: a release or a `kboot.kfpkg` | Krux (K210 boards) | `krux` |
 
 pub mod dfuse;
+#[cfg(feature = "krux")]
+pub mod krux;
+pub mod passport;
 pub mod sources;
 pub mod trezor;
 
@@ -20,6 +25,11 @@ pub enum Image {
     DfuSe(dfuse::DfuSe),
     /// A Trezor firmware image.
     Trezor(trezor::TrezorImage),
+    /// A Foundation Passport image.
+    Passport(passport::PassportImage),
+    /// A Krux release zip or `kboot.kfpkg`.
+    #[cfg(feature = "krux")]
+    Krux(krux::KruxImage),
 }
 
 /// Recognise an image by its magic and parse it.
@@ -29,6 +39,13 @@ pub fn identify(bytes: &[u8]) -> crate::Result<Image> {
     }
     if let Some(img) = trezor::parse(bytes)? {
         return Ok(Image::Trezor(img));
+    }
+    if let Some(img) = passport::parse(bytes)? {
+        return Ok(Image::Passport(img));
+    }
+    #[cfg(feature = "krux")]
+    if let Some(img) = krux::parse(bytes)? {
+        return Ok(Image::Krux(img));
     }
     Err(crate::Error::BadImage("unrecognised firmware format"))
 }

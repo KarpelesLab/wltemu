@@ -263,12 +263,13 @@ fn github_list(
             // No digest, no offer: it could not be checked. Encrypted SE
             // apps are not MCU firmware.
             let Some(digest) = digest else { continue };
-            if !an.starts_with(prefix) || an.contains("thd89") {
+            let Some(flavour) = sources::asset_flavour(prefix, an) else {
+                continue;
+            };
+            if an.contains("thd89") {
                 continue;
             }
-            let flavour = an[prefix.len()..]
-                .trim_end_matches(".dfu")
-                .trim_end_matches(".bin");
+            let flavour = flavour.trim_end_matches(".dfu").trim_end_matches(".bin");
             let has = |w: &str| flavour.split('-').any(|p| p == w);
             let mut notes = Vec::new();
             if has("bitcoin") || an.contains("-btc-") || tag.ends_with("-btc") {

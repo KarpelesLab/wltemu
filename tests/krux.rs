@@ -1,0 +1,134 @@
+//! Krux on the M5StickV: the board composes, realizes and starts the
+//! application a kfpkg installs.
+//!
+//! Firmware is never committed (CLAUDE.md), so the CI test boots a synthetic
+//! kfpkg whose application is one RISC-V instruction. A published release
+//! (`krux-v<version>.zip` from github.com/selfcustody/krux) can be pointed at
+//! with `WLTEMU_KRUX_ZIP`; `WLTEMU_KRUX_MS` sets how long it runs (default
+//! 30 s of virtual time) and `WLTEMU_KRUX_PNG` where its last screen goes.
+
+#![cfg(feature = "krux")]
+
+use wltemu::wallet::krux::open_board;
+use wltemu::wallet::{CameraImage, InputEvent, Wallet};
+
+/// A stored-only zip of `files`.
+fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    fn crc32(data: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+            }
+        }
+        !crc
+    }
+    let mut out = Vec::new();
+    let mut dir = Vec::new();
+    for (name, data) in files {
+        let at = out.len() as u32;
+        let crc = crc32(data);
+        let len = (data.len() as u32).to_le_bytes();
+        out.extend_from_slice(b"PK\x03\x04\x14\0\0\0\0\0\0\0\0\0");
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&len);
+        out.extend_from_slice(&len);
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+        dir.extend_from_slice(b"PK\x01\x02\x14\0\x14\0\0\0\0\0\0\0\0\0");
+        dir.extend_from_slice(&crc.to_le_bytes());
+        dir.extend_from_slice(&len);
+        dir.extend_from_slice(&len);
+        dir.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        dir.extend_from_slice(&[0; 12]);
+        dir.extend_from_slice(&at.to_le_bytes());
+        dir.extend_from_slice(name.as_bytes());
+    }
+    let cd = out.len() as u32;
+    out.extend_from_slice(&dir);
+    out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+    out.extend_from_slice(&cd.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
+#[test]
+fn the_board_starts_the_kfpkg_application() {
+    // `j .` at 0x80000000.
+    let app = 0x0000_006fu32.to_le_bytes();
+    let list = br#"{"version":"0.1.1","files":[
+        {"address":0,"bin":"bootloader_lo.bin","sha256Prefix":true},
+        {"address":524288,"bin":"firmware.bin","sha256Prefix":true}]}"#;
+    let pkg = zip(&[
+        ("flash-list.json", list),
+        ("bootloader_lo.bin", &app),
+        ("firmware.bin", &app),
+    ]);
+    // The same package as a release zip carries it.
+    let rel = zip(&[("krux-v0.0.1/maixpy_m5stickv/kboot.kfpkg", &pkg)]);
+    for image in [&pkg, &rel] {
+        let mut w = open_board("krux-m5stickv", image).expect("board builds");
+        w.run_for(5_000_000).expect("runs");
+        let d = w.diag();
+        assert!(d.contains("hart0 pc=0x80000000 "), "{d}");
+        let f = w.frame();
+        assert_eq!((f.width, f.height), (135, 240));
+        // The buttons, the power key and the camera all take input.
+        for index in 0..3 {
+            w.input(InputEvent::Button { index, down: true });
+        }
+        w.camera(CameraImage::grey(2, 2, vec![0, 255, 255, 0]))
+            .expect("the board has a camera");
+        w.run_for(1_000_000).expect("runs with keys down");
+    }
+    // A release without this board is the wrong model.
+    let other = zip(&[("krux-v0.0.1/maixpy_dock/kboot.kfpkg", &pkg)]);
+    assert!(open_board("krux-m5stickv", &other).is_err());
+}
+
+/// A published release, when `WLTEMU_KRUX_ZIP` names one.
+#[test]
+fn a_release_boots() {
+    let Some(path) = std::env::var_os("WLTEMU_KRUX_ZIP") else {
+        return;
+    };
+    let bytes = std::fs::read(path).expect("WLTEMU_KRUX_ZIP");
+    let ms: u64 = std::env::var("WLTEMU_KRUX_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30_000);
+    let mut w = open_board("krux-m5stickv", &bytes).expect("board builds");
+    let mut done = 0;
+    while done < ms {
+        w.run_for(100_000_000).expect("runs");
+        done += 100;
+        if std::env::var_os("WLTEMU_KRUX_TRACE").is_some() {
+            eprintln!("{done:>6} ms {}", w.diag());
+        }
+    }
+    // `WLTEMU_KRUX_PEEK=0x50000000+0x400,...`: words to dump at the end, a
+    // bring-up aid.
+    if let Ok(list) = std::env::var("WLTEMU_KRUX_PEEK") {
+        for item in list.split(',') {
+            let (base, len) = item.split_once('+').unwrap_or((item, "0x8"));
+            let p = |s: &str| u64::from_str_radix(s.trim_start_matches("0x"), 16).unwrap();
+            let (base, len) = (p(base), p(len));
+            for a in (base..base + len).step_by(4) {
+                eprintln!("{a:#x}: {:x?}", w.peek32(a));
+            }
+        }
+    }
+    eprintln!("{}", String::from_utf8_lossy(w.console()));
+    eprintln!("{}", w.diag());
+    if let Some(out) = std::env::var_os("WLTEMU_KRUX_PNG") {
+        let f = w.frame();
+        let png = wltemu::drive::png::encode(f.width.into(), f.height.into(), f.rgba);
+        std::fs::write(out, png).expect("write PNG");
+    }
+}

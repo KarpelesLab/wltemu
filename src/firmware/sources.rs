@@ -204,6 +204,23 @@ pub fn github_asset_url(repo: &str, tag: &str, asset: &str) -> String {
     format!("{GH_RELEASE_PROXY}/{repo}/{tag}/{asset}")
 }
 
+/// Whether a release asset called `name` is one a
+/// [`crate::catalog::FirmwareSource::GithubReleases`] `prefix` offers, and if
+/// so the part of the name that is not the pattern (the flavour, as
+/// `bitcoin-games` in `catcard-mk3-bitcoin-games-7.0.0.dfu`). A pattern
+/// without `*` is a prefix; with one, the asset must start with what comes
+/// before it and end with what comes after (`v*-founders-passport.bin`,
+/// whose asset names start with the version).
+pub fn asset_flavour<'a>(pattern: &str, name: &'a str) -> Option<&'a str> {
+    match pattern.split_once('*') {
+        None => name.strip_prefix(pattern),
+        Some((head, tail)) => name
+            .strip_prefix(head)
+            .and_then(|r| r.strip_suffix(tail))
+            .map(|_| ""),
+    }
+}
+
 /// The pieces of a Coinkite release file name:
 /// `<UTC timestamp>-v<version>[-<board>]-coldcard[-factory].dfu`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,6 +302,21 @@ mod tests {
         assert_eq!(fw_spec("fw:1.14.3"), Some(("1.14.3", false)));
         assert_eq!(fw_spec("fw:5.4.5:factory"), Some(("5.4.5", true)));
         assert_eq!(fw_spec("x.bin"), None);
+    }
+
+    #[test]
+    fn asset_patterns() {
+        assert_eq!(
+            asset_flavour("catcard-mk3-", "catcard-mk3-bitcoin-7.0.0.dfu"),
+            Some("bitcoin-7.0.0.dfu")
+        );
+        assert_eq!(asset_flavour("pro.", "touch.4.0.bin"), None);
+        let pp = "v*-founders-passport.bin";
+        assert_eq!(asset_flavour(pp, "v2.4.0-founders-passport.bin"), Some(""));
+        assert_eq!(asset_flavour(pp, "v2.4.0-passport.bin"), None);
+        assert_eq!(asset_flavour(pp, "v2.4.0-founders-passport.bin.sig"), None);
+        assert_eq!(asset_flavour("krux-v*.zip", "krux-v26.11.0.zip"), Some(""));
+        assert_eq!(asset_flavour("krux-v*.zip", "krux-v24.11.1.zip.sig"), None);
     }
 
     #[test]

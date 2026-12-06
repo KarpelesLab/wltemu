@@ -135,10 +135,17 @@ export async function listVersions(model, src) {
         const digest = /^sha256:([0-9a-f]{64})$/.exec(a.digest ?? "");
         // No digest, no offer: it could not be checked. Encrypted SE apps are
         // not MCU firmware.
-        if (!a.name.startsWith(src.prefix) || !digest || a.name.includes("thd89")) continue;
+        // `prefix` is a prefix, or `head*tail` (src/firmware/sources.rs
+        // `asset_flavour`: Passport's `v*-founders-passport.bin`).
+        const star = src.prefix.indexOf("*");
+        const matches = star < 0
+          ? a.name.startsWith(src.prefix)
+          : a.name.startsWith(src.prefix.slice(0, star)) && a.name.endsWith(src.prefix.slice(star + 1))
+            && a.name.length >= src.prefix.length - 1;
+        if (!matches || !digest || a.name.includes("thd89")) continue;
         // Tags: `touch/v4.12.0`, `v4.21.0`, `v4.21.0-btc`, `v7.0.0-beta1`.
         const version = r.tag_name.replace(/^.*\//, "").replace(/^v/, "").replace(/-btc$/, "");
-        const flavour = a.name.slice(src.prefix.length).replace(/\.(dfu|bin)$/, "");
+        const flavour = star < 0 ? a.name.slice(src.prefix.length).replace(/\.(dfu|bin)$/, "") : "";
         const tags = [
           /(^|-)bitcoin(-|$)/.test(flavour) || a.name.includes("-btc-") ? "btc" : "",
           /(^|-)games(-|$)/.test(flavour) ? "games" : "",

@@ -1,0 +1,52 @@
+  # M5Stack M5StickV running Krux: the board around the K210.
+  #
+  # Spliced into rsemu's `k210` machine by src/board. That file already has
+  # the 16 MiB NOR on SPI3 the boot ROM reads, the ST7789 on SPI0 (chip
+  # select SPI0_SS3), the DVP and its SCCB master, and the UARTHS console;
+  # src/wallet/krux.rs sets the panel to the M5StickV's 135 x 240 glass at
+  # column 52, row 40 and moves its D/CX and RESX to IO20 and IO21.
+  #
+  # Sources: M5Stack's M5StickV page (docs.m5stack.com/en/core/m5stickv:
+  # ST7789 1.14" 135 x 240, AXP192, OV7740, 16 MB flash, two buttons, TF
+  # card); MaixPy (MIT/Apache-2.0, selfcustody/MaixPy) for the pads the
+  # firmware routes: `components/boards/m5stick` (AXP192 at 0x34 on I2C0,
+  # SCL IO28, SDA IO29), `py_lcd.c` (the panel's RST IO21, DCX IO20, SPI0
+  # SCLK IO19, D0 IO18, offsets 52/40), `projects/maixpy_m5stickv/
+  # builtin_py/board.py` (buttons A and B on IO36 and IO37, the TF card on
+  # IO30-33); the X-Powers AXP192 data sheet and the OmniVision OV7740 data
+  # sheet for the parts. Unconfirmed against a schematic: [?].
+
+  # -- power: AXP192 on I2C0 at 0x34 ---------------------------------------
+  #
+  # MaixPy programs its rails at start-up (the backlight is on LDO2/LDO3)
+  # and Krux polls its power key: the PEK is the third button, "previous"
+  # in Krux's menus. The battery is fixed (the model's: nothing charges or
+  # drains). The clock times the power key (1 kHz, the part's default).
+  object pmu "xpowers.axp192" {
+    clock   = xtal / 26000
+    bus     = "i2c0"
+    address = 0x34
+    variant = "axp192"
+    key     = "pek"
+  }
+
+  # -- camera: OV7740 on the DVP, its SCCB on the DVP's own master ---------
+  object cam "camera.sensor" {
+    model = "ov7740"
+    bus   = "sccb"
+    scene = "camera"
+  }
+
+  # -- buttons A (front, IO36) and B (side, IO37) [?] ------------------------
+  #
+  # Each a switch to ground; the pad's pull-up (or the board's [?]) holds it
+  # high while released, which is how MaixPy reads them (active low).
+  object buttons "keypad.matrix" {
+    rows   = 1
+    cols   = 2
+    diodes = false
+    layout = "a,b"
+  }
+  wire gnd          -> buttons.row0
+  wire buttons.col0 -> fpioa.io36 { pull = "up" }
+  wire buttons.col1 -> fpioa.io37 { pull = "up" }

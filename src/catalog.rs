@@ -19,6 +19,10 @@ pub enum Vendor {
     SatoshiLabs,
     /// OneKey.
     OneKey,
+    /// Foundation Devices (Passport).
+    Foundation,
+    /// Krux (selfcustody), on third-party K210 boards.
+    Krux,
 }
 
 impl Vendor {
@@ -28,6 +32,8 @@ impl Vendor {
             Vendor::Coinkite => "Coinkite",
             Vendor::SatoshiLabs => "SatoshiLabs",
             Vendor::OneKey => "OneKey",
+            Vendor::Foundation => "Foundation Devices",
+            Vendor::Krux => "Krux",
         }
     }
 
@@ -37,6 +43,8 @@ impl Vendor {
             Vendor::Coinkite => "coinkite",
             Vendor::SatoshiLabs => "satoshilabs",
             Vendor::OneKey => "onekey",
+            Vendor::Foundation => "foundation",
+            Vendor::Krux => "krux",
         }
     }
 }
@@ -773,6 +781,124 @@ pub static MODELS: &[Model] = &[
         }],
         status: Status::Boots,
     },
+    // ---- Foundation Devices Passport -------------------------------------
+    // The firmware derives from Coldcard's (MIT + Commons Clause) and is
+    // partly GPL: never read (CLAUDE.md). The hardware is from Foundation's
+    // own hardware repository (Foundation-Devices/passport-electronics, main
+    // board E1: schematic, ODB++ netlist and production BOM), which says
+    // "Passport v1"; that E1 is the board shipped as the Founder's Edition
+    // is inferred [?]. docs/wallets/passport.md.
+    Model {
+        id: "passport-founders",
+        vendor: Vendor::Foundation,
+        name: "Passport Founder's Edition",
+        internal: "founders",
+        year: 2021,
+        mcu: Chip {
+            part: "STM32H753VIT6",
+            role: "Cortex-M7 @ 480 MHz, 2 MiB flash, 1 MiB SRAM, CRYP and HASH",
+            trng: true,
+        },
+        secure: &[Chip {
+            part: "ATECC608A",
+            role: "secure element on a single-wire line (PA0)",
+            trng: true,
+        }],
+        other: &[
+            Chip {
+                part: "ADP5587",
+                role: "keypad controller on I2C2, every key a GPI",
+                trng: false,
+            },
+            Chip {
+                part: "OVM7690",
+                role: "camera on the DCMI, SCCB on I2C1",
+                trng: false,
+            },
+            Chip {
+                part: "MX25V1635F",
+                role: "16 Mbit SPI NOR on SPI4",
+                trng: false,
+            },
+            Chip {
+                part: "avalanche noise source",
+                role: "two noise channels on ADC1/2 (PC0, PC1)",
+                trng: false,
+            },
+            Chip {
+                part: "microSD",
+                role: "removable storage on SDMMC1",
+                trng: false,
+            },
+        ],
+        display: Display {
+            controller: "Sharp LS018B7DH02 [?]",
+            width: 230,
+            height: 303,
+            format: PixelFormat::Mono,
+        },
+        // In the order the ADP5587 pins are listed in machines/passport-
+        // founders.board. Labels of the navigation keys and of the bottom-
+        // right key are inferred from their position on the board [?].
+        input: &[Input::Keypad(&[
+            "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "up", "down", "left", "right",
+            "back", "select", "fn", "power",
+        ])],
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "Passport",
+            repo: "Foundation-Devices/passport2",
+            prefix: "v*-founders-passport.bin",
+        }],
+        status: Status::Planned,
+    },
+    // ---- Krux (selfcustody) ------------------------------------------------
+    // MIT/Apache-2.0 firmware (MaixPy with Krux frozen in) for Kendryte K210
+    // boards made by others. One release zip carries every board's kboot
+    // package. docs/wallets/krux.md.
+    Model {
+        id: "krux-m5stickv",
+        vendor: Vendor::Krux,
+        name: "Krux on M5StickV",
+        internal: "m5stickv",
+        year: 2019,
+        mcu: Chip {
+            part: "Kendryte K210",
+            role: "dual RV64GC @ 400 MHz, 8 MiB SRAM, KPU",
+            trng: false,
+        },
+        secure: &[],
+        other: &[
+            Chip {
+                part: "AXP192",
+                role: "power management on I2C0, the power key",
+                trng: false,
+            },
+            Chip {
+                part: "OV7740",
+                role: "camera on the DVP",
+                trng: true,
+            },
+            Chip {
+                part: "16 MiB SPI NOR",
+                role: "Kboot, MaixPy, the filesystem, on SPI3",
+                trng: false,
+            },
+        ],
+        display: Display {
+            controller: "ST7789",
+            width: 135,
+            height: 240,
+            format: PixelFormat::Rgb565,
+        },
+        // A (front, IO36), B (side, IO37), the AXP192's power key.
+        input: &[Input::Buttons(&["a", "b", "power"])],
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "Krux",
+            repo: "selfcustody/krux",
+            prefix: "krux-v*.zip",
+        }],
+        status: Status::Planned,
+    },
 ];
 
 impl Model {
@@ -803,6 +929,8 @@ mod tests {
                 Vendor::Coinkite => "coldcard-",
                 Vendor::SatoshiLabs => "trezor-",
                 Vendor::OneKey => "onekey-",
+                Vendor::Foundation => "passport-",
+                Vendor::Krux => "krux-",
             };
             assert!(m.id.starts_with(family), "{}", m.id);
             assert!(

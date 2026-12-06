@@ -209,6 +209,27 @@ pub fn image_report(bytes: &[u8]) -> String {
             }
             out.push('}');
         }
+        Ok(Image::Passport(p)) => {
+            out.push_str("{\"format\":\"passport\",\"version\":");
+            string(&mut out, &p.version);
+            out.push_str(",\"date\":");
+            string(&mut out, &p.date);
+            let _ = write!(out, ",\"codeLen\":{}}}", p.code_len);
+        }
+        #[cfg(feature = "krux")]
+        Ok(Image::Krux(k)) => {
+            out.push_str("{\"format\":\"krux\"");
+            match &k.kind {
+                crate::firmware::krux::Kind::Kfpkg => out.push_str(",\"kind\":\"kfpkg\""),
+                crate::firmware::krux::Kind::Release { boards, .. } => {
+                    out.push_str(",\"kind\":\"release\",\"version\":");
+                    string(&mut out, k.version().unwrap_or(""));
+                    out.push_str(",\"boards\":");
+                    list(&mut out, boards, |out, b| string(out, b));
+                }
+            }
+            out.push('}');
+        }
     }
     out
 }

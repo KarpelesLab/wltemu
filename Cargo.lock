@@ -302,6 +302,7 @@ dependencies = [
 name = "wltemu"
 version = "0.0.0"
 dependencies = [
+ "compcol 0.8.1",
  "fstool",
  "outscript",
  "purecrypto",

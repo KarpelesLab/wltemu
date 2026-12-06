@@ -30,7 +30,7 @@ required-features = ["cli"]
 [features]
 # The binary's set: the CLI and every wallet family. An embedder turns the
 # defaults off and names the wallets it wants.
-default = ["cli", "coldcard", "trezor", "onekey"]
+default = ["cli", "coldcard", "trezor", "onekey", "passport", "krux"]
 
 # The standard library. Everything under `src/` except the CLI and the host
 # glue is meant to stay `no_std + alloc`, like rsemu's emulation core.
@@ -123,6 +123,39 @@ onekey = [
     "rsemu/dev-keypad-matrix",
 ]
 
+# Foundation Passport, Founder's Edition: the STM32H753VIT6 (Cortex-M7) with
+# the ATECC608A on a single-wire line, the Sharp memory LCD, the ADP5587
+# keypad controller, the OVM7690 camera on the DCMI and the SPI NOR.
+# docs/wallets/passport.md.
+passport = [
+    "rsemu/machine-stm32h753",
+    "rsemu/cpu-arm-v7m-fp",
+    "rsemu/bus-swi",
+    "rsemu/dev-atecc",
+    "rsemu/dev-sharp-memlcd",
+    "rsemu/dev-adp5587",
+    "rsemu/dev-camera",
+    "rsemu/dev-flash-spinor",
+    "rsemu/dev-keypad-matrix",
+]
+
+# Krux on Kendryte K210 boards (M5StickV, Maix Amigo): the dual RV64 K210
+# with its boot ROM, the ST7789 panel, the AXP192 power manager, the camera
+# on the DVP, the buttons. A Krux release is a zip of per-board kfpkg zips,
+# so this pulls in compcol's inflate (first-party, already in the tree
+# through rsurl and fstool) and purecrypto's SHA-256 (kflash's image digest).
+# docs/wallets/krux.md.
+krux = [
+    "rsemu/machine-k210",
+    "rsemu/dev-axp192",
+    "rsemu/dev-camera",
+    "rsemu/dev-sd-card",
+    "rsemu/dev-keypad-matrix",
+    "dep:compcol",
+    "dep:purecrypto",
+    "purecrypto/hash",
+]
+
 # FAT card images (`wltemu::fat`): put files on an SD card image and take
 # them off, for the scenario `card` steps and `wltemu run --card`. Native
 # only (see the fstool comment below).
@@ -133,7 +166,7 @@ fat = ["dep:fstool"]
 wasm = ["std"]
 
 # What the GitHub Pages site is built with: the boundary plus every wallet.
-web = ["wasm", "coldcard", "trezor", "onekey", "btc"]
+web = ["wasm", "coldcard", "trezor", "onekey", "passport", "krux", "btc"]
 
 [dependencies]
 # The emulation framework: CPU cores, buses, the machine-description language,
@@ -148,6 +181,11 @@ rsemu = { version = "0.0.27", default-features = false }
 # MIT), pure Rust, and already in the tree through rsemu, so it adds no new
 # author.
 purecrypto = { version = "0.10", optional = true, default-features = false }
+
+# Inflate for Krux's zip files (the `krux` feature, src/firmware/krux.rs).
+# First-party (KarpelesLab, MIT), pure Rust, no_std; already in the tree
+# through rsurl and fstool. Only `alloc` and deflate.
+compcol = { version = "0.8", optional = true, default-features = false, features = ["alloc", "deflate"] }
 
 # The HTTPS client under `cli` (the firmware fetcher, `wltemu serve`'s
 # firmware downloads, JSON-RPC; src/http.rs). First-party (KarpelesLab, MIT),

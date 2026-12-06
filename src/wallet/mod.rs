@@ -19,8 +19,12 @@ use crate::{Error, Result};
 
 #[cfg(feature = "coldcard")]
 pub mod coldcard;
+#[cfg(feature = "krux")]
+pub mod krux;
 #[cfg(feature = "onekey")]
 pub mod onekey;
+#[cfg(feature = "passport")]
+pub mod passport;
 pub mod state;
 #[cfg(feature = "trezor")]
 pub mod trezor;
@@ -111,6 +115,42 @@ pub struct Frame<'a> {
     pub generation: u64,
 }
 
+/// A picture in front of a wallet's camera (the QR-airgapped wallets read
+/// PSBTs and seeds through one). Row-major, top row first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraImage {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// `width * height` grey levels, or `width * height * 3` RGB bytes.
+    pub pixels: alloc::vec::Vec<u8>,
+}
+
+impl CameraImage {
+    /// A grey picture; `None` if `pixels` is not `width * height` long.
+    pub fn grey(width: u32, height: u32, pixels: alloc::vec::Vec<u8>) -> Option<CameraImage> {
+        (pixels.len() == width as usize * height as usize).then_some(CameraImage {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    /// rsemu's form of it, for a board's camera scene.
+    #[cfg(any(feature = "krux", feature = "passport"))]
+    pub(crate) fn into_rsemu(self) -> rsemu::dev::camera::Image {
+        let n = self.width as usize * self.height as usize;
+        let img = if self.pixels.len() == n * 3 {
+            rsemu::dev::camera::Image::rgb888(self.width, self.height, self.pixels)
+        } else {
+            rsemu::dev::camera::Image::gray8(self.width, self.height, self.pixels)
+        };
+        // The sizes were checked where the picture was made.
+        img.unwrap_or_else(|_| rsemu::dev::camera::Image::gray8(1, 1, alloc::vec![0]).expect("1x1"))
+    }
+}
+
 /// How much one TRNG has been drawn on since the machine was built. Counters
 /// only go up; a front end diffs two readings to see activity.
 ///
@@ -194,6 +234,13 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn eject_card(&mut self, slot: usize) -> Result<alloc::vec::Vec<u8>> {
         let _ = slot;
         Err(Error::Unimplemented("removable media on this board"))
+    }
+    /// Put `image` in front of the camera (`None`: nothing, the lens sees
+    /// black). A picture stays until the next one, like a QR code held in
+    /// front of the device.
+    fn camera(&mut self, image: Option<CameraImage>) -> Result<()> {
+        let _ = image;
+        Err(Error::Unimplemented("a camera on this board"))
     }
     /// Unplug and replug: a power-on reset that keeps what is non-volatile
     /// (flash, secure-element EEPROM) and loses the rest. A Coldcard asks for
@@ -373,6 +420,10 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
         catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot, seed),
         #[cfg(feature = "onekey")]
         catalog::Vendor::OneKey => onekey::open(model, image, raw, boot),
+        #[cfg(feature = "passport")]
+        catalog::Vendor::Foundation => passport::open(model, image, bytes),
+        #[cfg(feature = "krux")]
+        catalog::Vendor::Krux => krux::open(model, image, bytes),
         #[allow(unreachable_patterns)]
         _ => {
             let _ = image;

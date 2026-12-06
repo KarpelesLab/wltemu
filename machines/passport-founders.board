@@ -1,0 +1,136 @@
+  # Foundation Passport, Founder's Edition: the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32h753` machine (the STM32H753VIT6, LQFP100) by
+  # src/board. Every name not declared here (gpioa, spi1, i2c2, dcmi,
+  # sd-slot...) is the MCU file's.
+  #
+  # Source: Foundation's hardware repository, Foundation-Devices/
+  # passport-electronics, main board rev. E1 ("Passport v1"): the schematic
+  # print SCH_FD-JL-PCB-MB_E1.PDF (p.2 MCU, p.3 keypad/SD, p.4 camera
+  # connector, p.5 LCD/SE/flash, p.6 power, p.7 noise source), the ODB++
+  # netlist for pin numbers, and the production BOM for what is fitted; the
+  # camera board C1 the same way. LQFP100 pins named by the STM32H753xI
+  # datasheet (DS12117) pinout. Part behaviour from the parts' own data
+  # sheets (in rsemu). Facts the repository does not state carry [?].
+  #
+  # Not here yet: the SPI NOR on SPI4 (rsemu's H7 SPI with a GPIO select
+  # needs the wired link; to do), the frontlight (PB8, TIM4_CH3), the power
+  # latch (PB2 PWR_SHDN), the ADC inputs (supply monitor PC4/PC5, the two
+  # avalanche-noise channels PC0/PC1, the light sensor PC2_C, the board
+  # revision ladder PC3_C at 1.4 V), the noise source enables (PD8-PD10).
+
+  # -- display: Sharp memory LCD on SPI1 [LS018B7DH02 ?] ---------------------
+  #
+  # SCLK PA5 (SPI1_SCK), SI PA7 (SPI1_MOSI), SCS PA15 (through two 0-ohm
+  # links; the inverter footprint U19 is not fitted, so active high as the
+  # panel wants it), EXTCOMIN PA8 (TIM1_CH1; EXTMODE is tied to +5V0, so
+  # VCOM follows that pin), DISP PE15. src/wallet/passport.rs puts SPI1 on the
+  # wired link so the GPIO select frames the panel's transfers.
+  object lcd "sharp.memlcd" {
+    model    = "ls018b7dh02"
+    extcomin = true
+  }
+  wire spi1.sck   -> lcd.sck
+  wire spi1.mosi  -> lcd.mosi
+  wire gpioa.p15  -> lcd.scs
+  wire gpioa.p8   -> lcd.extcomin
+  wire gpioe.p15  -> lcd.disp
+
+  # -- secure element: ATECC608A on its single-wire line, PA0 ---------------
+  #
+  # SE_SWD to U10 pin 5, 4.7 k pull-up to +2V8. Its GPIO drives the red and
+  # blue LEDs, not the MCU. PA0 is UART4_TX (AF8): the MCU file's UART4 is
+  # made the host end of the `se` single-wire link (src/wallet/passport.rs),
+  # which is how the line is driven [?] (the schematic groups PA0 under
+  # "USART"; whether the firmware bit-bangs it instead is not known). The
+  # part starts blank and unlocked.
+  object se "atmel.atecc" {
+    clock     = hse / 8
+    part      = "atecc608a"
+    interface = "swi"
+    swi       = "se"
+    seed      = seed
+  }
+
+  # -- keypad: ADP5587 on I2C2 (SCL PB10, SDA PB11), INT PB12, at 0x34 [?] ----
+  #
+  # Every dome switch goes from one ADP5587 pin to ground (schematic note:
+  # "internal pullups and debouncing"), so the firmware uses its pins as
+  # general-purpose inputs, not as a matrix. Here each key is a switch from
+  # its pin to ground, in the catalog's label order. The power key (SW6)
+  # goes to the push-button load switch and, through D1, to R1.
+  # The clock times its 25 ms scan (the part's own oscillator, here 1 MHz
+  # derived from the board crystal).
+  object kbd "adi.adp5587" {
+    clock    = hse / 8
+    clock-hz = 1000000
+    bus      = "i2c2"
+    address  = 0x34
+  }
+  wire kbd.int  -> gpiob.in12 { pull = "up" }
+  # A keypad.matrix has at most 16 columns, so the last two keys are a
+  # second one with its own host port (src/wallet/passport.rs).
+  object keys "keypad.matrix" {
+    rows   = 1
+    cols   = 16
+    diodes = false
+    layout = "1,2,3,4,5,6,7,8,9,0,up,down,left,right,back,select"
+  }
+  object keys2 "keypad.matrix" {
+    rows   = 1
+    cols   = 2
+    diodes = false
+    layout = "fn,power"
+    keys   = "keypad2"
+  }
+  wire gnd         -> keys2.row0
+  wire gnd         -> keys.row0
+  wire keys.col0   -> kbd.c7 { pull = "up" }
+  wire keys.col1   -> kbd.r6 { pull = "up" }
+  wire keys.col2   -> kbd.c6 { pull = "up" }
+  wire keys.col3   -> kbd.c9 { pull = "up" }
+  wire keys.col4   -> kbd.c4 { pull = "up" }
+  wire keys.col5   -> kbd.c5 { pull = "up" }
+  wire keys.col6   -> kbd.c2 { pull = "up" }
+  wire keys.col7   -> kbd.c3 { pull = "up" }
+  wire keys.col8   -> kbd.c1 { pull = "up" }
+  wire keys.col9   -> kbd.r0 { pull = "up" }
+  wire keys.col10  -> kbd.r7 { pull = "up" }
+  wire keys.col11  -> kbd.r4 { pull = "up" }
+  wire keys.col12  -> kbd.r5 { pull = "up" }
+  wire keys.col13  -> kbd.r3 { pull = "up" }
+  wire keys.col14  -> kbd.c8 { pull = "up" }
+  wire keys.col15  -> kbd.r2 { pull = "up" }
+  wire keys2.col0  -> kbd.c0 { pull = "up" }
+  wire keys2.col1  -> kbd.r1 { pull = "up" }
+
+  # -- camera: OVM7690 on the DCMI, SCCB on I2C1 (SCL PB6, SDA PB9) ----------
+  #
+  # D0-D7 PC6 PC7 PE0 PE1 PE4 PD3 PE5 PE6, PIXCLK PA6, HSYNC PA4, VSYNC PB7
+  # (the MCU file's DCMI takes the sensor on its `dvp0` port). PWDN on PE7;
+  # no reset line. XCLK is a 24 MHz oscillator on the camera board, not the
+  # MCU. Address 0x21 (OVM7690 data sheet).
+  object cam "camera.sensor" {
+    model = "ovm7690"
+    bus   = "i2c1"
+    scene = "camera"
+  }
+  wire gpioe.p7 -> cam.pwdn
+
+  # -- SPI NOR: Macronix MX25V1635F (16 Mbit, BOM) on SPI4: NSS PE11, SCK
+  # PE12, MISO PE13, MOSI PE14; single lane (WP# and HOLD# pulled up). The
+  # select is taken to be the SPI's own NSS [?]. JEDEC ID C2 23 15 (the
+  # MX25V1635F data sheet).
+  object nor "flash.spinor" {
+    size         = 2M
+    bus          = spi4-bus
+    cs           = 0
+    manufacturer = 0xc2
+    type         = 0x23
+    capacity     = 0x15
+  }
+
+  # -- microSD on SDMMC1 (D0-D3 PC8-PC11, CK PC12, CMD PD2); card detect on
+  # PE3, 10 k pull-up, low with a card in [?].
+  object card "sd.card" { drive = "sd", slot = sd-slot }
+  wire card.cd -> gpioe.in3 { pull = "up" }
