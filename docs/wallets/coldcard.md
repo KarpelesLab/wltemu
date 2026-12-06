@@ -141,7 +141,8 @@ rsemu 0.0.27, as of 2026-12-06:
   - SE1, an ATECC608B, on UART4's single-wire link (`kernel-hz` 120 MHz,
     PCLK1 as the bootloader sets it);
   - SE2, a DS28C36B (`maxim.ds28c36`), blank, on I2C2 (wired link);
-  - the ST25DV64K on PB6/PB7, which the firmware bit-bangs as I2C1;
+  - the ST25DV64KC (`series = "kc"`) on PB6/PB7, which the firmware
+    bit-bangs as I2C1;
   - 8 MiB of PSRAM (`psram.qspi`) on OCTOSPI1's port;
   - the microSD slot.
 - The Mk5 is the same board with two `param`s set: the panel mount is

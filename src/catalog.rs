@@ -278,7 +278,7 @@ pub static MODELS: &[Model] = &[
                 trng: false,
             },
             Chip {
-                part: "ST25DV64K",
+                part: "ST25DV64KC",
                 role: "NFC tag on I2C",
                 trng: false,
             },
@@ -318,7 +318,7 @@ pub static MODELS: &[Model] = &[
                 trng: false,
             },
             Chip {
-                part: "ST25DV64K",
+                part: "ST25DV64KC",
                 role: "NFC tag on I2C",
                 trng: false,
             },
@@ -368,7 +368,7 @@ pub static MODELS: &[Model] = &[
                 trng: false,
             },
             Chip {
-                part: "ST25DV64K",
+                part: "ST25DV64KC",
                 role: "NFC tag on I2C",
                 trng: false,
             },

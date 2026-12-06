@@ -126,11 +126,13 @@
   wire i2c2.sda -> se2.sda  { pull = "up" }
   wire se2.sda  -> i2c2.sda
 
-  # -- NFC: ST25DV64K on the bit-banged I2C1 (PB6 SCL, PB7 SDA), the bus the
-  # GPU would share at 0x64/0x65.
+  # -- NFC: ST25DV64KC (DS13519; secure-elements.md), the KC series, on the
+  # bit-banged I2C1 (PB6 SCL, PB7 SDA), the bus the GPU would share at
+  # 0x64/0x65.
   object nfc "st.st25dv" {
     clock   = hse / 8
     density = "64K"
+    series  = "kc"
   }
   wire gpiob.p6 -> nfc.scl  { pull = "up" }
   wire nfc.scl  -> gpiob.in6

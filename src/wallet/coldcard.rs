@@ -22,7 +22,7 @@
 //!
 //! **Mk4 and Mk5** are built, one board with two straps: rsemu's STM32L4S5VI,
 //! the SSD1306 on SPI1, the numpad on its Mk4 pins, the ATECC608B on UART4's
-//! single-wire link, the DS28C36B on I2C2, the ST25DV64K on the bit-banged
+//! single-wire link, the DS28C36B on I2C2, the ST25DV64KC on the bit-banged
 //! I2C1, the PSRAM on OCTOSPI1 and the microSD slot. Plain Mk4+ releases carry
 //! no bootloader, so these boot from a `-factory` image. Its bootloader
 //! provisions both secure elements, writes the pairing secret and asks for a

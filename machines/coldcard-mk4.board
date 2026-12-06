@@ -104,13 +104,16 @@
   wire i2c2.sda -> se2.sda  { pull = "up" }
   wire se2.sda  -> i2c2.sda
 
-  # -- NFC: ST25DV64K on I2C1, which the firmware bit-bangs on PB6 (SCL) and
-  # PB7 (SDA) as open-drain GPIO, external pull-ups (gpio.md: "I2C1 ... is
-  # SOFTWARE bit-banged"). Addresses 0x53 (user and dynamic) and 0x57
-  # (system). 1 MHz domain, as the part's own timings are written.
+  # -- NFC: ST25DV64KC (DS13519; secure-elements.md), the KC series, whose
+  # RF switch-off address (0x55) the firmware writes. On I2C1, which the
+  # firmware bit-bangs on PB6 (SCL) and PB7 (SDA) as open-drain GPIO,
+  # external pull-ups (gpio.md: "I2C1 ... is SOFTWARE bit-banged").
+  # Addresses 0x53 (user and dynamic) and 0x57 (system). 1 MHz domain, as
+  # the part's own timings are written.
   object nfc "st.st25dv" {
     clock   = hse / 8
     density = "64K"
+    series  = "kc"
   }
   wire gpiob.p6 -> nfc.scl  { pull = "up" }
   wire nfc.scl  -> gpiob.in6
