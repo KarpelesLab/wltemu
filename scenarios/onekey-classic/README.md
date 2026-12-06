@@ -22,6 +22,20 @@ wallet, PIN 1234, a USB session), `type-word.inc` (one word on the word
 entry), `pin-1234.inc` (the PIN screen), `setup-done.inc` (the screens
 after the PIN, to the home screen).
 
+`recover-abandon.inc` ends with `checkpoint restored`: with a prefix cache
+(`wltemu matrix` by default, `wltemu script --prefix-state DIR`) the state
+reached there is kept, and restore, passphrase, sign-btc and sign-message
+resume from it instead of setting the wallet up again (docs/automation.md,
+*Prefix states*). All five on 3.11.0 and 3.12.0 (the releases `wltemu
+matrix` can fetch), `--jobs 4`, 2026-12-06, wall time: 351 s with no cache
+(`--no-prefix-state`), 132 s with an empty one, 101 s with it filled (the
+onboarding is then all of it); the same results each way.
+
+```sh
+wltemu matrix --model onekey-classic --versions 3.11.0,3.12.0 --jobs 4 \
+  --scenario onboarding.wlt,restore.wlt,passphrase.wlt,sign-btc.wlt,sign-message.wlt
+```
+
 ## How the device is driven
 
 - **Keys**: `ok`, `up`, `down`, `back` (PC2, PC3, PC5, PA1; docs/wallets/onekey.md).

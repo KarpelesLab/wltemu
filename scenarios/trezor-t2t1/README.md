@@ -19,6 +19,14 @@ deterministic: no step talks to a node.
 | `sign-message.wlt` | `SignMessage`: the signing address and the message read off the screen and confirmed (held) | the signature verified by public-key recovery against the address |
 
 `recover-abandon.inc` is the restore the last four share (`include`).
+It ends with `checkpoint restored`: with a prefix cache (`wltemu matrix`
+by default, `wltemu script --prefix-state DIR`) the state reached there is
+kept, and the other scenarios resume from it instead of restoring again
+(docs/automation.md, *Prefix states*). All five on the twelve releases
+that pass (2.1.8 – 2.13.1, *Running* below and 2.5.3), `--jobs 4`, 2026-12-06, wall time: 1615 s with no
+cache (`--no-prefix-state`), 895 s with an empty one (each release's
+restore run once), 459 s with it filled (the onboarding, which shares
+nothing, is then most of it); 60 of 60 pass each way.
 
 ## Prerequisites
 

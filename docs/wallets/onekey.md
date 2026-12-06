@@ -104,6 +104,14 @@ Not run: 3.5.x (no Classic asset published) and the 2.x line (2.3.0-2.11.0),
 whose `TRZF` headers carry no model tag, so the board refuses them; they
 predate bootloader 2.0.0 [?].
 
+With `checkpoint restored` at the end of `recover-abandon.inc`
+(docs/automation.md, *Prefix states*; 2026-12-06), `wltemu matrix --jobs
+4` on 3.11.0 and 3.12.0: 10 of 10 pass with no prefix cache, with an empty
+one and with it filled, in 351 s, 132 s and 101 s of wall time (the runs
+shared the host with other work, the no-cache ones with more of it, so the
+ratios are rough); the onboarding, which shares no prefix, is what is
+left.
+
 **The flows** (`classic.3.12.0` on `classic-boot.2.0.0`, from power-on):
 "Select Language" (about 9 s in) → "Welcome to OneKey!" ("Press ⏻ key to go
 back / Press ○ key to continue") → "Quick Start" → "Set Up": "Create New

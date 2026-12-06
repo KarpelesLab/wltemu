@@ -299,6 +299,14 @@ TFT's text is anti-aliased, so a letter is a slightly different bitmap from
 one screen to the next, and the exact-match reader only knows the screens
 it was taught on); the missing screens were learned again.
 
+Re-run 2026-12-06 with `checkpoint restored` at the end of
+`recover-abandon.inc` (docs/automation.md, *Prefix states*): all five on
+the twelve releases of the table, `wltemu matrix --jobs 4`, 60 of 60 pass
+with no prefix cache, with an empty one and with it filled. Wall time 1615
+s, 895 s and 459 s (the runs shared the host with other work, the no-cache
+ones with more of it, so the ratios are rough); filled, the onboarding
+(which shares no prefix) is most of what is left.
+
 2.5.3 joins 2.4.3 since rsemu 0.0.27 (`RAMCTRL.ENDIAN`, below).
 The passphrase scenario's pre-2.3 branch now keys on "Where do you want"
 (2.6.4 – 2.8.10 show "Please enter your passphrase." while they wait for
@@ -503,6 +511,14 @@ Model T's five, native, each on its stock bootloader (`bootloader auto`).
 | Safe 5 | 2.11.1, 2.12.5, 2.13.1 | **pass** (2 min) | **pass** (2.5 min) | **pass** (2.7 min) | **pass** (2.7 min) | **pass** (2.9 min) |
 | Safe 3 | 2.12.5, 2.13.1 | **pass** (0.7 min) | **pass** (4.2 min) | **pass** (4.1 min) | **pass** (4 min) | **pass** (4.2 min) |
 | Safe 3 | 2.8.10, 2.10.0 (bootloader 2.1.10) | **pass** (2.3–3 min) | **pass** (10–11 min) | **pass** (10–11 min) | **pass** (10–11 min) | **pass** (10–11 min) |
+
+Re-run 2026-12-06 with `checkpoint restored` at the end of each
+`recover-abandon.inc` (docs/automation.md, *Prefix states*), `wltemu
+matrix --jobs 4`, all five on the releases above: the same passes with no
+prefix cache, with an empty one and with it filled (Safe 5, 15 of 15: 865
+s, 391 s, 249 s of wall time; Safe 3, 20 of 20: 1443 s, 491 s, 106 s) (the
+runs shared the host with other work, the no-cache ones with more of it,
+so the ratios are rough).
 
 What differs between releases: 2.12 shows page dots beside the Safe 3's
 first word line and titles its check "SELECT WORD N OF 12:"; its total
@@ -728,6 +744,12 @@ pictures being the same bitmaps):
 nothing new beyond rsemu#182; the OPTIGA (through the rsemu#155 tap), USB
 on OTG HS, flash storage and the OLED behaved as the firmware and the host
 expect.
+
+Re-run 2026-12-06 with `checkpoint restored` (docs/automation.md, *Prefix
+states*), `wltemu matrix --jobs 4` on 2.11.1, 2.12.5 and 2.13.1: 15 of 15
+pass with no prefix cache, with an empty one and with it filled, in 1152
+s, 474 s and 159 s of wall time (the runs shared the host with other work,
+the no-cache ones with more of it, so the ratios are rough).
 
 **rsemu#182** (filed 2026-12-06): on the transactional I2C link, rsemu's
 `st.i2c` (v1) ignores `CR1.POS`, so RM0090's two-byte receive (POS and

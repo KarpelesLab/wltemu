@@ -16,6 +16,21 @@ and deterministic.
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend; "RECIPIENT #1", the amount, the total and the fee read off the OLED; HOLD TO CONFIRM | the input verifies against the spent output (BIP-143, Bitcoin Core's script rules); outputs compared |
 | `sign-message.wlt` | `SignMessage`: "SIGNING ADDRESS" and "CONFIRM MESSAGE" read | the signature recovers to the address |
 
+`recover-abandon.inc` is the restore the last four share (`include`). It
+ends with `checkpoint restored`: with a prefix cache (`wltemu matrix` by
+default, `wltemu script --prefix-state DIR`) the state reached there is
+kept, and the other scenarios resume from it instead of restoring again
+(docs/automation.md, *Prefix states*). All five on the four releases that
+pass (2.8.10, 2.10.0, 2.12.5, 2.13.1), `--jobs 4`, 2026-12-06, wall time:
+1443 s with no cache (`--no-prefix-state`), 491 s with an empty one (each
+release's restore run once), 106 s with it filled (the onboarding, which
+shares nothing, is then most of it); the same results each way.
+
+```sh
+wltemu matrix --model trezor-t3b1 --versions 2.8.10,2.10.0,2.12.5,2.13.1 --jobs 4 \
+  --scenario onboarding.wlt,restore.wlt,passphrase.wlt,sign-btc.wlt,sign-message.wlt
+```
+
 ## Prerequisites
 
 1. A release build: `cargo build --release`.

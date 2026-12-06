@@ -100,6 +100,14 @@ schema lacks; the scenarios follow both (`repeat 1` / `break if not ...`
 as an if). Results across releases: docs/wallets/trezor.md, *Model T
 scenarios*.
 
+The Model T, Safe 5, Safe 3 (both revisions) and OneKey Classic restores
+(`recover-abandon.inc`) end in `checkpoint restored`, as the Model One's
+and the KeepKey's do: with a prefix cache (`wltemu matrix` by default) the
+scenarios that need the seed resume from the restored state. Across each
+wallet's passing releases, the five scenarios took 7 % (Safe 3 rev. B) to
+29 % (Model T, Safe 5, OneKey Classic) of the no-cache wall time with the
+cache filled, and 34 % to 55 % with it empty (each README has the figures).
+
 ## Trezor Safe 5 (T3T1) and Safe 3 rev. A/B (T2B1, T3B1): runnable
 
 `scenarios/trezor-t3t1/`, `scenarios/trezor-t3b1/` and `scenarios/trezor-t2b1/`
