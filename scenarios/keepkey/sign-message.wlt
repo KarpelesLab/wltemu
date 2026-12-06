@@ -9,9 +9,11 @@ include recover-abandon.inc
 
 env     MSG "wltemu: real firmware, emulated hardware"
 trezor  send SignMessage address_n=m/44h/0h/0h/0/0 "message=$MSG" script_type=SPENDADDRESS
-# The message is shown with its spaces as `\x20` (7.14.2, observed).
+# 7.14.x show the message with its spaces as `\x20`; earlier releases show
+# the spaces, and 7.9.x and 7.10.0 draw marks under part of the line that
+# break up the letters above them as read: the check is the last word.
 wait    screen ~ "wltemu:" within 30s
-expect  screen ~ "firmware,"
+expect  screen ~ "hardware"
 settle  800ms within 30s
 png     sign-message.png
 hold    confirm
