@@ -211,6 +211,10 @@ on the stand-in, with application 4.12.0:
    gets NACKs and retries. Neither rsemu's placeholder register file nor
    a logger that answered with anything moved it on.
 
+The earlier Touch bootloaders do the same with their own releases' images
+(2.5.1 with 4.9.1, 2.4.8 with 4.3.0, 2.3.6 with 4.1.0: colour bars, then the
+touch controller; checked 2026-12-06).
+
 With the sector past the image holding image bytes instead (an earlier
 layout of the board), the same bootloader went another way: it tried its
 **secure element**, a CryptoAuthLib-driven part ("FATAL ERROR, expr:
