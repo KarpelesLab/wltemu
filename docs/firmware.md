@@ -39,6 +39,17 @@ Its HTTPS is [rsurl](https://crates.io/crates/rsurl) (`src/http.rs`, under
 the `cli` feature): `https://` only, redirects included, up to five, and
 the proxy from the environment (`https_proxy`, `no_proxy`, curl's rules).
 
+**Through `wltemu serve`.** A page connected to a local server does not
+fetch firmware itself: its firmware panel asks the server
+(`firmwareList {model}`, `firmwareFetch {model, source, file, bootloader?}`,
+then `open {model, staged: true}`; `src/serve/firmware.rs`), which lists
+and downloads with the same fetcher, cache (`--cache DIR`) and checks as
+`wltemu fw`, and boots the image where it is: the bytes never pass through
+the browser. Only files the model's catalog sources list can be named, by
+their listed file name. A server without it (the library's `Config` with no
+`firmware`) answers with an error, and the page falls back to fetching in
+the browser, as it does on GitHub Pages.
+
 ## Coldcard
 
 Archive directories: `mk/` (Mk3/4/5 stable, v3.0.6 – v5.6.x), `q1/` (Q stable,

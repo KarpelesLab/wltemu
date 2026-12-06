@@ -134,16 +134,18 @@ watch(view, (v) => {
   history.replaceState(null, "", u);
 });
 
-async function onImage({ name, bytes, boot }) {
+// `staged`: an image the local server fetched and holds (FirmwarePanel,
+// `firmwareFetch`), with its size and `inspect` report; it boots there.
+async function onImage({ name, bytes, boot, staged }) {
   if (!model.value) return;
-  say(`${name}: ${bytes.length.toLocaleString()} bytes`);
-  const report = await backend.value.inspect(bytes);
+  say(`${name}: ${(staged?.size ?? bytes.length).toLocaleString()} bytes`);
+  const report = staged ? staged.report : await backend.value.inspect(bytes);
   if (report.error) {
     say(`${name}: ${report.error}`, "error");
     return report;
   }
   if (running.value) stop();
-  const res = await backend.value.open(model.value.id, bytes, boot);
+  const res = staged ? await backend.value.openStaged(model.value.id) : await backend.value.open(model.value.id, bytes, boot);
   if (res.error) {
     live.value = false;
     say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");

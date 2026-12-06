@@ -23,7 +23,11 @@
 //!   Their output files are served under `/runs/<id>/`, from the run's own
 //!   directory under `--runs-dir`, with the same path rules; only PNGs as
 //!   what they are, anything else as a download.
+//! - Firmware the page asks for ([`firmware`]) is only what the model's
+//!   catalog sources list, named by its listed file name, downloaded and
+//!   checked by the same fetcher as `wltemu fw`: never a URL or a path.
 
+pub mod firmware;
 pub mod run;
 mod session;
 pub mod value;
@@ -36,6 +40,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub use firmware::Firmware;
 pub use run::Scenarios;
 
 /// Where to look for the built page when `--web-dir` is not given: `web/dist`
@@ -64,18 +69,22 @@ pub struct Config {
     pub allow_origins: Vec<String>,
     /// The scenarios a page may run, if any.
     pub scenarios: Option<Arc<dyn Scenarios>>,
+    /// Where the page's published firmware comes from, if the server
+    /// fetches it ([`firmware`]).
+    pub firmware: Option<Arc<dyn Firmware>>,
     /// Where runs keep their files: `<runs_dir>/<run id>/`.
     pub runs_dir: PathBuf,
 }
 
 impl Config {
-    /// Serve `web_dir`, no extra origins, no scenarios, runs under
-    /// [`default_runs_dir`].
+    /// Serve `web_dir`, no extra origins, no scenarios, no firmware, runs
+    /// under [`default_runs_dir`].
     pub fn new(web_dir: PathBuf) -> Config {
         Config {
             web_dir,
             allow_origins: Vec::new(),
             scenarios: None,
+            firmware: None,
             runs_dir: default_runs_dir(),
         }
     }
@@ -123,8 +132,12 @@ impl Server {
 
 /// `wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...
 /// [--runs-dir DIR]`, offering `scenarios` (the CLI builds them from
-/// `--scenarios DIR`).
-pub fn main(args: &[&str], scenarios: Option<Arc<dyn Scenarios>>) -> ExitCode {
+/// `--scenarios DIR`) and published `firmware` (the CLI's firmware cache).
+pub fn main(
+    args: &[&str],
+    scenarios: Option<Arc<dyn Scenarios>>,
+    firmware: Option<Arc<dyn Firmware>>,
+) -> ExitCode {
     let mut listen = String::from("127.0.0.1:8080");
     let mut web_dir = None;
     let mut runs_dir = None;
@@ -160,6 +173,7 @@ pub fn main(args: &[&str], scenarios: Option<Arc<dyn Scenarios>>) -> ExitCode {
             web_dir,
             allow_origins,
             scenarios,
+            firmware,
             runs_dir: runs_dir.unwrap_or_else(default_runs_dir),
         },
     ) {

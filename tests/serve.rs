@@ -880,3 +880,217 @@ fn the_binary_serves_a_scenario_directory() {
     assert!(runs[0].path().join("boot.png").is_file());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Published firmware through the server (src/serve/firmware.rs): listed and
+/// fetched there, staged, booted with `open {staged}`. A fake source here;
+/// the binary's own (the `wltemu fw` cache) below.
+mod firmware {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use wltemu::catalog::Model;
+    use wltemu::serve::firmware::{Fetched, Firmware, Listed, Published};
+
+    #[derive(Debug, Default)]
+    struct Fake {
+        asked_boot: AtomicBool,
+    }
+
+    impl Firmware for Fake {
+        fn list(&self, model: &'static Model, source: usize) -> Result<Listed, String> {
+            assert_eq!(model.id, "coldcard-mk3");
+            if source == 1 {
+                return Err("offline".into());
+            }
+            Ok(Listed {
+                versions: vec![Published {
+                    file: "synthetic.dfu".into(),
+                    label: "1.0 (factory)".into(),
+                    date: "2026-12-06".into(),
+                    sha256: Some("ab".repeat(32)),
+                    note: "edge".into(),
+                }],
+                warnings: vec!["stale list".into()],
+            })
+        }
+
+        fn fetch(
+            &self,
+            _: &'static Model,
+            source: usize,
+            file: &str,
+            bootloader: bool,
+        ) -> Result<Fetched, String> {
+            if (source, file) != (0, "synthetic.dfu") {
+                return Err(format!("{file:?} is not listed"));
+            }
+            self.asked_boot.store(bootloader, Ordering::Relaxed);
+            // Slow, as a download is: the session answers other calls meanwhile.
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(Fetched {
+                label: "1.0 (factory)".into(),
+                file: file.into(),
+                bytes: synthetic_mk3(),
+                sha256: "ab".repeat(32),
+                verified: true,
+                note: "edge".into(),
+                boot: bootloader.then(|| ("boot.bin".to_string(), vec![1, 2, 3])),
+            })
+        }
+    }
+
+    #[test]
+    fn the_server_lists_fetches_and_opens_published_firmware() {
+        let fake = Arc::new(Fake::default());
+        let mut cfg = Config::new(PathBuf::from("/nonexistent"));
+        cfg.firmware = Some(fake.clone());
+        let addr = start_with(cfg);
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+
+        ws.call(1, "firmwareList", "{\"model\":\"coldcard-mk3\"}");
+        let l = ws.reply(1);
+        assert_eq!(
+            l,
+            format!(
+                "{{\"id\":1,\"ok\":[{{\"versions\":[{{\"file\":\"synthetic.dfu\",\"label\":\"1.0 (factory)\",\"date\":\"2026-12-06\",\"sha256\":\"{}\",\"note\":\"edge\"}}],\"warnings\":[\"stale list\"]}},{{\"error\":\"offline\"}}]}}",
+                "ab".repeat(32)
+            )
+        );
+        ws.call(2, "firmwareList", "{\"model\":\"nope\"}");
+        assert!(ws.reply(2).contains("\"error\":\"nope: unknown model\""));
+
+        // Nothing staged yet; a source the model does not have; a file not listed.
+        ws.call(3, "open", "{\"model\":\"coldcard-mk3\",\"staged\":true}");
+        assert!(ws.reply(3).contains("\"error\":\"no staged image"));
+        ws.call(
+            4,
+            "firmwareFetch",
+            "{\"model\":\"coldcard-mk3\",\"source\":2,\"file\":\"synthetic.dfu\"}",
+        );
+        assert!(ws.reply(4).contains("\"error\":\"source:"));
+        ws.call(
+            5,
+            "firmwareFetch",
+            "{\"model\":\"coldcard-mk3\",\"source\":0,\"file\":\"../x\"}",
+        );
+        assert!(ws.reply(5).contains("is not listed"));
+
+        // The fetch answers from its own thread: a call sent after it is
+        // answered first.
+        ws.call(6, "firmwareFetch", "{\"model\":\"coldcard-mk3\",\"source\":0,\"file\":\"synthetic.dfu\",\"bootloader\":true}");
+        ws.call(7, "version", "{}");
+        let first = loop {
+            let (op, p) = ws.recv();
+            if op == 1 {
+                break String::from_utf8(p).unwrap();
+            }
+        };
+        assert!(first.starts_with("{\"id\":7,"), "{first}");
+        let f = ws.reply(6);
+        assert!(fake.asked_boot.load(Ordering::Relaxed));
+        assert!(
+            f.contains("\"name\":\"Coldcard Mk3 1.0 (factory)\"")
+                && f.contains(&format!("\"size\":{}", synthetic_mk3().len()))
+                && f.contains("\"verified\":true")
+                && f.contains("\"boot\":{\"file\":\"boot.bin\",\"size\":3}")
+                && f.contains("\"report\":{\"format\":\"dfuse\""),
+            "{f}"
+        );
+
+        // Staged for its own model only; then it is opened (with the boot
+        // code the fake gave: whether the board takes it is the board's
+        // answer, as for `open {boot}`).
+        ws.call(8, "open", "{\"model\":\"coldcard-mk4\",\"staged\":true}");
+        assert!(ws.reply(8).contains("the staged image is for coldcard-mk3"));
+        ws.call(9, "open", "{\"model\":\"coldcard-mk3\",\"staged\":true}");
+        let o = ws.reply(9);
+        assert!(o.starts_with("{\"id\":9,\"ok\":{"), "{o}");
+        // Taken: a second open has nothing.
+        ws.call(10, "open", "{\"model\":\"coldcard-mk3\",\"staged\":true}");
+        assert!(ws.reply(10).contains("no staged image"));
+    }
+
+    #[test]
+    fn without_firmware_the_page_fetches_itself() {
+        let addr = start(PathBuf::from("/nonexistent"));
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+        ws.call(1, "firmwareList", "{\"model\":\"coldcard-mk3\"}");
+        assert!(ws.reply(1).contains("this server fetches no firmware"));
+    }
+
+    /// `wltemu serve --cache DIR`: the page's firmware comes from the same
+    /// cache and fetcher as `wltemu fw`. Offline: a fresh CatCard list and
+    /// its image are in the cache already, and the network is a dead proxy.
+    #[cfg(unix)]
+    #[test]
+    fn the_binary_serves_its_firmware_cache() {
+        use std::process::{Command, Stdio};
+        let hex = |b: &[u8]| -> String { b.iter().map(|x| format!("{x:02x}")).collect() };
+        let dir = std::env::temp_dir().join(format!("wltemu-serve-fw-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let img = synthetic_mk3();
+        let sha = hex(&purecrypto::hash::sha256(&img));
+        let file = "catcard-mk3-9.9.9.dfu";
+        let list = format!(
+            "[{{\"tag_name\":\"v9.9.9\",\"draft\":false,\"prerelease\":false,\"published_at\":\"2026-12-06T00:00:00Z\",\"assets\":[{{\"name\":\"{file}\",\"digest\":\"sha256:{sha}\"}}]}}]"
+        );
+        std::fs::create_dir_all(dir.join("lists")).unwrap();
+        std::fs::create_dir_all(dir.join("files/catcard")).unwrap();
+        std::fs::write(dir.join("lists/github-TibaneLabs-catcard.json"), list).unwrap();
+        std::fs::write(dir.join("files/catcard").join(file), &img).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_wltemu"))
+            .args([
+                "serve",
+                "--listen",
+                "127.0.0.1:0",
+                "--web-dir",
+                "/nonexistent",
+            ])
+            .arg("--cache")
+            .arg(&dir)
+            .env("https_proxy", "http://127.0.0.1:1")
+            .env_remove("HTTPS_PROXY")
+            .env_remove("all_proxy")
+            .env_remove("ALL_PROXY")
+            .env_remove("no_proxy")
+            .env_remove("NO_PROXY")
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = BufReader::new(child.stderr.take().unwrap());
+        let addr = loop {
+            let mut l = String::new();
+            assert!(err.read_line(&mut l).unwrap() > 0, "the server exited");
+            if let Some(a) = l.trim().strip_prefix("wltemu serving http://") {
+                break a.trim_end_matches('/').to_string();
+            }
+        };
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+        ws.call(1, "firmwareList", "{\"model\":\"coldcard-mk3\"}");
+        let l = ws.reply(1);
+        // Coinkite's list needs the network; CatCard's is cached.
+        assert!(l.contains("\"ok\":[{\"error\":"), "{l}");
+        assert!(
+            l.contains(&format!(
+                "{{\"versions\":[{{\"file\":\"{file}\",\"label\":\"9.9.9\",\"date\":\"2026-12-06\",\"sha256\":\"{sha}\""
+            )),
+            "{l}"
+        );
+        let fetch = format!("{{\"model\":\"coldcard-mk3\",\"source\":1,\"file\":\"{file}\"}}");
+        ws.call(2, "firmwareFetch", &fetch);
+        let f = ws.reply(2);
+        assert!(
+            f.contains("\"verified\":true") && f.contains("\"boot\":null"),
+            "{f}"
+        );
+        ws.call(3, "open", "{\"model\":\"coldcard-mk3\",\"staged\":true}");
+        assert_eq!(ws.reply(3), "{\"id\":3,\"ok\":{\"ok\":true}}");
+        // A tampered cached copy is refused (and the refetch has no network).
+        std::fs::write(dir.join("files/catcard").join(file), b"evil").unwrap();
+        ws.call(4, "firmwareFetch", &fetch);
+        assert!(ws.reply(4).contains("\"error\":"));
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

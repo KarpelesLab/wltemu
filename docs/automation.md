@@ -48,7 +48,9 @@ Sources and trust are the web UI's (docs/firmware.md):
   purecrypto.
 - **GitHub releases** (CatCard, OneKey): the API's per-asset `digest`; bytes
   through `gh-release.tibane.net`. Assets without a digest are not offered.
-- **Trezor**: `releases.json`. No checksum is published, so these images are
+- **Trezor**: `releases.json`, from the `trezor/data` GitHub repository
+  first and data.trezor.io as the fallback (images and `bootloader auto`
+  too). No checksum is published, so these images are
   listed as **UNVERIFIED**. The SHA-256 of the first download is recorded
   beside the file, so a cached copy that changes later is still caught.
 
@@ -59,10 +61,14 @@ the images. **Every read of an image checks its SHA-256** against the trusted
 list (or the first-seen record); a mismatch discards the copy and downloads
 again, and a download that does not match is refused.
 
-HTTPS is purecrypto's TLS (certificates checked against its embedded roots)
-under a small HTTP/1.1 client of ours (`src/http.rs`, which honours
-`https_proxy`); see the `Cargo.toml` comment
-for why not a general HTTP crate.
+HTTPS is [rsurl](https://crates.io/crates/rsurl) (KarpelesLab; purecrypto's
+TLS, certificates checked against its embedded roots) behind `src/http.rs`:
+`https://` only, redirects included, and the proxy from the environment
+(`https_proxy`, `no_proxy`).
+
+`wltemu serve` lists and fetches firmware for the web UI with this same
+fetcher and cache (`--cache DIR`), so a page connected to it never reaches
+the internet itself (docs/firmware.md, *Through `wltemu serve`*).
 
 ## The driver: `wltemu::drive`
 
@@ -483,6 +489,8 @@ Requests, on the session's WebSocket (src/serve/session.rs has the rest):
 |---|---|---|
 | `scenarios` | | `[{path, title, model, image, font, bootloader, steps, hostSteps, error}]` (`drive::library::Listing`); `title` is the file's first comment line, `hostSteps` whether it has `host`/`bridge` steps (which only a server can run), `error` why it does not parse |
 | `bootloaderAuto` | `{model, note}` | the file of Trezor's data tree (`bootloader/t2t1/bootloader-t2t1-2.1.16.bin`) that `bootloader auto` means for a release whose listing note is `note` (`firmware::sources::trezor_bootloader_auto`); the device view uses it to boot a Model T release on its stock bootloader |
+| `firmwareList` | `{model}` | one entry per source of the model's catalog `firmware`: `{versions: [{file, label, date, sha256, note}], warnings}` or `{error}` (`src/serve/firmware.rs`; the `wltemu fw` fetcher and cache) |
+| `firmwareFetch` | `{model, source, file, bootloader?}` | the listed image, downloaded into the cache (or read from it) and checked; with `bootloader`, also its stock bootloader. `{name, label, file, size, sha256, verified, note, boot, report}`; the bytes stay staged on the server for `open {model, staged: true}` |
 | `scenario` | `{path}` | its text |
 | `runScenario` | `{path, image?, upload?, seed?, speed?}` | `{run: <id>}`. `image`: `"fw:<version>[:factory]"` instead of the scenario's; `upload: true`: the binary message sent just before is the image; `seed`: a decimal string (u64) replacing the scenario's `seed`; `speed`: virtual seconds per wall second, 0 (default) = as fast as the host goes. One run per session at a time; it closes the interactive wallet |
 | `stopScenario` | | `null`; the run ends within 10 ms of virtual time (or before its next step) with `done`, its current step failed as `stopped: by the front end` |

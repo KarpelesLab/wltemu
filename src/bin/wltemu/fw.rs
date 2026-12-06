@@ -31,6 +31,7 @@ use std::time::{Duration, SystemTime};
 use purecrypto::hash::sha256;
 use wltemu::catalog::{self, FirmwareSource, Model};
 use wltemu::firmware::sources;
+use wltemu::serve::firmware::{Fetched, Listed, Published};
 
 use super::pgp;
 use wltemu::http;
@@ -141,7 +142,10 @@ impl Cache {
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let dir = path.parent().ok_or("bad cache path")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    // Unique per writer: `wltemu serve` fetches on several threads at once.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp{}-{n}", std::process::id()));
     std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
@@ -463,6 +467,59 @@ pub fn bootloader_auto(
     };
     let (_, b) = fetch(cache, &e)?;
     Ok((e, b))
+}
+
+/// `wltemu serve`'s published firmware ([`wltemu::serve::firmware`]): this
+/// fetcher and its cache, exactly as `wltemu fw` uses them.
+impl wltemu::serve::Firmware for Cache {
+    fn list(&self, model: &'static Model, source: usize) -> Result<Listed, String> {
+        let src = model.firmware.get(source).ok_or("no such source")?;
+        let mut warnings = Vec::new();
+        let versions = list_source(self, model, src, &mut warnings)?
+            .into_iter()
+            .map(|e| Published {
+                label: e.label(),
+                file: e.file,
+                date: e.date,
+                sha256: e.sha256,
+                note: e.note,
+            })
+            .collect();
+        Ok(Listed { versions, warnings })
+    }
+
+    fn fetch(
+        &self,
+        model: &'static Model,
+        source: usize,
+        file: &str,
+        bootloader: bool,
+    ) -> Result<Fetched, String> {
+        let src = model.firmware.get(source).ok_or("no such source")?;
+        let mut warn = Vec::new();
+        let list = list_source(self, model, src, &mut warn)?;
+        // Only a listed file: the name never becomes a path or URL of its own.
+        let e = list
+            .iter()
+            .find(|e| e.file == file)
+            .ok_or_else(|| format!("{}: {file:?} is not listed", model.id))?;
+        let (_, bytes) = fetch(self, e)?;
+        let boot = if bootloader {
+            let (b, bb) = bootloader_auto(self, model, e)?;
+            Some((b.file, bb))
+        } else {
+            None
+        };
+        Ok(Fetched {
+            label: e.label(),
+            file: e.file.clone(),
+            sha256: hex(&sha256(&bytes)),
+            verified: e.sha256.is_some(),
+            note: e.note.clone(),
+            bytes,
+            boot,
+        })
+    }
 }
 
 fn model_arg(id: &str) -> Result<&'static Model, String> {

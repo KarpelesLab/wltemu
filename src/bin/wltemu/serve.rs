@@ -142,7 +142,7 @@ pub fn main(mut args: Vec<String>) -> ExitCode {
     let lib: Option<Arc<dyn Scenarios>> = match dir {
         Some(d) if d.is_dir() => {
             eprintln!("scenarios from {}", d.display());
-            Some(Arc::new(DirScenarios::new(&d, cache)))
+            Some(Arc::new(DirScenarios::new(&d, cache.clone())))
         }
         Some(d) => {
             eprintln!("{}: not a directory", d.display());
@@ -150,6 +150,9 @@ pub fn main(mut args: Vec<String>) -> ExitCode {
         }
         None => None,
     };
+    // The page's published firmware comes through this same cache and
+    // fetcher (`wltemu fw`), so the browser need not reach the internet.
+    let firmware: Arc<dyn wltemu::serve::Firmware> = Arc::new(cache);
     let rest: Vec<&str> = args.iter().map(String::as_str).collect();
-    wltemu::serve::main(&rest, lib)
+    wltemu::serve::main(&rest, lib, Some(firmware))
 }

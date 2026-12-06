@@ -20,6 +20,14 @@
 //! asks `wltemu_scenario` the same).
 //! Without an `id`, a call gets no answer (inputs are sent that way).
 //!
+//! Published firmware ([`super::firmware`]): `firmwareList {model}` and
+//! `firmwareFetch {model, source, file, bootloader?}` list and download
+//! (into the server's firmware cache, checked as `wltemu fw` checks) what
+//! the model's catalog sources publish; a fetched image is staged here, and
+//! `open {model, staged: true}` boots it (with its bootloader, if one was
+//! fetched) instead of a binary message. Both answer from a thread of their
+//! own, so other calls are answered meanwhile.
+//!
 //! Scenario runs ([`super::run`]): `scenarios` (the list), `scenario {path}`
 //! (its text), `runScenario {path, image?, upload?, seed?, speed?}` and
 //! `stopScenario`; while one runs it owns the session's screen, and its
@@ -60,6 +68,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 use super::Config;
+use super::firmware;
 use super::run::{self, ImageChoice, RunMsg, RunRequest};
 use super::value::{self, Value};
 use super::ws::{self, Message};
@@ -84,6 +93,24 @@ pub(super) enum Event {
     Msg(Message),
     Ping(Vec<u8>),
     Run(RunMsg),
+    /// A firmware call done on its thread: the answer for request `id`, and
+    /// what to stage for `open {staged: true}`.
+    Firmware {
+        id: Value,
+        reply: Result<String, String>,
+        staged: Option<Staged>,
+    },
+}
+
+/// What a firmware call's thread ends with: the answer, and what to stage.
+type FirmwareDone = (Result<String, String>, Option<Staged>);
+
+/// A fetched image waiting for `open {model, staged: true}`.
+#[derive(Debug)]
+pub(super) struct Staged {
+    model: String,
+    image: Vec<u8>,
+    boot: Option<Vec<u8>>,
 }
 
 struct Session {
@@ -97,6 +124,8 @@ struct Session {
     bridge: Option<Box<dyn crate::bridge::Bridge>>,
     /// The binary message waiting for the call that uses it.
     bytes: Option<Vec<u8>>,
+    /// The last image `firmwareFetch` got, waiting for `open {staged}`.
+    staged: Option<Staged>,
     paused: bool,
     /// Virtual seconds per wall second; 0 = unpaced.
     factor: f64,
@@ -149,6 +178,7 @@ pub(super) fn run(
         wire_sent: 0,
         bridge: None,
         bytes: None,
+        staged: None,
         paused: false,
         factor: 1.0,
         base_wall: now,
@@ -206,6 +236,12 @@ impl Session {
                 Some(Event::Msg(Message::Binary(b))) => self.bytes = Some(b),
                 Some(Event::Msg(Message::Text(t))) => self.request(&t)?,
                 Some(Event::Run(m)) => self.run_msg(m)?,
+                Some(Event::Firmware { id, reply, staged }) => {
+                    if staged.is_some() {
+                        self.staged = staged;
+                    }
+                    self.reply(&id, reply)?;
+                }
                 None if self.running() && self.ahead().is_none() => self.step()?,
                 None => {}
             }
@@ -375,6 +411,21 @@ impl Session {
                     })
             }
             "inspect" => Ok(json::image_report(&self.bytes.take().unwrap_or_default())),
+            "firmwareList" | "firmwareFetch" => return self.firmware(call, &id, args),
+            "open" if args.get("staged").truthy() => {
+                let model = args.get("model").str().unwrap_or("");
+                match self.staged.take() {
+                    Some(st) if st.model == model => {
+                        Ok(self.open(model, &st.image, st.boot.as_deref()))
+                    }
+                    Some(st) => {
+                        let e = format!("the staged image is for {}, not {model}", st.model);
+                        self.staged = Some(st);
+                        Err(e)
+                    }
+                    None => Err("no staged image: firmwareFetch one first".into()),
+                }
+            }
             "open" => {
                 let mut img = self.bytes.take().unwrap_or_default();
                 // `boot: n`: the binary message is n bytes of boot code (a
@@ -390,35 +441,7 @@ impl Session {
                     }
                     None => None,
                 };
-                // The screen is the wallet's now: a run still going stops,
-                // and its frames are dropped.
-                if let Some(h) = self.run.take() {
-                    h.stop();
-                }
-                self.wallet = None;
-                self.bridge = None;
-                match crate::wallet::open_with(
-                    args.get("model").str().unwrap_or(""),
-                    &img,
-                    boot.as_deref(),
-                ) {
-                    Ok(w) => {
-                        self.wallet = Some(Driver::new(w));
-                        self.wire_sent = 0;
-                        self.paused = false;
-                        self.virt = 0;
-                        self.status_virt = 0;
-                        self.sent_gen = None;
-                        self.repace();
-                        Ok(String::from("{\"ok\":true}"))
-                    }
-                    Err(e) => {
-                        let mut o = String::from("{\"error\":");
-                        json::string(&mut o, &format!("{e}"));
-                        o.push('}');
-                        Ok(o)
-                    }
-                }
+                Ok(self.open(args.get("model").str().unwrap_or(""), &img, boot.as_deref()))
             }
             "close" => {
                 self.wallet = None;
@@ -529,6 +552,85 @@ impl Session {
         } else if matches!(call, "pause" | "close") {
             self.push_status()?;
         }
+        Ok(())
+    }
+
+    /// Boot `img` (on `boot`, if given) on `model`: `open`'s answer,
+    /// `{"ok":true}` or `{"error":"..."}`.
+    fn open(&mut self, model: &str, img: &[u8], boot: Option<&[u8]>) -> String {
+        // The screen is the wallet's now: a run still going stops, and its
+        // frames are dropped.
+        if let Some(h) = self.run.take() {
+            h.stop();
+        }
+        self.wallet = None;
+        self.bridge = None;
+        match crate::wallet::open_with(model, img, boot) {
+            Ok(w) => {
+                self.wallet = Some(Driver::new(w));
+                self.wire_sent = 0;
+                self.paused = false;
+                self.virt = 0;
+                self.status_virt = 0;
+                self.sent_gen = None;
+                self.repace();
+                String::from("{\"ok\":true}")
+            }
+            Err(e) => {
+                let mut o = String::from("{\"error\":");
+                json::string(&mut o, &format!("{e}"));
+                o.push('}');
+                o
+            }
+        }
+    }
+
+    /// `firmwareList {model}`, `firmwareFetch {model, source, file,
+    /// bootloader?}`: done on a thread of their own, answered as
+    /// [`Event::Firmware`] when they finish.
+    fn firmware(&mut self, call: &str, id: &Value, args: &Value) -> io::Result<()> {
+        let Some(fw) = self.cfg.firmware.clone() else {
+            return self.reply(
+                id,
+                Err("this server fetches no firmware; the page fetches it itself".into()),
+            );
+        };
+        let name = args.get("model").str().unwrap_or("");
+        let Some(model) = crate::catalog::model(name) else {
+            return self.reply(id, Err(format!("{name}: unknown model")));
+        };
+        let job: Box<dyn FnOnce() -> FirmwareDone + Send> = if call == "firmwareList" {
+            Box::new(move || (Ok(firmware::list_json(&*fw, model)), None))
+        } else {
+            let source = match args.get("source").num() {
+                Some(n) if n >= 0.0 && (n as usize) < model.firmware.len() => n as usize,
+                _ => return self.reply(id, Err("source: not one of the model's".into())),
+            };
+            let Some(file) = args.get("file").str().filter(|f| !f.is_empty()) else {
+                return self.reply(id, Err("file: missing".into()));
+            };
+            let file = file.to_string();
+            let boot = args.get("bootloader").truthy();
+            Box::new(move || match fw.fetch(model, source, &file, boot) {
+                Ok(f) => {
+                    let reply = firmware::fetched_json(model, &f);
+                    let staged = Staged {
+                        model: model.id.into(),
+                        image: f.bytes,
+                        boot: f.boot.map(|(_, b)| b),
+                    };
+                    (Ok(reply), Some(staged))
+                }
+                Err(e) => (Err(e), None),
+            })
+        };
+        let tx = self.tx.clone();
+        let id = id.clone();
+        std::thread::spawn(move || {
+            let (reply, staged) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                .unwrap_or_else(|_| (Err("the firmware fetch panicked".into()), None));
+            let _ = tx.send(Event::Firmware { id, reply, staged });
+        });
         Ok(())
     }
 

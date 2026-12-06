@@ -6,23 +6,54 @@ const props = defineProps({ model: Object, backend: Object, onImage: Function })
 const emit = defineEmits(["log"]);
 
 // One list per firmware source the model has (vendor first, then e.g. CatCard).
-const sources = ref(props.model.firmware.map((src) => ({ src, title: sourceLabel(src), versions: [], error: "", loading: true })));
+// `remote`: listed, and fetched on demand, by the local server
+// (`wltemu serve`, src/serve/firmware.rs) rather than by this page.
+const sources = ref(
+  props.model.firmware.map((src, index) => ({ src, index, title: sourceLabel(src), versions: [], error: "", loading: true, remote: false })),
+);
 const busy = ref("");
 const report = ref(null);
 const dragging = ref(false);
 
+/**
+ * The server's lists, when connected to one that fetches firmware: true if
+ * it answered (a source that failed there shows its error). Otherwise the
+ * page fetches for itself.
+ */
+async function serverLists() {
+  if (!props.backend?.firmwareList) return false;
+  let lists;
+  try {
+    lists = await props.backend.firmwareList(props.model.id);
+  } catch (e) {
+    emit("log", `the server does not fetch firmware (${e.message}); fetching in the browser`, "warn");
+    return false;
+  }
+  sources.value.forEach((s, i) => {
+    const l = lists[i] ?? { error: "the server listed nothing" };
+    s.remote = true;
+    s.error = l.error ?? "";
+    s.versions = (l.versions ?? []).map((v) => ({ ...v, url: `server:${i}/${v.file}` }));
+    for (const w of l.warnings ?? []) emit("log", `${s.title}: ${w}`, "warn");
+    s.loading = false;
+  });
+  return true;
+}
+
 onMounted(async () => {
-  await Promise.all(
-    sources.value.map(async (s) => {
-      try {
-        s.versions = await listVersions(props.model, s.src);
-      } catch (e) {
-        s.error = e.message;
-      } finally {
-        s.loading = false;
-      }
-    }),
-  );
+  if (!(await serverLists())) {
+    await Promise.all(
+      sources.value.map(async (s) => {
+        try {
+          s.versions = await listVersions(props.model, s.src);
+        } catch (e) {
+          s.error = e.message;
+        } finally {
+          s.loading = false;
+        }
+      }),
+    );
+  }
   // `?version=4.1.9` boots that published version (the first source that has
   // it, so the vendor's own before CatCard), so a link can open a running
   // device. Only listed, checksummed versions: never an arbitrary URL.
@@ -42,13 +73,23 @@ async function use(name, bytes, boot) {
 async function fetchVersion(s, v) {
   const title = s.title;
   busy.value = v.url;
+  // A release that needs its stock bootloader boots on the one its manifest
+  // names, as a scenario's `bootloader auto` does.
+  const needsBoot = STOCK_BOOTLOADER.has(props.model.id) && s.src.source === "trezor-data";
   try {
+    if (s.remote) {
+      // The server downloads into its cache, checks, and keeps the bytes for
+      // `openStaged`: nothing travels through this page.
+      const r = await props.backend.firmwareFetch(props.model.id, s.index, v.file, needsBoot);
+      emit("log", `${title} ${r.label}${r.note ? ` (${r.note})` : ""}: ${r.verified ? "SHA-256 verified" : "no published checksum, unverified"} (fetched by the server)`, r.verified ? "info" : "warn");
+      if (r.boot) emit("log", `${r.boot.file}: the bootloader ${r.label} names (unverified: no published checksum)`, "warn");
+      report.value = (await props.onImage({ name: `${title} ${r.label}`, staged: r })) ?? null;
+      return;
+    }
     const bytes = await download(v);
     emit("log", `${title} ${v.label}${v.note ? ` (${v.note})` : ""}: ${v.sha256 ? "SHA-256 verified" : "no published checksum, unverified"}`, v.sha256 ? "info" : "warn");
-    // A release that needs its stock bootloader boots on the one its
-    // manifest names, as a scenario's `bootloader auto` does.
     let boot;
-    if (STOCK_BOOTLOADER.has(props.model.id) && s.src.source === "trezor-data" && props.backend?.bootloaderAuto) {
+    if (needsBoot && props.backend?.bootloaderAuto) {
       const f = trezorDataFile(await props.backend.bootloaderAuto(props.model.id, v.note));
       boot = await download(f);
       emit("log", `${f.label}: the bootloader ${v.label} names (unverified: no published checksum)`, "warn");

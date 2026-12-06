@@ -282,6 +282,29 @@ export class WsBackend {
     return this.#call("open", { model: modelId, boot: boot.length }, both);
   }
 
+  // -- published firmware, fetched by the server (src/serve/firmware.rs) ----
+  //
+  // The server downloads into its firmware cache with `wltemu fw`'s checks,
+  // so the browser never reaches the internet; the bytes stay there, staged
+  // for `openStaged`. A server started without it answers with an error, and
+  // the page fetches for itself.
+
+  /**
+   * One entry per source of the model's catalog `firmware`, in order:
+   * `{versions: [{file, label, date, sha256|null, note}], warnings}` or `{error}`.
+   */
+  firmwareList(modelId) { return this.#call("firmwareList", { model: modelId }); }
+  /**
+   * Fetch (or take from the cache) and check one listed image, and with
+   * `bootloader` the stock bootloader its listing names; stage them:
+   * `{name, label, file, size, sha256, verified, note, boot, report}`.
+   */
+  firmwareFetch(modelId, source, file, bootloader = false) {
+    return this.#call("firmwareFetch", { model: modelId, source, file, bootloader });
+  }
+  /** Boot what `firmwareFetch` staged, as `open` answers. */
+  openStaged(modelId) { return this.#call("open", { model: modelId, staged: true }); }
+
   close() {
     this.#frame = null;
     this.#send("close");
