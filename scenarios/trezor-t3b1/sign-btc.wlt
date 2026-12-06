@@ -33,6 +33,21 @@ png     sign-btc-total.png
 hold    right                   # HOLD TO CONFIRM
 run     3s
 release right
+settle  300ms within 10s
+# 2.12 confirms with both buttons (CONFIRM in the middle) and has the fee
+# rate on the right ("FEE INFO ... sat/vB"): back, then both.
+repeat  1
+  break if trezor received TxRequest
+  break if not screen ~ "sat/vB"
+  png     sign-btc-fee-info.png
+  press   left
+  settle  300ms within 10s
+  hold    left
+  hold    right
+  run     200ms
+  release left
+  release right
+end
 trezor  expect TxRequest request_type=TXFINISHED within 60s
 capture TX trezor signed_tx
 btc     tx $TX spends $IN 100000 pays $TO 90000
