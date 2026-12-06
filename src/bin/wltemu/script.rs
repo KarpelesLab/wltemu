@@ -171,14 +171,17 @@ pub fn bootloader(
 #[derive(Clone)]
 pub struct PrefixDir {
     pub dir: PathBuf,
-    /// Called after a state is kept (the matrix starts the scenarios that
-    /// share the prefix then).
-    pub on_save: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Called once a state is kept or found (the matrix starts the
+    /// scenarios that share the prefix then).
+    pub on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl PrefixDir {
     pub fn new(dir: PathBuf) -> PrefixDir {
-        PrefixDir { dir, on_save: None }
+        PrefixDir {
+            dir,
+            on_ready: None,
+        }
     }
 
     fn path(&self, key: &str) -> PathBuf {
@@ -207,6 +210,8 @@ pub struct DirHost {
     pub cwd: PathBuf,
     /// The prefix cache, if one is kept.
     pub prefix: Option<PrefixDir>,
+    /// Whether a prefix state was found in it for this run.
+    pub prefix_hit: bool,
     procs: HashMap<String, Proc>,
 }
 
@@ -226,6 +231,7 @@ impl DirHost {
             echo,
             cwd,
             prefix: None,
+            prefix_hit: false,
             procs: HashMap::new(),
         }
     }
@@ -410,7 +416,13 @@ impl Host for DirHost {
     }
 
     fn prefix_load(&mut self, key: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.prefix.as_ref()?.path(key)).ok()
+        let p = self.prefix.as_ref()?;
+        let b = std::fs::read(p.path(key)).ok()?;
+        self.prefix_hit = true;
+        if let Some(f) = &p.on_ready {
+            f();
+        }
+        Some(b)
     }
 
     fn prefix_save(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
@@ -429,7 +441,7 @@ impl Host for DirHost {
         if self.echo {
             eprintln!("  prefix state: {}", path.display());
         }
-        if let Some(f) = &p.on_save {
+        if let Some(f) = &p.on_ready {
             f();
         }
         Ok(())
@@ -590,6 +602,10 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     )?;
     if profile {
         print_mmio();
+    }
+    // A failure before the first step (the `state` it starts from).
+    if let Some(f) = o.failure().filter(|f| f.line == 0) {
+        eprintln!("  FAIL  {}", f.error.as_deref().unwrap_or(""));
     }
     // The last screen, as the matrix keeps it: what a failure looked like.
     let _ = host.save("final.png", &o.final_png);
