@@ -1,0 +1,65 @@
+  # Trezor Safe 3 rev. A (T2B1): the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32f427` machine (the STM32F427VIT6) by
+  # src/board. Every name not declared here (gpioe, spi4, gnd, seed...) is
+  # the MCU file's. The MCU file's ST7789V on the FMC stays, unused: nothing
+  # here drives the FMC, and the panel captured is this file's OLED (the last
+  # one built).
+  #
+  # Sources: black-box observation of the published firmware 2.13.1 and
+  # bootloader 2.1.18 running here (the GPIO, SPI, I2C and RCC registers they
+  # leave programmed, read with WLTEMU_PEEK, and what they draw;
+  # docs/wallets/trezor.md, *Safe 3 rev. A*); ST RM0090 and the STM32F427
+  # datasheet's alternate-function table; Solomon's SSD1306 datasheet;
+  # Infineon's OPTIGA Trust M documents (rsemu's model). Facts inferred
+  # rather than read off a schematic carry [?].
+  #
+  # Not here: PD9 (an output the firmware drives once it brings the OPTIGA
+  # up: its reset or supply [?]), PC6 (AF3, TIM8_CH1, with TIM8 clocked: a
+  # PWM, function unknown [?]).
+
+  # -- the display: a 128x64 OLED on SPI4 -------------------------------------
+  #
+  # SPI4 on PE2 (SCK) and PE6 (MOSI), AF5 (GPIOE AFRL = 05000500), master
+  # (SPI4_CR1 = 0x15C while idle); PE4 an output, the select [?]; PD0 and PD1
+  # outputs: D/C and RESET [?]. With PD0 as D/C, the bootloader's and the
+  # firmware's screens read right with the SSD1306 command set and the default
+  # mounting. The controller is SSD1306-class [?]: the command set fits, the
+  # part is not read off a board.
+  object oled "solomon.ssd1306" {
+    variant   = "ssd1306"
+    interface = "spi4"
+    width     = 128
+    height    = 64
+  }
+  wire spi4.sck  -> oled.sck
+  wire spi4.mosi -> oled.mosi
+  wire gpioe.p4  -> oled.cs  { pull = "up" }
+  wire gpiod.p0  -> oled.dc
+  wire gpiod.p1  -> oled.res { pull = "up" }
+
+  # -- the secure element: an OPTIGA Trust M at 0x30 on I2C2 ----------------
+  #
+  # I2C2 on PB10 (SCL) and PB11 (SDA), AF4, open drain (GPIOB AFRH =
+  # 00004400, OTYPER bits 10/11): the only I2C the firmware sets up; with
+  # nothing there it stops on "Cannot initialize optiga", with rsemu's model
+  # it goes on. The MCU file's I2C link is made transactional for it
+  # (src/wallet/trezor/t2b1.rs), so the board's tap sits on the named bus.
+  object optiga "infineon.optiga" { bus = "i2c2", seed = seed }
+
+  # -- buttons: two switches to ground [?], on PC10 and PE15, read with the
+  # MCU's own pull-ups (GPIOC PUPDR bit 20, GPIOE PUPDR bit 30). With the two
+  # pins left floating the bootloader stays in its own menu ("CONNECT"), as
+  # when a button is held at power-on; pulled up, it starts the firmware.
+  # Which is left and which right: right moves on in every screen of the
+  # scenarios, as on the Safe 3 rev. B. A 1x2 keypad.matrix whose one row is
+  # the ground rail.
+  object buttons "keypad.matrix" {
+    rows   = 1
+    cols   = 2
+    diodes = false
+    layout = "left,right"
+  }
+  wire gnd          -> buttons.row0
+  wire buttons.col0 -> gpioc.in10 { pull = "up" }
+  wire buttons.col1 -> gpioe.in15 { pull = "up" }

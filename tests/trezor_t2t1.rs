@@ -158,3 +158,89 @@ fn a_release_is_driven_over_usb_and_touch() {
     }
     assert_eq!(reply(w.as_mut(), 3000), Some(3), "Failure (cancelled)");
 }
+
+// ---- the Safe 3 rev. A (T2B1): the Model T's F4 and flash layout, the
+// Safe 3's face ----------------------------------------------------------
+
+/// [`image`] retagged for the Safe 3 rev. A.
+fn image_t2b1(code: &[u8]) -> Vec<u8> {
+    let mut f = image(code);
+    f[0x200 + 24..0x200 + 28].copy_from_slice(b"T2B1");
+    f
+}
+
+/// A vector table at 0x08040600 with its SP in CCM RAM, as the published
+/// images have it, a `b .` at 0x08040640, every exception a `bx lr`.
+fn looping_f4() -> Vec<u8> {
+    let mut code = vec![0u8; 0x44];
+    code[0..4].copy_from_slice(&0x1000_2800u32.to_le_bytes());
+    code[4..8].copy_from_slice(&0x0804_0641u32.to_le_bytes());
+    for v in 2..16 {
+        code[v * 4..v * 4 + 4].copy_from_slice(&0x0804_0643u32.to_le_bytes());
+    }
+    code[0x40..0x44].copy_from_slice(&[0xfe, 0xe7, 0x70, 0x47]);
+    code
+}
+
+#[test]
+fn the_safe_3_rev_a_hands_over_to_the_firmware() {
+    let mut w = open("trezor-t2b1", &image_t2b1(&looping_f4())).expect("board builds");
+    w.run_for(2_000_000).expect("runs");
+    let d = w.diag();
+    assert!(d.contains("pc=0x08040640"), "{d}");
+    assert!(d.contains("vtor=0x08040600"), "{d}");
+    assert!(d.contains("boot=direct"), "{d}");
+    let f = w.frame();
+    assert_eq!((f.width, f.height), (128, 64));
+    w.input(InputEvent::Button {
+        index: 1,
+        down: true,
+    });
+    w.run_for(1_000_000).expect("runs with a button down");
+    // Two meters: the MCU's RNG and the OPTIGA's.
+    assert_eq!(w.entropy().len(), 2);
+}
+
+#[test]
+fn the_safe_3_rev_a_takes_only_its_own_bootloader() {
+    let mut bl = vec![0u8; 0x500];
+    bl[..4].copy_from_slice(b"TRZB");
+    bl[4..8].copy_from_slice(&0x400u32.to_le_bytes());
+    bl[24..28].copy_from_slice(b"T2T1");
+    let img = image_t2b1(&looping_f4());
+    assert!(open_with("trezor-t2b1", &img, Some(&bl)).is_err());
+    bl[24..28].copy_from_slice(b"T2B1");
+    let mut w = open_with("trezor-t2b1", &img, Some(&bl)).expect("its own is taken");
+    w.run_for(1_000_000).expect("runs");
+    assert!(w.diag().contains("vtor=0x08020400"), "{}", w.diag());
+    // And a Model T image is not a Safe 3's.
+    assert!(open("trezor-t2b1", &image(&looping_f4())).is_err());
+}
+
+/// A published Safe 3 rev. A release on its bootloader reaches its lock
+/// screen and USB, and answers `Initialize`. Runs only when
+/// `WLTEMU_T2B1_BIN` and `WLTEMU_T2B1_BOOTLOADER` name them.
+#[test]
+fn a_safe_3_rev_a_release_runs() {
+    let (Some(fw), Some(bl)) = (
+        std::env::var_os("WLTEMU_T2B1_BIN"),
+        std::env::var_os("WLTEMU_T2B1_BOOTLOADER"),
+    ) else {
+        return;
+    };
+    let img = std::fs::read(fw).unwrap();
+    let bl = std::fs::read(bl).unwrap();
+    let mut w = open_with("trezor-t2b1", &img, Some(&bl)).unwrap();
+    for _ in 0..60 {
+        w.run_for(100_000_000).unwrap();
+    }
+    let f = w.frame();
+    assert!(
+        f.rgba.chunks(4).any(|p| p[0] > 128),
+        "the screen is still blank: {}",
+        w.diag()
+    );
+    assert!(w.usb_ready(), "USB is not configured: {}", w.diag());
+    w.usb_send(&packet(0, &[])); // Initialize
+    assert_eq!(reply(w.as_mut(), 3000), Some(17), "Features: {}", w.diag());
+}

@@ -173,11 +173,17 @@ pub enum Boot {
 /// that is `T2T1` or zero (older ones). Established from the files
 /// `data.trezor.io/bootloader/t2t1/` serves (docs/firmware.md).
 pub fn bootloader(bytes: &[u8]) -> Option<(u32, [u8; 3])> {
+    bootloader_tagged(bytes, &[b"T2T1", &[0; 4]])
+}
+
+/// A bootloader for sector 5 of an F4 Trezor whose model tag (+24) is one
+/// of `tags`.
+pub(crate) fn bootloader_tagged(bytes: &[u8], tags: &[&[u8; 4]]) -> Option<(u32, [u8; 3])> {
     if !bytes.starts_with(TRZB) || bytes.len() > BOOTLOADER_MAX {
         return None;
     }
     let tag = bytes.get(24..28)?;
-    if tag != b"T2T1" && tag != [0; 4] {
+    if !tags.iter().any(|t| tag == t.as_slice()) {
         return None;
     }
     let hdr = u32::from_le_bytes(bytes.get(4..8)?.try_into().ok()?);
@@ -192,7 +198,7 @@ pub fn flash_image(img: &TrezorImage, bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The firmware placed in a blank array (both halves; see [`FIRMWARE_HIGH`]).
-fn firmware_flash(bytes: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn firmware_flash(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut flash = vec![0xFFu8; FLASH_SIZE];
     let (low, high) = bytes.split_at(bytes.len().min(FIRMWARE_LOW_LEN));
     boot::place(&mut flash, FLASH_BASE, FIRMWARE_BASE, low)?;

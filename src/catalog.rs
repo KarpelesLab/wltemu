@@ -497,26 +497,33 @@ pub static MODELS: &[Model] = &[
         name: "Trezor Safe 3 (rev. A)",
         internal: "T2B1",
         year: 2023,
+        // An F42x/F43x (CCM RAM, SPI4, OTG HS, 180 MHz programmed): the
+        // images run on rsemu's STM32F427 with the Model T's flash layout;
+        // the exact part is not read off a board (docs/wallets/trezor.md).
         mcu: Chip {
-            part: "STM32F4 [?]",
-            role: "Cortex-M4F",
+            part: "STM32F427 [?]",
+            role: "Cortex-M4F @ 180 MHz",
             trng: true,
         },
+        // Addressed at 0x30 on I2C2 (observed); the part is not confirmed.
         secure: &[Chip {
             part: "OPTIGA Trust M [?]",
             role: "PIN-gated secret, attestation",
             trng: true,
         }],
         other: &[],
+        // On SPI4, the SSD1306 command set (observed).
         display: Display {
-            controller: "OLED [?]",
+            controller: "SSD1306-class OLED [?]",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,
         },
         input: &[Input::Buttons(&["left", "right"])],
         firmware: &[FirmwareSource::TrezorData { slug: "t2b1" }],
-        status: Status::Planned,
+        // On its stock bootloader the firmware reaches its UI and USB, and
+        // the native scenarios run (docs/wallets/trezor.md).
+        status: Status::Runs,
     },
     Model {
         id: "trezor-t3b1",
