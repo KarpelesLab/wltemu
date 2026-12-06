@@ -75,5 +75,8 @@ wltemu glyphs learn ... ping.png --line 1 --text "ABCDEFGHIJKLM"
   half holds the same, inverted (docs/wallets/keepkey.md, *Open
   questions*). The scenario reads the left half.
 - `SignMessage` shows the message with its spaces as `\x20` (7.14.2).
-- Only 7.14.2 has been run end to end. 7.3.x to 7.14.x share bootloader
-  2.1.4; 6.1 to 7.2 run on 2.0.0 (not tried through these scenarios).
+- Run with `--image fw:<version>`: onboarding passes on 6.7.0, 7.2.1,
+  7.5.2, 7.10.0 and 7.14.2; restore on 6.7.0, 7.2.1 and 7.14.2 (6.x-7.2 on
+  bootloader 2.0.0, which `bootloader auto` picks). sign-btc on 6.7.0 and
+  7.2.1 signs but its screen check stops at "Send 0.0009 BTC to": those
+  releases draw the amount in a face the font has not learned yet.
