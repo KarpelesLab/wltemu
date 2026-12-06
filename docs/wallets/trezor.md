@@ -289,11 +289,17 @@ rebuilt, as the Model One's: the earlier one was lost with a worktree):
 |---|---|---|---|---|---|---|
 | 2.8.10, 2.9.4, 2.10.0, 2.11.1, 2.12.5, 2.13.1 | 2.1.8 / 2.1.16 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.6.4, 2.7.2 | 2.1.4 | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.3.6, 2.4.3, 2.5.3 | 2.1.0 | fail | **pass** | **pass** | **pass** | **pass** |
-| 2.1.8 | 2.1.0 | fail | **pass** | **pass** | **pass** | **pass** |
+| 2.3.6, 2.4.3, 2.5.3 | 2.1.0 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.1.8 | 2.1.0 | **pass** | **pass** | **pass** | **pass** | **pass** |
 
-2.5.3 joins 2.4.3 since rsemu 0.0.27 (`RAMCTRL.ENDIAN`, below). Onboarding
-before 2.6 is the old UI's animated backup pages (below), not the emulator.
+Re-run 2026-12-06 (later the same day) on 2.1.8, 2.3.6, 2.4.3, 2.5.3, 2.6.4,
+2.8.10 and 2.13.1: all five scenarios pass on all seven, onboarding before
+2.6 included. The glyph font had stopped reading most 2.6+ screens (the
+TFT's text is anti-aliased, so a letter is a slightly different bitmap from
+one screen to the next, and the exact-match reader only knows the screens
+it was taught on); the missing screens were learned again.
+
+2.5.3 joins 2.4.3 since rsemu 0.0.27 (`RAMCTRL.ENDIAN`, below).
 The passphrase scenario's pre-2.3 branch now keys on "Where do you want"
 (2.6.4 – 2.8.10 show "Please enter your passphrase." while they wait for
 the host, which the old condition took for the pre-2.3 question). On
@@ -319,9 +325,13 @@ What differs, and how the scenarios follow it (each a `repeat 1` /
   message the 2.13.1 schema lacks, wire id 77 with 64 bytes, and waits
   until the host answers wire id 78 (sent empty: `trezor send "#78"`, by
   analogy with the request/ack pairs 41/42 and 26/27); then the address.
-- **Onboarding before 2.6**: the backup shows "Recovery seed: Write down
-  these 12 words" with an animated "Swipe" hint, so the screen never
-  settles and the flow differs from 2.6+; not scripted yet.
+- **Onboarding before 2.6**: "New wallet created successfully!" (Skip /
+  Back up), a "Never make a digital copy" caution, then the 12 words on
+  four swiped pages (2, 4, 4, 2 words) under an animated "Swipe" hint that
+  never settles: the scenario waits for each page's first number instead
+  of `settle`; the last page holds "I wrote down all 12 words in order"
+  and its Hold to confirm. The check is "Check seed: Select word N of 12"
+  with three answers on grey buttons, then "Your backup is done".
 - **2.5.3** drew every screen with its colours wrong on rsemu 0.0.26,
   consistently with RGB565 pixels byte-swapped (the red cancel button
   blue, the green confirm button dark red: `0xF800` read as `0x00F8`,
@@ -611,8 +621,19 @@ provisions what it needs on it at first boot (above).
   fitted (Features says `sd_card_present: true`); the Safe 3's OLED
   controller part and its reset/supply pins; whether releases after 2.13.1
   need THP. Every `[?]` in their board files.
-- Safe 3 rev. A MCU part.
-- Safe 7 MCU part, display resolution, BLE part.
+- Safe 3 rev. A MCU part (inventory below: an STM32F4 with CCM RAM).
+- Safe 7 MCU part, display resolution, BLE part; its secure-monitor image.
+
+## Safe 3 rev. A (T2B1) and Safe 7 (T3W1): inventory (2026-12-06)
+
+No board yet. What the published 2.13.1 images show, read as data:
+
+| | Safe 3 rev. A (T2B1) | Safe 7 (T3W1) |
+|---|---|---|
+| image | `TRZV` + `TRZF` (code at +0x600), model tag `T2B1`, 1.5 MiB | `TRZV` + `TRZF`, then at +0x800 a `TSEC` image tagged `T3W1` (a secure monitor [?]) with its own `TRZV`/`TRZF` further on (+0x3094, +0x9DBEC); 2.3 MiB |
+| MCU | an **STM32F4 with CCM RAM** (initial SP `0x10002800`; RCC `0x40023800` and the flash interface `0x40023C00` among its literals; reset vector `0x08051655`, so the firmware runs from `0x0804xxxx` as on the Model T); F427/F429 like the Model T [?] | an **STM32U5-class** part: RCC at `0x46020C00` and its Secure alias `0x56020C00` among the most used literals, both Non-secure (`0x4xxxxxxx`) and Secure (`0x5xxxxxxx`) peripheral aliases; which U5 (the U5G with its larger SRAM and display blocks?) is not settled [?] |
+| bootloader | published: `bootloader-t2b1-2.1.16.bin`, `-2.1.18.bin` answer at data.trezor.io | `bootloader-t3w1-2.1.17.bin` (what the manifest names): 404, not published |
+| can it boot here | likely, as a Model T board variant: the F4 machine, the OLED (on SPI, as the Model One's? not established) and an OPTIGA on I2C [?]. Not attempted | not without a bootloader: direct boot would also have to stand in for the secure monitor's hand-off. TROPIC01 and BLE parts on top |
 
 ## Wire protocol
 

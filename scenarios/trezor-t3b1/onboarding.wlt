@@ -53,7 +53,7 @@ env     WORDS ""
 repeat  4
   settle  500ms within 30s
   png     words-$N.png
-  append  WORDS region 24 3 104 15 nospace
+  append  WORDS region 24 3 70 15 nospace     # left of 2.12's page dots
   append  WORDS region 24 18 104 15 nospace
   append  WORDS region 24 33 104 15 nospace
   press   right

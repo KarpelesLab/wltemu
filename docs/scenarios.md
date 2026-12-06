@@ -98,16 +98,26 @@ schema lacks; the scenarios follow both (`repeat 1` / `break if not ...`
 as an if). Results across releases: docs/wallets/trezor.md, *Model T
 scenarios*.
 
-## Trezor Safe 3 / 5 / 7
+## Trezor Safe 5 (T3T1) and Safe 3 rev. B (T3B1): runnable
 
-Not built (docs/wallets/trezor.md). Once boards exist: Safe 3 is driven like
-the T1 (two buttons, 128×64 OLED, words entered on the device by
-scrolling letters); Safe 5 and 7 like the T (touch). Newer firmware on the
-Safe family speaks THP (Trezor Host Protocol, encrypted and paired) over the
-same transport; trezorlib 0.20 does the host side, so the UDP bridge stays a
-cable, but pairing adds a step (a code shown on the device, typed on the
-host: a screen read and a `host send`). Each needs the OPTIGA Trust M model,
-the Safe 7 TROPIC01 too.
+`scenarios/trezor-t3t1/` and `scenarios/trezor-t3b1/` (READMEs there), the
+five scenarios of the Model T, native: wltemu is the host (`trezor` steps;
+2.13.1 speaks the plain wire protocol, no THP), each on its stock
+bootloader (`bootloader auto`), checked by wltemu's own BIP-39/32, script
+verification and secp256k1 (`btc` steps), offline.
+
+- **Safe 5**: touch, as the Model T, with the newer UI: "Tap to continue"
+  anywhere, the circle in the middle tapped or held to confirm; the 12
+  words one per page; restore on a multi-tap keyboard whose suggestion,
+  tapped, completes the word in a green box that takes a second tap.
+- **Safe 3**: two buttons: right moves on, both together take the middle
+  choice, right held confirms; the words three to a page; the backup check
+  and the restore on carousels (the letter carousel starts at a random
+  place for each letter and offers only letters that can come next): the
+  scenario steps right until the boxed item is the one wanted (`char`
+  gives a word's Nth letter).
+- **Safe 7**: no board (docs/wallets/trezor.md, inventory: its bootloader
+  is not published).
 
 ## Coldcard Mk3 / Mk4 / Mk5 / Q
 

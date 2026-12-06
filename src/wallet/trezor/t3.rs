@@ -81,6 +81,17 @@ const STUB_BASE: u32 = FLASH_BASE + SECRET_SIZE;
 /// The stub's room (up to the bootloader).
 const STUB_MAX: usize = (BOOTLOADER_BASE - STUB_BASE) as usize;
 
+/// What our boardloader stand-in leaves running: the RNG, clocked
+/// (`RCC_AHB2ENR1.RNGEN`, bit 18, RM0456) and enabled (`RNG_CR.RNGEN`, bit
+/// 2). Bootloader 2.1.10 (the Safe 3's for firmware 2.8.10–2.10.0) reads
+/// the RNG first thing without setting it up, spinning on `RNG_SR.DRDY`, so
+/// the boardloader must leave it so [?]; 2.1.16 and later set it up
+/// themselves, and this changes nothing for them.
+const HANDOFF: &[direct::Step] = &[
+    direct::Step::Word(0x4602_0c8c, 1 << 18),
+    direct::Step::Word(0x420c_0800, 1 << 2),
+];
+
 /// SECBOOTADD0 at the stub, as the option bytes of a provisioned device
 /// point it at the boardloader.
 const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
@@ -159,7 +170,7 @@ fn flash_image(bytes: &[u8], bootloader_image: Option<&[u8]>, vectors: u32) -> R
     if let Some(bl) = bootloader_image {
         boot::place(&mut flash, FLASH_BASE, BOOTLOADER_BASE, bl)?;
     }
-    let stub = direct::image(STUB_BASE, vectors, &[]);
+    let stub = direct::image(STUB_BASE, vectors, HANDOFF);
     debug_assert!(stub.len() <= STUB_MAX);
     boot::place(&mut flash, FLASH_BASE, STUB_BASE, &stub)?;
     Ok(flash)
