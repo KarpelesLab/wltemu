@@ -23,6 +23,7 @@ A source's asset `prefix` is a prefix, or a pattern with one `*`
 | Trezor | `data.trezor.io/firmware/<slug>/releases.json` | `data.trezor.io/firmware/<slug>/trezor-<slug>-<ver>.bin` | none published: shown as **unverified** |
 | Specter DIY | GitHub releases API, `cryptoadvance/specter-diy`, `initial_firmware_v*.bin` | `gh-release.tibane.net/...` | the asset's `digest` (only releases the API gives one for: 1.10.3, 1.10.5 as of 2026-12-06) |
 | BitBox02 / Nova | GitHub releases API, `BitBoxSwiss/bitbox02-firmware` (`firmware-bitbox02[nova]-*`, `firmware.v*`, `firmware-btc.v*`) | `gh-release.tibane.net/...` | the asset's `digest` (9.23.0 and later carry one) |
+| KeepKey | GitHub releases API, `keepkey/keepkey-firmware` (`v*` tags) | `gh-release.tibane.net/...`, GitHub's download host as the fallback | the asset's `digest` (2026 releases on); before that none: **unverified** |
 
 **Trezor fallback.** Trezor's own GitHub repository `trezor/data` carries the
 same `firmware/<slug>/releases.json` (identical for all six models, checked
@@ -180,6 +181,32 @@ and Safe 3 rev. B*).
 application (`thd89_app_*.enc*.bin`), encrypted. The image header's version
 field reads `2.99.99` in every release seen, so the version comes from the
 asset name.
+
+## KeepKey
+
+`keepkey/keepkey-firmware` releases (checked 2026-12-06): firmware under the
+`v<x.y.z>` tags as `firmware.keepkey.bin` (5.4 on), `keepkey_main.bin`
+(1.0.3 to 5.3), `keepkey.bin` (4.0.3), plus a bitcoin-only build in 7.14.3
+(`firmware.keepkey.bitcoin-only.bin`). Tags `bl_v*` carry bootloader
+updaters (`blupdater.bin`), `wl_*` white-label variants, and one
+`emulator-dylib-latest` an emulator library (not used). Only the 2026
+releases' assets have a GitHub `digest`; earlier ones are listed
+**unverified** and pinned at their first download, as Trezor's. 7.14.x
+releases also publish `HASHES.txt` (the SHA-256 of the file and of its
+payload after the 256-byte header). Listed under unique cache names,
+`keepkey-<version>[-btc].bin` (`firmware::sources::keepkey_release_entries`).
+
+**Boot code** (`bootloader auto`, `wltemu fw fetch ... --bootloader`;
+`firmware::sources::keepkey_boot`): no release image carries the bootstrap,
+variant or bootloader. KeepKey publishes its release build of bootloader
+2.1.4 with its bootstrap and variants in `keepkey/keepkey-diy`
+(`build_bl2.1.4_release/`, MIT), each with a SHA-256 in that directory's
+`build_bl2.1.4_release.sha256`; wltemu fetches them from a pinned commit
+and checks those digests. That `bootloader.bin` is byte for byte the
+bootloader `v7.3.2/blupdater.bin` carries. Bootloader 2.0.0 comes from
+`bl_v2.0.0/blupdater.bin` (no digest published; pinned at first download),
+which carries it. Firmware 7.3 and later gets 2.1.4, 6.1 to 7.2 (which refuse 2.1.4) 2.0.0; earlier
+releases need a 1.x bootloader and have no `auto` (docs/wallets/keepkey.md).
 
 ## CatCard
 

@@ -240,6 +240,65 @@ pub fn github_download_url(repo: &str, tag: &str, asset: &str) -> String {
     format!("https://github.com/{repo}/releases/download/{tag}/{asset}")
 }
 
+/// The KeepKey DIY repository (`keepkey/keepkey-diy`, MIT), at the commit
+/// whose files [`KEEPKEY_BOOT`] pins: KeepKey's own release build of
+/// bootloader 2.1.4 with its bootstrap and variants.
+pub const KEEPKEY_DIY_COMMIT: &str = "aa76a9e0a68e1fc727eabd4560df74cfaba40083";
+
+/// One file of the KeepKey boot code `bootloader auto` assembles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeepKeyBootFile {
+    /// Where it is downloaded.
+    pub url: &'static str,
+    /// The name it is cached under.
+    pub file: &'static str,
+    /// Its SHA-256. For the DIY files, the repository's own
+    /// `build_bl2.1.4_release.sha256`; for the `bl_v2.0.0` updater (whose
+    /// release carries no digest), the first download's, pinned here.
+    pub sha256: &'static str,
+}
+
+/// The boot code for a KeepKey firmware release: bootloader 2.1.4 (with the
+/// bootstrap and variant built with it) for 7.3 and later, bootloader 2.0.0
+/// (the one `bl_v2.0.0/blupdater.bin` carries, behind the same bootstrap and
+/// variant) for 6.1 to 7.2, which refuse 2.1.4 ("Unknown bootloader").
+/// `None` before 6.1, which need a 1.x bootloader
+/// (docs/wallets/keepkey.md). Concatenated in this order they are what
+/// `wallet::open_with` takes.
+pub fn keepkey_boot(version: &str) -> Option<[KeepKeyBootFile; 3]> {
+    const BOOTSTRAP: KeepKeyBootFile = KeepKeyBootFile {
+        url: "https://raw.githubusercontent.com/keepkey/keepkey-diy/aa76a9e0a68e1fc727eabd4560df74cfaba40083/build_bl2.1.4_release/bootstrap.bin",
+        file: "keepkey-bootstrap-bl2.1.4.bin",
+        sha256: "8e9b26d3f238a4c75835aaacf5b74e0a4bb8040bf9026b2c274b0f844180f768",
+    };
+    const VARIANT: KeepKeyBootFile = KeepKeyBootFile {
+        url: "https://raw.githubusercontent.com/keepkey/keepkey-diy/aa76a9e0a68e1fc727eabd4560df74cfaba40083/build_bl2.1.4_release/variant.keepkey.bin",
+        file: "keepkey-variant-keepkey.bin",
+        sha256: "b03f72ec9be230ca779e2f9d9cab24b49358d72234f99acc054293f52bb69b4c",
+    };
+    const BL_2_1_4: KeepKeyBootFile = KeepKeyBootFile {
+        url: "https://raw.githubusercontent.com/keepkey/keepkey-diy/aa76a9e0a68e1fc727eabd4560df74cfaba40083/build_bl2.1.4_release/bootloader.bin",
+        file: "keepkey-bootloader-2.1.4.bin",
+        sha256: "645c93cf5dd0fb06c4974ff29029a572ca1be93268eb7d16b47817242586c596",
+    };
+    const BL_2_0_0: KeepKeyBootFile = KeepKeyBootFile {
+        url: "https://github.com/keepkey/keepkey-firmware/releases/download/bl_v2.0.0/blupdater.bin",
+        file: "keepkey-blupdater-2.0.0.bin",
+        sha256: "d4e420756648d45ef804410f2a9e373c23bb88b0cf725ae04b6dcc68f0b9ed04",
+    };
+    let v: alloc::vec::Vec<u32> = version
+        .trim_start_matches('v')
+        .split('.')
+        .map(|p| p.parse().unwrap_or(0))
+        .collect();
+    let (major, minor) = (v.first().copied()?, v.get(1).copied().unwrap_or(0));
+    match (major, minor) {
+        (8.., _) | (7, 3..) => Some([BOOTSTRAP, BL_2_1_4, VARIANT]),
+        (7, _) | (6, 1..) => Some([BOOTSTRAP, BL_2_0_0, VARIANT]),
+        _ => None,
+    }
+}
+
 /// One firmware image of KeepKey's GitHub releases.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeepKeyRelease {
@@ -452,6 +511,12 @@ mod tests {
         assert_eq!(r[1].date, "2025-02-12");
         assert_eq!(r[1].digest, None);
         assert_eq!(r[2].asset, "keepkey_main.bin");
+        let bl = |v: &str| keepkey_boot(v).map(|f| f[1].file);
+        assert_eq!(bl("7.14.2"), Some("keepkey-bootloader-2.1.4.bin"));
+        assert_eq!(bl("7.3.2"), Some("keepkey-bootloader-2.1.4.bin"));
+        assert_eq!(bl("7.2.1"), Some("keepkey-blupdater-2.0.0.bin"));
+        assert_eq!(bl("6.1.0"), Some("keepkey-blupdater-2.0.0.bin"));
+        assert_eq!(bl("6.0.4"), None);
     }
 
     #[test]

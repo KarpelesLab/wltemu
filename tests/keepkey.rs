@@ -5,8 +5,8 @@
 //! behind a synthetic 256 KiB bootloader that loops too. Published images
 //! can be pointed at: `WLTEMU_KK_FW` (a `firmware.keepkey.bin` of
 //! `keepkey/keepkey-firmware`) and `WLTEMU_KK_BOOT` (the boot code: the
-//! bootstrap, bootloader and variant files concatenated, or what `wltemu fw
-//! fetch keepkey-k1-14 <version> --bootloader auto` saves).
+//! bootstrap, bootloader and variant files concatenated, or the `.boot` file
+//! `wltemu fw fetch keepkey-k1-14 <version> --bootloader` saves).
 
 #![cfg(feature = "keepkey")]
 

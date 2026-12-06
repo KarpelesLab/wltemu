@@ -60,7 +60,7 @@ first screen. USB is configured by then.
 
 Bootloader / firmware pairing: firmware that predates a bootloader refuses
 it with "Unknown bootloader. Contact support." (6.0.4 on 2.0.0 and 2.1.4;
-6.7.0 on 2.1.4), as the device does. 6.1.0 runs on 2.0.0, 7.x on 2.1.4.
+6.7.0, 7.0.3, 7.1.8 and 7.2.1 on 2.1.4), as the device does. 6.1.0 to 7.2.1 run on 2.0.0, 7.3.2 and later on 2.1.4.
 
 Holding the button through reset enters the bootloader's update mode
 ("FIRMWARE UPDATE MODE", its version and the device serial).

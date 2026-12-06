@@ -364,7 +364,7 @@ fn keepkey_list(cache: &Cache, repo: &str, warn: &mut Vec<String>) -> Result<Vec
                 source: "keepkey".into(),
                 url: sources::github_asset_url(repo, &r.tag, &r.asset),
                 mirrors: vec![sources::github_download_url(repo, &r.tag, &r.asset)],
-                file: r.asset,
+                file: r.file,
                 version: r.version,
                 factory: false,
                 date: r.date,
@@ -496,6 +496,9 @@ pub fn bootloader_auto(
     if model.vendor == catalog::Vendor::OneKey {
         return onekey_bootloader_auto(cache, model);
     }
+    if model.vendor == catalog::Vendor::KeepKey {
+        return keepkey_boot_auto(cache, image);
+    }
     let path = sources::trezor_bootloader_auto(model.internal, &image.note)
         .map_err(|why| format!("{}: {why}", image.label()))?;
     let v = sources::note_bootloader(&image.note).unwrap_or_default();
@@ -540,6 +543,49 @@ fn onekey_bootloader_auto(cache: &Cache, model: &Model) -> Result<(Entry, Vec<u8
     };
     let (_, b) = fetch(cache, &e)?;
     Ok((e, b))
+}
+
+/// `bootloader auto` for a KeepKey release: its bootstrap, bootloader and
+/// variant ([`sources::keepkey_boot`]), each fetched, SHA-256-checked
+/// against the pinned digest and cached like an image, then concatenated
+/// (what `wallet::open_with` takes for a KeepKey).
+fn keepkey_boot_auto(cache: &Cache, image: &Entry) -> Result<(Entry, Vec<u8>), String> {
+    let files = sources::keepkey_boot(&image.version).ok_or_else(|| {
+        format!(
+            "{}: no published bootloader known to run it (KeepKey before 6.1 needs a 1.x bootloader; docs/wallets/keepkey.md)",
+            image.label()
+        )
+    })?;
+    let mut all = Vec::new();
+    let mut names = Vec::new();
+    for f in files {
+        let e = Entry {
+            source: "keepkey".into(),
+            version: String::new(),
+            factory: false,
+            file: f.file.into(),
+            date: String::new(),
+            url: f.url.into(),
+            mirrors: Vec::new(),
+            sha256: Some(f.sha256.into()),
+            note: String::new(),
+        };
+        let (_, b) = fetch(cache, &e)?;
+        all.extend_from_slice(&b);
+        names.push(f.file);
+    }
+    let e = Entry {
+        source: "keepkey".into(),
+        version: String::new(),
+        factory: false,
+        file: names.join("+"),
+        date: String::new(),
+        url: String::new(),
+        mirrors: Vec::new(),
+        sha256: None,
+        note: String::new(),
+    };
+    Ok((e, all))
 }
 
 /// `wltemu serve`'s published firmware ([`wltemu::serve::firmware`]): this
@@ -625,6 +671,7 @@ pub fn take_flag(args: &mut Vec<String>, name: &str) -> bool {
 pub fn main(mut args: Vec<String>) -> Result<(), String> {
     let cache = Cache::new(take_opt(&mut args, "--cache").as_deref());
     let factory = take_flag(&mut args, "--factory");
+    let with_boot = take_flag(&mut args, "--bootloader");
     let source = take_opt(&mut args, "--source");
     let mut warn = Vec::new();
     let r = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
@@ -662,9 +709,18 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
                 if e.sha256.is_some() { "(matches the trusted list)" } else { "(UNVERIFIED: no published checksum)" }
             );
             println!("{}", path.display());
+            if with_boot {
+                // The boot code `bootloader auto` would use, saved beside
+                // the image, for `WLTEMU_BOOTLOADER` and tests.
+                let (b, bytes) = bootloader_auto(&cache, m, e)?;
+                let out = path.with_file_name(format!("{}.boot", e.file));
+                write_atomic(&out, &bytes)?;
+                eprintln!("boot code: {} ({} bytes)", b.file, bytes.len());
+                println!("{}", out.display());
+            }
             Ok(())
         }
-        _ => Err("usage:\n  wltemu fw list <model> [--source S] [--cache DIR]\n  wltemu fw fetch <model> <version|file> [--factory] [--source S] [--cache DIR]".into()),
+        _ => Err("usage:\n  wltemu fw list <model> [--source S] [--cache DIR]\n  wltemu fw fetch <model> <version|file> [--factory] [--bootloader] [--source S] [--cache DIR]".into()),
     };
     for w in warn {
         eprintln!("warning: {w}");
