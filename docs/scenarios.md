@@ -40,10 +40,11 @@ The four scenarios:
 | wallet | onboarding | restore | passphrase | signing | blocked on |
 |---|---|---|---|---|---|
 | Trezor Model One (T1B1) | **runs** (native, all 38 releases) | **runs** (native, 1.6.0 – 1.14.3) | **runs** (native, 1.6.0 – 1.14.3) | **runs** (native: transaction 1.6.0 – 1.14.3, message on all 38) | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with BIP-39/32/script verification from outscript, offline. Before 1.6.0 no native segwit (the scenarios' BIP-84 steps) |
-| Trezor Model T (T2T1) | **runs** (native, 2.6.4 – 2.13.1) | **runs** (native: the device's multi-tap keyboard; 2.1.8 – 2.13.1) | **runs** (native, 2.1.8 – 2.13.1) | **runs** (native: transaction and message, 2.1.8 – 2.13.1) | — onboarding before 2.6 (the old UI's animated backup pages) not scripted |
-| Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
-| Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | boards boot (rsemu 0.0.27); the Safe 5 bootloader stops on "version_check.c:29", the Safe 3's OLED is not wired yet; OPTIGA |
-| Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |
+| Trezor Model T (T2T1) | **runs** (native, 2.1.8 – 2.13.1) | **runs** (native: the device's multi-tap keyboard; 2.1.8 – 2.13.1) | **runs** (native, 2.1.8 – 2.13.1) | **runs** (native: transaction and message, 2.1.8 – 2.13.1) | — |
+| Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: an STM32F4 like the Model T's, OLED, OPTIGA (inventory in docs/wallets/trezor.md); its bootloaders are published |
+| Trezor Safe 5 (T3T1) | **runs** (native, 2.11.1 – 2.13.1) | **runs** (native: the multi-tap keyboard) | **runs** (native) | **runs** (native: transaction and message) | — older releases need unpublished bootloaders (2.1.6 – 2.1.10) |
+| Trezor Safe 3 rev. B (T3B1) | **runs** (native, 2.12.5 – 2.13.1) | **runs** (native: the carousel keyboard) | **runs** (native) | **runs** (native: transaction and message) | 2.8.10 – 2.10.0 run on bootloader 2.1.10 with the screen dark (the boardloader's display hand-off is not established); 2.8.3 – 2.8.9 need bootloader 2.1.8 (unpublished) |
+| Trezor Safe 7 (T3W1) | — | — | — | — | no board: its bootloader is not published; a secure-monitor image; TROPIC01, BLE |
 | Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN (scenarios/coldcard-mk3/README.md) |
 | Coldcard Mk4 / Mk5 | draft | draft | draft | draft | on 0.0.27 the factory flow stops at the PSRAM on the second boot (rsemu#154); with #154 and #163 fixed locally the firmware's self-test waits for an NFC tap, which no scenario step makes yet (`scenarios/coldcard-mk4/`) |
 | Coldcard Q | — | — | — | — | as Mk4; its screen DMA is ~35 s a frame (rsemu#164); GPU co-processor absent (a supported state) |

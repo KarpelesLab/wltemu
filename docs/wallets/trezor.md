@@ -492,6 +492,41 @@ writes itself).
 | Safe 5 | 2.1.16 | 2.13.1 | its lock screen (green rings, padlock), then the onboarding | 1209:53c1, the wire protocol: `Initialize` → `Features` (model "Safe 5", internal_model T3T1) |
 | Safe 3 | 2.1.18 | 2.13.1 | "Trezor Safe 3" lock screen, then the onboarding | the same (model "Safe 3", internal_model T3B1) |
 
+#### Scenarios
+
+`scenarios/trezor-t3t1/`, `scenarios/trezor-t3b1/` (READMEs there): the
+Model T's five, native, each on its stock bootloader (`bootloader auto`).
+`wltemu matrix`, rsemu 0.0.27, 2026-12-06 (host time per run):
+
+| model | firmware | onboarding | restore | passphrase | sign-message | sign-btc |
+|---|---|---|---|---|---|---|
+| Safe 5 | 2.11.1, 2.12.5, 2.13.1 | **pass** (2 min) | **pass** (2.5 min) | **pass** (2.7 min) | **pass** (2.7 min) | **pass** (2.9 min) |
+| Safe 3 | 2.12.5, 2.13.1 | **pass** (0.7 min) | **pass** (4.2 min) | **pass** (4.1 min) | **pass** (4 min) | **pass** (4.2 min) |
+| Safe 3 | 2.8.10, 2.10.0 | fail: the screen stays dark (below) | | | | |
+
+What differs between releases: 2.12 shows page dots beside the Safe 3's
+first word line and titles its check "SELECT WORD N OF 12:"; its total
+screen confirms with both buttons ("CONFIRM" in the middle, the fee rate
+on the right) where 2.13 holds the right one; the Safe 5's 2.11 asks
+"Select word N of 12:" with a colon. The Safe 3's "CONFIRM" of a message
+takes a hold, not a press.
+
+Older releases:
+
+- **Safe 5 before 2.11** name bootloaders 2.1.6–2.1.10, none published
+  (404). On 2.1.16 instead, 2.8.10 and 2.10.0 stop on "Internal error /
+  Incompatible embedded bootloader": they run only on their own.
+- **Safe 3 2.8.10–2.10.0** run on their bootloader 2.1.10, which reads the
+  RNG first thing without setting it up (it spins on `RNG_SR.DRDY` at
+  `0x520C0804`): the boardloader must leave it clocked and enabled, and our
+  stand-in now does [?]. Past that, 2.1.10 verifies and starts the firmware
+  (2.10.0 enumerates on USB by 20 s of virtual time), but neither of them
+  ever configures the display: SPI1 and GPIOG stay at their reset values
+  (GPIOG unclocked), so the boardloader also brings the OLED up (its pins,
+  VDDIO2 for port G, SPI1, the panel's initialisation) and leaves it to them
+  [?]. That hand-off is not established; the screen stays dark. 2.8.3–2.8.9
+  name bootloader 2.1.8, not published.
+
 **No THP**: 2.13.1 on both answers a plain `Initialize` (wire id 0, `?##`
 framing on 64-byte reports) with `Features`, as the Model T does; nothing
 in the exchange asks for a Trezor Host Protocol handshake. Whether later
