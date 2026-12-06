@@ -32,8 +32,9 @@
 //! - `WLTEMU_FRAMES=<ms>`: the screen every `<ms>`, when it changed;
 //! - `WLTEMU_FAULTS=1`: every address the firmware bus-faults on, once each;
 //! - Coldcard: `WLTEMU_SE1=1` prints every SE1 command and response on the
-//!   single wire, and `WLTEMU_EXC=1` adds VTOR and the exceptions taken to
-//!   the diagnostics.
+//!   single wire, `WLTEMU_EXC=1` adds VTOR, the fault status registers,
+//!   `PRIMASK`/`BASEPRI`, r0-r4 and the exceptions taken to the diagnostics,
+//!   and `WLTEMU_PEEK=<hex>,...` the 32-bit words at those addresses.
 
 use std::process::ExitCode;
 

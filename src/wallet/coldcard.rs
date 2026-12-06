@@ -791,9 +791,36 @@ impl Wallet for Coldcard {
         if std::env::var_os("WLTEMU_EXC").is_some() {
             use rsemu::core::device::Device as _;
             rsemu::core::trace::enable(rsemu::core::trace::Channel::EXC);
+            let (cfsr, hfsr, bfar, mmfar) = self
+                .cpu
+                .with_sys(|sys| (sys.cfsr, sys.hfsr, sys.bfar, sys.mmfar));
+            let r = self.cpu.regs();
+            s += &alloc::format!(
+                " cfsr={cfsr:#x} hfsr={hfsr:#x} bfar={bfar:#x} mmfar={mmfar:#x} primask={} basepri={} asleep={} r0-r4={:x?}",
+                r.primask,
+                r.basepri,
+                self.cpu.is_asleep(),
+                &r.r[..5]
+            );
             s += &alloc::format!(" vtor={:#x} exc=", self.cpu.vtor());
             for e in self.cpu.exceptions().unwrap_or_default() {
                 s += &alloc::format!("{}:{} ", e.name, e.count);
+            }
+        }
+        // WLTEMU_PEEK=<hex>,<hex>,...: the 32-bit words at those addresses,
+        // read as a debugger reads them (no FIFO pops, no protection trips).
+        #[cfg(feature = "std")]
+        if let Ok(list) = std::env::var("WLTEMU_PEEK")
+            && let Some(mem) = self.machine.space("mem")
+        {
+            for a in list.split(',') {
+                let Ok(addr) = u64::from_str_radix(a.trim_start_matches("0x"), 16) else {
+                    continue;
+                };
+                let mut b = [0u8; 4];
+                let attrs = rsemu::core::space::MemAttrs::DEFAULT.with_debug(true);
+                let _ = mem.read_bytes(addr, &mut b, attrs);
+                s += &alloc::format!(" [{addr:x}]={:08x}", u32::from_le_bytes(b));
             }
         }
         if self.replugs > 0 {
@@ -865,8 +892,44 @@ impl Wallet for Coldcard {
         // value, RAM lost, and the non-volatile state of each part (the flash
         // array, the ATECC's zones, the DS28C36's pages) kept.
         self.machine.reset(rsemu::core::device::ResetKind::Cold);
+        self.resync_exti();
         self.refresh();
         Ok(())
+    }
+}
+
+impl Coldcard {
+    /// STOP-GAP (rsemu#162): an `l4` EXTI forgets its lines' levels on a
+    /// reset while SYSCFG keeps them and drives nothing new, so a GPIO line
+    /// held high across a power cycle is remembered low and its first falling
+    /// edge is lost (on every Coldcard: the keypad columns, so the first press
+    /// on each column after the replug did nothing). Before the first
+    /// instruction, point every `SYSCFG_EXTICRx` field at a port the package
+    /// does not have (the line then reads low) and back to the reset value:
+    /// SYSCFG drives each line's level again, and EXTI latches it while
+    /// `RTSR`/`FTSR` are still zero, so nothing is pended. SYSCFG's clock
+    /// (`RCC_APB2ENR.SYSCFGEN`, RM0351/RM0432 §6.4) is on for the writes and
+    /// off again: every register ends at its reset value. Remove when rsemu
+    /// keeps the levels across a reset.
+    fn resync_exti(&mut self) {
+        const RCC_APB2ENR: u64 = 0x4002_1060;
+        const SYSCFG_EXTICR1: u64 = 0x4001_0008;
+        let Some(mem) = self.machine.space("mem") else {
+            return;
+        };
+        let attrs = rsemu::core::space::MemAttrs::default();
+        let mut enr = [0u8; 4];
+        if mem.read_bytes(RCC_APB2ENR, &mut enr, attrs).is_err() {
+            return;
+        }
+        let on = u32::from_le_bytes(enr) | 1;
+        let _ = mem.write_bytes(RCC_APB2ENR, &on.to_le_bytes(), attrs);
+        for value in [0xffffu32, 0] {
+            for n in 0..4 {
+                let _ = mem.write_bytes(SYSCFG_EXTICR1 + 4 * n, &value.to_le_bytes(), attrs);
+            }
+        }
+        let _ = mem.write_bytes(RCC_APB2ENR, &enr, attrs);
     }
 }
 

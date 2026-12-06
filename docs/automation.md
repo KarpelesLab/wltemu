@@ -214,6 +214,7 @@ png     after-pin.png
 | `png <file>` | save the screen |
 | `show` | log the screen's hash and text |
 | `diag` | log the wallet's diagnostics line (PC, faults, USB state) |
+| `power cycle` | cut and restore power (`Wallet::power_cycle`): what a person does when the device asks to be unplugged; flash, secure elements and the card keep their contents |
 | `usb send <hex>`, `usb expect <hex> [within <time>]` | raw USB payloads via `Wallet::usb_send/usb_take` |
 | `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |
 | `card eject` | take it out |

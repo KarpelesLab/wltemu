@@ -126,6 +126,9 @@ pub enum Command {
     Show,
     /// `diag`: log the wallet's diagnostics line (PC, faults, USB state).
     Diag,
+    /// `power cycle`: cut and restore power ([`crate::wallet::Wallet::power_cycle`]):
+    /// what a person does when the device asks to be unplugged.
+    PowerCycle,
     /// `keytime <down> <gap>`: how long `press` holds a key, and the pause.
     KeyTime(u64, u64),
     /// `snapshot <name>`: not supported yet (the `Wallet` trait has no
@@ -592,6 +595,10 @@ fn command(w: &[String]) -> Result<Command, String> {
         "png" => Command::Png(one("file name")?),
         "show" => Command::Show,
         "diag" => Command::Diag,
+        "power" => match w.get(1).map(String::as_str) {
+            Some("cycle") if w.len() == 2 => Command::PowerCycle,
+            _ => return Err("power cycle".into()),
+        },
         "keytime" => match w {
             [_, d, g] => Command::KeyTime(dur(d)?, dur(g)?),
             _ => return Err("keytime wants <down> <gap>".into()),
@@ -1564,6 +1571,7 @@ fn step(
             log.push(l);
             Ok(())
         }
+        Command::PowerCycle => d.wallet_mut().power_cycle().map_err(DriveError::Wallet),
         Command::KeyTime(down, gap) => {
             d.key_down_ns = *down;
             d.key_gap_ns = *gap;
@@ -2556,11 +2564,13 @@ mod tests {
              expect not region 0 0 10 10 == 00ff\n\
              expect screen changed within 1s\n\
              expect entropy stm32 delivered >= 32\n\
-             usb send 01 02\n",
+             usb send 01 02\n\
+             power cycle\n",
         )
         .unwrap();
         assert_eq!(s.model.as_deref(), Some("coldcard-mk3"));
-        assert_eq!(s.steps.len(), 5);
+        assert_eq!(s.steps.len(), 6);
+        assert_eq!(s.steps[5].command, Command::PowerCycle);
         assert_eq!(
             s.steps[0].command,
             Command::Wait(Predicate::Text("Choose PIN".into()), 30_000_000_000)
