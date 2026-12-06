@@ -127,7 +127,7 @@ function hex(n) {
       @dragleave="dragging = false"
       @drop.prevent="dragging = false; onFile($event.dataTransfer.files[0])"
     >
-      <input type="file" hidden @change="onFile($event.target.files[0])" />
+      <input type="file" hidden @change="onFile($event.target.files[0]); $event.target.value = ''" />
       Drop an image here, or <u>choose a file</u>
       <span class="dim">.dfu · .bin — stays in your browser</span>
     </label>

@@ -9,6 +9,7 @@ import EntropyLeds from "./components/EntropyLeds.vue";
 import ScenarioPanel from "./components/ScenarioPanel.vue";
 import TrezorPanel from "./components/TrezorPanel.vue";
 import StatePanel from "./components/StatePanel.vue";
+import CameraPanel from "./components/CameraPanel.vue";
 
 const backend = shallowRef(null);
 const version = ref("");
@@ -81,6 +82,20 @@ async function stop() {
   backend.value?.pause?.();
   running.value = false;
   say(`halted: ${await backend.value.diag()}`, "muted");
+}
+
+// Run a stopped wallet on from where it halted (a local server keeps its
+// loop paused until told otherwise).
+function resume() {
+  if (running.value || !live.value) return;
+  backend.value.pause?.(false);
+  start();
+}
+
+// Boot the image the page holds again, from reset: a fresh machine, as
+// opening the same file again would make.
+async function restart() {
+  if (current.value) await onImage(current.value);
 }
 
 const model = computed(() => models.value.find((m) => m.id === selectedId.value) ?? null);
@@ -220,10 +235,13 @@ function onInput(ev) {
             <span class="dim mono">{{ model.internal }} · {{ model.year }}</span>
             <span v-if="running" class="speed mono" title="virtual time per wall-clock time">×{{ speed.toFixed(2) }}</span>
             <button v-if="running" class="stop" @click="stop">stop</button>
+            <button v-else-if="live" class="run" title="run on from where it halted" @click="resume">run</button>
+            <button v-if="current" class="run" title="boot the same image again, from reset" @click="restart">restart</button>
             <span class="status" :data-s="model.status">{{ model.status }}</span>
           </div>
           <DeviceFace :model="model" :frame="frame" @input="onInput" />
           <EntropyLeds :key="model.id" :sources="model.entropy" :counts="entropy" />
+          <CameraPanel v-if="live" :key="model.id" :model="model" :backend="backend" @log="say" />
           <TrezorPanel v-if="live && speaksTrezor" :key="opened" :backend="backend" @log="say" />
           <div class="console">
             <div v-for="(l, i) in log" :key="i" class="line" :class="l.kind">
