@@ -11,10 +11,12 @@ env     MSG "wltemu: real firmware, emulated hardware"
 trezor  send SignMessage address_n=m/44h/0h/0h/0/0 "message=$MSG" script_type=SPENDADDRESS
 # 7.14.x show the message with its spaces as `\x20`; earlier releases show
 # the spaces, and 7.9.x and 7.10.0 draw marks under part of the line that
-# break up the letters above them as read: the check is the last word.
+# break up the letters above them as read: the check is the last word,
+# once the screen has settled (7.14.x draw the second line in as it
+# scrolls).
 wait    screen ~ "wltemu:" within 30s
-expect  screen ~ "hardware"
 settle  800ms within 30s
+expect  screen ~ "hardware"
 png     sign-message.png
 hold    confirm
 run     1200ms
