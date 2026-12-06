@@ -38,7 +38,7 @@ repeat  40
   break if screen ~ "wallet"
 end
 repeat  1                       # before 2.3: on the host
-  break if not screen ~ "enter your passphrase"
+  break if not screen ~ "Where do you want"   # 2.6-2.8 show "Please enter your passphrase." while they wait for the host
   png     passphrase-where.png
   touch   120 200               # Host
   trezor  expect "#77" within 30s

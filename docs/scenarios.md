@@ -40,7 +40,7 @@ The four scenarios:
 | wallet | onboarding | restore | passphrase | signing | blocked on |
 |---|---|---|---|---|---|
 | Trezor Model One (T1B1) | **runs** (native, all 38 releases) | **runs** (native, 1.6.0 – 1.14.3) | **runs** (native, 1.6.0 – 1.14.3) | **runs** (native: transaction 1.6.0 – 1.14.3, message on all 38) | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with BIP-39/32/script verification from outscript, offline. Before 1.6.0 no native segwit (the scenarios' BIP-84 steps) |
-| Trezor Model T (T2T1) | **runs** (native, 2.6.4 – 2.13.1) | **runs** (native: the device's multi-tap keyboard; 2.1.8 – 2.13.1 but 2.5) | **runs** (native, 2.1.8 – 2.13.1 but 2.5) | **runs** (native: transaction and message, 2.1.8 – 2.13.1 but 2.5) | — (2.5.x draws its colours byte-swapped: open question in docs/wallets/trezor.md) |
+| Trezor Model T (T2T1) | **runs** (native, 2.6.4 – 2.13.1) | **runs** (native: the device's multi-tap keyboard; 2.1.8 – 2.13.1) | **runs** (native, 2.1.8 – 2.13.1) | **runs** (native: transaction and message, 2.1.8 – 2.13.1) | — onboarding before 2.6 (the old UI's animated backup pages) not scripted |
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
 | Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | boards boot (rsemu 0.0.27); the Safe 5 bootloader stops on "version_check.c:29", the Safe 3's OLED is not wired yet; OPTIGA |
 | Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |

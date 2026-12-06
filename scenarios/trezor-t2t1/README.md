@@ -61,12 +61,14 @@ wltemu matrix --scenario restore.wlt --model trezor-t2t1 \
 ```
 
 All five pass on 2.6.4 to 2.13.1; restore, passphrase and both signing
-scenarios on 2.1.8, 2.3.6 and 2.4.3 too. Older releases draw other screens
+scenarios on 2.1.8, 2.3.6, 2.4.3 and 2.5.3 too. Older releases draw other screens
 (the older UI before 2.6; a passphrase question and a passphrase-state
 exchange before 2.3): the scenarios follow them with `repeat 1` /
 `break if not <screen>` blocks, which act as an if. Not yet: onboarding
-before 2.6 (an animated "Swipe" hint on the backup pages, another flow),
-and 2.5.x, which draws with its colours byte-swapped (docs/wallets/trezor.md).
+before 2.6 (an animated "Swipe" hint on the backup pages, another flow).
+The onboarding's backup check asks for a random word ("Select word N"): a
+font that has not met all ten digits of that bold face fails on `nth`
+until the missing one is learned from `final.png`.
 
 ## Touch and timing
 

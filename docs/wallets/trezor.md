@@ -281,16 +281,23 @@ On 2.13.1 (2026-12-06, rsemu 0.0.26, `seed 1`):
 | `sign-message.wlt` | **pass** | 77.9 s | "SIGNING ADDRESS" with `1LqBGSKu…` and "CONFIRM MESSAGE" with the message read; HOLD TO CONFIRM; the signature recovers to the address |
 | `sign-btc.wlt` | **pass** | 84.6 s | "RECIPIENT #1" (the address), "AMOUNT #1: 0.0009 BTC", "SUMMARY: Total amount 0.00091 BTC, Including fee 0.00001 BTC" read; HOLD TO CONFIRM; the session answered every `TxRequest`; the input verifies against the spent output (Bitcoin Core's script rules, BIP-143), the outputs match |
 
-Across releases (`wltemu matrix --jobs 3`, every scenario on each release
-with its own bootloader):
+Across releases (`wltemu matrix`, every scenario on each release with its
+own bootloader; re-run on rsemu 0.0.27, 2026-12-06, with the glyph font
+rebuilt, as the Model One's: the earlier one was lost with a worktree):
 
 | firmware | bootloader | onboarding | restore | passphrase | sign-message | sign-btc |
 |---|---|---|---|---|---|---|
 | 2.8.10, 2.9.4, 2.10.0, 2.11.1, 2.12.5, 2.13.1 | 2.1.8 / 2.1.16 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.6.4, 2.7.2 | 2.1.4 | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.5.3 | 2.1.0 | fail | fail | fail | fail | fail |
-| 2.3.6, 2.4.3 | 2.1.0 | fail | **pass** | **pass** | **pass** | **pass** |
+| 2.3.6, 2.4.3, 2.5.3 | 2.1.0 | fail | **pass** | **pass** | **pass** | **pass** |
 | 2.1.8 | 2.1.0 | fail | **pass** | **pass** | **pass** | **pass** |
+
+2.5.3 joins 2.4.3 since rsemu 0.0.27 (`RAMCTRL.ENDIAN`, below). Onboarding
+before 2.6 is the old UI's animated backup pages (below), not the emulator.
+The passphrase scenario's pre-2.3 branch now keys on "Where do you want"
+(2.6.4 – 2.8.10 show "Please enter your passphrase." while they wait for
+the host, which the old condition took for the pre-2.3 question). On
+2.13.1 the virtual times are those of the 0.0.26 table above, to 0.1 s.
 
 What differs, and how the scenarios follow it (each a `repeat 1` /
 `break if not <screen>` block, an if):
