@@ -97,10 +97,65 @@ let e = d.entropy_since_mark();               // per Model::entropy_sources
   background), `Text` / `RegionText`, and `Not`.
 - **Entropy**: `entropy()` reads `Wallet::entropy()`; `mark_entropy` and
   `entropy_since_mark` give deltas.
-- **Snapshots**: the `Wallet` trait has none yet, so the scenario's
-  `snapshot` command fails with a message saying so. When the trait grows
-  `snapshot`/`restore`, the driver wraps them and the matrix can fork from a
-  shared boot prefix.
+- **Save states**: `save_state()` and `load_state(&bytes)` write and load
+  the wallet's whole state with the driver's virtual clock ("Save states"
+  below); the scenario steps are `snapshot <name>` and `restore <name>`.
+
+## Save states
+
+A save state is the running wallet written to bytes: rsemu's machine
+snapshot (every device: the core, RAM, flash, the display controller, the
+secure elements, the card in the slot) and what wltemu keeps beside the
+machine (the USB host that plays the PC, SE1's tap on a Coldcard, the
+replug bookkeeping), in a `.wltstate` file (`src/wallet/state.rs` documents
+the format). Loading one continues **bit for bit**: a wallet saved, loaded
+into a fresh wallet of the same image, and run for N ms has the screen, the
+diagnostics line and the rsemu state of the wallet that ran straight
+through (`tests/save_state.rs` checks exactly that, and the whole state's
+bytes too).
+
+```rust
+let bytes = wallet.save_state()?;      // Wallet: model + image identity + versions
+wallet.load_state(&bytes)?;            // refused if any of them differ
+let bytes = driver.save_state()?;      // the same, plus the driver's clock
+driver.load_state(&bytes)?;
+```
+
+| | |
+|---|---|
+| **Boards** | every family: Coldcard (Mk3, Mk4, Mk5, Q), Trezor (Model One, Model T, Safe 3, Safe 5), OneKey (Classic, Classic 1S, Pro, Touch). A board that cannot save says so (`Error::Unimplemented`). |
+| **Refused** | a state of another model, of another image (FNV-1a 128 of the image, of the bootloader it was given, and the machine seed), or written by another wltemu or rsemu version, with a message naming both sides; the wallet runs on as it was. A truncated or malformed file is refused the same way. |
+| **Not at every instant** | while the USB host is enumerating the device (a control transfer under way; tens of ms after the firmware connects USB) a save is refused, saying so: rsemu cannot snapshot its `ControlTransfer` yet (rsemu#167). Run on a few ms and save again. |
+| **Not in a state** | the entropy counters (they keep counting), the frame `generation` (it moves on, so front ends redraw), and what runs beside a driver: a Trezor host session is stopped by a load (its half of the conversation belongs to the run replaced; start another), a USB bridge stays attached. Scenario variables are not rewound by `restore`. |
+| **Size** | about the flash size of the MCU plus RAM: 1.2 MB for a Model One. |
+
+States cross hosts: one the CLI wrote loads in the browser build and runs
+on to the same state (rsemu's snapshot format is little-endian and
+fixed-width by design).
+
+**CLI.** `wltemu run <model> <image> [ms] --load-state FILE` continues from
+a state before running; `--save-state FILE` writes one at the end (both
+forms of `run`; the live form also writes it on `quit`, and takes `save
+<file>` and `load <file>` lines on stdin). The image (and
+`WLTEMU_BOOTLOADER`, `--seed`) must be the ones the state was taken on.
+
+**Web UI.** The *Save state* panel (beside *Firmware*) downloads a
+`.wltstate` file and keeps it, named, in the browser's IndexedDB with the
+firmware image it was taken on (when the page holds the image's bytes; one
+the local server fetched stays on the server). *Load* takes a saved state
+or a dropped file: on the open wallet if it fits, else after re-opening the
+image the browser kept for it; the screen comes back and the wallet runs
+on. The browser build's exports are `wltemu_save_state()` (1 and the bytes
+in the result buffer, or 0 and `{"error"}`), `wltemu_load_state(ptr, len)`
+and `wltemu_state_info(ptr, len)` (`{"ok": {model, image, wltemu, rsemu,
+sections, fits, why?}}`). The local server (`wltemu serve`,
+src/serve/session.rs) answers the same on the session's WebSocket:
+
+| call | args | answer |
+|---|---|---|
+| `saveState` | | `{bytes: n}`, right after the file itself as a binary message of type 2 (`[2, 0, 0, 0]` then the `.wltstate` bytes) |
+| `loadState` | the binary message sent just before | `null`, and the restored screen as a whole frame; or the refusal. A paused run loop stays paused (`pause {paused: false}` runs it on) |
+| `stateInfo` | the binary message sent just before | `{model, image, wltemu, rsemu, sections, fits, why?}`: `fits` is whether it loads into the open wallet (`null` with none open), `why` the refusal when not |
 
 ## Reading text: glyph templates
 
@@ -222,7 +277,8 @@ png     after-pin.png
 | `card get <name-or-glob> <file>` | save the one file on the card matching (`*-signed.psbt`) as `file` |
 | `card expect <name-or-glob> [within <time>]` | exactly one file matches (polls every 500 ms of virtual time) |
 | `card save <file>` | the whole card image |
-| `snapshot <name>` | not supported yet (fails, saying so) |
+| `snapshot <name>` | keep the wallet's save state and the virtual clock under `name` (in memory; fails while the USB host is enumerating, see "Save states") |
+| `restore <name>` | continue from that snapshot: the wallet, its screen and the clock as they were, so one scenario forks from a shared prefix (variables are not rewound; a Trezor host session stops) |
 | `settle <time> [within <time>]` | run until the screen has not changed for that long (an animation is over; default limit 10 s) |
 | `bridge <spec>` | open a bridge (`udp:0`: a free port) and pump it as virtual time passes; sets `$BRIDGE` (`udp:127.0.0.1:<port>`) |
 | `env NAME value` | a variable, exported to host commands |
@@ -696,14 +752,24 @@ whole-device volume); `src/drive/script.rs` runs the `card` steps against a
 fake wallet that "signs" a PSBT on its card; `src/bridge/ckcc.rs` checks
 ckcc's report framing and drives the bridge with a client socket bound as
 ckcc binds one; `tests/coldcard_io.rs` puts a card in a Mk3 running a
-hand-assembled loop that watches the card-detect pin.
+hand-assembled loop that watches the card-detect pin. `tests/save_state.rs`
+saves synthetic Coldcard, Trezor and OneKey boards part way, loads them into
+fresh wallets and into themselves after running on, and compares screen,
+diagnostics and the whole state with a straight run; it checks the refusals
+and the `snapshot`/`restore` steps, and, given `WLTEMU_T1_FW`,
+`WLTEMU_T2T1_BIN`, `WLTEMU_MK3_DFU` or `WLTEMU_ONEKEY_CLASSIC1S`, does the
+same on published firmware (the Model One saved with its USB configured).
+`tests/serve.rs` covers the server's `saveState`/`loadState`/`stateInfo`.
 No test needs firmware or the network.
 
 ## Open points
 
-- `Wallet` has no `snapshot`/`restore`: every Model One scenario that needs
-  a seed restores it first (`include recover-abandon.inc`), a few minutes
-  each.
+- Save states are per run: a scenario's `snapshot` lives in memory, and
+  `wltemu matrix` does not yet share a boot prefix between versions (each
+  version is its own image, so its own states). Model One scenarios that
+  need a seed still restore it first (`include recover-abandon.inc`); a
+  state taken after that include, kept beside the scenario, would skip it.
+- A save is refused while the USB host is enumerating (rsemu#167).
 - `usb` steps are raw payloads; vendor tools go through bridges (`ckcc`,
   `udp`). The web UI has no bridge or card controls yet (the local server
   has the `bridge` call).

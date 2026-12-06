@@ -237,7 +237,8 @@ Each model's status moves `planned → boots → runs → verified` in the catal
 **Status**: the driver, the scenario format, the glyph matcher, the matrix
 runner and the native fetcher are built; `docs/automation.md` is the guide
 and the reference for the format as implemented (the sketch below is the
-original intent). Open: snapshots and a seed input (need `Wallet` methods),
+original intent). Save states (`snapshot`/`restore`, `--save-state`) are
+built. Open: a seed input (needs a `Wallet` method),
 USB through vendor tools (needs `wltemu serve`), and golden PNGs use a small
 stored-deflate encoder of ours rather than `display-png`.
 
