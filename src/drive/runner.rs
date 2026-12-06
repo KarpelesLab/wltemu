@@ -193,6 +193,7 @@ pub fn execute(
     let mut obs = Steps {
         out: out.clone(),
         shared: shared.clone(),
+        resumed: None,
     };
     let o = script::run_observed(&scenario, &mut driver, &mut proxy, &mut obs);
     driver.set_watch(None);
@@ -215,6 +216,7 @@ pub fn execute(
         },
     );
     let passed = o.passed();
+    let resumed = obs.resumed.take().unwrap_or_else(|| "null".into());
     let (virtual_ms, final_hash) = (ms(o.virtual_ns), o.final_hash);
     // The report `wltemu matrix` writes, for a matrix of one.
     let run = VersionRun {
@@ -234,7 +236,7 @@ pub fn execute(
     drop(driver);
     drop(shared);
     sink.done(format!(
-        "{{\"push\":\"run\",\"run\":{},\"event\":\"done\",\"passed\":{passed},\"cancelled\":{cancelled},\"virtualMs\":{virtual_ms},\"wallMs\":{wall_ms},\"finalHash\":\"{final_hash:016x}\",\"failure\":{failure},\"report\":{rep}}}",
+        "{{\"push\":\"run\",\"run\":{},\"event\":\"done\",\"passed\":{passed},\"cancelled\":{cancelled},\"virtualMs\":{virtual_ms},\"wallMs\":{wall_ms},\"finalHash\":\"{final_hash:016x}\",\"resumed\":{resumed},\"failure\":{failure},\"report\":{rep}}}",
         out.id
     ));
 }
@@ -477,6 +479,9 @@ impl Watch for Live {
 struct Steps {
     out: Out,
     shared: Arc<Mutex<Shared>>,
+    /// The `resumed` event's fields as a JSON object, once the run resumed
+    /// from a prefix state (the `done` message repeats it).
+    resumed: Option<String>,
 }
 
 impl Observer for Steps {
@@ -513,6 +518,21 @@ impl Observer for Steps {
     }
     fn stop_requested(&mut self) -> bool {
         self.out.sink.stopped()
+    }
+    fn resumed(&mut self, index: usize, step: &Step, at_ns: u64) {
+        let name = match &step.command {
+            script::Command::Checkpoint(n) => n.as_str(),
+            _ => "",
+        };
+        let o = format!(
+            "{{\"index\":{index},\"line\":{},\"checkpoint\":{},\"atMs\":{}}}",
+            step.line,
+            js(name),
+            ms(at_ns)
+        );
+        self.out
+            .event("resumed", &format!(",{}", &o[1..o.len() - 1]));
+        self.resumed = Some(o);
     }
 }
 

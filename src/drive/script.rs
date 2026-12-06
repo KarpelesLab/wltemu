@@ -3287,6 +3287,14 @@ pub trait Observer {
     fn stop_requested(&mut self) -> bool {
         false
     }
+    /// The run resumed from the prefix state kept at the `checkpoint` step
+    /// `index` (docs/automation.md, "Prefix states"), at `at_ns` of virtual
+    /// time: the steps before it were not run (their results, already
+    /// reported through [`Observer::step_finished`], are the ones the run
+    /// that kept the state had).
+    fn resumed(&mut self, index: usize, step: &Step, at_ns: u64) {
+        let _ = (index, step, at_ns);
+    }
 }
 
 impl Observer for () {}
@@ -3313,40 +3321,17 @@ pub fn run_observed(
     let mut vars_seen: Vec<(String, String)> = Vec::new();
 
     // `state <file>`: start from it.
-    let mut from = None;
-    if let Some(f) = &s.state {
-        let r = host
-            .load(f)
-            .map_err(DriveError::Host)
-            .and_then(|b| runstate::load(d, &mut state, &b).map(|_| b));
-        match r {
-            Ok(b) => {
-                from = Some(crate::wallet::state::fnv128(&b));
-                host.log(&format!(
-                    "state {f}: continuing at {} ms",
-                    d.now_ns() / 1_000_000
-                ));
-            }
-            Err(e) => {
-                out.steps.push(StepResult {
-                    line: 0,
-                    source: format!("state {f}"),
-                    at_ns: d.now_ns(),
-                    error: Some(format!("state {f}: {e}")),
-                });
-                return finish(out, d);
-            }
+    let from = match start_state(s, d, host, &mut state) {
+        Ok(f) => f,
+        Err(e) => {
+            out.steps.push(e);
+            return finish(out, d);
         }
-    }
+    };
 
     // The prefix cache: resume at the last `checkpoint` a state is kept for.
     let keys: Vec<(usize, String)> = if host.prefix_enabled() {
-        s.steps
-            .iter()
-            .enumerate()
-            .filter(|(_, st)| matches!(st.command, Command::Checkpoint(_)))
-            .filter_map(|(i, _)| runstate::key(s, i, d, from).map(|k| (i, k)))
-            .collect()
+        checkpoint_keys(s, d, from)
     } else {
         Vec::new()
     };
@@ -3402,6 +3387,7 @@ pub fn run_observed(
             d.now_ns() / 1_000_000,
             i + 1
         ));
+        obs.resumed(*i, st, d.now_ns());
         pc = i + 1;
         break;
     }
@@ -3490,6 +3476,82 @@ pub fn run_observed(
         pc = next;
     }
     finish(out, d)
+}
+
+/// Load the scenario's `state` header, if it has one, into `d` and `st`:
+/// the FNV-1a 128 of the state's bytes (a prefix key folds it in), or the
+/// failed step that reports why it could not.
+fn start_state(
+    s: &Scenario,
+    d: &mut Driver,
+    host: &mut dyn Host,
+    st: &mut State,
+) -> Result<Option<u128>, StepResult> {
+    let Some(f) = &s.state else {
+        return Ok(None);
+    };
+    let r = host
+        .load(f)
+        .map_err(DriveError::Host)
+        .and_then(|b| runstate::load(d, st, &b).map(|_| b));
+    match r {
+        Ok(b) => {
+            host.log(&format!(
+                "state {f}: continuing at {} ms",
+                d.now_ns() / 1_000_000
+            ));
+            Ok(Some(crate::wallet::state::fnv128(&b)))
+        }
+        Err(e) => Err(StepResult {
+            line: 0,
+            source: format!("state {f}"),
+            at_ns: d.now_ns(),
+            error: Some(format!("state {f}: {e}")),
+        }),
+    }
+}
+
+/// The prefix cache key of each `checkpoint` of `s`, with its step index,
+/// for a run on `d` as it is before its first step.
+fn checkpoint_keys(s: &Scenario, d: &Driver, from: Option<u128>) -> Vec<(usize, String)> {
+    s.steps
+        .iter()
+        .enumerate()
+        .filter(|(_, st)| matches!(st.command, Command::Checkpoint(_)))
+        .filter_map(|(i, _)| runstate::key(s, i, d, from).map(|k| (i, k)))
+        .collect()
+}
+
+/// The prefix cache keys a run of `s` on `d` would look up, last
+/// `checkpoint` first: for a front end that must fetch its kept states
+/// before the run starts (the browser's IndexedDB is not synchronous). The
+/// scenario's `state` header is loaded into `d` first, as a run does, so
+/// `d` is spent: build another driver for the run itself.
+pub fn prefix_keys(
+    s: &Scenario,
+    d: &mut Driver,
+    host: &mut dyn Host,
+) -> Result<Vec<String>, String> {
+    let mut state = State::new();
+    let from = start_state(s, d, host, &mut state).map_err(|e| e.error.unwrap_or_default())?;
+    Ok(checkpoint_keys(s, d, from)
+        .into_iter()
+        .rev()
+        .map(|(_, k)| k)
+        .collect())
+}
+
+/// The name a prefix cache keeps the state of `key` under, for a build of
+/// identity `salt` (the CLI: the FNV-1a 128 of its executable; the browser:
+/// of its `wltemu.wasm`): the salt's first 16 characters, a dash, and the
+/// FNV-1a 128 of `salt/key`. A rebuilt wltemu (whose emulation may differ
+/// while its version does not) never finds an older build's states, and a
+/// cache can tell its own build's entries from others' by the name alone
+/// (pruning).
+pub fn prefix_name(salt: &str, key: &str) -> String {
+    let short: String = salt.chars().take(16).collect();
+    let h = crate::wallet::state::fnv128(format!("{salt}/{key}").as_bytes());
+    format!("{short}-{h:032x}")
 }
 
 /// The end of a run: the clock and the last screen.

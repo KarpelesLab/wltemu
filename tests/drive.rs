@@ -516,6 +516,98 @@ mod run_states {
         assert!(e[0].msg.contains("inside `repeat`"), "{e:?}");
     }
 
+    /// The browser's host (a bundle of texts, prefix states fetched from
+    /// IndexedDB before the run): `prefix_keys` names the states a run
+    /// looks up, a run keeps its state under that name, the next run given
+    /// it resumes bit-identically; a `state` header reads the file the user
+    /// picked, and the keys fold that state in.
+    #[test]
+    fn the_browser_host_keeps_and_finds_prefix_states_by_name() {
+        use std::sync::{Arc, Mutex};
+        use wltemu::drive::library::{Bundle, BundleHost, Prefixes};
+        type Kept = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+        let img = trzf(0);
+        let text = format!("model trezor-t1b1\n{PREFIX}checkpoint p\n{SUFFIX}");
+        let mut b = Bundle::new();
+        b.insert("e/x.wlt", &text);
+        b.insert(
+            "e/from.wlt",
+            &format!("state mid.wltstate\nrun 2ms\ncheckpoint q\n{SUFFIX}"),
+        );
+        let kept: Kept = Arc::default();
+        let logged: Arc<Mutex<Vec<String>>> = Arc::default();
+        let host = |path: &str, found: Vec<(String, Vec<u8>)>| {
+            let k = kept.clone();
+            let l = logged.clone();
+            let mut h = BundleHost::new(
+                b.clone(),
+                path,
+                Box::new(|_, _| {}),
+                Box::new(move |line| l.lock().unwrap().push(line.into())),
+                None,
+            );
+            h.set_prefixes(Prefixes {
+                salt: "build-salt-0123456789".into(),
+                found,
+                keep: Box::new(move |n, bytes| k.lock().unwrap().push((n.into(), bytes.into()))),
+            });
+            h
+        };
+        let s = b.load("e/x.wlt").unwrap();
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        let names = script::prefix_keys(&s, &mut d, &mut host("e/x.wlt", Vec::new())).unwrap();
+        assert_eq!(names.len(), 1);
+        let name = script::prefix_name("build-salt-0123456789", &names[0]);
+        assert!(name.starts_with("build-salt-01234-"), "{name}");
+
+        let straight = run(&img, &s, &mut MemoryHost::default());
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        let o = script::run(&s, &mut d, &mut host("e/x.wlt", Vec::new()));
+        same(&straight, &(o, d), "the run that kept the prefix");
+        let found = kept.lock().unwrap().clone();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].0, name);
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        logged.lock().unwrap().clear();
+        let o = script::run(&s, &mut d, &mut host("e/x.wlt", found.clone()));
+        let resumed = logged
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("checkpoint p: resumed from the prefix state"));
+        assert!(resumed, "{:?}", logged.lock().unwrap());
+        same(&straight, &(o, d), "the resumed run");
+
+        // `state <file>`: the user's file, by the name the header gives.
+        let st = straight.1.save_state().unwrap();
+        let from = b.load("e/from.wlt").unwrap();
+        let mut h = host("e/from.wlt", Vec::new());
+        h.add_input("mid.wltstate", st.clone());
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        let k1 = script::prefix_keys(&from, &mut d, &mut h).unwrap();
+        // Another state (a later clock) is another key.
+        let later = {
+            let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+            d.load_state(&st).unwrap();
+            d.run(1_000_000).unwrap();
+            d.save_state().unwrap()
+        };
+        let mut h2 = host("e/from.wlt", Vec::new());
+        h2.add_input("mid.wltstate", later);
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        let k2 = script::prefix_keys(&from, &mut d, &mut h2).unwrap();
+        assert_eq!((k1.len(), k2.len()), (1, 1));
+        assert_ne!(k1, k2);
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        let o = script::run(&from, &mut d, &mut h);
+        assert!(o.passed(), "{:#?}", o.steps);
+        // Without the file, the run says what is missing.
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        let e =
+            script::prefix_keys(&from, &mut d, &mut host("e/from.wlt", Vec::new())).unwrap_err();
+        assert!(e.contains("mid.wltstate"), "{e}");
+    }
+
     /// The published Model One (`WLTEMU_T1_FW`, the 1.14.3 image; its font
     /// in `~/.local/share/wltemu/glyphs`): scenarios/trezor-t1b1/restore.wlt
     /// run straight, run keeping its restore prefix, and run resumed from

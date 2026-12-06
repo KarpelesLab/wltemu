@@ -686,7 +686,7 @@ mod runs {
         ws.call(1, "scenarios", "{}");
         let l = ws.reply(1);
         assert!(
-            l.contains("{\"path\":\"tiny.wlt\",\"title\":\"A fake that lights a pixel every 100 ms\",\"model\":\"coldcard-mk3\",\"image\":\"test.bin\",\"font\":null,\"bootloader\":null,\"steps\":8,\"hostSteps\":true,\"error\":null}"),
+            l.contains("{\"path\":\"tiny.wlt\",\"title\":\"A fake that lights a pixel every 100 ms\",\"model\":\"coldcard-mk3\",\"image\":\"test.bin\",\"font\":null,\"bootloader\":null,\"state\":null,\"steps\":8,\"hostSteps\":true,\"error\":null}"),
             "{l}"
         );
         assert!(l.contains("\"path\":\"slow/long.wlt\""), "{l}");
@@ -871,6 +871,277 @@ mod runs {
     }
 }
 
+/// Prefix states in server runs (docs/automation.md, "Prefix states"): a
+/// run that resumes from a `checkpoint` another run kept reports what the
+/// run that went straight through reports, says it resumed, and leaves the
+/// same wallet.
+mod prefix_runs {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use wltemu::drive::Driver;
+    use wltemu::drive::script::{self, Host};
+    use wltemu::serve::run::{Listing, Prepared, RunRequest, Scenarios};
+
+    /// Prefix states by key.
+    type States = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+
+    /// Files nowhere; prefix states in memory, shared by every run.
+    struct Cache {
+        states: States,
+        enabled: bool,
+    }
+
+    impl Host for Cache {
+        fn save(&mut self, _: &str, _: &[u8]) -> Result<(), String> {
+            Ok(())
+        }
+        fn prefix_enabled(&self) -> bool {
+            self.enabled
+        }
+        fn prefix_load(&mut self, key: &str) -> Option<Vec<u8>> {
+            let s = self.states.lock().unwrap();
+            s.iter().find(|(k, _)| k == key).map(|(_, b)| b.clone())
+        }
+        fn prefix_save(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
+            self.states
+                .lock()
+                .unwrap()
+                .push((key.into(), bytes.to_vec()));
+            Ok(())
+        }
+    }
+
+    const SCENARIO: &str = "model coldcard-mk3\n\
+        run 20ms\n\
+        press ok\n\
+        env A one\n\
+        run 5ms\n\
+        checkpoint booted\n\
+        press 1\n\
+        run 30ms\n\
+        diag\n";
+
+    /// `straight.wlt` keeps no prefix states; `cached.wlt` (the same text)
+    /// keeps and resumes them.
+    #[derive(Debug, Default)]
+    struct Checkpointed {
+        states: States,
+    }
+
+    impl Scenarios for Checkpointed {
+        fn list(&self) -> Result<Vec<Listing>, String> {
+            Ok(Vec::new())
+        }
+        fn source(&self, _: &str) -> Result<String, String> {
+            Ok(SCENARIO.into())
+        }
+        fn prepare(&self, req: RunRequest) -> Result<Prepared, String> {
+            let scenario = script::parse(SCENARIO).unwrap();
+            let w = wltemu::wallet::open("coldcard-mk3", &synthetic_mk3()).unwrap();
+            Ok(Prepared {
+                scenario,
+                model: "coldcard-mk3".into(),
+                image: "synthetic".into(),
+                driver: Driver::new(w),
+                host: Box::new(Cache {
+                    states: self.states.clone(),
+                    enabled: req.path == "cached.wlt",
+                }),
+            })
+        }
+    }
+
+    /// A run's messages, to its `done`.
+    fn run(ws: &mut Ws, id: u32, path: &str) -> Vec<String> {
+        ws.call(id, "runScenario", &format!("{{\"path\":\"{path}\"}}"));
+        assert!(ws.reply(id).contains("\"ok\":{\"run\":"));
+        let mut msgs = Vec::new();
+        loop {
+            let (op, p) = ws.recv();
+            if op != 1 {
+                continue;
+            }
+            let s = String::from_utf8(p).unwrap();
+            if s.contains("\"push\":\"run\"") {
+                let done = s.contains("\"event\":\"done\"");
+                msgs.push(s);
+                if done {
+                    return msgs;
+                }
+            }
+        }
+    }
+
+    /// The messages that must not depend on how the run got there: the
+    /// steps and the log, in order; the variables (a resumed run reports
+    /// those the prefix set at the checkpoint, not where they were set);
+    /// and from `done`, the verdict, the virtual time and the final screen.
+    /// Without the run id.
+    fn essence(msgs: &[String]) -> Vec<String> {
+        let of = |events: &[&str]| -> Vec<String> {
+            msgs.iter()
+                .filter(|m| {
+                    events
+                        .iter()
+                        .any(|e| m.contains(&format!("\"event\":\"{e}\"")))
+                })
+                .filter(|m| !m.contains("checkpoint booted:"))
+                .map(|m| m.split_once(",\"event\"").unwrap().1.to_string())
+                .collect()
+        };
+        let mut out = of(&["step", "log"]);
+        let mut vars = of(&["variable"]);
+        vars.sort();
+        out.extend(vars);
+        let done = msgs.last().unwrap();
+        for f in ["\"passed\":", "\"virtualMs\":", "\"finalHash\":"] {
+            let at = done.find(f).unwrap_or_else(|| panic!("{f} in {done}"));
+            out.push(done[at..].split(',').next().unwrap().to_string());
+        }
+        out
+    }
+
+    #[test]
+    fn a_server_run_resumed_from_a_checkpoint_is_the_straight_run() {
+        let lib = Arc::new(Checkpointed::default());
+        let mut cfg = Config::new(PathBuf::from("/nonexistent"));
+        cfg.scenarios = Some(lib.clone());
+        let runs = std::env::temp_dir().join(format!("wltemu-serve-prefix-{}", std::process::id()));
+        cfg.runs_dir = runs.clone();
+        let addr = start_with(cfg);
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+
+        let straight = run(&mut ws, 1, "straight.wlt");
+        assert!(
+            straight.last().unwrap().contains("\"passed\":true"),
+            "{straight:#?}"
+        );
+        assert!(straight.last().unwrap().contains("\"resumed\":null"));
+        assert!(lib.states.lock().unwrap().is_empty());
+
+        // The first cached run keeps the prefix state ...
+        let first = run(&mut ws, 2, "cached.wlt");
+        assert_eq!(lib.states.lock().unwrap().len(), 1, "{first:#?}");
+        assert!(
+            first
+                .iter()
+                .any(|m| m.contains("checkpoint booted: prefix state kept"))
+        );
+        assert!(!first.iter().any(|m| m.contains("\"event\":\"resumed\"")));
+        assert_eq!(essence(&straight), essence(&first));
+
+        // ... and the next resumes from it, saying so, to the same end.
+        let again = run(&mut ws, 3, "cached.wlt");
+        let resumed = again
+            .iter()
+            .find(|m| m.contains("\"event\":\"resumed\""))
+            .unwrap_or_else(|| panic!("no resumed event: {again:#?}"));
+        assert!(
+            resumed.ends_with(
+                "\"event\":\"resumed\",\"index\":4,\"line\":6,\"checkpoint\":\"booted\",\"atMs\":225}"
+            ),
+            "{resumed}"
+        );
+        assert!(again.last().unwrap().contains(
+            "\"resumed\":{\"index\":4,\"line\":6,\"checkpoint\":\"booted\",\"atMs\":225}"
+        ));
+        assert!(
+            again
+                .iter()
+                .any(|m| m.contains("checkpoint booted: resumed from the prefix state at 225 ms"))
+        );
+        assert_eq!(essence(&straight), essence(&again));
+        let _ = std::fs::remove_dir_all(&runs);
+    }
+}
+
+/// The binary's scenario runs keep prefix states in `--prefix-state DIR`
+/// (the matrix's cache by default), named for this build, and resume from
+/// them.
+#[cfg(unix)]
+#[test]
+fn the_binary_keeps_prefix_states_for_scenario_runs() {
+    use std::process::{Command, Stdio};
+    let dir = std::env::temp_dir().join(format!("wltemu-serve-prefix-bin-{}", std::process::id()));
+    let sc = dir.join("scenarios");
+    std::fs::create_dir_all(&sc).unwrap();
+    std::fs::write(sc.join("synthetic.dfu"), synthetic_mk3()).unwrap();
+    std::fs::write(
+        sc.join("cp.wlt"),
+        "model coldcard-mk3\nimage synthetic.dfu\nrun 20ms\ncheckpoint booted\nrun 10ms\n",
+    )
+    .unwrap();
+    let prefix = dir.join("prefix");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_wltemu"))
+        .args([
+            "serve",
+            "--listen",
+            "127.0.0.1:0",
+            "--web-dir",
+            "/nonexistent",
+        ])
+        .arg("--scenarios")
+        .arg(&sc)
+        .arg("--runs-dir")
+        .arg(dir.join("runs"))
+        .arg("--prefix-state")
+        .arg(&prefix)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut err = BufReader::new(child.stderr.take().unwrap());
+    let addr = loop {
+        let mut l = String::new();
+        assert!(err.read_line(&mut l).unwrap() > 0, "the server exited");
+        if let Some(a) = l.trim().strip_prefix("wltemu serving http://") {
+            break a.trim_end_matches('/').to_string();
+        }
+    };
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+    let mut done = Vec::new();
+    for id in [1, 2] {
+        ws.call(id, "runScenario", "{\"path\":\"cp.wlt\"}");
+        assert!(ws.reply(id).contains("\"ok\":{\"run\":"));
+        done.push(loop {
+            let (op, p) = ws.recv();
+            let s = String::from_utf8_lossy(&p).into_owned();
+            if op == 1 && s.contains("\"event\":\"done\"") {
+                break s;
+            }
+        });
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(
+        done[0].contains("\"passed\":true") && done[0].contains("\"resumed\":null"),
+        "{}",
+        done[0]
+    );
+    assert!(
+        done[1].contains("\"passed\":true")
+            && done[1].contains(
+                "\"resumed\":{\"index\":1,\"line\":4,\"checkpoint\":\"booted\",\"atMs\":20}"
+            ),
+        "{}",
+        done[1]
+    );
+    let hash = |d: &str| d.split("\"finalHash\":").nth(1).unwrap()[..18].to_string();
+    assert_eq!(hash(&done[0]), hash(&done[1]));
+    // One state, named `<build>-<key>.wltstate`.
+    let names: Vec<String> = std::fs::read_dir(&prefix)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let (build, key) = names[0]
+        .trim_end_matches(".wltstate")
+        .split_once('-')
+        .unwrap();
+    assert_eq!((build.len(), key.len()), (16, 32), "{names:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The binary's own scenarios (`wltemu serve --scenarios DIR`): real files, a
 /// synthetic Mk3 image beside the scenario, a real host command.
 #[cfg(unix)]
@@ -915,7 +1186,7 @@ fn the_binary_serves_a_scenario_directory() {
     ws.call(1, "scenarios", "{}");
     let l = ws.reply(1);
     assert!(
-        l.contains("{\"path\":\"mk3/boot.wlt\",\"title\":\"Synthetic boot\",\"model\":\"coldcard-mk3\",\"image\":\"synthetic.dfu\",\"font\":null,\"bootloader\":null,\"steps\":5,\"hostSteps\":true,\"error\":null}"),
+        l.contains("{\"path\":\"mk3/boot.wlt\",\"title\":\"Synthetic boot\",\"model\":\"coldcard-mk3\",\"image\":\"synthetic.dfu\",\"font\":null,\"bootloader\":null,\"state\":null,\"steps\":5,\"hostSteps\":true,\"error\":null}"),
         "{l}"
     );
     assert!(

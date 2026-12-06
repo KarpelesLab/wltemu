@@ -83,6 +83,29 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                 .map(String::from),
         );
     }
+    let cache = Cache::new(take_opt(&mut args, "--cache").as_deref());
+    let prefix_dir = take_opt(&mut args, "--prefix-state")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cache.root.join("prefix-states"));
+    let no_prefix = take_flag(&mut args, "--no-prefix-state");
+    let prune = take_flag(&mut args, "--prune-prefix-states");
+    let cap = cli_script::take_prefix_cap(&mut args)?;
+    if prune {
+        // Every other build's states, then the least recently used above
+        // the cap. Alone, that is all; with scenarios, they run after.
+        let p = PrefixDir::new(prefix_dir.clone()).prune(true, cap);
+        eprintln!(
+            "prefix states in {}: {} removed ({} MiB), {} kept ({} MiB)",
+            prefix_dir.display(),
+            p.removed,
+            p.freed >> 20,
+            p.kept,
+            p.bytes >> 20
+        );
+        if paths.is_empty() && args.is_empty() {
+            return Ok(true);
+        }
+    }
     if paths.is_empty() {
         return Err(USAGE.into());
     }
@@ -92,15 +115,10 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
         .transpose()?
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
     let out = PathBuf::from(take_opt(&mut args, "--out").unwrap_or_else(|| "matrix-out".into()));
-    let cache = Cache::new(take_opt(&mut args, "--cache").as_deref());
     let source = take_opt(&mut args, "--source");
     let font_over = take_opt(&mut args, "--font");
     let factory = take_flag(&mut args, "--factory");
     let edge = take_flag(&mut args, "--edge");
-    let prefix_dir = take_opt(&mut args, "--prefix-state")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| cache.root.join("prefix-states"));
-    let no_prefix = take_flag(&mut args, "--no-prefix-state");
     if !args.is_empty() {
         return Err(format!("unexpected {args:?}\n{USAGE}"));
     }
@@ -265,6 +283,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                     let mut host = DirHost::new(dir.clone(), false, l.dir.clone());
                     if !no_prefix {
                         let mut p = PrefixDir::new(prefix_dir.clone());
+                        p.cap = cap;
                         if let Some(g) = job.opens.clone() {
                             p.on_ready = Some(Arc::new(move || g.release()));
                         }
@@ -357,4 +376,4 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     Ok(passed == count)
 }
 
-const USAGE: &str = "usage: wltemu matrix --scenario <file.wlt>[,<file.wlt>...] [--scenario ...] [--model ID] [--versions a,b,...|all] [--jobs N] [--out DIR] [--source S] [--factory] [--edge] [--font FILE] [--cache DIR] [--prefix-state DIR | --no-prefix-state]";
+const USAGE: &str = "usage: wltemu matrix --scenario <file.wlt>[,<file.wlt>...] [--scenario ...] [--model ID] [--versions a,b,...|all] [--jobs N] [--out DIR] [--source S] [--factory] [--edge] [--font FILE] [--cache DIR] [--prefix-state DIR | --no-prefix-state] [--prefix-cap MB] [--prune-prefix-states]\n       wltemu matrix --prune-prefix-states [--prefix-state DIR] [--prefix-cap MB] [--cache DIR]";

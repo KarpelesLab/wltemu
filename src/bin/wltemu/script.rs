@@ -164,16 +164,41 @@ pub fn bootloader(
 }
 
 /// A prefix cache on disk (`--prefix-state DIR`, docs/automation.md
-/// "Prefix states"): one `.wltstate` per key. The file name folds in a hash
-/// of the running executable, so a rebuilt wltemu (whose emulation may
-/// differ while its version does not) never resumes from an older build's
-/// states.
+/// "Prefix states"): one `.wltstate` per key, named by
+/// [`script::prefix_name`] with the hash of the running executable as the
+/// salt, so a rebuilt wltemu (whose emulation may differ while its version
+/// does not) never resumes from an older build's states, and pruning can
+/// tell this build's states from others'.
 #[derive(Clone)]
 pub struct PrefixDir {
     pub dir: PathBuf,
     /// Called once a state is kept or found (the matrix starts the
     /// scenarios that share the prefix then).
     pub on_ready: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The size the directory is pruned to after each state kept
+    /// ([`PrefixDir::prune`]), least recently used first; 0 = no cap.
+    pub cap: u64,
+}
+
+/// The default size cap of a prefix cache: 2 GiB (a Model One's state is
+/// about 0.5 MB, a Coldcard's 1.5 MB).
+pub const PREFIX_CAP: u64 = 2048 << 20;
+
+/// States of another build not used for this long go at the automatic
+/// prune (another worktree's build may still be using its own).
+const OTHER_BUILD_TTL: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// What [`PrefixDir::prune`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Pruned {
+    /// States deleted (other builds', then the least recently used).
+    pub removed: usize,
+    /// Their bytes.
+    pub freed: u64,
+    /// States left.
+    pub kept: usize,
+    /// Their bytes.
+    pub bytes: u64,
 }
 
 impl PrefixDir {
@@ -181,13 +206,82 @@ impl PrefixDir {
         PrefixDir {
             dir,
             on_ready: None,
+            cap: PREFIX_CAP,
         }
     }
 
     fn path(&self, key: &str) -> PathBuf {
-        let name = wltemu::wallet::state::fnv128(format!("{}/{key}", exe_salt()).as_bytes());
-        self.dir.join(format!("{name:032x}.wltstate"))
+        self.dir
+            .join(format!("{}.wltstate", script::prefix_name(exe_salt(), key)))
     }
+
+    /// Prune the directory: delete other builds' states (all of them with
+    /// `others`, else those unused for a day), half-written files older
+    /// than an hour, then the least recently used states until what is
+    /// left fits in `cap` bytes (0: no cap). A state's modification time is
+    /// when it was last kept or resumed from.
+    pub fn prune(&self, others: bool, cap: u64) -> Pruned {
+        prune_dir(&self.dir, &salt_prefix(exe_salt()), others, cap)
+    }
+}
+
+/// The part of a state's file name that names its build.
+fn salt_prefix(salt: &str) -> String {
+    let short: String = salt.chars().take(16).collect();
+    format!("{short}-")
+}
+
+/// [`PrefixDir::prune`] for the build whose file names start with `mine`.
+fn prune_dir(dir: &Path, mine: &str, others: bool, cap: u64) -> Pruned {
+    let mut out = Pruned::default();
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    let now = std::time::SystemTime::now();
+    let age = |m: &std::fs::Metadata| {
+        m.modified()
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .unwrap_or_default()
+    };
+    let mut kept: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Ok(m) = e.metadata() else { continue };
+        if !m.is_file() {
+            continue;
+        }
+        let p = e.path();
+        let drop = if name.contains(".tmp.") {
+            age(&m) > std::time::Duration::from_secs(3600)
+        } else if !name.ends_with(".wltstate") {
+            continue;
+        } else if name.starts_with(mine) {
+            kept.push((m.modified().unwrap_or(now), m.len(), p.clone()));
+            false
+        } else {
+            others || age(&m) > OTHER_BUILD_TTL
+        };
+        if drop && std::fs::remove_file(&p).is_ok() {
+            out.removed += 1;
+            out.freed += m.len();
+        } else if !drop && !name.starts_with(mine) && name.ends_with(".wltstate") {
+            // Another build's, kept for now: it counts against the cap.
+            kept.push((m.modified().unwrap_or(now), m.len(), p));
+        }
+    }
+    // Most recently used first; what does not fit goes.
+    kept.sort_by_key(|k| std::cmp::Reverse(k.0));
+    for (_, len, p) in kept {
+        if cap == 0 || out.bytes + len <= cap {
+            out.kept += 1;
+            out.bytes += len;
+        } else if std::fs::remove_file(&p).is_ok() {
+            out.removed += 1;
+            out.freed += len;
+        }
+    }
+    out
 }
 
 /// FNV-1a 128 of the running executable (once per process), hex.
@@ -199,6 +293,18 @@ fn exe_salt() -> &'static str {
             .unwrap_or_default();
         format!("{:032x}", wltemu::wallet::state::fnv128(&bytes))
     })
+}
+
+/// `--prefix-cap MB`: the size a prefix cache is pruned to; the default
+/// otherwise ([`PREFIX_CAP`]); 0 = no cap.
+pub fn take_prefix_cap(args: &mut Vec<String>) -> Result<u64, String> {
+    match take_opt(args, "--prefix-cap") {
+        None => Ok(PREFIX_CAP),
+        Some(v) => v
+            .parse::<u64>()
+            .map(|mb| mb << 20)
+            .map_err(|_| format!("--prefix-cap {v}: a size in MB")),
+    }
 }
 
 /// Saves `png` outputs under a directory; runs host commands (`host ...`)
@@ -417,7 +523,12 @@ impl Host for DirHost {
 
     fn prefix_load(&mut self, key: &str) -> Option<Vec<u8>> {
         let p = self.prefix.as_ref()?;
-        let b = std::fs::read(p.path(key)).ok()?;
+        let path = p.path(key);
+        let b = std::fs::read(&path).ok()?;
+        // Used now: the least recently used states are the ones pruned.
+        if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+            let _ = f.set_modified(std::time::SystemTime::now());
+        }
         self.prefix_hit = true;
         if let Some(f) = &p.on_ready {
             f();
@@ -443,6 +554,16 @@ impl Host for DirHost {
         }
         if let Some(f) = &p.on_ready {
             f();
+        }
+        // The automatic prune: other builds' states unused for a day, then
+        // the least recently used above the cap.
+        let pruned = p.prune(false, p.cap);
+        if self.echo && pruned.removed > 0 {
+            eprintln!(
+                "  prefix cache: pruned {} state(s), {} MiB",
+                pruned.removed,
+                pruned.freed >> 20
+            );
         }
         Ok(())
     }
@@ -555,18 +676,19 @@ impl Observer for Progress {
     }
 }
 
-/// `wltemu script <file> [--model ID] [--image PATH|fw:V] [--font FILE] [--out DIR] [--cache DIR] [--load-state FILE] [--prefix-state DIR]`
+/// `wltemu script <file> [--model ID] [--image PATH|fw:V] [--font FILE] [--out DIR] [--cache DIR] [--load-state FILE] [--prefix-state DIR] [--prefix-cap MB]`
 pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     let model = take_opt(&mut args, "--model");
     let load_state = take_opt(&mut args, "--load-state");
     let prefix = take_opt(&mut args, "--prefix-state");
+    let cap = take_prefix_cap(&mut args)?;
     let image_over = take_opt(&mut args, "--image");
     let font_over = take_opt(&mut args, "--font");
     let out = take_opt(&mut args, "--out").unwrap_or_else(|| ".".into());
     let cache = Cache::new(take_opt(&mut args, "--cache").as_deref());
     let quiet = take_flag(&mut args, "--quiet");
     let [path] = &args[..] else {
-        return Err("usage: wltemu script <file.wlt> [--model ID] [--image PATH|fw:VERSION] [--font FILE] [--out DIR] [--cache DIR] [--load-state FILE] [--prefix-state DIR]".into());
+        return Err("usage: wltemu script <file.wlt> [--model ID] [--image PATH|fw:VERSION] [--font FILE] [--out DIR] [--cache DIR] [--load-state FILE] [--prefix-state DIR] [--prefix-cap MB]".into());
     };
     let mut l = load(path)?;
     // `--load-state FILE`: as a `state FILE` header (relative to here, not
@@ -582,7 +704,10 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     let boot = bootloader(&l, &model, &cache, entry.as_ref())?;
     let f = font(&l, font_over.as_deref())?;
     let mut host = DirHost::new(PathBuf::from(out), !quiet, l.dir.clone());
-    host.prefix = prefix.map(|d| PrefixDir::new(PathBuf::from(d)));
+    host.prefix = prefix.map(|d| PrefixDir {
+        cap,
+        ..PrefixDir::new(PathBuf::from(d))
+    });
     eprintln!("{}: {model}, image {label}", l.name);
     let started = Instant::now();
     // `WLTEMU_PROFILE=1`: count MMIO accesses by region over the run (a
@@ -617,4 +742,106 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
         frame_hash(&d.frame())
     );
     Ok(o.passed())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    /// A file of `len` bytes, last used `ago` ago.
+    fn put(dir: &Path, name: &str, len: usize, ago: Duration) {
+        let p = dir.join(name);
+        std::fs::write(&p, vec![0u8; len]).unwrap();
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(SystemTime::now() - ago).unwrap();
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn the_prefix_cache_is_pruned_by_build_and_by_use() {
+        let dir = std::env::temp_dir().join(format!("wltemu-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (h, d) = (Duration::from_secs(3600), Duration::from_secs(86400));
+        let mine = "aaaaaaaaaaaaaaaa-";
+        put(&dir, &format!("{mine}1.wltstate"), 100, Duration::ZERO);
+        put(&dir, &format!("{mine}2.wltstate"), 100, h);
+        put(&dir, &format!("{mine}3.wltstate"), 100, 2 * h);
+        put(
+            &dir,
+            "bbbbbbbbbbbbbbbb-1.wltstate",
+            100,
+            Duration::from_secs(60),
+        );
+        put(&dir, "bbbbbbbbbbbbbbbb-2.wltstate", 100, 2 * d);
+        // An older wltemu's name (no build part).
+        put(
+            &dir,
+            "0123456789abcdef0123456789abcdef.wltstate",
+            100,
+            3 * d,
+        );
+        put(&dir, &format!("{mine}9.tmp.1.x"), 10, 2 * h);
+        put(&dir, &format!("{mine}8.tmp.1.x"), 10, Duration::ZERO);
+        put(&dir, "notes.txt", 10, 9 * d);
+
+        // Automatic: other builds' states unused for a day, stale
+        // half-written files; no cap.
+        let p = prune_dir(&dir, mine, false, 0);
+        assert_eq!((p.removed, p.kept, p.bytes), (3, 4, 400), "{p:?}");
+        assert_eq!(
+            names(&dir),
+            [
+                format!("{mine}1.wltstate"),
+                format!("{mine}2.wltstate"),
+                format!("{mine}3.wltstate"),
+                format!("{mine}8.tmp.1.x"),
+                "bbbbbbbbbbbbbbbb-1.wltstate".into(),
+                "notes.txt".into(),
+            ]
+        );
+        // A cap: the least recently used go first, whoever's they are.
+        let p = prune_dir(&dir, mine, false, 250);
+        assert_eq!((p.removed, p.kept, p.bytes), (2, 2, 200), "{p:?}");
+        assert!(dir.join(format!("{mine}1.wltstate")).exists());
+        assert!(dir.join("bbbbbbbbbbbbbbbb-1.wltstate").exists());
+        // `--prune-prefix-states`: every other build's state.
+        let p = prune_dir(&dir, mine, true, 0);
+        assert_eq!((p.removed, p.kept), (1, 1), "{p:?}");
+        assert_eq!(
+            names(&dir),
+            [
+                format!("{mine}1.wltstate"),
+                format!("{mine}8.tmp.1.x"),
+                "notes.txt".into()
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prefix_states_are_named_for_the_build() {
+        let p = PrefixDir::new(PathBuf::from("/x"));
+        let n = p
+            .path("k")
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            n,
+            format!("{}.wltstate", script::prefix_name(exe_salt(), "k"))
+        );
+        assert!(n.starts_with(&salt_prefix(exe_salt())), "{n}");
+    }
 }

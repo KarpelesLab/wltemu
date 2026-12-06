@@ -34,6 +34,9 @@ pub struct Listing {
     pub font: Option<String>,
     /// `bootloader <spec>`.
     pub bootloader: Option<String>,
+    /// `state <file>`: the run state it starts from (a front end with no
+    /// files asks the user for it).
+    pub state: Option<String>,
     /// How many steps (after `include`).
     pub steps: usize,
     /// Whether it has steps only a front end with processes and sockets can
@@ -61,6 +64,7 @@ impl Listing {
                 image: s.image.clone(),
                 font: s.font.clone(),
                 bootloader: s.bootloader.clone(),
+                state: s.state.clone(),
                 steps: s.steps.len(),
                 host_steps: s.steps.iter().any(|st| needs_host(&st.command)),
                 error: None,
@@ -75,7 +79,7 @@ impl Listing {
     }
 
     /// As JSON: `{"path","title","model","image","font","bootloader",
-    /// "steps","hostSteps","error"}`, absent values `null`.
+    /// "state","steps","hostSteps","error"}`, absent values `null`.
     pub fn json(&self, o: &mut String) {
         let opt = |o: &mut String, v: &Option<String>| match v {
             Some(s) => crate::json::string(o, s),
@@ -93,6 +97,8 @@ impl Listing {
         opt(o, &self.font);
         o.push_str(",\"bootloader\":");
         opt(o, &self.bootloader);
+        o.push_str(",\"state\":");
+        opt(o, &self.state);
         o.push_str(&format!(
             ",\"steps\":{},\"hostSteps\":{},\"error\":",
             self.steps, self.host_steps
@@ -283,11 +289,35 @@ pub type LogFn = Box<dyn FnMut(&str) + Send>;
 /// `POST`s a JSON body with extra headers; the reply's body.
 pub type PostFn = Box<dyn FnMut(&str, &[u8], &[(&str, &str)]) -> Result<Vec<u8>, String> + Send>;
 
+/// A prefix cache kept by the front end of a [`BundleHost`] (the
+/// browser's IndexedDB): the states it found for this run before it
+/// started (by [`script::prefix_name`]: the front end looked up the names
+/// [`script::prefix_keys`] gave), and where a state kept now goes.
+pub struct Prefixes {
+    /// The build's identity: the salt of [`script::prefix_name`].
+    pub salt: String,
+    /// States found, by name.
+    pub found: Vec<(String, Vec<u8>)>,
+    /// Keeps a state: its name and bytes.
+    pub keep: SaveFn,
+}
+
+impl fmt::Debug for Prefixes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Prefixes")
+            .field("salt", &self.salt)
+            .field("found", &self.found.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// The [`Host`] of a front end with no file system and no processes (the
 /// browser build): files saved go to `save`, files read come from the
-/// [`Bundle`] (relative to the scenario), log lines to `log`, `rpc` steps to
-/// `post` when there is one; `host` and `bridge` steps are refused with
-/// [`NO_PROCESSES`] and [`NO_BRIDGES`].
+/// files the front end handed over ([`BundleHost::add_input`]: a `state`
+/// header's file the user picked) or the [`Bundle`] (relative to the
+/// scenario), log lines to `log`, `rpc` steps to `post` when there is one,
+/// prefix states to its [`Prefixes`] when it has them; `host` and `bridge`
+/// steps are refused with [`NO_PROCESSES`] and [`NO_BRIDGES`].
 pub struct BundleHost {
     bundle: Bundle,
     /// The scenario's directory in the bundle.
@@ -295,6 +325,9 @@ pub struct BundleHost {
     save: SaveFn,
     log: LogFn,
     post: Option<PostFn>,
+    /// Files handed over by name, as the scenario names them.
+    inputs: Vec<(String, Vec<u8>)>,
+    prefixes: Option<Prefixes>,
 }
 
 impl fmt::Debug for BundleHost {
@@ -302,6 +335,8 @@ impl fmt::Debug for BundleHost {
         f.debug_struct("BundleHost")
             .field("dir", &self.dir)
             .field("post", &self.post.is_some())
+            .field("inputs", &self.inputs.len())
+            .field("prefixes", &self.prefixes.as_ref().map(|p| p.found.len()))
             .finish_non_exhaustive()
     }
 }
@@ -315,7 +350,21 @@ impl BundleHost {
             save,
             log,
             post,
+            inputs: Vec::new(),
+            prefixes: None,
         }
+    }
+
+    /// A file the scenario may read under `name` exactly as it names it
+    /// (a `state` header's file, which the bundle of texts cannot hold).
+    pub fn add_input(&mut self, name: &str, bytes: Vec<u8>) {
+        self.inputs.retain(|(n, _)| n != name);
+        self.inputs.push((name.into(), bytes));
+    }
+
+    /// Keep prefix states (`checkpoint`) in `p`.
+    pub fn set_prefixes(&mut self, p: Prefixes) {
+        self.prefixes = Some(p);
     }
 }
 
@@ -328,6 +377,9 @@ impl Host for BundleHost {
         Ok(())
     }
     fn load(&mut self, name: &str) -> Result<Vec<u8>, String> {
+        if let Some((_, b)) = self.inputs.iter().find(|(n, _)| n == name) {
+            return Ok(b.clone());
+        }
         let p =
             join(&self.dir, name).ok_or_else(|| format!("{name}: not a path inside the bundle"))?;
         self.bundle
@@ -339,6 +391,25 @@ impl Host for BundleHost {
     }
     fn log(&mut self, line: &str) {
         (self.log)(line);
+    }
+    fn prefix_enabled(&self) -> bool {
+        self.prefixes.is_some()
+    }
+    fn prefix_load(&mut self, key: &str) -> Option<Vec<u8>> {
+        let p = self.prefixes.as_ref()?;
+        let name = script::prefix_name(&p.salt, key);
+        p.found
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, b)| b.clone())
+    }
+    fn prefix_save(&mut self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        let p = self.prefixes.as_mut().ok_or("no prefix cache")?;
+        let name = script::prefix_name(&p.salt, key);
+        (p.keep)(&name, bytes);
+        p.found.retain(|(n, _)| *n != name);
+        p.found.push((name, bytes.to_vec()));
+        Ok(())
     }
     fn start(&mut self, _: &str, _: &str, _: &[(String, String)]) -> Result<(), String> {
         Err(NO_PROCESSES.into())
@@ -422,7 +493,7 @@ mod tests {
         l.json(&mut o);
         assert_eq!(
             o,
-            r#"{"path":"b.wlt","title":"","model":null,"image":null,"font":null,"bootloader":null,"steps":0,"hostSteps":false,"error":"line 1: bad"}"#
+            r#"{"path":"b.wlt","title":"","model":null,"image":null,"font":null,"bootloader":null,"state":null,"steps":0,"hostSteps":false,"error":"line 1: bad"}"#
         );
     }
 

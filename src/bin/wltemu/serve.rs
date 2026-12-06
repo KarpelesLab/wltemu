@@ -10,21 +10,33 @@ use std::sync::Arc;
 
 use wltemu::serve::run::{ImageChoice, Listing, Prepared, RunRequest, Scenarios, safe_path};
 
-use super::fw::{Cache, take_opt};
-use super::script::{self, DirHost};
+use super::fw::{Cache, take_flag, take_opt};
+use super::script::{self, DirHost, PrefixDir};
 
 /// The `.wlt` files under a directory.
-#[derive(Debug)]
 pub struct DirScenarios {
     root: PathBuf,
     cache: Cache,
+    /// The prefix cache runs keep their `checkpoint` states in and resume
+    /// from (`--prefix-state DIR`; the matrix's by default), if any.
+    prefix: Option<PrefixDir>,
+}
+
+impl std::fmt::Debug for DirScenarios {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirScenarios")
+            .field("root", &self.root)
+            .field("prefix", &self.prefix.as_ref().map(|p| &p.dir))
+            .finish_non_exhaustive()
+    }
 }
 
 impl DirScenarios {
-    pub fn new(root: &Path, cache: Cache) -> DirScenarios {
+    pub fn new(root: &Path, cache: Cache, prefix: Option<PrefixDir>) -> DirScenarios {
         DirScenarios {
             root: std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf()),
             cache,
+            prefix,
         }
     }
 
@@ -108,6 +120,7 @@ impl Scenarios for DirScenarios {
             l.scenario.seed = req.seed;
         }
         let mut host = DirHost::new(req.out_dir, false, l.dir.clone());
+        host.prefix = self.prefix.clone();
         let driver =
             script::open_driver(&l.scenario, &model, &img, boot.as_deref(), font, &mut host)?;
         Ok(Prepared {
@@ -132,17 +145,41 @@ fn default_scenarios() -> Option<PathBuf> {
     built.is_dir().then_some(built)
 }
 
-/// `wltemu serve [--scenarios DIR] [--cache DIR] ...` (the rest is the
-/// library's: `wltemu::serve::main`).
+/// `wltemu serve [--scenarios DIR] [--cache DIR] [--prefix-state DIR |
+/// --no-prefix-state] [--prefix-cap MB] ...` (the rest is the library's:
+/// `wltemu::serve::main`). Scenario runs keep and resume prefix states
+/// (`checkpoint`) in the matrix's cache unless told otherwise.
 pub fn main(mut args: Vec<String>) -> ExitCode {
     let dir = take_opt(&mut args, "--scenarios")
         .map(PathBuf::from)
         .or_else(default_scenarios);
     let cache = Cache::new(take_opt(&mut args, "--cache").as_deref());
+    let prefix_dir = take_opt(&mut args, "--prefix-state")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| cache.root.join("prefix-states"));
+    let no_prefix = take_flag(&mut args, "--no-prefix-state");
+    let cap = match script::take_prefix_cap(&mut args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(2);
+        }
+    };
+    let prefix = (!no_prefix).then(|| PrefixDir {
+        cap,
+        ..PrefixDir::new(prefix_dir)
+    });
     let lib: Option<Arc<dyn Scenarios>> = match dir {
         Some(d) if d.is_dir() => {
-            eprintln!("scenarios from {}", d.display());
-            Some(Arc::new(DirScenarios::new(&d, cache.clone())))
+            eprintln!(
+                "scenarios from {}{}",
+                d.display(),
+                prefix
+                    .as_ref()
+                    .map(|p| format!(", prefix states in {}", p.dir.display()))
+                    .unwrap_or_default()
+            );
+            Some(Arc::new(DirScenarios::new(&d, cache.clone(), prefix)))
         }
         Some(d) => {
             eprintln!("{}: not a directory", d.display());
