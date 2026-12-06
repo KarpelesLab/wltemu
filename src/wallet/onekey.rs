@@ -55,6 +55,7 @@ use crate::board::Edit;
 use crate::catalog::{Input, Model};
 use crate::firmware::Image;
 use crate::firmware::trezor::TrezorImage;
+use crate::wallet::usb::{FRAME_NS, UsbHost};
 use crate::{Error, Result};
 
 const FLASH_BASE: u32 = 0x0800_0000;
@@ -95,6 +96,9 @@ struct Board {
     /// Device paths of the TRNGs, in [`Model::entropy_sources`] order; `None`
     /// for a chip with no model (yet).
     entropy: &'static [Option<&'static str>],
+    /// The USB bus the MCU's OTG controller wired to the host connector
+    /// plugs into (rsemu's `bus` property), where the host end is opened.
+    usb_bus: &'static str,
 }
 
 /// Classic 1S: the STM32F42x. The image is linked at 0x08010000 (its string
@@ -140,6 +144,8 @@ const CLASSIC1S: Board = Board {
     boot_from_updater: false,
     stand_in: &[],
     entropy: &[Some("rng"), None],
+    // OTG FS on PA11/PA12 (docs/wallets/onekey.md, *Board wiring*).
+    usb_bus: "usb",
 };
 
 /// Classic: an STM32F205-class part. Its image is linked at 0x08010000 and
@@ -186,6 +192,8 @@ const CLASSIC: Board = Board {
     // (RM0033 §5.3.12) and RNG_CR.RNGEN (§20.4.1).
     stand_in: &[(0x4002_3834, 1 << 6), (0x5006_0800, 1 << 2)],
     entropy: &[Some("rng"), None],
+    // OTG FS on PA11/PA12 (docs/wallets/onekey.md, *Board wiring*).
+    usb_bus: "usb",
 };
 
 /// Touch and Pro: an STM32H7 with 150 IRQ vectors. The images are linked at
@@ -226,6 +234,8 @@ const H7: Board = Board {
     // RCC_AHB2ENR.RNGEN (RM0433 §8.7.41) and RNG_CR.RNGEN (§34.7.1).
     stand_in: &[(0x5802_44DC, 1 << 6), (0x4802_1800, 1 << 2)],
     entropy: &[Some("rng"), None, None],
+    // Which of the two OTG controllers reaches the connector is open [?].
+    usb_bus: "usb1",
 };
 
 /// `boot`: a published bootloader (Touch, Pro) or the `classic-boot` updater
@@ -236,6 +246,7 @@ pub(crate) fn open(
     image: Image,
     raw: &[u8],
     boot: Option<&[u8]>,
+    seed: Option<u64>,
 ) -> Result<Box<dyn Wallet>> {
     let Image::Trezor(img) = image else {
         return Err(Error::WrongModel);
@@ -245,7 +256,9 @@ pub(crate) fn open(
         Some(b) => Some(bootloader_for(board, b)?),
         None => None,
     };
-    Ok(Box::new(OneKey::build(model, board, &img, raw, boot)?))
+    Ok(Box::new(OneKey::build(
+        model, board, &img, raw, boot, seed,
+    )?))
 }
 
 /// The bootloader to program from a file the caller supplies for `board`.
@@ -294,6 +307,11 @@ pub struct OneKey {
     bles: Vec<Arc<ble::Ble>>,
     /// Button labels, by the index [`InputEvent::Button`] carries.
     labels: &'static [&'static str],
+    /// The host end of the board's USB connector.
+    usb: UsbHost,
+    /// The SysTick reload this board last scaled (rsemu#163 stop-gap,
+    /// [`OneKey::systick_ref`]).
+    systick_scaled: Option<u32>,
 }
 
 impl core::fmt::Debug for OneKey {
@@ -316,6 +334,7 @@ impl OneKey {
         img: &TrezorImage,
         raw: &[u8],
         bootloader: Option<&[u8]>,
+        seed: Option<u64>,
     ) -> Result<OneKey> {
         let edits: Vec<Edit>;
         let edits = match bootloader {
@@ -403,6 +422,14 @@ impl OneKey {
             .with_classes(classes)
             .with_bindings(bindings);
         options.realize.media.insert("firmware", flash);
+        // The machine seed (rsemu's `seed` parameter of the MCU file): the
+        // TRNG's stream and the UID derive from it.
+        if let Some(s) = seed {
+            options
+                .resolve
+                .params
+                .push((alloc::string::String::from("seed"), alloc::format!("{s}")));
+        }
         capture::install(&mut options).map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
         let ports = PORTS
@@ -410,6 +437,11 @@ impl OneKey {
             .map(|&n| rsemu::host::chardev::ports::open(&options.realize.hosts, n).map(|p| (n, p)))
             .collect::<rsemu::Result<Vec<_>>>()
             .map_err(rs)?;
+
+        // The host end of the OTG link: the bus the controller's `bus`
+        // names, opened first so both ends meet on it.
+        let bus =
+            rsemu::bus::usb::buses::open(&options.realize.hosts, board.usb_bus, 1).map_err(rs)?;
 
         let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
         let cpu = cores
@@ -470,6 +502,8 @@ impl OneKey {
             bles,
             ports,
             labels,
+            systick_scaled: None,
+            usb: UsbHost::new(bus),
         };
         ok.refresh();
         Ok(ok)
@@ -486,7 +520,7 @@ impl OneKey {
         let Image::Trezor(img) = crate::firmware::identify(image)? else {
             return Err(Error::WrongModel);
         };
-        OneKey::build(model, board_for(model, &img)?, &img, image, None)
+        OneKey::build(model, board_for(model, &img)?, &img, image, None, None)
     }
 
     /// [`OneKey::open`] with a published bootloader image (`TC2B`/`OKTB`,
@@ -502,7 +536,7 @@ impl OneKey {
         };
         let board = board_for(model, &img)?;
         let boot = bootloader_for(board, bootloader)?;
-        OneKey::build(model, board, &img, image, Some(boot))
+        OneKey::build(model, board, &img, image, Some(boot), None)
     }
 
     /// A debugger's read of a 32-bit word of the MCU's address space: no
@@ -542,6 +576,11 @@ impl OneKey {
     /// Restore what [`OneKey::save_state`] wrote.
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<()> {
         self.machine.load(bytes).map_err(rs)?;
+        // A checkpoint is taken between slices, after the stop-gap scaled
+        // whatever reload was live.
+        self.systick_scaled = self.cpu.with_sys(|s| {
+            (s.syst_csr & (SYST_ENABLE | SYST_CLKSOURCE) == SYST_ENABLE).then_some(s.syst_rvr)
+        });
         self.seen = u64::MAX;
         self.refresh();
         Ok(())
@@ -603,8 +642,26 @@ impl Wallet for OneKey {
 
     fn run_for(&mut self, ns: u64) -> Result<()> {
         // A guest fault is the firmware's business; only a framework error
-        // ends the run.
-        let r = self.machine.run_for(GlobalTime::from_nanos(ns)).map_err(rs);
+        // ends the run. The run is cut at whole milliseconds of virtual time
+        // (not at the caller's slices, so any front end replays the same
+        // run), the USB host's frame (`FRAME_NS`), for the host's frames
+        // and the SysTick stop-gap.
+        let end = self.machine.now().as_nanos().saturating_add(ns);
+        let r = loop {
+            let now = self.machine.now().as_nanos();
+            if now >= end {
+                break Ok(());
+            }
+            let next = (now / SYSTICK_CHECK_NS + 1) * SYSTICK_CHECK_NS;
+            let to = next.min(end);
+            if let Err(e) = self.machine.run_for(GlobalTime::from_nanos(to - now)) {
+                break Err(rs(e));
+            }
+            if self.machine.now().as_nanos() >= next {
+                self.systick_ref();
+                self.usb.frame();
+            }
+        };
         self.refresh();
         r
     }
@@ -652,28 +709,86 @@ impl Wallet for OneKey {
         if faults > 0 {
             s += &alloc::format!(" (last at {addr:#010x})");
         }
+        s += &self.usb.describe();
         s
     }
 
     fn usb_take(&mut self) -> Box<[u8]> {
-        Box::new([])
+        core::mem::take(&mut self.usb.received).into_boxed_slice()
     }
 
-    fn usb_send(&mut self, _data: &[u8]) {}
+    fn usb_send(&mut self, data: &[u8]) {
+        for chunk in data.chunks(64) {
+            self.usb.outgoing.push(chunk.to_vec());
+        }
+    }
 
-    /// The machine: the secure elements and the co-processor are machine
-    /// devices and save with it (`wallet::state`). The bring-up logs
+    fn usb_ready(&self) -> bool {
+        self.usb.ready()
+    }
+
+    /// The machine (the secure elements and the co-processor are machine
+    /// devices and save with it), the USB host and the rsemu#163 stop-gap's
+    /// scaled reload (`wallet::state`). The bring-up logs
     /// ([`OneKey::se_log`], [`OneKey::ble_log`]) and the free USARTs' host
     /// buffers are not state.
     fn save_board(&self) -> Result<Vec<u8>> {
-        crate::wallet::state::board_section("onekey/1", &self.machine, |_| Ok(()))
+        crate::wallet::state::board_section("onekey/2", &self.machine, |w| {
+            self.usb.save(w)?;
+            w.bool(self.systick_scaled.is_some());
+            w.u32(self.systick_scaled.unwrap_or(0));
+            Ok(())
+        })
     }
 
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
-        crate::wallet::state::load_board_section("onekey/1", bytes, &mut self.machine, |_| Ok(()))?;
+        let (usb, scaled) = (&mut self.usb, &mut self.systick_scaled);
+        crate::wallet::state::load_board_section("onekey/2", bytes, &mut self.machine, |r| {
+            usb.load(r)?;
+            let some = r.bool()?;
+            let v = r.u32()?;
+            *scaled = some.then_some(v);
+            Ok(())
+        })?;
         self.seen = u64::MAX;
         self.refresh();
         Ok(())
+    }
+}
+
+/// `SYST_CSR.ENABLE` and `SYST_CSR.CLKSOURCE` (ARMv7-M ARM B3.3.3).
+const SYST_ENABLE: u32 = 1 << 0;
+const SYST_CLKSOURCE: u32 = 1 << 2;
+/// How often (virtual time) the SysTick stop-gap looks at the reload.
+const SYSTICK_CHECK_NS: u64 = FRAME_NS;
+/// The STM32's SysTick reference: HCLK / 8 (RM0033 §5.2, RM0090 §6.2,
+/// RM0433 §8.5.6).
+const SYSTICK_REF_DIV: u32 = 8;
+
+impl OneKey {
+    /// STOP-GAP (rsemu#163, fixed after 0.0.27, not released): rsemu's
+    /// SysTick counts the core clock whatever `CLKSOURCE` says, so a reload
+    /// programmed for the STM32's HCLK/8 reference (CLKSOURCE = 0, as every
+    /// OneKey firmware seen does: `RVR` = 14999 for 1 ms at 120 MHz) runs 8x
+    /// fast. Every timer of the firmware then does too: the Classic's
+    /// long-press timer swallows an `up`/`down` press before it is
+    /// released. While the reference is selected, the reload the firmware
+    /// wrote is scaled by 8 (checked every millisecond of virtual time,
+    /// again after the firmware reprograms it). A read of `SYST_RVR` sees
+    /// the scaled value, and `SYST_CVR` counts the 8x range. Remove with
+    /// rsemu's `systick-ref-div` once released.
+    fn systick_ref(&mut self) {
+        let scaled = self.systick_scaled;
+        self.systick_scaled = self.cpu.with_sys(|s| {
+            if s.syst_csr & (SYST_ENABLE | SYST_CLKSOURCE) != SYST_ENABLE {
+                return None;
+            }
+            if scaled != Some(s.syst_rvr) {
+                let v = (s.syst_rvr & 0x00FF_FFFF) + 1;
+                s.syst_rvr = (v * SYSTICK_REF_DIV - 1).min(0x00FF_FFFF);
+            }
+            Some(s.syst_rvr)
+        });
     }
 }
 

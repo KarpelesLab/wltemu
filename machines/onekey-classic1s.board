@@ -34,14 +34,15 @@
   object se1 "onekey.thd89" { bus = "i2c1", address = 0x10 }
 
   # -- Buttons, switches to ground (docs/wallets/onekey.md, *Buttons*):
-  # `ok` is PC2 and `back` PA1 (each moves the Classic application's
-  # onboarding on or back a screen); `up` and `down` are not found yet.
+  # `ok` PC2, `up` PC3, `down` PC5, `back` PA1: the Classic application
+  # reads exactly these four bits as its keys, and `ok` moves its
+  # onboarding on, `back` back, `down`/`up` the selection of a menu.
   # PC2, PC3 and PC5 are the inputs the firmware gives an internal pull-up
   # (PUPDR = 01): their p{n} is on the switch's net with no board resistor
   # (`pull = "none"`), so the pad's own pull-up holds them high (rsemu#159:
-  # an unwired pin ignores it). PC3 and PC5 (`c3`, `c5`) are switches of
-  # unknown function: held at power-on, PC5 keeps the Classic bootloader in
-  # its own screen. PA1 has no internal pull, so an external pull-up [?].
+  # an unwired pin ignores it). Held at power-on, `down` (PC5) keeps the
+  # Classic bootloader in its own screen. PA1 has no internal pull, so an
+  # external pull-up [?].
   # The Classic 1S configures the same pins; the same wiring is assumed [?].
   #
   # -- Inputs the firmware leaves without an internal pull and polls: given
@@ -54,7 +55,7 @@
     rows   = 1
     cols   = 15
     diodes = false
-    layout = "ok,c3,c5,back,a4,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
+    layout = "ok,up,down,back,a4,a6,a8,a9,c0,c1,c6,c7,c8,c10,c12"
   }
   wire gnd -> inputs.row0
   wire gpioc.p2 -> inputs.col0 { pull = "none" }

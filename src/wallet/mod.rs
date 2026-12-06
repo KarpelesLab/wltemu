@@ -419,9 +419,14 @@ pub struct OpenOptions<'a> {
 pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dyn Wallet>> {
     let OpenOptions { boot, seed } = opts;
     let model = catalog::model(id).ok_or(Error::UnknownModel)?;
-    if seed.is_some() && model.vendor != catalog::Vendor::SatoshiLabs {
+    if seed.is_some()
+        && !matches!(
+            model.vendor,
+            catalog::Vendor::SatoshiLabs | catalog::Vendor::OneKey
+        )
+    {
         return Err(Error::Unimplemented(
-            "a machine seed on this board (only the Trezor boards take one yet)",
+            "a machine seed on this board (only the Trezor and OneKey boards take one yet)",
         ));
     }
     #[cfg(feature = "onekey")]
@@ -437,7 +442,7 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
         #[cfg(feature = "trezor")]
         catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot, seed),
         #[cfg(feature = "onekey")]
-        catalog::Vendor::OneKey => onekey::open(model, image, raw, boot),
+        catalog::Vendor::OneKey => onekey::open(model, image, raw, boot, seed),
         #[cfg(feature = "passport")]
         catalog::Vendor::Foundation => passport::open(model, image, bytes),
         #[cfg(feature = "krux")]
