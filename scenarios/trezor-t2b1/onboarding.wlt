@@ -68,10 +68,11 @@ settle  500ms within 30s
 png     check-intro.png
 press   right                   # "Select the correct word": CONTINUE
 
-# Three questions for a 12-word backup: "WORD N OF 12", the choices on a
-# carousel, the current one boxed in the middle.
+# Three questions for a 12-word backup: "WORD N OF 12" (2.8.10: "SELECT
+# 4TH WORD"), the choices on a carousel, the current one boxed in the
+# middle. N is the first number in the title either way.
 repeat  3
-  wait    region 0 0 128 12 ~ "OF 12" within 30s
+  wait    region 0 0 128 12 ~ "WORD" within 30s
   settle  300ms within 30s
   capture Q region 0 0 128 12
   nth     W "$WORDS" $Q

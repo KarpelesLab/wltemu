@@ -8,8 +8,9 @@
 //! vendor header at `0x08040000` with its vector table after the two headers
 //! (`0x08040600`), and the part of the image past 768 KiB at `0x08120000`.
 //! The boardloader is not published, so sector 0 holds our stand-in
-//! ([`direct`]), which leaves [`HANDOFF`] and enters the bootloader (or, with
-//! none given, the firmware: direct boot, lower fidelity).
+//! ([`direct`]), which leaves [`handoff`] (the clock tree, the RNG and the
+//! OLED up) and enters the bootloader (or, with none given, the firmware:
+//! direct boot, lower fidelity).
 //!
 //! Its face is the Safe 3 rev. B's: a 128x64 OLED and two buttons, and an
 //! OPTIGA Trust M.
@@ -48,9 +49,10 @@ const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
 const FLASH_BASE: u32 = 0x0800_0000;
 const RCC: u32 = 0x4002_3800;
 
-/// What our boardloader stand-in leaves: the clock tree, the clocks to the
-/// GPIO ports, CCM RAM and the RNG, the RNG running, the FPU on (RM0090,
-/// ARMv7-M; the Model T's [`t2::HANDOFF`] without its panel).
+/// The first part of what our boardloader stand-in leaves: the clock tree,
+/// the clocks to the GPIO ports, CCM RAM and the RNG, the RNG running, the
+/// FPU on (RM0090, ARMv7-M; the Model T's [`t2::HANDOFF`] without its
+/// panel), and the OLED's pins and SPI.
 pub const HANDOFF: &[Step] = &[
     Step::Word(RCC, 1 << 16),
     Step::Wait(RCC, 1 << 17),
@@ -64,7 +66,60 @@ pub const HANDOFF: &[Step] = &[
     Step::Word(RCC + 0x34, 1 << 6),
     Step::Word(0x5006_0800, 1 << 2),
     Step::Word(0xe000_ed88, 0x00f0_0000),
+    // The OLED's pins and SPI4 as 2.13.1 leaves them (see [`handoff`]): SPI4
+    // clocked (RCC_APB2ENR.SPI4EN, bit 13); PD1 (RES) high, PD0 (D/C) and
+    // PD1 outputs; PE4 (CS) high, an output, PE2 and PE6 on AF5; SPI4 master
+    // with SSOE, PCLK/16, enabled (CR2 = 0x4, CR1 = 0x15C).
+    Step::Word(RCC + 0x44, 1 << 13),
+    Step::Word(GPIOD + 0x14, 1 << 1),
+    Step::Word(GPIOD, 0x0000_0005),
+    Step::Word(GPIOE + 0x14, 1 << 4),
+    Step::Word(GPIOE + 0x20, 0x0500_0500),
+    Step::Word(GPIOE, 0x0000_2120),
+    Step::Word(SPI4 + 0x04, 0x4),
+    Step::Word(SPI4, 0x15c),
 ];
+
+/// SysTick at 1 ms of the 168 MHz core, interrupt on (ARMv7-M B3.3). Last,
+/// once the stub is done, as an interrupt in the stub would find no vector
+/// table. Bootloader 2.1.4 waits on a tick count without starting SysTick
+/// itself (it sat in a loop touching no peripheral for good); with this it
+/// starts the firmware. So the boardloader leaves SysTick running [?];
+/// 2.1.16 and later program it themselves.
+const SYSTICK: &[Step] = &[
+    Step::Word(0xe000_e014, 168_000 - 1),
+    Step::Word(0xe000_e018, 0),
+    Step::Word(0xe000_e010, 0x7),
+];
+
+const GPIOD: u32 = 0x4002_0c00;
+const GPIOE: u32 = 0x4002_1000;
+const SPI4: u32 = 0x4001_3400;
+
+/// What our boardloader stand-in leaves: [`HANDOFF`], then the OLED
+/// initialised as the firmware initialises it ([`super::t3::OLED_INIT`]:
+/// 2.13.1 sends the Safe 3 rev. B's 25 bytes, byte for byte), with D/C low
+/// and the select down, a byte at a time (RM0090, SPI: write `DR`, wait for
+/// `RXNE`, read `DR`), then [`SYSTICK`].
+///
+/// Bootloader 2.1.4 (the one firmware 2.6.3–2.8.0 name) never sets up the
+/// display: SPI4 unclocked, its pins at their reset values, and it waits on
+/// SPI4 forever. So the boardloader leaves the OLED up, as on the Safe 3
+/// rev. B [?]; 2.1.16 and later, and the firmware, set it up themselves.
+pub fn handoff() -> Vec<Step> {
+    let mut v = HANDOFF.to_vec();
+    v.push(Step::Word(GPIOD + 0x18, 1 << 16));
+    v.push(Step::Word(GPIOE + 0x18, 1 << (4 + 16)));
+    for &b in super::t3::OLED_INIT {
+        v.push(Step::Byte(SPI4 + 0x0c, b));
+        v.push(Step::Wait(SPI4 + 0x08, 1));
+        // A read of DR (a wait on no bits), which clears RXNE.
+        v.push(Step::Wait(SPI4 + 0x0c, 0));
+    }
+    v.push(Step::Word(GPIOE + 0x18, 1 << 4));
+    v.extend_from_slice(SYSTICK);
+    v
+}
 
 /// How the board was started.
 pub use t2::Boot;
@@ -82,7 +137,7 @@ fn flash_image(bytes: &[u8], bootloader_image: Option<&[u8]>, vectors: u32) -> R
     if let Some(bl) = bootloader_image {
         boot::place(&mut flash, FLASH_BASE, t2::BOOTLOADER_BASE, bl)?;
     }
-    let stub = direct::image(FLASH_BASE, vectors, HANDOFF);
+    let stub = direct::image(FLASH_BASE, vectors, &handoff());
     boot::place(&mut flash, FLASH_BASE, FLASH_BASE, &stub)?;
     Ok(flash)
 }

@@ -255,6 +255,24 @@ mod trezor {
         let mk = || wltemu::wallet::open_with("trezor-t2t1", &img, bl.as_deref()).unwrap();
         forks_identically(&mk, 2_500_000_000, 500_000_000, false);
     }
+
+    /// A published Safe 3 rev. A (`WLTEMU_T2B1_BIN` on
+    /// `WLTEMU_T2B1_BOOTLOADER`): the buttons and the OPTIGA, saved once
+    /// its USB is configured.
+    #[test]
+    fn a_stock_safe_3_rev_a_forks_identically() {
+        let (Some(fw), Some(bl)) = (
+            std::env::var_os("WLTEMU_T2B1_BIN"),
+            std::env::var_os("WLTEMU_T2B1_BOOTLOADER"),
+        ) else {
+            return;
+        };
+        let img = std::fs::read(fw).unwrap();
+        let bl = std::fs::read(bl).unwrap();
+        let mk = || wltemu::wallet::open_with("trezor-t2b1", &img, Some(&bl)).unwrap();
+        let d = forks_identically(&mk, 7_000_000_000, 500_000_000, false);
+        assert!(d.contains("configured"), "{d}");
+    }
 }
 
 #[cfg(feature = "coldcard")]
