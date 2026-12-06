@@ -249,6 +249,27 @@ impl StateFile {
     }
 }
 
+/// What the front ends answer for `stateInfo` (the browser build's
+/// `wltemu_state_info`, the server's `stateInfo`): the file's
+/// [`StateFile::json`] with `"fits"` (whether it loads into `current`, the
+/// open wallet's identity; `null` with none open) and `"why"` (the refusal,
+/// when it does not fit).
+pub fn info_json(bytes: &[u8], current: Option<&Identity>) -> Result<String> {
+    let f = StateFile::decode(bytes)?;
+    let mut o = f.json();
+    o.pop();
+    match current.map(|c| f.check(c)) {
+        None => o.push_str(",\"fits\":null"),
+        Some(Ok(())) => o.push_str(",\"fits\":true"),
+        Some(Err(e)) => {
+            o.push_str(",\"fits\":false,\"why\":");
+            crate::json::string(&mut o, &format!("{e}"));
+        }
+    }
+    o.push('}');
+    Ok(o)
+}
+
 fn or_unknown(s: &str) -> &str {
     if s.is_empty() { "unknown image" } else { s }
 }

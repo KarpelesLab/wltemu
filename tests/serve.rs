@@ -244,6 +244,67 @@ fn the_page_drives_a_wallet_over_the_websocket() {
     assert!(ws.reply(7).contains("\"error\":\"unknown call"));
 }
 
+/// Save states over the WebSocket: `saveState` sends the file as a binary
+/// message of type 2 before its answer, `stateInfo` reads one, and
+/// `loadState` takes the wallet back to it (its cycle count included).
+#[test]
+fn save_states_over_the_websocket() {
+    let addr = start(PathBuf::from("/nonexistent"));
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+    // No wallet yet.
+    ws.call(1, "saveState", "{}");
+    assert!(ws.reply(1).contains("\"error\":\"no session"));
+
+    let img = synthetic_mk3();
+    ws.send(2, &img);
+    ws.call(2, "open", "{\"model\":\"coldcard-mk3\"}");
+    assert_eq!(ws.reply(2), "{\"id\":2,\"ok\":{\"ok\":true}}");
+    ws.call(3, "pause", "{\"paused\":true}");
+    ws.reply(3);
+    ws.call(4, "run", "{\"us\":5000}");
+    ws.reply(4);
+    ws.call(5, "diag", "{}");
+    let at_save = ws.reply(5).replace("\"id\":5", "");
+
+    ws.call(6, "saveState", "{}");
+    let state = loop {
+        let (op, p) = ws.recv();
+        if op == 2 && p[0] == 2 {
+            break p[4..].to_vec();
+        }
+    };
+    assert_eq!(
+        ws.reply(6),
+        format!("{{\"id\":6,\"ok\":{{\"bytes\":{}}}}}", state.len())
+    );
+    assert!(state.starts_with(b"WLTSTATE"));
+
+    ws.send(2, &state);
+    ws.call(7, "stateInfo", "{}");
+    let info = ws.reply(7);
+    assert!(info.contains("\"model\":\"coldcard-mk3\""), "{info}");
+    assert!(info.contains("\"fits\":true"), "{info}");
+
+    // On, then back.
+    ws.call(8, "run", "{\"us\":7000}");
+    ws.reply(8);
+    ws.call(9, "diag", "{}");
+    assert_ne!(ws.reply(9).replace("\"id\":9", ""), at_save);
+    ws.send(2, &state);
+    ws.call(10, "loadState", "{}");
+    assert_eq!(ws.reply(10), "{\"id\":10,\"ok\":null}");
+    ws.call(11, "diag", "{}");
+    assert_eq!(ws.reply(11).replace("\"id\":11", ""), at_save);
+
+    // A broken state is refused and the wallet stays.
+    ws.send(2, &state[..100]);
+    ws.call(12, "loadState", "{}");
+    assert!(ws.reply(12).contains("\"error\":\"save state: "));
+    ws.send(2, b"nothing");
+    ws.call(13, "stateInfo", "{}");
+    assert!(ws.reply(13).contains("not a wltemu save state"));
+}
+
 /// The next text push of kind `push` whose text contains `needle`.
 fn push_with(ws: &mut Ws, push: &str, needle: &str) -> String {
     let tag = format!("{{\"push\":\"{push}\"");

@@ -302,3 +302,76 @@ pub unsafe extern "C" fn wltemu_trezor(ptr: *const u8, len: u32) -> u32 {
     let out = SESSION.with(|s| crate::drive::trezor::live::call_text(s.borrow_mut().as_mut(), req));
     reply(out)
 }
+
+/// Save the session's state (`wallet::state`, with the driver's clock):
+/// returns 1 and the result buffer holds the `.wltstate` bytes; 0 and the
+/// reply is `{"error": ...}` when there is no session or the board cannot
+/// save now (a USB enumeration under way says so).
+#[unsafe(no_mangle)]
+pub extern "C" fn wltemu_save_state() -> u32 {
+    let r = SESSION.with(|s| match s.borrow().as_ref() {
+        Some(d) => d.save_state().map_err(|e| alloc::format!("{e}")),
+        None => Err(String::from("no session")),
+    });
+    match r {
+        Ok(bytes) => {
+            RESULT.with(|r| *r.borrow_mut() = bytes);
+            1
+        }
+        Err(e) => {
+            reply(error_json(&e));
+            0
+        }
+    }
+}
+
+/// Continue the session from a `.wltstate` file: `{"ok":true}`, or
+/// `{"error": ...}` (another model, image or version is refused and the
+/// session runs on as it was). A Trezor host session stops.
+///
+/// # Safety
+///
+/// `ptr` must point at `len` initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_load_state(ptr: *const u8, len: u32) -> u32 {
+    // SAFETY: the caller guarantees `len` readable bytes at `ptr`.
+    let bytes = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    let r = SESSION.with(|s| match s.borrow_mut().as_mut() {
+        Some(d) => d.load_state(bytes).map_err(|e| alloc::format!("{e}")),
+        None => Err(String::from(
+            "no session: open the image the state was taken on first",
+        )),
+    });
+    reply(match r {
+        Ok(()) => String::from("{\"ok\":true}"),
+        Err(e) => error_json(&e),
+    })
+}
+
+/// What a `.wltstate` file is a state of, and whether it fits the open
+/// session: `{"ok": {"model", "image", "wltemu", "rsemu", "sections",
+/// "fits", "why"?}}` ([`crate::wallet::state::info_json`]) or
+/// `{"error": ...}`.
+///
+/// # Safety
+///
+/// `ptr` must point at `len` initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_state_info(ptr: *const u8, len: u32) -> u32 {
+    // SAFETY: the caller guarantees `len` readable bytes at `ptr`.
+    let bytes = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    let current = SESSION.with(|s| s.borrow().as_ref().map(|d| d.wallet().identity()));
+    reply(
+        match crate::wallet::state::info_json(bytes, current.as_ref()) {
+            Ok(j) => alloc::format!("{{\"ok\":{j}}}"),
+            Err(e) => error_json(&alloc::format!("{e}")),
+        },
+    )
+}
+
+fn error_json(e: &str) -> String {
+    let mut out = String::from("{\"error\":");
+    crate::json::string(&mut out, e);
+    out.push('}');
+    out
+}

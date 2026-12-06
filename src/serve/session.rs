@@ -42,6 +42,16 @@
 //! `{"push":"trezor","next":n,"entries":[...]}`. A session and a `bridge`
 //! both want the wallet's USB: one at a time.
 //!
+//! Save states ([`crate::wallet::state`]): `saveState` answers
+//! `{"bytes": n}` right after sending the `.wltstate` file as a binary
+//! message of type 2 (below); `loadState` continues the wallet from the
+//! binary message sent just before it (a state of another model, image or
+//! version is refused, and the wallet runs on; a paused run loop stays
+//! paused); `stateInfo` answers what
+//! the binary message sent before it is a state of, and whether it fits the
+//! open wallet (the browser build's `wltemu_state_info`). A loaded state
+//! stops a Trezor host session.
+//!
 //! Server → page, text: `{"id":N,"ok":<value>}` or `{"id":N,"error":"..."}`;
 //! and pushes `{"push":"status","running":b,"speed":x,"virtualMs":n,"entropy":[...]}`
 //! about five times a second, and `{"push":"stopped","error":"...","diag":"..."}`
@@ -61,6 +71,14 @@
 //!
 //! The rectangle bounds every pixel that changed since the previous update,
 //! so a 480x800 panel redrawing a spinner sends the spinner, not the screen.
+//!
+//! Server → page, binary type 2: a save state, `saveState`'s bytes.
+//!
+//! ```text
+//! 0  u8   2 (save state)
+//! 1  u8×3 reserved, 0
+//! 4       the .wltstate file
+//! ```
 
 use std::io::{self, BufReader};
 use std::net::{Shutdown, TcpStream};
@@ -544,10 +562,47 @@ impl Session {
                 );
                 Ok(o)
             }
+            "saveState" => match self.wallet.as_ref() {
+                Some(d) => match d.save_state() {
+                    Ok(bytes) => {
+                        let mut m = Vec::with_capacity(4 + bytes.len());
+                        m.extend_from_slice(&[2, 0, 0, 0]);
+                        m.extend_from_slice(&bytes);
+                        ws::write_binary(&mut self.out, &m)?;
+                        Ok(format!("{{\"bytes\":{}}}", bytes.len()))
+                    }
+                    Err(e) => Err(format!("{e}")),
+                },
+                None => Err(String::from("no session")),
+            },
+            "loadState" => {
+                let bytes = self.bytes.take().unwrap_or_default();
+                match self.wallet.as_mut() {
+                    Some(d) => match d.load_state(&bytes) {
+                        Ok(()) => {
+                            self.virt = d.now_ns();
+                            self.status_virt = self.virt;
+                            self.wire_sent = 0;
+                            self.repace();
+                            Ok(String::from("null"))
+                        }
+                        Err(e) => Err(format!("{e}")),
+                    },
+                    None => Err(String::from(
+                        "no session: open the image the state was taken on first",
+                    )),
+                }
+            }
+            "stateInfo" => {
+                let bytes = self.bytes.take().unwrap_or_default();
+                let current = self.wallet.as_ref().map(|d| d.wallet().identity());
+                crate::wallet::state::info_json(&bytes, current.as_ref())
+                    .map_err(|e| format!("{e}"))
+            }
             c if c.starts_with("trezor") => self.trezor(c, text),
             _ => Err(format!("unknown call {call:?}")),
         };
-        let pushed_open = call == "open" && self.wallet.is_some();
+        let pushed_open = matches!(call, "open" | "loadState") && self.wallet.is_some();
         self.reply(&id, r)?;
         if pushed_open {
             self.push_frame(true)?;
