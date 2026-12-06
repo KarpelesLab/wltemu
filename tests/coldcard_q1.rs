@@ -63,6 +63,13 @@ fn the_q_board_builds_and_runs_a_synthetic_image() {
     assert!(d.contains("pc=0x08000100"), "{d}");
     assert!(d.contains("secrets=blank"), "{d}");
     assert_eq!(w.entropy().len(), 3);
+    // The Q can run from its cells: external power comes and goes (its
+    // power-path switch, NOT_BATTERY on PE7); the Mk4 has no battery.
+    w.external_power(false).expect("the Q unplugs");
+    w.run_for(1_000_000).expect("runs on its battery");
+    w.external_power(true).expect("and plugs back in");
+    let mut mk4 = open("coldcard-mk4", &img).expect("board builds");
+    assert!(mk4.external_power(false).is_err());
 }
 
 /// A stock Q factory image boots its bootloader, which provisions both

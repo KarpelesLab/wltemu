@@ -151,6 +151,28 @@ const MK5_PARAMS: &[(&str, &str)] = &[("oled-mount", "normal"), ("strap-mk5", "d
 const MK4_ENTROPY: &[&str] = &["rng", "se1", "se2"];
 /// The Q wiring, on the same MCU and with the same UART4 edit.
 const Q1_BOARD: &str = include_str!("../../machines/coldcard-q1.board");
+/// The Mk4's edits, and the Q's battery on the ADC (hw-reference power.md):
+/// VIN_SENSE is PA1 behind a /2 divider, ADC1 channel 6 on the L4S5
+/// (DS12024's pin table: PA1 = ADC1_IN6), and VDDA/VREF+ is the 3.3 V rail
+/// (no separate reference). The cells are 3.3 V [?], so 1650 mV at the pin:
+/// the reference supply the factory self-test's battery test asks for
+/// ("Connect 3.3v reference cells"; it shows "VIN Sense reads: 4.5 volts"
+/// and waits at 4.5 V, the level of a fresh 3xAAA pack). Fixed: no charge
+/// or discharge. The stock firmware converts channel 6 for it (`SQR1.SQ1` =
+/// 6 during the test, read black-box). rsemu's `st.adc` converts entry n of
+/// `adc1-mv` for channel n; the others keep the model's mid-scale default.
+const Q1_EDITS: &[crate::board::Edit] = &[
+    MK4_EDITS[0],
+    MK4_EDITS[1],
+    MK4_EDITS[2],
+    crate::board::Edit {
+        find: "object adc \"st.adc\" { adcs = 1 }",
+        replace: "object adc \"st.adc\" { adcs = 1, vdda-mv = 3300, adc1-mv = [0, 1650, 1650, 1650, 1650, 1650, 1650] }",
+        why: "the Q's battery on VIN_SENSE (PA1, ADC1_IN6)",
+    },
+];
+/// The host port of the Q's power-path switch (machines/coldcard-q1.board).
+const POWER_PATH: &str = "power-path";
 /// The L4S5VI's flash: 2 MiB.
 const MK4_FLASH: usize = 2 << 20;
 
@@ -270,7 +292,7 @@ pub(crate) fn open(
                 model,
                 Board {
                     mcu: MK4_MCU,
-                    edits: MK4_EDITS,
+                    edits: Q1_EDITS,
                     wiring: Q1_BOARD,
                     params: &[],
                     entropy: MK4_ENTROPY,
@@ -368,6 +390,9 @@ pub struct Coldcard {
     cpu: Arc<ArmV7m>,
     panel: PanelScanout,
     keys: Arc<Keys>,
+    /// The Q's power-path switch: its one key held is external power off
+    /// (NOT_BATTERY low). Unwired on the other boards.
+    power_path: Arc<Keys>,
     surface: Surface,
     seen: u64,
     generation: u64,
@@ -521,6 +546,7 @@ impl Coldcard {
             .and_then(|link| link.attach(Arc::clone(&tap) as Arc<dyn SwiSlave>))
             .map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
+        let power_path = keys::open(&options.realize.hosts, POWER_PATH).map_err(rs)?;
         // Both ends of the USB cable and of the card slot meet on these
         // names; open them first so they are ours too.
         let usb = UsbHost::with_class(
@@ -574,6 +600,7 @@ impl Coldcard {
             cpu,
             panel,
             keys,
+            power_path,
             surface,
             seen: u64::MAX,
             generation: 0,
@@ -997,6 +1024,14 @@ impl Wallet for Coldcard {
             reader.clear();
         }
         Ok(data)
+    }
+
+    fn external_power(&mut self, on: bool) -> Result<()> {
+        if self.model.internal != "q1" {
+            return Err(Error::Unimplemented("a battery on this board"));
+        }
+        self.power_path.press("on-battery", !on);
+        Ok(())
     }
 
     fn power_cycle(&mut self) -> Result<()> {

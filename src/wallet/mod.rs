@@ -294,6 +294,14 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn power_cycle(&mut self) -> Result<()> {
         Err(Error::Unimplemented("power cycle on this board"))
     }
+    /// Plug (`true`) or pull (`false`) external power on a board that can
+    /// run from a battery: the USB cable's power, as the board's power path
+    /// reports it to the MCU (the Coldcard Q's NOT_BATTERY). The USB data
+    /// link is not affected. Boards start plugged in.
+    fn external_power(&mut self, on: bool) -> Result<()> {
+        let _ = on;
+        Err(Error::Unimplemented("a battery on this board"))
+    }
     /// Hold a code up to the board's QR scanner: `code` is what the scanner
     /// decodes from it, verbatim (no camera image is modelled). Codes shown
     /// faster than the firmware reads them queue, so the frames of an
@@ -418,6 +426,9 @@ impl Wallet for Opened {
     }
     fn power_cycle(&mut self) -> Result<()> {
         self.board.power_cycle()
+    }
+    fn external_power(&mut self, on: bool) -> Result<()> {
+        self.board.external_power(on)
     }
     fn show_code(&mut self, code: &[u8]) -> Result<()> {
         self.board.show_code(code)

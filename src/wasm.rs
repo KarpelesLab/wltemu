@@ -330,6 +330,27 @@ pub unsafe extern "C" fn wltemu_camera_image(
     reply(out)
 }
 
+/// Pull (`on` = 0) or plug (`on` = 1) external power on a board that can
+/// run from its battery ([`crate::wallet::Wallet::external_power`]; the
+/// Coldcard Q). The reply is `null`, or the error as a JSON string (no
+/// battery on this board). The same as the server's `externalPower` call
+/// and a scenario's `power usb off|on`.
+#[unsafe(no_mangle)]
+pub extern "C" fn wltemu_external_power(on: u32) -> u32 {
+    let out = SESSION.with(|s| match s.borrow_mut().as_mut() {
+        Some(w) => w.wallet_mut().external_power(on != 0).map_or_else(
+            |e| {
+                let mut o = String::new();
+                crate::json::string(&mut o, &alloc::format!("{e}"));
+                o
+            },
+            |()| String::from("null"),
+        ),
+        None => String::from("\"no session\""),
+    });
+    reply(out)
+}
+
 /// Hold a code up to the session's QR scanner: the `len` bytes at `ptr`
 /// are what the scanner decodes from it, verbatim
 /// ([`crate::wallet::Wallet::show_code`]; Specter DIY's GM65). Codes shown

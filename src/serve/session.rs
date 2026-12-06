@@ -532,6 +532,18 @@ impl Session {
                 .map(|()| String::from("null"))
                 .map_err(|e| format!("{e}")),
             },
+            // `{"call":"externalPower","args":{"on":false}}` pulls external
+            // (USB) power on a board that can run from its battery, `true`
+            // plugs it back (`Wallet::external_power`; wasm's
+            // `wltemu_external_power`, a scenario's `power usb off|on`).
+            "externalPower" => match self.wallet.as_mut() {
+                None => Err(String::from("no session")),
+                Some(w) => w
+                    .wallet_mut()
+                    .external_power(args.get("on").truthy())
+                    .map(|()| String::from("null"))
+                    .map_err(|e| format!("{e}")),
+            },
             // `{"call":"showCode","args":{"code":"text"}}` holds a code up to
             // the QR scanner, `code` being what it decodes, verbatim
             // (`Wallet::show_code`; wasm's `wltemu_show_code`, a scenario's

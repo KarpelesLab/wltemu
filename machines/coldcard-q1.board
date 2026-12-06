@@ -22,9 +22,10 @@
   #     its pull-down, so taking the bus never waits.
   #   * The QR scanner on USART2: the port is a plain character port, nothing
   #     answers on it.
-  #   * VIN_SENSE (PA1, ADC), PWR_BTN (PB12), TURN_OFF (PC0): the board runs on
-  #     USB power (NOT_BATTERY high), the power button is never pressed, and a
-  #     power-off request does nothing.
+  #   * PWR_BTN (PB12), TURN_OFF (PC0): the power button is never pressed,
+  #     and a power-off request does nothing. The battery is a fixed voltage
+  #     on VIN_SENSE (src/wallet/coldcard.rs, Q1_EDITS) and the power path a
+  #     switch (NOT_BATTERY, below); no charge or discharge is modelled.
   #   * The second microSD slot (SD_MUX PC13): one card, on slot A.
   #   * BL_ENABLE (PE3), the activity LEDs, NFC_ACTIVE (PE4).
 
@@ -52,17 +53,30 @@
   # resistor and nothing but the port drives it; the `wire.not`s are only
   # sinks to hang the nets on.
   #   REV_D (PC3): fitted on rev D and later, pulling it low.
-  #   NOT_BATTERY (PE7): high on external/USB power.
   #   PWR_BTN (PB12): pulled up, not pressed.
   #   G_BUSY (PE2): the GPU's busy line, pulled down; no GPU drives it.
   object rev-d     "wire.not" { }
-  object not-batt  "wire.not" { }
   object pwr-btn   "wire.not" { }
   object gpu-busy  "wire.not" { }
   wire gpioc.p3  -> rev-d.in    { pull = "down" }
-  wire gpioe.p7  -> not-batt.in { pull = "up" }
   wire gpiob.p12 -> pwr-btn.in  { pull = "up" }
   wire gpioe.p2  -> gpu-busy.in { pull = "down" }
+
+  # -- NOT_BATTERY (PE7, power.md): high on external (USB) power, low when
+  # the Q runs from its cells. The power-path circuit behind it is not in the
+  # clean-room material [?]; it is modelled by what the MCU sees: a pulled-up
+  # net that a 1x1 switch to ground pulls low while external power is off
+  # (`Wallet::external_power`, host port `power-path`). Plugged in at
+  # power-on.
+  object power-path "keypad.matrix" {
+    rows   = 1
+    cols   = 1
+    diodes = false
+    layout = "on-battery"
+    keys   = "power-path"
+  }
+  wire gnd             -> power-path.row0
+  wire power-path.col0 -> gpioe.in7 { pull = "up" }
 
   # -- Keyboard: a 10x6 matrix, rows PD8, PD9, PD10, PD11, PD12, PD7 as
   # open-drain outputs, columns PB0, PB1, PB2, PB5, PB8, PB9, PB10, PD13,
