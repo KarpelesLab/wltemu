@@ -297,7 +297,8 @@ before 2.6 is the old UI's animated backup pages (below), not the emulator.
 The passphrase scenario's pre-2.3 branch now keys on "Where do you want"
 (2.6.4 – 2.8.10 show "Please enter your passphrase." while they wait for
 the host, which the old condition took for the pre-2.3 question). On
-2.13.1 the virtual times are those of the 0.0.26 table above, to 0.1 s.
+2.13.1 the virtual times are those of the 0.0.26 table above, except the
+passphrase's 77.6 s (was 76.8 s).
 
 What differs, and how the scenarios follow it (each a `repeat 1` /
 `break if not <screen>` block, an if):
