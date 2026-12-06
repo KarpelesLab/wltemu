@@ -1,0 +1,57 @@
+# Trezor Safe 5 scenarios
+
+Real Safe 5 firmware doing real work in the emulator, with wltemu itself as
+the host: the `trezor` steps speak the Trezor wire protocol natively
+(docs/automation.md, *Trezor steps*); 2.13.1 speaks it without THP. Each
+scenario boots a stock image on its stock bootloader (`bootloader auto`),
+drives the touch screen, reads the TFT with the glyph matcher, and checks
+the result with code that is not Trezor's (the `btc` steps). Offline and
+deterministic.
+
+| scenario | what it proves | independent check |
+|---|---|---|
+| `onboarding.wlt` | `ResetDevice`: the terms, "Create wallet" held, the 12 words one per page, "I wrote down all 12 words" held, the backup check answered by reading "Select word N of 12" and the three answers | the words are a valid BIP-39 mnemonic and derive the address the device then reports |
+| `restore.wlt` | `RecoveryDevice`: "abandon ×11 about" typed on the device's multi-tap keyboard (`recover-abandon.inc`) | the BIP-84/BIP-44 vector addresses and the BIP-84 account key, derived again by wltemu |
+| `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device; an address with passphrase `TREZOR`, sent from the host; the device shows it ("Confirm passphrase: TREZOR") and it is confirmed there | derived from BIP-39's seed for that passphrase |
+| `sign-btc.wlt` | `SignTx`: a P2WPKH spend; the recipient, the amount, the total and the fee read off the screen; "Hold to sign" | the input verifies against the spent output (BIP-143, Bitcoin Core's script rules); outputs compared |
+| `sign-message.wlt` | `SignMessage`: the signing address and the message read off the screen; "Hold to confirm" | the signature recovers to the address |
+
+## Prerequisites
+
+1. A release build: `cargo build --release`.
+2. The firmware: `image fw:2.13.1` and `bootloader auto` fetch both from
+   data.trezor.io into wltemu's cache. Releases before 2.11 name bootloaders
+   that are not published (2.1.6–2.1.10 answer 404), and with 2.1.16 in
+   their place they stop on "Incompatible embedded bootloader": they run
+   only on the bootloader they shipped with.
+3. The glyph font `trezor-t3t1.glyphs`, learned from emulator renders of
+   the vendor's fonts, so not in the repository; looked up beside the
+   scenarios, then in `~/.local/share/wltemu/glyphs/`. Learn it as for the
+   Model T (`scenarios/trezor-t2t1/README.md`, *Learning the font*). The
+   text is anti-aliased, so a letter is a slightly different bitmap on each
+   screen: a run that meets a new screen or a new word reads `?` and needs
+   that screen learned.
+
+## Running
+
+```sh
+cd scenarios/trezor-t3t1
+wltemu script onboarding.wlt --out /tmp/t5-onboarding
+wltemu matrix --scenario restore.wlt --model trezor-t3t1 \
+  --versions 2.11.1,2.12.5,2.13.1 --jobs 3 --out /tmp/t5-matrix
+```
+
+A run takes 50 to 200 s of virtual time and 2 to 5 minutes of host time
+(the restore's twelve words are most of it).
+
+## Touch and regions (2.13.1)
+
+- "Tap to continue" is anywhere; the scenarios tap `120 228`. "Tap to
+  confirm" and "Hold to confirm" / "Hold to sign" are the circle in the
+  middle: `touch 120 130` (held: `touch 120 130 3000ms`).
+- The word pages: the word `10 90 220 60`, its number `0 72 30 18`. The
+  backup check: the question `0 22 180 18`, the answers `0 60 240 40`,
+  `0 125 240 40`, `0 190 240 40`.
+- Recovery: "Word N of 12" `30 10 180 30`; the keyboard (`abc` `40,82` …
+  `yz` `200,212`); the suggestion `170 28`, which completes the word in a
+  green box (read inside it: `70 16 130 24`) that takes a second tap.
