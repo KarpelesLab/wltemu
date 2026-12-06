@@ -131,9 +131,15 @@ pub enum Command {
     PowerCycle,
     /// `keytime <down> <gap>`: how long `press` holds a key, and the pause.
     KeyTime(u64, u64),
-    /// `snapshot <name>`: not supported yet (the `Wallet` trait has no
-    /// snapshot); fails with a message saying so.
+    /// `snapshot <name>`: keep the wallet's save state and the driver's
+    /// clock under `name` ([`Driver::save_state`]), in memory, for
+    /// `restore`.
     Snapshot(String),
+    /// `restore <name>`: continue from the `snapshot` of that name: the
+    /// wallet, its screen and the virtual clock as they were. Scenario
+    /// variables are not rewound, and a Trezor host session stops
+    /// ([`Driver::load_state`]).
+    Restore(String),
     /// `usb send <hex>`.
     UsbSend(Vec<u8>),
     /// `usb expect <hex>`: the next bytes the device sends start with this.
@@ -608,6 +614,7 @@ fn command(w: &[String]) -> Result<Command, String> {
             _ => return Err("keytime wants <down> <gap>".into()),
         },
         "snapshot" => Command::Snapshot(one("name")?),
+        "restore" => Command::Restore(one("name")?),
         "trezor" => trezor_command(w)?,
         "nth" => match w {
             [_, n, list, text] if valid_name(n) => {
@@ -1229,6 +1236,8 @@ struct State {
     /// The innermost `repeat`'s pass, from 1: `$N` unless a variable of
     /// that name is set.
     pass: Option<u32>,
+    /// `snapshot` states by name, for `restore`.
+    snapshots: Vec<(String, Vec<u8>)>,
 }
 
 impl State {
@@ -1603,9 +1612,31 @@ fn step(
             d.key_gap_ns = *gap;
             Ok(())
         }
-        Command::Snapshot(_) => Err(DriveError::Unsupported(
-            "snapshots: the Wallet trait has no snapshot/restore yet".into(),
-        )),
+        Command::Snapshot(name) => {
+            let bytes = d.save_state()?;
+            host.log(&format!("snapshot {name}: {} bytes", bytes.len()));
+            st.snapshots.retain(|(n, _)| n != name);
+            st.snapshots.push((name.clone(), bytes));
+            Ok(())
+        }
+        Command::Restore(name) => match st.snapshots.iter().find(|(n, _)| n == name) {
+            Some((_, bytes)) => d.load_state(bytes),
+            None => Err(DriveError::Failed {
+                what: format!("restore {name}"),
+                seen: if st.snapshots.is_empty() {
+                    "no snapshot taken yet".into()
+                } else {
+                    format!(
+                        "snapshots: {}",
+                        st.snapshots
+                            .iter()
+                            .map(|(n, _)| n.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                },
+            }),
+        },
         Command::UsbSend(b) => {
             d.wallet_mut().usb_send(b);
             Ok(())
@@ -2538,6 +2569,7 @@ pub fn run_observed(
         trezor_last: Vec::new(),
         rpc_last: String::new(),
         pass: None,
+        snapshots: Vec::new(),
     };
     // `repeat` blocks: (index of the `repeat`, its count, passes left).
     // `$N` is the innermost loop's pass, from 1.

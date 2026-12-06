@@ -174,6 +174,35 @@ mod trezor {
             .unwrap();
     }
 
+    /// A scenario forks from a shared prefix: `snapshot`, go one way,
+    /// `restore`, go another; the clock and the screen come back.
+    #[test]
+    fn a_scenario_snapshots_and_restores() {
+        use wltemu::drive::script::{self, MemoryHost};
+        let img = trzf();
+        let s = script::parse(
+            "run 10ms\nsnapshot start\nrun 30ms\npress left\nrestore start\nrun 20ms\n",
+        )
+        .unwrap();
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        let mut host = MemoryHost::default();
+        let o = script::run(&s, &mut d, &mut host);
+        assert!(o.passed(), "{:#?}", o.steps);
+        assert_eq!(
+            o.virtual_ns, 30_000_000,
+            "10 ms, then 20 ms after the restore"
+        );
+        let mut straight = Driver::new(open("trezor-t1b1", &img).unwrap());
+        straight.run(30_000_000).unwrap();
+        assert_eq!(o.final_hash, straight.frame_hash());
+        assert_eq!(d.wallet().diag(), straight.wallet().diag());
+
+        let s = script::parse("restore nowhere\n").unwrap();
+        let o = script::run(&s, &mut d, &mut host);
+        let e = o.failure().unwrap().error.clone().unwrap();
+        assert!(e.contains("no snapshot"), "{e}");
+    }
+
     /// A published Model One: booted until its USB is configured, saved,
     /// loaded into a fresh wallet, and run on with a button press, against
     /// a straight run.
