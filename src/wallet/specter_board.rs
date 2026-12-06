@@ -14,6 +14,10 @@ use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::arm::v7m::ArmV7m;
 use rsemu::dev::ft6x06::{Panel, touch};
 use rsemu::dev::gm65::{Scanner, codes};
+#[cfg(feature = "specter")]
+use rsemu::dev::medium::{self, MediaPort};
+#[cfg(feature = "specter")]
+use rsemu::dev::sd::slots::{self, Slot};
 use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
@@ -22,6 +26,10 @@ use crate::board::Edit;
 use crate::wallet::usb::{FRAME_NS, UsbHost};
 use crate::wallet::{EntropyCount, Frame};
 use crate::{Error, Result};
+
+/// The bay of rsemu's `sd.card` socket.
+#[cfg(feature = "specter")]
+const SD_BAY: &str = "card";
 
 /// How to build one board.
 pub(crate) struct Spec<'a> {
@@ -43,6 +51,9 @@ pub(crate) struct Spec<'a> {
     pub scanner: Option<&'a str>,
     /// The USB bus, and the interface class the host talks to on it.
     pub usb: Option<(&'a str, Option<u8>)>,
+    /// The microSD socket's slot name (the MCU file's `sd-slot`), if the
+    /// board has one for the host to put cards in.
+    pub sd_slot: Option<&'a str>,
     /// Board-specific device classes to add to the build.
     pub install: Option<Install>,
     /// The machine has a panel to capture (a board still being brought up
@@ -69,6 +80,9 @@ pub(crate) struct Board {
     touch: Option<Arc<Panel>>,
     scanner: Option<Arc<Scanner>>,
     usb: Option<UsbHost>,
+    /// The microSD socket (what rsemu's `sd.card` holds), and its door.
+    #[cfg(feature = "specter")]
+    sd: Option<(Arc<Slot>, MediaPort)>,
 }
 
 impl core::fmt::Debug for Board {
@@ -130,6 +144,17 @@ impl Board {
             Some(port) => Some(codes::open(&options.realize.hosts, port).map_err(rs)?),
             None => None,
         };
+        #[cfg(not(feature = "specter"))]
+        if spec.sd_slot.is_some() {
+            return Err(Error::Unimplemented(
+                "a microSD socket (the specter feature)",
+            ));
+        }
+        #[cfg(feature = "specter")]
+        let sd_slot = match spec.sd_slot {
+            Some(name) => Some(slots::open(&options.realize.hosts, name).map_err(rs)?),
+            None => None,
+        };
 
         let machine = rsemu::machine::build(spec.name, &source, &registry, &options).map_err(rs)?;
         let cpu = cores
@@ -143,6 +168,26 @@ impl Board {
             .as_ref()
             .map_or((1, 1), |p| (p.info().width, p.info().height));
         let surface = Surface::new(PixelFormat::RGBA8888, w, h);
+        // The socket is built holding a blank card of the board's capacity
+        // (`size` in the fragment), so that later insertions have a card of
+        // that size to load into (rsemu's door copies an image into the card
+        // it has). Take it out before the first instruction: a board starts
+        // with an empty socket.
+        #[cfg(feature = "specter")]
+        let sd = match sd_slot {
+            Some(slot) => match medium::attached(&machine)
+                .into_iter()
+                .map(|a| a.port)
+                .find(|p| p.bay(SD_BAY).is_some())
+            {
+                Some(door) => {
+                    door.eject(SD_BAY).map_err(rs)?;
+                    Some((slot, door))
+                }
+                None => None,
+            },
+            None => None,
+        };
         let meters = spec
             .entropy
             .iter()
@@ -159,6 +204,8 @@ impl Board {
             touch,
             scanner,
             usb,
+            #[cfg(feature = "specter")]
+            sd,
         };
         b.refresh();
         Ok(b)
@@ -271,7 +318,56 @@ impl Board {
         self.machine.reset(rsemu::core::device::ResetKind::Cold);
         self.refresh();
     }
+}
 
+#[cfg(feature = "specter")]
+impl Board {
+    /// Card slots: one with a microSD socket.
+    pub fn card_slots(&self) -> usize {
+        usize::from(self.sd.is_some())
+    }
+
+    fn door(&self, slot: usize) -> Result<&MediaPort> {
+        match (&self.sd, slot) {
+            (Some((_, door)), 0) => Ok(door),
+            _ => Err(Error::Unimplemented("no such card slot on this board")),
+        }
+    }
+
+    /// Push a card holding `image` in: rsemu's door copies the image into
+    /// the socket's card and powers it up, and the socket's detect switch
+    /// says so.
+    pub fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
+        let door = self.door(slot)?;
+        let store = rsemu::core::space::RamStore::try_new(image.len() as u64).map_err(rs)?;
+        if !image.is_empty() {
+            store
+                .write_at(0, image)
+                .map_err(|e| Error::Emulator(alloc::format!("card image: {e}")))?;
+        }
+        door.insert(SD_BAY, Arc::new(store), false).map_err(rs)
+    }
+
+    /// The card's bytes as they stand.
+    pub fn card(&self, slot: usize) -> Option<Vec<u8>> {
+        match (&self.sd, slot) {
+            (Some((s, _)), 0) => s.card().map(|c| c.contents()),
+            _ => None,
+        }
+    }
+
+    /// Take the card out.
+    pub fn eject_card(&mut self, slot: usize) -> Result<Vec<u8>> {
+        let door = self.door(slot)?.clone();
+        let bytes = self
+            .card(slot)
+            .ok_or_else(|| Error::Emulator("the card slot is empty".into()))?;
+        door.eject(SD_BAY).map_err(rs)?;
+        Ok(bytes)
+    }
+}
+
+impl Board {
     /// Hold a code in front of the scanner's camera.
     pub fn show_code(&self, code: &[u8]) -> bool {
         self.scanner.as_ref().map(|s| s.show(code)).is_some()

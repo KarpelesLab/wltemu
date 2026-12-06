@@ -136,6 +136,7 @@ pub(crate) fn open(
         touch: None,
         scanner: None,
         usb: Some(("usb", None)),
+        sd_slot: None,
         install: None,
         panel: true,
     })?;

@@ -124,6 +124,7 @@ pub(crate) fn open(model: &'static Model, bytes: &[u8]) -> Result<Box<dyn Wallet
         touch: Some(TOUCH),
         scanner: Some(SCANNER),
         usb: Some(("usb", Some(CDC_DATA))),
+        sd_slot: Some("sd0"),
         install: Some(lanes::install),
         panel: true,
     })?;
@@ -187,6 +188,23 @@ impl Wallet for Specter {
         } else {
             Err(Error::Unimplemented("a QR scanner on this board"))
         }
+    }
+
+    /// One: the DISCO board's microSD socket (UM1932, SDIO).
+    fn card_slots(&self) -> usize {
+        self.board.card_slots()
+    }
+
+    fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
+        self.board.insert_card(slot, image)
+    }
+
+    fn card(&self, slot: usize) -> Option<Vec<u8>> {
+        self.board.card(slot)
+    }
+
+    fn eject_card(&mut self, slot: usize) -> Result<Vec<u8>> {
+        self.board.eject_card(slot)
     }
 
     fn save_board(&self) -> Result<Vec<u8>> {

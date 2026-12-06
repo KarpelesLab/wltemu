@@ -78,6 +78,29 @@ fn a_published_image_boots_through_its_bootloader() {
     assert!(d.contains("vtor=0x08020000"), "{d}");
 }
 
+/// The microSD socket: empty at power-on, a card in and out, its bytes
+/// kept across a power cycle and in a save state.
+#[test]
+fn a_card_goes_in_and_out() {
+    let mut w = open("specter-diy", &image()).expect("board builds");
+    assert_eq!(w.card_slots(), 1);
+    assert!(w.card(0).is_none(), "the socket starts empty");
+    let mut img = vec![0u8; 1 << 20];
+    img[510..512].copy_from_slice(&[0x55, 0xaa]);
+    w.insert_card(0, &img).expect("a card goes in");
+    w.run_for(1_000_000).unwrap();
+    w.power_cycle().unwrap();
+    let c = w.card(0).expect("still in");
+    assert!(c.len() >= img.len());
+    assert_eq!(&c[510..512], &[0x55, 0xaa]);
+    let state = w.save_state().unwrap();
+    assert_eq!(&w.eject_card(0).unwrap()[510..512], &[0x55, 0xaa]);
+    assert!(w.card(0).is_none());
+    w.load_state(&state).unwrap();
+    assert!(w.card(0).is_some(), "the state has the card in");
+    assert!(w.insert_card(1, &img).is_err(), "one slot");
+}
+
 /// The front ends' `inspect` (the web UI asks it before opening an image)
 /// knows an `initial_firmware`.
 #[test]

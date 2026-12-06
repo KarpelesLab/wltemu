@@ -18,7 +18,7 @@ communication, security model), UM1932 and the part datasheets.
 | QR scanner | rsemu's `grow.gm65` on USART6, codes from `Wallet::show_code` / the `qr` scenario step; the module reads a shown code at once in its factory (continuous) mode | `tests/specter.rs`; the firmware's use of it not yet exercised |
 | USB | OTG FS on bus `usb`, the host on the CDC data interface (`usb send`/`usb expect`) | not yet seen enumerating |
 | save states | the machine (touch contacts and the scanner's queued codes are device state in it) and the USB host; saved, loaded and run on, bit for bit the straight run | `tests/save_state.rs` (synthetic, and the published image with `WLTEMU_SPECTER_BIN`) |
-| microSD | the SDIO socket with `sd.card` (no `Wallet` card methods yet) | — |
+| microSD | the SDIO socket with `sd.card`, 32 MiB, empty at power-on; `Wallet::insert_card`/`card`/`eject_card` (scenario `card` steps); its detect switch on PG2 [?], high while empty | `tests/specter.rs` (in, out, power cycle, save state) |
 
 ## Firmware
 
@@ -77,7 +77,7 @@ Wall time is about 3.5× virtual on an M-series Mac with the interpreter.
 | touch | FT6x06 on I2C1 at `0x38`, `INT` on PJ5 | rsemu `stm32f469` (UM1932) |
 | QSPI NOR | N25Q128A, 16 MiB | rsemu `stm32f469` (UM1932) |
 | QR scanner | Arduino D0 (scanner TX) and D1 (scanner RX): PG9 / PG14, USART6 [?] | Specter docs/assembly.md (wiring photo); the pins from UM1932's Arduino table [?] |
-| microSD | SDIO | UM1932 |
+| microSD | SDIO; card detect PG2, pulled up, low with a card in [?] | UM1932 (detect pin as ST's BSP names it [?]) |
 | USB | OTG FS (micro-USB CN13) | UM1932 |
 
 ## Driving the UI
