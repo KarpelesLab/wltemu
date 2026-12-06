@@ -532,9 +532,9 @@ pub static MODELS: &[Model] = &[
         },
         input: &[Input::Buttons(&["left", "right"])],
         firmware: &[FirmwareSource::TrezorData { slug: "t3b1" }],
-        // Its bootloader and firmware run until their first OLED transfer
-        // (no U5 SPI in rsemu yet).
-        status: Status::Boots,
+        // On its stock bootloader the firmware reaches its UI and USB, and
+        // the native scenarios run (docs/wallets/trezor.md).
+        status: Status::Runs,
     },
     Model {
         id: "trezor-t3t1",
@@ -579,9 +579,9 @@ pub static MODELS: &[Model] = &[
         // Addressed at 0x38 on I2C1, as the Model T's (observed).
         input: &[Input::Touch("FT6x06-class [?]")],
         firmware: &[FirmwareSource::TrezorData { slug: "t3t1" }],
-        // Its bootloader draws its logo, then stops hashing the firmware
-        // (docs/wallets/trezor.md).
-        status: Status::Boots,
+        // On its stock bootloader the firmware reaches its UI and USB, and
+        // the native scenarios run (docs/wallets/trezor.md).
+        status: Status::Runs,
     },
     Model {
         id: "trezor-t3w1",

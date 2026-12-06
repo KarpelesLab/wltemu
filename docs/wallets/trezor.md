@@ -411,8 +411,10 @@ edit in `t2.rs` (#99); and an edge on the touch /INT reaches EXTI4 through
 
 `machines/trezor-t3t1.board`, `machines/trezor-t3b1.board`,
 `src/wallet/trezor/t3.rs`, `tests/trezor_t3.rs`. Status in the catalog:
-**Boots** (both); neither reaches its UI on rsemu 0.0.27 (below). Learned from firmware 2.13.1 (both),
-bootloaders 2.1.16 (Safe 5) and 2.1.16/2.1.18 (Safe 3), on 2026-12-06.
+**Runs** (both): on their stock bootloaders they reach their lock screens,
+enumerate on USB and speak the wire protocol (below). Learned from firmware
+2.13.1 (both), bootloaders 2.1.16 (Safe 5) and 2.1.16/2.1.18 (Safe 3), on
+2026-12-06.
 
 ### Boot
 
@@ -429,38 +431,81 @@ into Secure SRAM (`0x30032000` for the firmware).
   `T3B1` at +24, vectors at `0x0C010400`): 125 (Safe 3 2.1.18) and 174 (Safe
   5 2.1.16) pointers land on string starts with that base, at most 6 with
   any other tried (0x0C00F000 – 0x0C020000).
-- **Boardloader**: not published. The first 64 KiB hold our direct-boot stub
-  (`direct.rs`, its reset vector now following the flash base so it fetches
-  from the Secure alias). It replays **no** hand-off table: with and without
-  one (FSMC enable, BCR1, the panel's SLPOUT/COLMOD/TEON/DISPON) the screens
-  are the same, because both the bootloaders and the firmware set up their
-  clocks, pins, the FSMC and the panel themselves.
+- **Secret area**: the first two 8 KiB sectors, `0x0C000000`–`0x0C003FFF`,
+  left **erased**, as a factory leaves them (below).
+- **Boardloader**: not published. Our direct-boot stub (`direct.rs`) sits
+  right after the secret area, at `0x0C004000`, and the core resets there
+  (SECBOOTADD0, an edit of the MCU file's `boot`). It replays **no**
+  hand-off table: with and without one (FSMC enable, BCR1, the panel's
+  SLPOUT/COLMOD/TEON/DISPON) the screens are the same, because both the
+  bootloaders and the firmware set up their clocks, pins, the FSMC and the
+  panel themselves.
 
-`WLTEMU_BOOTLOADER=<file>` runs a stock bootloader behind the stub, as on the
-Model T; without one the stub enters the firmware (direct boot).
+`WLTEMU_BOOTLOADER=<file>` (or `bootloader auto` in a scenario) runs a stock
+bootloader behind the stub, as on the Model T; without one the stub enters
+the firmware (direct boot, which stops on the firmware's "Invalid bootloader
+header" screen: as on the Model T from 2.6, the firmware checks the
+bootloader).
 
-### How far each model gets (rsemu 0.0.27, 2026-12-06)
+#### The secret area, and "version_check.c:29"
 
-| model, path | what happens | blocked on |
-|---|---|---|
-| Safe 5, bootloader 2.1.16 | hashes the firmware through GPDMA1 into HASH (rsemu#148, fixed in 0.0.27), then shows the error screen **"Internal error / version_check.c:29"** by 2 s of virtual time and stays there. On 0.0.26 it stopped earlier, polling the DMA while hashing | open: what the version check compares (a monotonic counter in OTP or the option bytes, a minimum version a boardloader would leave [?]) |
-| Safe 5, direct | the firmware runs, initialises touch (0x38 on I2C1) and the OPTIGA (0x30 on I2C3), then shows the red error screen **"Invalid bootloader header"** (`boot_image.c`): as on the Model T from 2.6, the firmware checks the bootloader | (needs the bootloader path) |
-| Safe 5, direct with the bootloader also in flash (experiment, not a mode) | on 0.0.26 the firmware passed that check and bus-faulted on **SAES** (`0x520C0C04`); 0.0.27 has SAES, not re-tried | — |
-| Safe 3, bootloader 2.1.16 / 2.1.18 | on 0.0.26: stops at its first OLED transfer, polling SPI1's status register. 0.0.27 has the U5's SPI; the OLED is not wired to it yet | the board: wire the OLED to `spi1` |
-| Safe 3, direct | the same on 0.0.26 (the firmware's first access to SPI1 bus-faulted at `0x50013000`) | as above |
+The bootloader stopped on **"Internal error / version_check.c:29"** while
+our stub sat at the start of flash. Found black-box (the bootloader 2.1.16
+image read as data and disassembled around the one place that names
+`version_check.c`; no source):
 
-**Colours are inverted on the Safe 5.** Until 0.0.26 every picture was
-garbled (rsemu#147: `COLMOD = 05h` decoded as 18-bit); 0.0.27 decodes it, and
-the pictures are clean, but the error screen ("RSOD", red screen of death)
-shows cyan, the exact complement of red. The ST7789 model applies `INVON` as
-a complement of the driven value (§8.2.17), which is the controller's
-behaviour; an IPS panel is normally black, so on the device `INVON` gives true
-colours [?]. The model has no property for the glass's polarity: rsemu#151.
+- The bootloader carries a table of flash areas, each a list of (first 8 KiB
+  sector, count): (0, 2) is the one its monotonic counters live in, (8, 16)
+  the bootloader, (24, 8) and (32, 8) the two storage areas, (40, 208) the
+  firmware, (248, 8) the area after it [?].
+- A monotonic counter is a run of 16-byte blocks: its value is the number of
+  blocks written before the first erased one, and any written block after
+  that is an error. The bootloader's counter is at +0x30 of the area, the
+  firmware's at +0x430, 0x400 bytes each.
+- `version_check.c:29` is the bootloader setting its own counter (to 2 for
+  2.1.16) and failing to read it back: our stub's code and its table at
+  +0x100 made a written block after an erased one.
+- The same area holds a `TRZS` header at +0 and, at +0x10, 32 bytes the
+  bootloader copies into TAMP's backup registers (`0x56007D00`: SAES's boot
+  hardware key) when the header is there ("Failed regenerating BHK", "secret
+  erase failed" are its messages). Erased, the bootloader goes on without;
+  the firmware then keeps its storage keys through the OPTIGA (below).
 
-**USB**: OTG_FS is rsemu's (`variant = "u5"`, since 0.0.27), but neither image
-reaches the point of starting it, so no `Initialize`/`Features` exchange is
-possible yet; whether these releases speak THP on top of the wire protocol is
-not established.
+So the stub moved out of the area; nothing is minted into it (the device
+starts as a factory-fresh one, and what the boot chain writes there, it
+writes itself).
+
+### What runs (rsemu 0.0.27, 2026-12-06)
+
+| model | bootloader | firmware | screen | USB |
+|---|---|---|---|---|
+| Safe 5 | 2.1.16 | 2.13.1 | its lock screen (green rings, padlock), then the onboarding | 1209:53c1, the wire protocol: `Initialize` → `Features` (model "Safe 5", internal_model T3T1) |
+| Safe 3 | 2.1.18 | 2.13.1 | "Trezor Safe 3" lock screen, then the onboarding | the same (model "Safe 3", internal_model T3B1) |
+
+**No THP**: 2.13.1 on both answers a plain `Initialize` (wire id 0, `?##`
+framing on 64-byte reports) with `Features`, as the Model T does; nothing
+in the exchange asks for a Trezor Host Protocol handshake. Whether later
+releases (or the Safe 7) need one is not established here.
+
+**The OPTIGA, as the firmware provisions it.** On first boot 2.13.1 talks
+to the part in the clear (no Shielded Connection, so the Platform Binding
+Secret in `0xE140` is not used): it reads and rewrites the metadata of
+`0xF1D0`, `0xF1D4`, `0xF1D8` (AUTOREF / PRESSEC objects, `Auto` access
+conditions), the counters `0xE120`–`0xE122`, the key `0xE0F3` and the
+symmetric key `0xE200`, writes a 32-byte secret to `0xF1D0` and then
+authorizes against it (`GetRandom` into a session, `DecryptSym` in HMAC-SHA256
+mode). The rsemu model mints a factory-fresh part from the machine seed;
+nothing has to be paired in advance. rsemu 0.0.27 MACs the authorization's
+challenge twice (rsemu#155), so the firmware stopped on **"derive_kek_set
+failed / storage.c:861"**; a tap in front of the part fixes the command up
+until the next release (`src/wallet/trezor/tap.rs`). `WLTEMU_OPTIGA=1`
+prints every I2C frame to and from the part.
+
+**Colours.** The Safe 5's panel is IPS glass, normally black, so the `INVON`
+the firmware sends gives true colours on the device; the ST7789 model of
+0.0.27 complements them (the red error screen showed cyan). rsemu#151 adds
+the glass's polarity; until it is released the board complements the
+capture back.
 
 ### Board facts and how each was established
 
@@ -500,24 +545,36 @@ Safe 3 rev. B (T3B1):
 | fact | evidence |
 |---|---|
 | Display on **SPI1**: PG2 (SCK), PG4 (MOSI), AF5; master, 8-bit, 128-byte transfers | `SPI1_CFG1 = 0x30000007`, `CFG2 = 0x20420000`, `CR2.TSIZE = 128` (a page of a 128×64 OLED: SSD1306-class [?]); no SPI interrupt is handled, so it is polled |
-| OLED control lines among PG5 (output, low: CS [?]), PG8, PC8, PE13 (outputs, high: D/C, reset, supply [?]), PF13 (open drain, low [?]) | the outputs the firmware drives before its first SPI transfer |
+| The select is the SPI's own NSS | `CFG2 = 0x20420000`: SSOE, MASTER, COMM = 01 (simplex transmit); on rsemu's transactional bus, chip select 0 |
+| OLED **D/C on PC8** | of the outputs the firmware drives around its transfers (PG5, PG8, PC8, PE13, PF13), PC8 is the one that gives a picture: every screen reads with the SSD1306 command set and the default mounting. PG8, PE13 (high) and PF13 (open drain, low) are the reset and supply lines [?], not wired |
 | OPTIGA at **0x30 on I2C1**: PG13 (SDA), PG14 (SCL) [?], AF4, open drain | `I2C1_CR2.SADD = 0x60`; GPIOG AFRH = `04400000`, OTYPER bits 13/14; I2C1 is the only I2C either image handles |
-| Buttons on PC11 and PD10 [?] | inputs with pull-ups; not testable until the screen draws |
+| Buttons on **PC11** (left) and **PD10** (right), to ground [?] | inputs with pull-ups; left floating, both bootloaders stay in their menu ("BOOTLOADER 2.1.18 … CONNECT", as with a button held at power-on); pulled up, they start the firmware. Which is left and which right: right moves on in every screen of the scenarios, and both together select |
 | PA5 on AF1 with TIM2 clocked | a PWM, function unknown [?] |
 
 ### Stop-gaps in wltemu
 
-None since rsemu 0.0.27, which places the U5's I2C1–4, SPI1–3, OTG_FS,
-GPDMA1's request lines (HASH at request 89), TAMP and SAES itself; the boards'
-stand-ins for them (rsemu#149) are gone. The OPTIGA is rsemu's model, minted from the
-machine seed; the pairing a factory does between it and the MCU is not
-modelled.
+rsemu 0.0.27 places the U5's I2C1–4, SPI1–3, OTG_FS, GPDMA1's request lines
+(HASH at request 89), TAMP and SAES itself; the boards' stand-ins for them
+(rsemu#149) are gone. Three stop-gaps remain, each fixed upstream after
+0.0.27 and to be removed with the bump:
+
+- **rsemu#155**, the OPTIGA's HMAC authorization: `src/wallet/trezor/tap.rs`
+  drops the challenge from the host's input of `DecryptSym` (HMAC modes), so
+  0.0.27 MACs what the part would.
+- **rsemu#156**, the CRS not placed on the U5: both board files place
+  `st.crs` at `0x40006000`/`0x50006000` with its RCC bits (the firmware
+  bus-faulted at `CRS_CFGR` setting up USB from HSI48).
+- **rsemu#151**, the IPS glass: `Board` complements the Safe 5's capture.
+
+The OPTIGA is rsemu's model, minted from the machine seed; the firmware
+provisions what it needs on it at first boot (above).
 
 ## rsemu work
 
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
   DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
-  0.0.27 (#149 itself is still open). Next: the ST7789 glass polarity, rsemu#151.
+  0.0.27. Fixed after 0.0.27, stop-gaps here until released: #151 (ST7789
+  glass polarity), #155 (OPTIGA HMAC authorization), #156 (U5 CRS).
 - Model One: rsemu#157 (`dwc2` `DCTL` reset value on the F2/F4), a
   stop-gap in `t1.rs` until it is released.
 - Model T 2.5.x colours: rsemu#150 (`RAMCTRL.ENDIAN`), in 0.0.27.
@@ -547,11 +604,13 @@ modelled.
   (touch /INT) and PC5 against a schematic or teardown; the touch panel's
   mounting transform.
 - Safe 5 and Safe 3 rev. B: the exact MCU part and its crystal; what the
-  boardloader leaves (GTZC, SAU, option bytes, secret areas) and how the
-  OPTIGA is paired with the MCU at the factory; the Safe 5's I2C2 part
-  (haptic driver?), backlight, PC5/PC14 and whether SDMMC1 is fitted; the
-  Safe 3's OLED controller, its control pins and the button pins; whether
-  2.13.x speaks THP over USB. Every `[?]` in their board files.
+  boardloader leaves (GTZC, SAU, option bytes) and what a factory writes
+  into the secret area and the OPTIGA beyond what the firmware provisions
+  itself (an erased area and a fresh part are enough for 2.13.1); the Safe
+  5's I2C2 part (haptic driver?), backlight, PC5/PC14 and whether SDMMC1 is
+  fitted (Features says `sd_card_present: true`); the Safe 3's OLED
+  controller part and its reset/supply pins; whether releases after 2.13.1
+  need THP. Every `[?]` in their board files.
 - Safe 3 rev. A MCU part.
 - Safe 7 MCU part, display resolution, BLE part.
 
