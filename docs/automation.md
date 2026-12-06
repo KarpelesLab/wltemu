@@ -277,6 +277,8 @@ png     after-pin.png
 | `card get <name-or-glob> <file>` | save the one file on the card matching (`*-signed.psbt`) as `file` |
 | `card expect <name-or-glob> [within <time>]` | exactly one file matches (polls every 500 ms of virtual time) |
 | `card save <file>` | the whole card image |
+| `camera qr <text>` | hold a QR code of the text (byte mode, level M; `wltemu::drive::qr`) in front of the camera, black on white in a 640 x 480 picture; it stays until the next `camera` step (Passport, Krux) |
+| `camera <file.png>` / `camera none` | a picture from a file instead / nothing in front of the lens |
 | `snapshot <name>` | keep the wallet's save state and the virtual clock under `name` (in memory; fails while the USB host is enumerating, see "Save states") |
 | `restore <name>` | continue from that snapshot: the wallet, its screen and the clock as they were, so one scenario forks from a shared prefix (variables are not rewound; a Trezor host session stops) |
 | `settle <time> [within <time>]` | run until the screen has not changed for that long (an animation is over; default limit 10 s) |

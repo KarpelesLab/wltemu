@@ -849,7 +849,9 @@ pub static MODELS: &[Model] = &[
             repo: "Foundation-Devices/passport2",
             prefix: "v*-founders-passport.bin",
         }],
-        status: Status::Planned,
+        // The firmware runs (direct boot) and stops on its first SPI NOR read
+        // (rsemu#169); docs/wallets/passport.md.
+        status: Status::Boots,
     },
     // ---- Krux (selfcustody) ------------------------------------------------
     // MIT/Apache-2.0 firmware (MaixPy with Krux frozen in) for Kendryte K210
@@ -875,7 +877,7 @@ pub static MODELS: &[Model] = &[
             },
             Chip {
                 part: "OV7740",
-                role: "camera on the DVP",
+                role: "camera on the DVP; Krux draws new-mnemonic entropy from its frames",
                 trng: true,
             },
             Chip {
@@ -897,7 +899,9 @@ pub static MODELS: &[Model] = &[
             repo: "selfcustody/krux",
             prefix: "krux-v*.zip",
         }],
-        status: Status::Planned,
+        // MaixPy runs (loaded by the boot ROM model) and stops formatting its
+        // filesystem (rsemu#166); docs/wallets/krux.md.
+        status: Status::Boots,
     },
 ];
 

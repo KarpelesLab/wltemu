@@ -49,6 +49,8 @@ The four scenarios:
 | Coldcard Q | — | — | — | — | as Mk4; its screen DMA is ~35 s a frame (rsemu#164); GPU co-processor absent (a supported state) |
 | OneKey Classic / Classic 1S | — | — | — | — | Classic: application 3.12.0 onboards to a generated recovery phrase (a valid BIP-39 mnemonic read off the screen); `up`/`down` not found, so its word check is not reached; 1S: application 3.21.0 in its SE handshake (rsemu#153 stop-gap) |
 | OneKey Touch / Pro | — | — | — | — | nothing drawn yet on rsemu 0.0.25 (DMA2D, LTDC and SDRAM are there now); SDRAM size open |
+| Foundation Passport (Founder's Edition) | — | draft (keypad) | — | — | v2.4.0 runs `main.py` and stops on its first SPI NOR read ([rsemu#169](https://github.com/KarpelesLab/rsemu/issues/169)); nothing drawn yet; direct boot (no bootloader published) |
+| Krux (M5StickV) | — | draft (camera QR) | — | — | MaixPy (v26.11.0) starts and stops formatting its SPIFFS on an SPI3 DMA read ([rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166), which also blocks Kboot); nothing drawn yet |
 
 "—": not runnable yet, the plan below says how it will be driven.
 
@@ -151,3 +153,21 @@ out black-box when one boots; OneKey's own host tools are the fallback.
 Runnable today: none (docs/wallets/onekey.md: the Classic onboards to its
 recovery phrase, the 1S stops at its co-processor; the Touch and Pro
 draw nothing, their unpublished boardloader sets up the display).
+
+## Foundation Passport / Krux: the QR-airgapped wallets
+
+Both take seeds and PSBTs through their camera and show results as QR codes
+and text. A scenario holds a QR code in front of the lens with `camera qr
+<text>` (rendered by `wltemu::drive::qr`, byte mode, level M, 640 x 480),
+`camera <file.png>` or `camera none` (the board's `Wallet::camera`; the
+server's `camera` call and wasm's `wltemu_camera_qr` are the same).
+
+| scenario | Passport (`scenarios/passport/`) | Krux (`scenarios/krux/`) |
+|---|---|---|
+| onboarding | new seed on the device, words read off the screen | "New Mnemonic" via dice or camera entropy, words read off the screen |
+| restore | `restore.wlt` (draft): the 12 words on the keypad; check: fingerprint 73c5da0a | `restore-camera.wlt` (draft): the words as a QR code; check: fingerprint 73c5da0a and the first BIP-84 address |
+| passphrase | `TREZOR` on the keypad | `TREZOR` via the on-screen keyboard |
+| signing | a regtest PSBT as an animated BC-UR QR (outscript 0.4 encodes it), the signed PSBT read back off the screen (needs a QR reader for frames: to write) | the same, BBQr or BC-UR |
+
+Runnable today: none. docs/wallets/passport.md and docs/wallets/krux.md
+have where each board stops.

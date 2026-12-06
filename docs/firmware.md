@@ -14,6 +14,12 @@ the bytes are not trusted. Checked on 2026-12-05.
 | Coldcard | Coinkite's `signatures.txt`, clearsigned by Coinkite's release key (pinned: `4589 779A DFC1 4F33 2753 4EA8 A3A3 1BAD 5A2A 5B10`), read from `raw.githubusercontent.com/TibaneLabs/coldcard-firmware-archive/main/signatures.txt` | `media.githubusercontent.com/media/TibaneLabs/coldcard-firmware-archive/main/<dir>/<file>` (Git LFS: `raw.*` would return the pointer) | SHA-256 from the signed text |
 | CatCard | GitHub releases API, `TibaneLabs/catcard` | `gh-release.tibane.net/<repo>/<tag>/<asset>` | the asset's `digest` in the API |
 | OneKey | GitHub releases API, `OneKeyHQ/firmware`, `firmware-classic1s`, `firmware-pro` | `gh-release.tibane.net/...` | the asset's `digest` |
+| Foundation Passport | GitHub releases API, `Foundation-Devices/passport2`, assets `v*-founders-passport.bin` | `gh-release.tibane.net/...` | the asset's `digest`: v2.3.8 and later (2025-07 on); older assets have none and are not offered (each release's `-sha256` file and `.sig` are not used yet) |
+| Krux | GitHub releases API, `selfcustody/krux`, assets `krux-v*.zip` (one zip, every board) | `gh-release.tibane.net/...` | the asset's `digest`: v25.09.0 and later; older zips have none and are not offered (their `SHA256SUMS.sig` / `.zip.sig`, Krux's key, is not checked yet) |
+
+A source's asset `prefix` is a prefix, or a pattern with one `*`
+(`v*-founders-passport.bin`: Passport's asset names start with the version;
+`firmware::sources::asset_flavour`, and the page's copy of it).
 | Trezor | `data.trezor.io/firmware/<slug>/releases.json` | `data.trezor.io/firmware/<slug>/trezor-<slug>-<ver>.bin` | none published: shown as **unverified** |
 
 **Trezor fallback.** Trezor's own GitHub repository `trezor/data` carries the

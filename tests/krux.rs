@@ -92,6 +92,16 @@ fn the_board_starts_the_kfpkg_application() {
     assert!(open_board("krux-m5stickv", &other).is_err());
 }
 
+#[test]
+fn the_draft_scenarios_parse() {
+    for text in [
+        include_str!("../scenarios/krux/restore-camera.wlt"),
+        include_str!("../scenarios/passport/restore.wlt"),
+    ] {
+        wltemu::drive::script::parse(text).expect("parses");
+    }
+}
+
 /// A published release, when `WLTEMU_KRUX_ZIP` names one.
 #[test]
 fn a_release_boots() {
