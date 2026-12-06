@@ -390,8 +390,10 @@ pub static MODELS: &[Model] = &[
                 trng: false,
             },
             Chip {
-                part: "QR scanner module",
-                role: "serial barcode reader on USART2",
+                // Part number unknown (hw-reference qr.md §10): modelled at
+                // the level of its serial protocol (wallet/coldcard/qr.rs).
+                part: "QR scanner module (part unknown)",
+                role: "decoded-barcode reader on USART2; protocol-level model",
                 trng: false,
             },
             Chip {

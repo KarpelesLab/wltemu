@@ -598,11 +598,53 @@ impl Driver {
     }
 
     fn button(&mut self, label: &str, down: bool) -> Result<(), DriveError> {
-        let index = self
-            .key_index(label)
+        if let Some(index) = self.key_index(label) {
+            self.wallet.input(InputEvent::Button { index, down });
+            return Ok(());
+        }
+        let code = self
+            .keyboard_key(label)
             .ok_or_else(|| DriveError::UnknownKey(label.into()))?;
-        self.wallet.input(InputEvent::Button { index, down });
+        self.wallet.input(InputEvent::Key { code, down });
         Ok(())
+    }
+
+    /// On a model with a keyboard, the [`crate::wallet::keys`] code of a
+    /// named key (`enter`, `cancel`, the arrows, ...) or of a one-character
+    /// label.
+    fn keyboard_key(&self, label: &str) -> Option<u32> {
+        use crate::wallet::keys;
+        if !self
+            .wallet
+            .model()
+            .input
+            .iter()
+            .any(|i| matches!(i, Input::Keyboard))
+        {
+            return None;
+        }
+        let mut chars = label.chars();
+        if let (Some(c), None) = (chars.next(), chars.next()) {
+            return Some(c as u32);
+        }
+        Some(match label.to_ascii_lowercase().as_str() {
+            "up" => keys::UP,
+            "down" => keys::DOWN,
+            "left" => keys::LEFT,
+            "right" => keys::RIGHT,
+            "enter" => keys::ENTER,
+            "cancel" => keys::CANCEL,
+            "backspace" | "delete" => keys::BACKSPACE,
+            "tab" => keys::TAB,
+            "shift" => keys::SHIFT,
+            "sym" | "symbol" => keys::SYM,
+            "power" => keys::POWER,
+            "qr" => keys::QR,
+            "nfc" => keys::NFC,
+            "lamp" => keys::LAMP,
+            "space" => keys::SPACE,
+            _ => return None,
+        })
     }
 
     /// Put a key down (and keep it down).

@@ -387,16 +387,53 @@ rsemu 0.0.27, as of 2026-12-06:
   waiting; at 3.2 V and 3.3 V it accepts the reading and moves on. So the
   Q gets past its battery test with the cells at 3.3 V (the board's
   default) and external power pulled.
-- **The next step fails: "FAIL / Test failed: missing"**, within 100 ms of
-  the battery reading, with or without a microSD card in. The likeliest
-  reading is the QR scanner, which is not modelled: qr.md §2 has the
-  firmware's scan give up with "Scanner missing!" when the module never
-  finished its setup [?]. A QR module model on USART2 (qr.md §3-§5) is the
-  next Q piece of work.
-- Not modelled: the QR scanner (USART2 is a bare port; the firmware's probe
-  is bounded, qr.md §2), PWR_BTN and TURN_OFF, a battery that charges or
-  drains, the second SD slot (SD_MUX), the backlight and the activity
-  LEDs.
+- **"Test failed: missing" was the QR scanner**, and with the scanner
+  modelled (below) the self-test goes on: "All pixels are RED?", GREEN?,
+  BLUE?, each confirmed with ENTER. The step after the colours fails,
+  **"Test failed: selftest.py:60"**, and "GPU Test okay?" is drawn over it:
+  the GPU co-processor, which is absent ("The Q's GPU" below). So the unit
+  cannot bag ("Bag Me Now" says "Cannot Bag / Not tested yet"); it leaves
+  the factory with "Ship W/O Bag" and a power cycle, and then runs the
+  normal firmware: the terms, "NOT BAGGED", Choose PIN (the Q enters both
+  halves on one screen, its anti-phishing words under them), and the Empty
+  Wallet menu.
+- **The QR scanner** (hw-reference qr.md; `src/wallet/coldcard/qr.rs`,
+  class `wltemu.coldcard-q-scanner`). The module is an external
+  decoded-barcode engine on the FFC J6 whose part number no clean-room
+  source names (qr.md §10), and its protocol is not the GM65's: ASCII
+  `S_CMD_*` / `T_OUT_*` / `SRDF*` tokens, either bare (answered `90 00`) or
+  in a `5A fid len body BCC A5` frame (answered with the framed `OKAY`),
+  where the GM65 takes `7E 00` zone writes. So rsemu's `grow.gm65` does not
+  fit, and the Q has a **protocol-level wltemu model**, named so in the
+  catalog. It sits on end b of a `qr` UART link; USART2 is end a (an edit in
+  `Q1_EDITS`, `timing = "brr"` on PCLK1, so characters take their frame
+  time). It reads USART2's `BRR`/`OVER8`/`PRESC` each time a byte crosses
+  and drops bytes while the two rates differ by more than 3 %, as framing
+  errors would; QR_RESET (PE0) holds it in reset, and a reset or power-up
+  boots it at 9600 [?]. Asleep it answers only wake and sleep. While
+  scanning it hands over each code `Wallet::show_code` holds up (the `qr`
+  step), with CR LF once `S_CMD_059A` asked for it. Not modelled: the
+  module's boot time, its auto-sleep, the 50 ms same-code re-read (one
+  `show_code` is one read), the decode LED, the beeper, QR_TRIG, its USB.
+- **What the firmware sends, observed** (v1.5.3Q factory image, rsemu
+  master, `WLTEMU_QR=1`, 2026-12-06; read off the wire, no source read):
+  qr.md's sequence to the token. On the first boot the module is at 9600,
+  so the framed `T_OUT_CVER` at 57600 is lost (`qr-garbled=16`, one frame),
+  the one at 9600 answered, then `S_CMD_FFFF`, `S_CMD_H3BR57600`, the
+  thirteen settings of qr.md §5 ending in `S_CMD_0000`, and `SRDF0050`
+  twice. With the module left at 57600 across the power cycle (a first
+  version of the model), the probe's 57600 frame was answered and `H3BR`
+  was skipped, as qr.md §5 says it is. A scan (the QR key on the Empty
+  Wallet menu: "Scan XPRV/Words/Codex32, or CANCEL") is bare `SRDF0051`,
+  framed `SRDF0051`, bare `S_CMD_020E`; after the code, framed `S_CMD_020D`,
+  framed `S_CMD_03L0`, bare `SRDF0050` twice: qr.md §6-§7 exactly.
+- **A scan reaches the firmware.** `qr abandon abandon ... about` (the 12
+  words as text) at that prompt is taken: "Applying...", and the status
+  bar shows **73C5DA0A**, the fingerprint of that seed. Saving it then
+  does not finish ("Applying..." stays, more than 20 s): the same seed
+  save that resets the Mk4 on master (the L4+ AES, rsemu#179) [?].
+- Not modelled: PWR_BTN and TURN_OFF, a battery that charges or drains,
+  the second SD slot (SD_MUX), the backlight and the activity LEDs.
 - `tests/coldcard_q1.rs` builds and runs the board on a synthetic image in
   CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock factory flow to
   the replug and checks the second boot's screen and its colours.

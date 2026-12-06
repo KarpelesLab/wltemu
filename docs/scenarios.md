@@ -47,7 +47,7 @@ The four scenarios:
 | Trezor Safe 7 (T3W1) | — | — | — | — | no board: its bootloader is not published; a secure-monitor image; TROPIC01, BLE |
 | Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card, and over USB: native ckcc, `usb.wlt`, with a message, a finalized transaction and the passphrase too; a backup over USB decrypted with the words read off the screen, `usb-backup.wlt`; a 2-of-3 multisig enrolled and its address checked, `usb-multisig.wlt`) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN, then `checkpoint mk3-abandon` (one prefix state for all with `--prefix-state`; scenarios/coldcard-mk3/README.md) |
 | Coldcard Mk4 / Mk5 | runs to the quiz (rsemu master: the 12 words read off the OLED, valid BIP-39, quiz passed) | runs to the last word | runs to the restore | runs to the restore | on 0.0.27 the boot stops at the PSRAM (rsemu#154, fixed on master); on master the seed cannot be saved (the L4+ AES, rsemu#179) and the card test fails (rsemu#177), so the unit ships without a bag; NFC tap works (`nfc tap`, rsemu#176 stop-gap). `scenarios/coldcard-mk4/README.md` |
-| Coldcard Q | — | — | — | — | as Mk4; on rsemu master (#164 fixed) the self-test passes its battery test (cells at 3.3 V on VIN_SENSE, `power usb off`) and then fails "missing", likely the unmodelled QR scanner; GPU co-processor absent (a supported state) |
+| Coldcard Q | — | runs to the save (rsemu master: the 12 words scanned with `qr` from the Empty Wallet menu's QR key, fingerprint 73C5DA0A on the status bar; the save then hangs, likely rsemu#179) | — | — | as Mk4; on rsemu master (#164 fixed) the self-test passes the battery test (cells at 3.3 V on VIN_SENSE, `power usb off`), the QR scanner (a protocol-level model, `src/wallet/coldcard/qr.rs`) and the three colours, then fails the GPU test (the co-processor is absent); "Ship W/O Bag", PIN, Empty Wallet menu driven on the keyboard (explored, no scenario yet: no Q glyph font) |
 | OneKey Classic | **runs** (native, 3.12.0: generated on the device, words read off the OLED, the device's quiz, PIN) | **runs** (native: typed on the device letter by letter) | **runs** (native) | **runs** (native: transaction and message) | — stock bootloader 2.0.0 by `bootloader auto` (pinned SHA-256); all five pass on every 3.x release, 3.0.0 to 3.12.0 (docs/wallets/onekey.md, *Across releases*); SysTick stop-gap until rsemu#163 is released |
 | OneKey Classic 1S | — | — | — | — | 3.21.0 stops at its BLE co-processor: the model answers its version, but the application's USART2 receive DMA (byte-wide) faults on rsemu's F4 USART (rsemu#168); rsemu#153 stop-gap for its SE |
 | OneKey Touch / Pro | — | — | — | — | on a declared boardloader stand-in (SDRAM, LTDC, SysTick...) and with the image's tail in the QUADSPI NOR, the bootloaders draw: the Touch's (2.5.2) its colour bars, then it polls a touch controller rsemu has no model of (rsemu#181), its SE after that is bit-banged single wire (rsemu#180); the Pro's (2.8.4) reaches the DSI host (rsemu#174, fixed on master, unreleased) and draws its fault screen |
@@ -170,8 +170,10 @@ reads 12 valid BIP-39 words and passes the quiz; saving any seed then
 resets the unit (the L4+ AES, rsemu#179). The Q (GPU absent) draws its
 status bar; on master its factory self-test passes its battery test with
 the battery modelled (a fixed 3.3 V on VIN_SENSE, external power pulled
-with `power usb off`) and then fails "Test failed: missing", most likely the
-QR scanner, which is not modelled (docs/wallets/coldcard.md, Q).
+with `power usb off`), the QR scanner (now modelled) and the colour screens,
+and fails at the GPU test (the co-processor is absent); shipped without a
+bag it takes a PIN, and a seed scanned with `qr` reaches the firmware
+(docs/wallets/coldcard.md, Q).
 
 ## OneKey Classic / Classic 1S / Touch / Pro
 

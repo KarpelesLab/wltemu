@@ -68,8 +68,15 @@ fn the_q_board_builds_and_runs_a_synthetic_image() {
     w.external_power(false).expect("the Q unplugs");
     w.run_for(1_000_000).expect("runs on its battery");
     w.external_power(true).expect("and plugs back in");
+    // The QR scanner module is on USART2 (src/wallet/coldcard/qr.rs): out
+    // of reset, awake at 9600, and a code held up waits for a scan.
+    assert!(d.contains("qr-baud=9600"), "{d}");
+    assert!(d.contains("qr-awake"), "{d}");
+    w.show_code(b"hello").expect("the Q has a scanner");
+    assert!(w.diag().contains("qr-waiting=1"));
     let mut mk4 = open("coldcard-mk4", &img).expect("board builds");
     assert!(mk4.external_power(false).is_err());
+    assert!(mk4.show_code(b"hello").is_err());
 }
 
 /// A stock Q factory image boots its bootloader, which provisions both

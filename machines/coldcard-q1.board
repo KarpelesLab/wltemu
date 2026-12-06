@@ -20,8 +20,6 @@
   #     its documented "co-MCU absent" path: no cursor, no busy bar, the main MCU
   #     keeps the LCD (gpu.md, "Probe / absent behaviour"). G_BUSY (PE2) reads
   #     its pull-down, so taking the bus never waits.
-  #   * The QR scanner on USART2: the port is a plain character port, nothing
-  #     answers on it.
   #   * PWR_BTN (PB12), TURN_OFF (PC0): the power button is never pressed,
   #     and a power-off request does nothing. The battery is a fixed voltage
   #     on VIN_SENSE (src/wallet/coldcard.rs, Q1_EDITS) and the power path a
@@ -120,6 +118,23 @@
   wire keyboard.col8 -> gpiod.in14
   wire gpiod.p15     -> keyboard.col9 { pull = "up" }
   wire keyboard.col9 -> gpiod.in15
+
+  # -- QR scanner (qr.md): an external decoded-barcode module on the FFC J6,
+  # part number unknown, so a protocol-level wltemu model
+  # (src/wallet/coldcard/qr.rs). It is end b of the `qr` link; USART2
+  # (QR_TX PA2, QR_RX PA3) is end a, put there by Q1_EDITS in
+  # src/wallet/coldcard.rs. The model reads USART2's BRR (at 0x40004400,
+  # kernel clock PCLK1 at 120 MHz) to know whether the two rates agree.
+  # QR_RESET (PE0) is open-drain, active low, pulled up; QR_TRIG (PE1),
+  # DECODE_LED and BEEPER are not modelled (unused by the firmware, qr.md §1).
+  object qr "wltemu.coldcard-q-scanner" {
+    clock     = hse / 8
+    space     = mem
+    link      = "qr"
+    usart     = 0x40004400
+    kernel-hz = 120000000
+  }
+  wire gpioe.p0 -> qr.reset { pull = "up" }
 
   # -- SE1: ATECC608B, single-wire, on the `se1` SWI link UART4 drives (PA0).
   object se1 "atmel.atecc" {

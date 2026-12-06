@@ -61,6 +61,7 @@ use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
+mod qr;
 mod se;
 
 use super::usb::{FRAME_NS, UsbHost};
@@ -165,6 +166,13 @@ const Q1_EDITS: &[crate::board::Edit] = &[
     MK4_EDITS[0],
     MK4_EDITS[1],
     MK4_EDITS[2],
+    // USART2 to the QR scanner's link (qr.md §3.1), clocked as UART4 is:
+    // characters take the time BRR gives them at the 120 MHz PCLK1.
+    crate::board::Edit {
+        find: "object usart2  \"st.usart\" { clock = uartclk, variant = \"u5\", port = console }",
+        replace: "object usart2  \"st.usart\" { clock = pclk1, variant = \"u5\", link = \"qr\", timing = \"brr\" }",
+        why: "USART2 wired to the QR scanner",
+    },
     crate::board::Edit {
         find: "object adc \"st.adc\" { adcs = 1 }",
         replace: "object adc \"st.adc\" { adcs = 1, vdda-mv = 3300, adc1-mv = [0, 1650, 1650, 1650, 1650, 1650, 1650] }",
@@ -426,6 +434,8 @@ pub struct Coldcard {
     /// The RF side of the ST25DV (rsemu's `st25dv-rf` door), on the boards
     /// with NFC.
     nfc: Option<Arc<rsemu::dev::st25dv::rf::Reader>>,
+    /// The Q's QR scanner, the side of it the camera is (qr.rs).
+    camera: Option<Arc<qr::Camera>>,
     /// Virtual time run since the secrets page was last looked at.
     since_replug_poll: u64,
 }
@@ -511,6 +521,22 @@ impl Coldcard {
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
         let kept = Arc::clone(&cores);
         let mut bindings = catalog::bindings().map_err(rs)?;
+        let mut registry = catalog::registry().map_err(rs)?;
+        let mut classes = catalog::classes();
+        // The Q's scanner module, a wltemu part (qr.rs); the class is
+        // there on every board, and only the Q's wiring has one.
+        #[cfg(feature = "std")]
+        let trace_qr = std::env::var_os("WLTEMU_QR").is_some();
+        #[cfg(not(feature = "std"))]
+        let trace_qr = false;
+        let camera = Arc::new(qr::Camera::new(trace_qr));
+        qr::install(
+            &mut registry,
+            &mut classes,
+            &mut bindings,
+            Arc::clone(&camera),
+        )
+        .map_err(rs)?;
         bindings.replace("cpu.arm.v7m", move |props| {
             let cpu = Arc::new(ArmV7m::from_props(props)?);
             kept.push(&cpu);
@@ -532,7 +558,7 @@ impl Coldcard {
         let print = false;
         let tap = Arc::new(se::Se1Tap::new(wire, print));
         let mut options = BuildOptions::new()
-            .with_classes(catalog::classes())
+            .with_classes(classes)
             .with_bindings(bindings);
         for (name, value) in params {
             options = options.with_param(*name, *value);
@@ -560,7 +586,6 @@ impl Coldcard {
         )
         .map_err(rs)?;
 
-        let registry = catalog::registry().map_err(rs)?;
         let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
         // The board's socket is built holding a blank card of the board's
         // capacity (`size` in machines/coldcard-*.board), so that later
@@ -616,6 +641,7 @@ impl Coldcard {
             sd_door,
             sd_slot,
             nfc: nfc.is_bound().then_some(nfc),
+            camera: wiring.contains(qr::CLASS_NAME).then_some(camera),
             since_replug_poll: 0,
         };
         cc.secrets_seen = cc.secrets();
@@ -871,6 +897,9 @@ impl Wallet for Coldcard {
             " sd=empty"
         };
         s += &self.usb.describe();
+        if let Some(camera) = &self.camera {
+            s += &camera.describe();
+        }
         s
     }
 
@@ -1024,6 +1053,17 @@ impl Wallet for Coldcard {
             reader.clear();
         }
         Ok(data)
+    }
+
+    /// The Q's scanner reads the code's text as its decoder would hand it
+    /// over (qr.rs): no picture is made.
+    fn show_code(&mut self, code: &[u8]) -> Result<()> {
+        let camera = self
+            .camera
+            .as_ref()
+            .ok_or(Error::Unimplemented("a QR scanner on this board"))?;
+        camera.show(code);
+        Ok(())
     }
 
     fn external_power(&mut self, on: bool) -> Result<()> {
