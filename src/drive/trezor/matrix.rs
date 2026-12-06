@@ -41,6 +41,35 @@ fn fits(cell: &str, word: &str) -> bool {
     }
 }
 
+/// The word to type on the host for a release with no matrix recovery
+/// (Model One 1.3.6 to 1.4.2, which answer a matrix `RecoveryDevice` with
+/// their scrambled-words recovery): the device names the word to type,
+/// either a decoy outright ("Please enter the word victory on your
+/// computer") or a real one by its place in the mnemonic ("Please enter the
+/// 12th word of your mnemonic", with no grid under it). `None` when `text`
+/// is not such a screen (a grid, say).
+pub fn typed_word(text: &str, mnemonic: &str) -> Option<String> {
+    let joined = text
+        .split('|')
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if joined.contains("on your computer") {
+        let (_, rest) = joined.split_once("enter the word ")?;
+        let word = rest.split_whitespace().next()?;
+        return Some(word.to_lowercase());
+    }
+    if !joined.trim_end().ends_with("of your mnemonic") {
+        return None;
+    }
+    let index = ordinal(&joined)?;
+    mnemonic
+        .split_whitespace()
+        .nth(index.checked_sub(1)?)
+        .map(str::to_lowercase)
+}
+
 /// The key to answer for the screen `text` (lines joined by ` | `, as a
 /// scenario's `capture X screen` reads it), recovering `mnemonic`.
 pub fn key(text: &str, mnemonic: &str) -> Result<u8, String> {
@@ -131,6 +160,16 @@ mod tests {
     use super::*;
 
     const M: &str = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+
+    #[test]
+    fn types_the_word_named() {
+        let s = "ⓘ Please enter the word victory on your computer";
+        assert_eq!(typed_word(s, M).as_deref(), Some("victory"));
+        let s = "ⓘ Please enter the | 12th word | of your mnemonic";
+        assert_eq!(typed_word(s, M).as_deref(), Some("about"));
+        let s = "Please enter the | 12th word of your mnemonic | A-B │ C-D │ E-F";
+        assert_eq!(typed_word(s, M), None);
+    }
 
     #[test]
     fn picks_the_range_cell() {

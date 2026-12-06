@@ -2041,6 +2041,8 @@ fn trezor_step(
             // Answer every WordRequest from the screen until the device
             // says Success (or anything else, which fails the step).
             let mnemonic = st.expand(mnemonic);
+            // The screen a typed word was sent from (scrambled words).
+            let mut answered: Option<Vec<u8>> = None;
             loop {
                 let start = d.now_ns();
                 let got = loop {
@@ -2072,8 +2074,44 @@ fn trezor_step(
                         });
                     }
                 }
+                // Releases with no matrix recovery ask for the next word
+                // before they draw it: wait (a while) for the screen the
+                // last word was typed from to go.
+                if let Some(prev) = answered.take() {
+                    let since = d.now_ns();
+                    while d.frame().rgba == prev.as_slice() && d.now_ns() - since < 5_000_000_000 {
+                        d.run(d.poll_ns)?;
+                    }
+                }
                 d.settle(300_000_000, 30_000_000_000)?;
-                let text = read_text(d, None, None)?;
+                let mut text = read_text(d, None, None)?;
+                // Releases with no matrix recovery name the word to type, on
+                // the line under "enter the word", one pixel row below it:
+                // close enough for an `i`'s dot to join the line above, so
+                // that line is read alone.
+                if text.contains("on your computer") && text.contains("enter the word") {
+                    let r = Rect {
+                        x: 0,
+                        y: 17,
+                        w: 128,
+                        h: 12,
+                    };
+                    let word = read_text(d, Some(r), None)?;
+                    text = format!("Please enter the word {word} on your computer");
+                }
+                if let Some(w) = super::trezor::matrix::typed_word(&text, &mnemonic) {
+                    answered = Some(d.frame().rgba.to_vec());
+                    host.log(&format!("typed: {text:?} -> {w}"));
+                    let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
+                    let f = alloc::vec![("word".into(), super::proto::Value::Str(w))];
+                    s.send("WordAck", f).map_err(proto_err)?;
+                    if let Some(s) = d.attachment_mut::<Session>() {
+                        for l in core::mem::take(&mut s.log) {
+                            host.log(&l);
+                        }
+                    }
+                    continue;
+                }
                 let k = super::trezor::matrix::key(&text, &mnemonic).map_err(|e| {
                     DriveError::Failed {
                         what: "a matrix-recovery screen".into(),

@@ -240,7 +240,7 @@ png     after-pin.png
 | `trezor send <Message> [name=value ...]` | queue a message; `trezor send "#ID" [hex:PAYLOAD]` sends one the schema lacks by wire id (quoted: `#` starts a comment), as older releases use (Model T before 2.3 waits for `#78` after its `#77`); a message from the device the schema lacks is named `#ID`, with its bytes as `raw` |
 | `trezor expect <Message> [name=value ...] [within <time>]` | the next message from the device is that one, with those field values (default limit 60 s) |
 | `trezor passphrase <text>`, `trezor autoack on\|off` | how the session answers `PassphraseRequest` and `ButtonRequest` by itself |
-| `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success` |
+| `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success`; on releases with no matrix recovery (1.3.6–1.4.2, scrambled words), type the word the screen names instead |
 | `btc mnemonic WORDS [count N]` | a valid BIP-39 mnemonic (of N words), checked by `wltemu::drive::btc` (below) |
 | `btc address WORDS PATH ADDRESS [passphrase P]` | the mnemonic derives that address (script type from the path's purpose: 44, 49, 84, 86) |
 | `btc xpub WORDS PATH XPUB [passphrase P]` | the mnemonic derives that extended key |
