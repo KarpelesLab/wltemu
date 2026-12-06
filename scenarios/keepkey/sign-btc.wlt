@@ -10,15 +10,39 @@
 # device, by holding the button. The signed transaction is then verified
 # against the spent output under Bitcoin Core's script rules (`btc tx`:
 # BIP-143 sighash, ECDSA), and its outputs compared.
+#
+# 5.6.1 and 5.7.0 have no native segwit (asked for a BIP-84 address they
+# answer the path's P2PKH one) and cannot take a bech32 address in a
+# transaction (`TxAck` with one is refused, "Could not parse protocol
+# buffer message"): on them the same plan spends a legacy P2PKH output
+# instead, the first BIP-44 address, with BIP-44 change (legacy sighash),
+# and pays a legacy address. Which one is decided by what the device shows
+# for the BIP-84 path, as restore.wlt does.
 
 include recover-abandon.inc
 
-trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS
+env     PURPOSE 44h
+env     SCRIPT SPENDADDRESS
+env     TO 1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2
+mark    screen
+trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS show_display=true
+wait    screen changed within 30s
+settle  800ms within 30s
+png     sign-btc-kind.png
+repeat  1
+  break if not screen ~ "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+  env     PURPOSE 84h
+  env     SCRIPT SPENDWITNESS
+  env     TO bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g
+end
+include confirm.inc
+trezor  expect Address within 30s
+
+trezor  send   GetAddress address_n=m/$PURPOSE/0h/0h/0/0 script_type=$SCRIPT
 trezor  expect Address within 30s
 capture IN trezor address
 
-env     TO bc1qnjg0jd8228aq7egyzacy8cys3knf9xvrerkf9g
-trezor  sign-tx in m/84h/0h/0h/0/0 $IN 100000 out $TO 90000 change m/84h/0h/0h/1/0 9000
+trezor  sign-tx in m/$PURPOSE/0h/0h/0/0 $IN 100000 out $TO 90000 change m/$PURPOSE/0h/0h/1/0 9000
 # What the device shows is what the plan says: the external output with its
 # amount and address, then the total and the fee.
 wait    screen ~ "0.0009 BTC to" within 60s
