@@ -6,17 +6,19 @@ from Trezor's GPL-3.0 code. Until someone records the licence finding here,
 treat the source as GPL: do not read it (CLAUDE.md). Everything below was
 learned black-box: from the published images' headers and vector tables, a
 scan of the 32-bit constants they hold (peripheral base addresses, compared
-against the ST reference manuals' memory maps; no code was decoded), and
-what the firmware does when it runs in the emulator (which registers and pins
-it programs, which buses it drives, what it draws).
+against the ST reference manuals' memory maps), what the firmware does when
+it runs in the emulator (which registers and pins it programs, which buses
+it drives, what it draws), and, for the Classic's keys and the 1S's
+co-processor answer, a disassembly of a few routines of the published
+image's machine code (marked *from the image's code* below; no source).
 
 ## Status
 
 | model | status | what runs | where it stops |
 |---|---|---|---|
-| Classic | **onboarding, to the recovery phrase** | the stock **bootloader 2.0.0** (from the `classic-boot` updater) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model and draws its first onboarding screen, the language choice ("English" / "简体中文"), about 12 s in; `ok` (PC2) then walks the onboarding to a freshly generated 12-word recovery phrase, one word per screen (a valid BIP-39 mnemonic), and `back` (PA1) goes back | `up` and `down` (not found yet), which the word check after the recovery phrase needs. Before rsemu#159 was worked around, the floating buttons read as held and kept it in its bootloader |
-| Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo and walks the SE handshake (state, version, two `F5` reads), then asks the BLE co-processor for its version | the co-processor's answer (its format is open): "FATAL ERROR, Expr: ble_get_version…". Before the rsemu#153 stop-gap the bootloader never reached the SE and the OLED stayed blank |
-| Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published) | it reads `RCC_CR`, `CFGR`, `D1CFGR`, writes nothing, and then polls `LTDC_CDSR` (0x50001048) for ever (traced: ~900 000 reads in 300 ms) with the LTDC's clock off: it relies on the unpublished boardloader to have set up the clocks, the display pipeline and (presumably) SDRAM. The direct-booted 4.21.0 application does the same |
+| Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
+| Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo and walks the SE handshake (state, version, two `F5` reads), then asks the BLE co-processor for its version, which the model answers | the answer never reaches it: the application receives USART2 by a byte-wide DMA stream, which faults on rsemu's F4 USART (**rsemu#168**), and it stops on "FATAL ERROR, Expr: ble_get_version…". Before the rsemu#153 stop-gap the bootloader never reached the SE and the OLED stayed blank |
+| Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published) | it reads `RCC_CR`, `CFGR`, `D1CFGR`, writes nothing, and then polls `LTDC_CDSR` (0x50001048) for ever (traced: ~900 000 reads in 300 ms) with the LTDC's clock off: it relies on the unpublished boardloader to have set up the clocks, the display pipeline and SDRAM. With those set up by hand (an experiment, not in the board: the LTDC enabled with 480 x 800 timings, SDRAM on SDNE1 initialised) it goes on, writes into SDRAM at 0xD000xxxx, and then reads the **DSI host** at 0x50000004, which the H743 does not have: a BusFault (**rsemu#174**, an H747/H757 machine). The direct-booted 4.21.0 application stops at the LTDC as well |
 | Touch | boots | the published **bootloader 2.5.2**: clocks, a USART, a timer | it settles at one PC with no peripheral access (cause open). The direct-booted 4.12.0 application touches QUADSPI (20 reads, 12 writes) and then stops at one PC as well: an external flash is probably expected [?] |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
@@ -50,36 +52,57 @@ line):
 ```
 
 Tests: `tests/onekey_boards.rs` (synthetic images in CI, a save/load round
-trip; real releases, which check the Classic application's first SE command
-and the 1S's walk to its co-processor, with
+trip, the SysTick stop-gap; real releases, which check the Classic
+application's first SE command and its keys, and the 1S's walk to its
+co-processor, with
 `WLTEMU_ONEKEY_CLASSIC1S`, `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT`,
 `WLTEMU_ONEKEY_PRO` + `WLTEMU_ONEKEY_PRO_BOOT`).
 
-## Classic onboarding (observed)
+## Classic: scenarios
 
-With the SE model answering and `ok` (PC2) pressed for each step
-(`classic.3.12.0` on `classic-boot.2.0.0`; times are emulated, from
-power-on):
+`scenarios/onekey-classic/` (README there): stock application 3.12.0 on its
+stock bootloader, driven on its four keys and, over USB, by wltemu's native
+Trezor host (the Classic speaks the Trezor wire protocol: wltemu's schema,
+learned from a Trezor image, decodes its `Features`, `Address`,
+`MessageSignature` and `TxRequest`; its own `Features` fields 504-518, its
+SE and bootloader versions and build id among them, show as `#504`...).
+Checked with wltemu's own BIP-39/32, script verification and secp256k1,
+offline. PASS on 2026-12-06:
 
-| when | screen |
-|---|---|
-| ~12 s | "Select language": "English" (selected), "简体中文"; a → at the bottom right |
-| `ok` (held 1 s) | "Press … key to go back / Press … key to continue" |
-| `ok` | "New to OneKey? Follow these steps to set up your wallet. …" |
-| `ok` | a menu: "Create new wallet" (selected), "Import wallet", a ∨ below (`back` returns from here) |
-| `ok` | "Create new wallet: generating a new … recovery phrase" |
-| `ok` | "12 words" / "24 words" choice, 12 selected |
-| `ok` | "The next screen will display 12 words. Write down …" |
-| `ok` ×12 | "Word #1" … "Word #12", one word per screen in a large font |
-| `ok` | "Next, check the 12 words again" |
-| `ok` | the words as a scrolling list ("1. canvas … 4. adapt", a scroll bar) |
+| scenario | proves | check |
+|---|---|---|
+| `onboarding.wlt` | a new wallet made on the device: 12 words generated there, read off its "Recovery Phrase (1-6)" / "(7-12)" pages; the device's quiz ("Check Word #1" … "#12", three choices each) answered from them; PIN 1234 | the words are a valid BIP-39 mnemonic and derive the BIP-44 and BIP-84 addresses the device then reports over USB |
+| `restore.wlt` | "abandon x11 about" typed on the device letter by letter, read back off its summary; the BIP-84 and BIP-44 addresses shown on the device with their paths and confirmed | the vector's addresses; the BIP-84 account xpub |
+| `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device; passphrase `TREZOR` from the host, shown on the device ("Use this passphrase?") and confirmed | the address of BIP-39's seed for that passphrase |
+| `sign-btc.wlt` | `SignTx` (P2WPKH, one input, an output and change): "Send to:" with the address, "Amount:", "Total Amount:" and the fee confirmed on the device | the signed transaction verified against the spent output (BIP-143, ECDSA, Core's standard rules), outputs and fee |
+| `sign-message.wlt` | `SignMessage`: the address and the message shown and the signing confirmed | the signature, by public-key recovery |
+
+**The flows** (`classic.3.12.0` on `classic-boot.2.0.0`, from power-on):
+"Select Language" (about 9 s in) → "Welcome to OneKey!" ("Press ⏻ key to go
+back / Press ○ key to continue") → "Quick Start" → "Set Up": "Create New
+Wallet" / "Import Wallet". A new wallet: "Create New Wallet" → "Select Number
+of Word" (12/18/24) → "Back Up Recovery Phrase" → "Word #1" … "#12", one per
+screen in a large face → "Next, check the written 12 words again" → the
+phrase in two pages of six → "Check Recovery Phrase" → "Check Word #N" for
+each word, the right one among three → "Awesome! Your backup is complete."
+→ "Almost Done!" → "Set PIN" → "Enter New PIN" / "Enter New PIN Again" →
+"Processing...", "Updating (n%)" → "PIN is set!" → "Congratulations!" →
+"Download OneKey Apps" → "Support" → the home screen ("OneKey Classic").
+Restoring: "Import Wallet" → "Restore the wallet you previously used…" →
+the word count → "Enter Recovery Phrase" → "Enter word #1" … "#12" → "The
+next screen will start display 12 words you just entered." → two pages →
+"Awesome! Your wallet is restored." → the PIN, as above (no "PIN is set!").
+
+**PIN entry**: each place starts on a digit the device picks (varies), the
+places not yet entered drawn as dashes; `down` steps the digit forward
+(0-9, then ✓), `up` back, `ok` takes it; from the fifth place on ✓ is
+offered first, and `ok` on it ends the PIN (4 to 9 digits). **Word entry**:
+each place offers only the letters that can follow what is typed (a..z for
+the first); once few words are left the title becomes the prefix ("ab_")
+and the candidates are listed ("1/1").
 
 The words come from the MCU: no SE command is sent while they are generated
-and shown. One run's twelve, read off the screen (`canvas problem relax adapt
-drip monster learn scan payment purity resource steak`), are a valid BIP-39
-mnemonic: the checksum of their 128-bit entropy (`21b56ed4…cade6a`) matches
-(checked with the English word list). The list screen needs `down` to
-scroll, which is not found yet, so the flow stops there.
+and shown.
 
 ## Identifying the MCUs
 
@@ -145,14 +168,23 @@ drive. Classic and Classic 1S bootloaders program the same pins:
 | buttons | PC2, PC3, PC5 (internal pull-ups), switches to ground | below |
 | pull-down input | PC11 | function unknown |
 
-**Buttons.** Two of the four are found, on the Classic application's
-onboarding (from a checkpoint at its language screen, one candidate per run):
+**Buttons.** All four, on the Classic application:
 
 | button | pin | evidence |
 |---|---|---|
-| `ok` | PC2, internal pull-up | each press moves on a screen (language → … → the recovery words, one per press) |
-| `back` | PA1, no internal pull (an external pull-up [?]) | on the "Create new wallet / Import wallet" menu, goes back to the screen before |
-| `up`, `down` | not found | on that menu, nothing else moves the selection: not PC3, PC5, PA6, PA8, PA9, PC0, PC1, PC6-PC8, PC10, PC12 (pulled low one at a time). Left: PC11 (the firmware gives it a pull-down: an active-high switch [?]; one experiment with it tied to `vcc` stopped the flow after one `ok`, inconclusive), PC13-PC15 |
+| `ok` | PC2, internal pull-up | each press moves on a screen; from the image's code: bit 2 of `GPIOC_IDR`, reported as `O` |
+| `up` | PC3, internal pull-up | from the image's code: bit 3 of `GPIOC_IDR`, reported as `U`; steps a PIN digit or a letter back |
+| `down` | PC5, internal pull-up | from the image's code: bit 5 of `GPIOC_IDR`, reported as `D`; moves a menu's selection down (the "Create New Wallet / Import Wallet" menu, the word quiz), steps the PIN digit and the letter forward |
+| `back` | PA1, no internal pull (an external pull-up [?]) | goes back a screen; from the image's code: bit 1 of `GPIOA_IDR`, reported as `C`. The screens call it the power key ("Press ⏻ key to go back"), and it is the only one with an EXTI line (EXTI1, both edges) |
+
+The application's key routine reads exactly those four bits (one function
+ORs `GPIOC_IDR & 0x2C` with `GPIOA_IDR & 0x02`), every 5 ms while it waits
+for a key; a key counts once it has been seen held at least four times and
+then released. A second routine, on a 200 ms timer, marks `up` or `down`
+held for more than two of its ticks as a long press, and the release that
+follows is then not reported. Earlier attempts found neither key because of
+that: rsemu 0.0.27's SysTick ran the firmware's millisecond 8x fast
+(**rsemu#163**, below), so the timer swallowed every press.
 
 PC2, PC3 and PC5 are the only inputs the firmware gives an internal pull-up.
 rsemu ignores a pull-up on an unwired pin (**rsemu#159**), so they read low:
@@ -160,8 +192,7 @@ on the Classic, its bootloader then never left its own screen (the "stays in
 its bootloader" of earlier notes). Held one at a time at power-on, only PC5
 keeps the bootloader there. The boards wire each pin's `p{n}` into the
 keypad net with `pull = "none"`, so the pad's own pull-up holds it high and
-a press pulls it low; PC3 and PC5 are labelled `c3` and `c5` until their
-function is known. The application reads GPIOC at about 600 Hz and GPIOA at
+a press pulls it low. The application reads GPIOC at about 600 Hz and GPIOA at
 about 160 Hz (MMIO counts on the language screen), and not GPIOB. A press is
 not taken at every moment: a 300 ms `ok` at 14.0 s on the language screen
 did nothing where one at 13.0 s worked [?]. The Classic 1S configures the
@@ -231,20 +262,28 @@ Both F4 boards send frames to a second chip over USART2 (PA2/PA3, AF7,
 `onekey.ble` (src/wallet/onekey/ble.rs) is a protocol-level model on an
 rsemu UART link (`link = "ble"`), in the board in place of the host port.
 
-**Framing** (observed): `5A A5 LEN_HI LEN_LO CMD ARG… XOR`, `LEN` counting
-from `CMD` to `XOR`, `XOR` the exclusive-or of every byte before it (sync
-included). The Classic bootloader and application send `04 01 01`,
+**Framing** (observed): `5A A5 LEN_HI LEN_LO CMD SUBLEN DATA… XOR`, `LEN`
+counting from `CMD` to `XOR`, `XOR` the exclusive-or of every byte before it
+(sync included). The Classic bootloader and application send `04 01 01`,
 `06 01 01` and `05 01 01` in turn, for ever, and go on without an answer.
-The 1S application sends `06 01 01` six times and then stops on "FATAL
-ERROR, Expr: ble_get_version…": it needs an answer.
+The 1S application sends `06 01 01` six times, 500 ms apart, and then stops
+on "FATAL ERROR, Expr: ble_get_version…": it needs an answer.
 
-The 1S reads whatever comes back (traced: `SR` = `F0`, eight `DR` reads for
-an eight-byte frame) and retries at once when it does not like it. Refused so
-far, each framed as above: an echo of its own frame; `06 01 01` followed by
-nothing, `00`, `01`, `01 00`, `01 00 00`, `0A "1.0.0"`, `00 "1.0.0"` or
-`"10.0.0"`; `06 01` alone, with `"1.0.0"` or with `05 "1.0.0"`; `06`,
-`06 00`, `06 "1.0.0"`, `06 02 "1.0.0"`; `86 01 01 "1.0.0"`. **The answer's format is
-open**, and with it the 1S application past its SE handshake.
+**The answer** (from the image's code: the 1S application's frame parser):
+a frame of the same shape, `LEN` + 4 bytes long (at most 127), checked by
+its `XOR`; byte 4 is the command (1 to 15), byte 5 the length of the data
+that follows. Command 6 with up to 14 bytes of data is the version string,
+copied and flagged as received, which is what `ble_get_version` waits for.
+The model answers `06 01 01` with `06 05 "1.5.3"` [?] (the image holds
+"1.5.1" and "1.5.3" beside "Please update BLE"; the co-processor's real
+version is not known). The other commands the parser takes are not
+modelled.
+
+The answer does not reach the 1S application yet: it receives USART2 by
+DMA (DMA1 stream 5, channel 4, circular into a 256-byte ring, byte-wide),
+and rsemu's F4 USART refuses a byte access, so the stream's first beat
+faults (`TEIF5`, the stream disabled, the ring untouched): **rsemu#168**.
+(Earlier notes saw eight `DR` reads per frame: those were the bootloader's.)
 
 ## rsemu issues
 
@@ -258,7 +297,7 @@ catalog's 480 x 800 panel.
 
 Open, filed from this bring-up:
 
-- **#153**: `stm32f427` keeps the core at 168 MHz and I2C1 at 42 MHz whatever
+- **#153** (fixed after 0.0.27, not released): `stm32f427` keeps the core at 168 MHz and I2C1 at 42 MHz whatever
   RCC is programmed to (the 1S runs 120 MHz / APB1 30 MHz: `RCC_PLLCFGR` =
   0x05403C19, `RCC_CFGR` = 0x940A), and an APB access costs the core one
   cycle. The 1S bootloader bounds its wait for `ADDR` to ~1000 `SR1` reads
@@ -273,11 +312,30 @@ Open, filed from this bring-up:
   Worked around by wiring each button pin's `p{n}` into the keypad net with
   `pull = "none"`, so the pad's own resistor decides (machines/onekey-*.board);
   that is also the honest wiring for a switch to ground.
+- **#163** (fixed after 0.0.27, not released): SysTick with `CLKSOURCE` = 0
+  counts the core clock, not the STM32's HCLK/8 reference. Every OneKey
+  firmware seen programs it that way (`SYST_RVR` = 14999, 1 ms at 120 MHz),
+  so its millisecond ran 8x fast: timeouts, animations and the Classic's
+  long-press timer, which swallowed every `up`/`down` press. **Stop-gap**
+  (`OneKey::systick_ref` in src/wallet/onekey.rs): while the reference is
+  selected, the reload the firmware wrote is scaled by 8 (looked at every
+  millisecond of virtual time, at whole milliseconds so every front end
+  replays the same run). The firmware would read the scaled value back from
+  `SYST_RVR`, and `SYST_CVR` counts the 8x range. Remove with rsemu's
+  `systick-ref-div`.
+- **#168**: `st.usart` on the F4 layout faults byte and half-word accesses,
+  which RM0090 §2.1's AHB/APB bridge widens instead; a DMA stream reading
+  `DR` byte-wide (the 1S's co-processor link) gets `TEIF`. No board-level
+  workaround: the 1S stops at its co-processor.
+- **#174**: an STM32H747/H757 machine with the DSI host at 0x50000000: the
+  Pro bootloader reads it once its display is set up (*Status*).
 
-DSI: the H743 has none (rsemu is right), and the Touch/Pro images hold DSI
-constants, so their part is an H747/H757 [?]; rsemu 0.0.27's DSI host is on
-`stm32f469` only. Not filed yet: neither image reaches the display (below), so
-nothing yet says which DSI programming it needs.
+DSI: the H743 has none (rsemu is right); the Touch/Pro images hold DSI
+constants and the Pro bootloader reads the DSI host's registers, so their
+part is an H747/H757 (#174). rsemu 0.0.27's DSI host is on `stm32f469` only.
+The H7 board fits a 32 MiB SDRAM on SDNE1 [?] (the frame buffers are at
+0xD000xxxx; the size is not known), which answers once firmware (on the
+device, the unpublished boardloader) has initialised it.
 
 ## Image format
 
@@ -299,15 +357,14 @@ nothing yet says which DSI programming it needs.
 ## Open questions
 
 - Licence.
-- The Classic's `up` and `down` buttons (PC11 and PC13-PC15 are left, see
-  *Buttons*; an active-high switch needs a model rsemu's keypad does not
-  have), and what PC3 and PC5 are.
 - The power-sense pin, the pull-down input PC11, the outputs PA0/PB13/PC4/PC9.
 - The SE: the 1S's `00 F5 00 06 00` and everything after it; what the
   Classic's `80 E1` / `00 FA` / `00 F8` exchange is (a pairing or a secure
   channel: if the firmware later checks a MAC or signature made with what it
   sent, the model has to reproduce it); the SE's real version and state byte.
-- The BLE co-processor (USART2 frames `5A A5 …`): never answered here.
+- The BLE co-processor (USART2 frames `5A A5 …`): only its version is
+  answered, and its real version is not known; the Classic's `04`/`05`
+  requests are never answered.
 - Where the Pro's image beyond 2 MiB lives on the device.
 - The Touch and Pro boardloader: unpublished, and both later stages rely on
   it for clocks, the display (LTDC, DSI on an H747/H757 [?]) and probably

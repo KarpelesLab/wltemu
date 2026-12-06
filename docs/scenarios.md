@@ -47,8 +47,9 @@ The four scenarios:
 | Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN (scenarios/coldcard-mk3/README.md) |
 | Coldcard Mk4 / Mk5 | draft | draft | draft | draft | on 0.0.27 the factory flow stops at the PSRAM on the second boot (rsemu#154); with #154 and #163 fixed locally the firmware's self-test waits for an NFC tap, which no scenario step makes yet (`scenarios/coldcard-mk4/`) |
 | Coldcard Q | — | — | — | — | as Mk4; its screen DMA is ~35 s a frame (rsemu#164); GPU co-processor absent (a supported state) |
-| OneKey Classic / Classic 1S | — | — | — | — | Classic: application 3.12.0 onboards to a generated recovery phrase (a valid BIP-39 mnemonic read off the screen); `up`/`down` not found, so its word check is not reached; 1S: application 3.21.0 in its SE handshake (rsemu#153 stop-gap) |
-| OneKey Touch / Pro | — | — | — | — | nothing drawn yet on rsemu 0.0.25 (DMA2D, LTDC and SDRAM are there now); SDRAM size open |
+| OneKey Classic | **runs** (native, 3.12.0: generated on the device, words read off the OLED, the device's quiz, PIN) | **runs** (native: typed on the device letter by letter) | **runs** (native) | **runs** (native: transaction and message) | — stock bootloader 2.0.0 by `bootloader auto` (pinned SHA-256); SysTick stop-gap until rsemu#163 is released |
+| OneKey Classic 1S | — | — | — | — | 3.21.0 stops at its BLE co-processor: the model answers its version, but the application's USART2 receive DMA (byte-wide) faults on rsemu's F4 USART (rsemu#168); rsemu#153 stop-gap for its SE |
+| OneKey Touch / Pro | — | — | — | — | nothing drawn: their unpublished boardloader sets up clocks, LTDC and SDRAM; with those set up by hand the Pro bootloader reaches the DSI host, which needs an H747/H757 machine (rsemu#174); the Touch also wants QUADSPI |
 | Foundation Passport (Founder's Edition) | — | draft (keypad) | — | — | v2.4.0 runs `main.py` and stops on its first SPI NOR read ([rsemu#169](https://github.com/KarpelesLab/rsemu/issues/169)); nothing drawn yet; direct boot (no bootloader published) |
 | Krux (M5StickV) | — | draft (camera QR) | — | — | MaixPy (v26.11.0) starts and stops formatting its SPIFFS on an SPI3 DMA read ([rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166), which also blocks Kboot); nothing drawn yet |
 
@@ -138,21 +139,22 @@ self-test; the Q (GPU absent) draws its status bar.
 ## OneKey Classic / Classic 1S / Touch / Pro
 
 OneKey's firmware descends from Trezor's (treated as GPL: never read). The
-Classic and 1S are four-button OLED devices, the Touch and Pro
-touch devices like the T. Whether trezorctl speaks to them unchanged over
-the UDP bridge (a USB VID/PID check does not apply on UDP) is to be found
-out black-box when one boots; OneKey's own host tools are the fallback.
+Classic speaks the Trezor wire protocol on USB, so wltemu's native `trezor`
+steps are its host, with the schema learned from a Trezor image (OneKey's
+extra `Features` fields show as `#504`...); no OneKey tool is needed.
 
-| scenario | how it will be driven | needs |
+**OneKey Classic: runnable** (`scenarios/onekey-classic/`, README there):
+
+| scenario | what it proves | independent check |
 |---|---|---|
-| onboarding | as the T1 / T, per model | a booting application; a font |
-| restore | on the device (OneKey enters words on the device) | as above |
-| passphrase | on the device or the host | as above |
-| signing | trezorctl or OneKey's tool, regtest as for the Trezors | as above, plus the SE (THD89) model's signing path |
+| `onboarding.wlt` | "Create New Wallet" on the device: the 12 generated words read off its phrase pages, its quiz answered, PIN set | a valid BIP-39 mnemonic deriving the BIP-44/BIP-84 addresses the device reports |
+| `restore.wlt` | "abandon x11 about" typed on the device; addresses shown and confirmed on the device | the vector's addresses and BIP-84 xpub |
+| `passphrase.wlt` | passphrase protection enabled on the device; `TREZOR` from the host, confirmed on the device | the passphrase seed's address |
+| `sign-btc.wlt` | `SignTx`, output, amount, total and fee confirmed on the device | BIP-143/ECDSA verification against the spent output; outputs and fee |
+| `sign-message.wlt` | `SignMessage`, address and message confirmed on the device | public-key recovery against the address |
 
-Runnable today: none (docs/wallets/onekey.md: the Classic onboards to its
-recovery phrase, the 1S stops at its co-processor; the Touch and Pro
-draw nothing, their unpublished boardloader sets up the display).
+The Classic 1S, Touch and Pro are blocked upstream (the table above;
+docs/wallets/onekey.md).
 
 ## Foundation Passport / Krux: the QR-airgapped wallets
 
