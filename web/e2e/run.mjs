@@ -98,7 +98,8 @@ function serveNative(bin) {
   const scen = join(work, "scenarios");
   cpSync(join(ROOT, "scenarios"), scen, { recursive: true });
   cpSync(join(WEB, "e2e/scenarios"), join(scen, "e2e"), { recursive: true });
-  const args = ["serve", "--listen", "127.0.0.1:0", "--web-dir", dist, "--scenarios", scen, "--runs-dir", join(work, "runs")];
+  // Prefix states in the work directory, not the user's cache.
+  const args = ["serve", "--listen", "127.0.0.1:0", "--web-dir", dist, "--scenarios", scen, "--runs-dir", join(work, "runs"), "--prefix-state", join(work, "prefix")];
   if (process.env.WLTEMU_FW_CACHE) args.push("--cache", process.env.WLTEMU_FW_CACHE);
   const p = spawn(bin, args, {
     stdio: ["ignore", "ignore", "pipe"],
@@ -507,6 +508,74 @@ const TESTS = [
       await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
       await t.click(".stage-head .go");
       await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", 60_000);
+    },
+  ],
+  [
+    "scenarios tab: a run resumed from a checkpoint",
+    async (t) => {
+      const img = file("synthetic-t1b1.bin", fx.trzf());
+      const scenario = async () => {
+        await t.open("?view=scenarios&scenario=e2e/synthetic-checkpoint.wlt");
+        await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-checkpoint.wlt"`, "it selected");
+        await t.p.setFiles(".opts input[type=file]", [img]);
+        await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
+      };
+      // One run to the end: the verdict, the final screen, whether it resumed.
+      const go = async () => {
+        await t.click(".stage-head .go");
+        await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", 60_000);
+        return t.eval(`({
+          hash: document.querySelector(".verdict-line .dim.mono")?.textContent ?? "",
+          resumed: document.querySelector(".progress .resumed")?.textContent ?? null,
+          kept: __t.all(".steps li.kept").length,
+        })`);
+      };
+      await scenario();
+      const first = await go();
+      assert(first.hash.startsWith("final screen "), `a final screen: ${first.hash}`);
+      assert(first.resumed === null && first.kept === 0, `the first run runs it all: ${JSON.stringify(first)}`);
+      await t.logged("checkpoint booted: prefix state kept");
+      const again = await go();
+      assert(again.resumed?.includes("resumed from checkpoint booted at 0.40 s"), `the second run resumed: ${JSON.stringify(again)}`);
+      assert(again.kept === 3, `the steps up to the checkpoint are marked kept: ${again.kept}`);
+      assert(again.hash === first.hash, `the same final screen: ${again.hash} vs ${first.hash}`);
+      await t.logged("checkpoint booted: resumed from the prefix state at 400 ms");
+      if (t.mode !== "wasm") return;
+      // The browser's prefix cache in the storage view, and its clear.
+      await t.open("?model=trezor-t1b1");
+      await t.click(".states button", "storage");
+      await t.until(`document.querySelector(".storage .prefixes")?.textContent.includes("1 kept")`, "the prefix state listed");
+      await t.click(".storage .prefixes button.clear");
+      await t.until(`document.querySelector(".storage .prefixes")?.textContent.includes("none")`, "the prefix cache cleared");
+      await scenario();
+      const cleared = await go();
+      assert(cleared.resumed === null, `after clear, the run starts over: ${JSON.stringify(cleared)}`);
+      assert(cleared.hash === first.hash, "the same final screen");
+    },
+  ],
+  [
+    "scenarios tab: a `state` header from a state saved in the browser",
+    async (t) => {
+      if (t.mode !== "wasm") skip("the server reads a `state` header's file from its disk");
+      const img = file("synthetic-t1b1.bin", fx.trzf());
+      await t.open("?view=scenarios&scenario=e2e/synthetic-save.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-save.wlt"`, "it selected");
+      await t.p.setFiles(".opts input[type=file]", [img]);
+      await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
+      await t.click(".stage-head .go");
+      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the saving run to pass", 60_000);
+      // The run state it wrote is kept with this browser's save states.
+      await t.click(".rail .item", "synthetic-from-state.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-from-state.wlt"`, "it selected");
+      await t.until(`!!document.querySelector(".statebox.missing")`, "the page to ask for the state");
+      const opt = `[...document.querySelectorAll(".statebox select.saved option")].find((o) => o.textContent.includes("mid.wltstate"))`;
+      await t.until(`!!${opt}`, "the saved run state offered");
+      await t.eval(`__t.fill(".statebox select.saved", ${opt}.value)`);
+      await t.until(`document.querySelector(".statebox .ok")?.textContent.includes("mid.wltstate")`, "the state chosen");
+      await t.click(".stage-head .go");
+      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run from the state to pass", 60_000);
+      await t.logged("state mid.wltstate: continuing at 150 ms");
+      await t.noErrors();
     },
   ],
 ];

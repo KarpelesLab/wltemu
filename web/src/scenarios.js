@@ -10,14 +10,22 @@
 //
 // A transport has `kind`, `available`, `reason` (when not available), and
 //   list()                    -> [{path, title, model, image, font, bootloader,
-//                                  steps, hostSteps, error}]
+//                                  state, steps, hostSteps, error}]
 //   source(path)              -> the scenario's text
-//   start(path, opts, sink)   -> the run id; opts {image, bytes, seed, speed};
+//   start(path, opts, sink)   -> the run id; opts {image, bytes, seed, speed,
+//                                state}; `state` {name, bytes}: the file a
+//                                `state` header names (in-tab runs only);
 //                                then sink.event(msg) for each run message
 //                                and sink.frame(f) for each screen
 //   stop()                    -> ask the run to stop (it ends with `done`)
 //   fileUrl(file)             -> a URL to show a run file (`file` message)
 //   needsFont                 -> whether the page must supply glyph fonts
+//                                (and `state` header files)
+//
+// Both keep a prefix cache for `checkpoint` steps (docs/automation.md,
+// "Prefix states"): the server on its disk (`wltemu serve --prefix-state`),
+// the browser build in IndexedDB (src/states.js, the `prefixes` store). A
+// resumed run says so with a `resumed` message.
 //
 // The run messages are the server's `{"push":"run",...}` pushes, documented
 // in docs/automation.md (`wire` among them: each Trezor message the run's
@@ -27,7 +35,7 @@
 import bundle from "virtual:wltemu-scenarios";
 import { bootCode, download, listVersions } from "./firmware/index.js";
 import { getFont } from "./fonts.js";
-import { putImage, putState } from "./states.js";
+import { getPrefixes, putImage, putPrefix, putState } from "./states.js";
 
 /**
  * The model and image identity a `.wltstate` names (its header,
@@ -211,8 +219,16 @@ export class WasmScenarios {
         if (!version) throw new Error("`bootloader auto` needs a published image (fw:<version>), not an upload");
         boot = await bootCode(model, version, this.b);
       } else if (b) throw new Error(`bootloader ${b}: files are not bundled with the page`);
+      // `state <file>`: the page holds no files; the user picked it.
+      const inputs = {};
+      if (l.state) {
+        if (!opts.state?.bytes) throw new Error(`this scenario starts from the state ${l.state}: choose the file, or a state saved in this browser, in the state box`);
+        inputs[l.state] = opts.state.bytes;
+      }
       if (this.#id !== id) return id; // stopped while fetching
-      const req = { id, path, image: label, seed: opts.seed || null, speed: Number(opts.speed) || 0 };
+      // The prefix cache: this build's states in IndexedDB.
+      const prefix = this.b.salt && opts.prefix !== false ? this.b.salt : null;
+      const req = { id, path, image: label, seed: opts.seed || null, speed: Number(opts.speed) || 0, prefix };
       const files = {};
       for (const [p, t] of Object.entries(bundle)) if (p.endsWith(".wlt") || p.endsWith(".inc")) files[p] = t;
       const w = new Worker(new URL("./scenario-worker.js", import.meta.url), { type: "module" });
@@ -239,6 +255,13 @@ export class WasmScenarios {
               .then(() => putImage({ image: sid.image, name: label, bytes: image, boot }))
               .catch(() => {});
           }
+        } else if (m.type === "keys") {
+          // The prefix states the run would resume from, if kept.
+          getPrefixes(m.names)
+            .catch(() => [])
+            .then((found) => this.#worker === w && w.postMessage({ type: "prefixes", found }));
+        } else if (m.type === "prefix") {
+          putPrefix({ name: m.name, salt: prefix, model: l.model, scenario: path, bytes: m.bytes }).catch(() => {});
         } else if (m.type === "crash") {
           this.#done(id, { error: m.error });
         } else if (m.type === "end") {
@@ -246,7 +269,7 @@ export class WasmScenarios {
         }
       };
       w.onerror = (ev) => this.#done(id, { error: `the run's worker failed: ${ev.message}` });
-      w.postMessage({ module: this.b.module, files, image, boot, font, req });
+      w.postMessage({ module: this.b.module, files, inputs, image, boot, font, req });
     } catch (e) {
       this.#done(id, { error: e.message });
     }
@@ -337,6 +360,7 @@ export function newRun(path) {
     files: [], // {name, url, bytes}
     wire: [], // Trezor wire messages (src/drive/trezor/live.rs entries) + line
     checks: [], // btc / rpc results: {ok, text, error?, line}
+    resumed: null, // {index, line, checkpoint, atMs}: resumed from a prefix state
     virtualMs: 0,
     speed: 0,
     entropy: null,
@@ -370,6 +394,12 @@ export function applyEvent(run, m) {
       if (m.atMs > run.virtualMs) run.virtualMs = m.atMs;
       break;
     }
+    case "resumed":
+      // The steps up to the checkpoint were not run: their results are the
+      // ones the run that kept the prefix state had.
+      run.resumed = { index: m.index, line: m.line, checkpoint: m.checkpoint, atMs: m.atMs };
+      for (const s of run.steps) if (s.index <= m.index) s.kept = true;
+      break;
     case "variable": {
       const v = run.vars.find(([n]) => n === m.name);
       if (v) v[1] = m.value;

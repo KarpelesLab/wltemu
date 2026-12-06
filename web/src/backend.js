@@ -22,24 +22,35 @@ const NO_HOST = {
     now: () => performance.now(),
     post: () => -1,
     take() {},
+    prefix_keep() {},
   },
 };
 
 export class WasmBackend {
   kind = "wasm";
 
-  constructor(instance, module) {
+  constructor(instance, module, salt = null) {
     this.e = instance.exports;
     // Kept for scenario runs: a worker instantiates its own copy from it.
     this.module = module;
+    // The build's identity (the FNV-1a 128 of the module's bytes): what
+    // prefix state names are salted with, as the CLI salts them with its
+    // executable's (src/wasm/scenarios.rs, wltemu_build_salt).
+    this.salt = salt;
   }
 
   static async load(url = `./wltemu.wasm?v=${__WLTEMU_WASM_HASH__}`) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+    const copy = res.clone();
     const module = await WebAssembly.compileStreaming(res);
     const instance = await WebAssembly.instantiate(module, NO_HOST);
-    return new WasmBackend(instance, module);
+    const b = new WasmBackend(instance, module);
+    if (b.e.wltemu_build_salt) {
+      const bytes = new Uint8Array(await copy.arrayBuffer());
+      b.salt = b.#withBytes(bytes, (p, n) => b.#result(b.e.wltemu_build_salt(p, n)));
+    }
+    return b;
   }
 
   // Views are made fresh from memory.buffer every time: a memory that grows

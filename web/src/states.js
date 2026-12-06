@@ -2,17 +2,22 @@
 // images they were taken on, so a saved state can be loaded even after
 // another image was opened. Nothing leaves the browser.
 //
-// Two stores:
-//   states  {id, name, model, image, created, size, bytes}   image: the
-//           state's image identity (src/wallet/state.rs, Identity::image)
-//   images  {image, name, bytes, boot}                       keyed by identity
+// Three stores:
+//   states    {id, name, model, image, created, size, bytes}   image: the
+//             state's image identity (src/wallet/state.rs, Identity::image)
+//   images    {image, name, bytes, boot}                       keyed by identity
+//   prefixes  {name, salt, model, scenario, created, used, size, bytes}
+//             the prefix cache of in-tab scenario runs (`checkpoint`,
+//             docs/automation.md "Prefix states"), keyed by the name the
+//             library gives a key (src/drive/script.rs, prefix_name): the
+//             CLI's file name, salted with this build's wltemu.wasm hash
 //
 // An image is stored only when the page itself holds its bytes (a file or
 // a download in the tab); one the local server fetched stays on the server,
 // and its states load while that image is open.
 
 const DB = "wltemu";
-const VERSION = 1;
+const VERSION = 2;
 
 let db = null;
 
@@ -27,6 +32,7 @@ function open() {
         s.createIndex("model", "model");
       }
       if (!d.objectStoreNames.contains("images")) d.createObjectStore("images", { keyPath: "image" });
+      if (!d.objectStoreNames.contains("prefixes")) d.createObjectStore("prefixes", { keyPath: "name" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error("IndexedDB unavailable"));
@@ -125,4 +131,76 @@ export function downloadBytes(name, bytes) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+// -- the prefix cache of in-tab scenario runs ----------------------------------
+
+/** The size the prefix cache is pruned to, least recently used first. */
+export const PREFIX_CAP = 512 << 20;
+
+/** Every prefix state kept, without its bytes, most recently used first. */
+export async function allPrefixes() {
+  const out = [];
+  await tx("prefixes", "readonly", (st) => {
+    const r = st.openCursor();
+    r.onsuccess = () => {
+      const c = r.result;
+      if (!c) return;
+      const { bytes, ...rest } = c.value;
+      out.push(rest);
+      c.continue();
+    };
+    return null;
+  });
+  return out.sort((a, b) => b.used - a.used);
+}
+
+/**
+ * The states kept under these names (`[{name, bytes}]`, those found), each
+ * marked used now.
+ */
+export async function getPrefixes(names) {
+  const found = [];
+  await tx("prefixes", "readwrite", (st) => {
+    for (const n of names) {
+      const r = st.get(n);
+      r.onsuccess = () => {
+        if (!r.result) return;
+        found.push({ name: n, bytes: r.result.bytes });
+        st.put({ ...r.result, used: Date.now() });
+      };
+    }
+    return null;
+  });
+  return found;
+}
+
+/**
+ * Keep a prefix state `{name, salt, model, scenario, bytes}`, then prune:
+ * other builds' states go (a page runs one build; they are never found
+ * again), then the least recently used above `PREFIX_CAP`.
+ */
+export async function putPrefix(p) {
+  const now = Date.now();
+  await tx("prefixes", "readwrite", (st) => st.put({ ...p, created: now, used: now, size: p.bytes.length }));
+  return prunePrefixes(p.salt);
+}
+
+/** Drop states of builds other than `salt`, then the least recently used above the cap; how many went. */
+export async function prunePrefixes(salt, cap = PREFIX_CAP) {
+  const all = await allPrefixes();
+  const drop = [];
+  let total = 0;
+  for (const p of all) {
+    if (salt && p.salt !== salt) drop.push(p.name);
+    else if (total + p.size > cap) drop.push(p.name);
+    else total += p.size;
+  }
+  if (drop.length) await tx("prefixes", "readwrite", (st) => drop.forEach((n) => st.delete(n)));
+  return drop.length;
+}
+
+/** Forget every prefix state. */
+export function clearPrefixes() {
+  return tx("prefixes", "readwrite", (st) => st.clear());
 }

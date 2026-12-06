@@ -3,14 +3,23 @@
 // is synchronous, so it gets a thread where blocking is fine and the page
 // stays responsive.
 //
-// The page posts once: { module, files, image, boot, font, req }. The worker
-// instantiates its own copy of the module, stages the inputs, and calls
+// The page posts { module, files, inputs, image, boot, font, req }. The
+// worker instantiates its own copy of the module and stages the inputs
+// (`inputs`: files the scenario reads by name, a `state` header's). With a
+// prefix cache (`req.prefix`, the build's salt) it asks the module which
+// prefix states the run would look up and posts
+//
+//   { type: "keys", names }                     the prefix states wanted
+//
+// to which the page answers { type: "prefixes", found: [{name, bytes}] }
+// from its IndexedDB; those are staged too. Then it calls
 // `wltemu_scenario_run`, which returns when the run is over. Meanwhile the
 // module's `wltemu_host` imports post back to the page:
 //
 //   { type: "event", msg }                      a {"push":"run",...} message
 //   { type: "frame", width, height, rgba }      the screen (RGBA8888)
 //   { type: "file", name, bytes }               a file the scenario saved
+//   { type: "prefix", name, bytes }             a prefix state to keep
 //   { type: "end" } | { type: "crash", error }  the run returned / trapped
 //
 // An `rpc` step's POST is a synchronous XMLHttpRequest, which a worker may
@@ -19,8 +28,16 @@
 const utf8 = new TextDecoder();
 const enc = new TextEncoder();
 
+// The page's answer to `keys`, when one is awaited.
+let answer = null;
+
 self.onmessage = async ({ data }) => {
-  const { module, files, image, boot, font, req } = data;
+  if (data.type === "prefixes") {
+    answer?.(data.found ?? []);
+    answer = null;
+    return;
+  }
+  const { module, files, inputs, image, boot, font, req } = data;
   let e = null;
   let pending = new Uint8Array(0);
   const bytes = (p, n) => new Uint8Array(e.memory.buffer, p, n);
@@ -60,6 +77,10 @@ self.onmessage = async ({ data }) => {
     take(p) {
       bytes(p, pending.length).set(pending);
     },
+    prefix_keep(np, nn, p, n) {
+      const b = bytes(p, n).slice();
+      postMessage({ type: "prefix", name: text(np, nn), bytes: b }, [b.buffer]);
+    },
   };
   try {
     const inst = await WebAssembly.instantiate(module, { wltemu_host: host });
@@ -78,9 +99,23 @@ self.onmessage = async ({ data }) => {
     stage(1, "", image);
     if (boot) stage(2, "", boot);
     if (font != null) stage(3, "", enc.encode(font));
+    for (const [name, b] of Object.entries(inputs ?? {})) stage(4, name, b);
     const r = enc.encode(JSON.stringify(req));
     const rp = e.wltemu_alloc(r.length);
     bytes(rp, r.length).set(r);
+    if (req.prefix && e.wltemu_scenario_keys) {
+      const n = e.wltemu_scenario_keys(rp, r.length);
+      const keys = JSON.parse(text(e.wltemu_result_ptr(), n));
+      // A scenario that cannot be prepared fails in the run itself, saying why.
+      const names = keys.ok ?? [];
+      if (names.length) {
+        const found = await new Promise((resolve) => {
+          answer = resolve;
+          postMessage({ type: "keys", names });
+        });
+        for (const f of found) stage(5, f.name, f.bytes);
+      }
+    }
     e.wltemu_scenario_run(rp, r.length);
     postMessage({ type: "end" });
   } catch (err) {

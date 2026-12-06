@@ -5,6 +5,7 @@ import EntropyLeds from "./EntropyLeds.vue";
 import WireLog from "./WireLog.vue";
 import { applyEvent, newRun, scenarioTransport } from "../scenarios.js";
 import { getFont, putFont, removeFont } from "../fonts.js";
+import { getState, listStates } from "../states.js";
 
 // End-to-end scenarios (`.wlt`, docs/automation.md) run from the page: pick
 // one, start it, and watch the screen, each step, the log and what it
@@ -31,6 +32,11 @@ const stepsEl = ref(null);
 const fontsTick = ref(0);
 const fontError = ref("");
 const logEl = ref(null);
+// The file a `state` header names (in-tab runs: the page has no files):
+// `{label, bytes}`, picked from disk or from this browser's saved states.
+const stateFile = shallowRef(null);
+const savedStates = ref([]);
+const stateError = ref("");
 
 const item = computed(() => list.value.find((s) => s.path === selected.value) ?? null);
 const groups = computed(() => {
@@ -47,6 +53,8 @@ const groups = computed(() => {
 // browser has it (in-tab runs only: the server reads its own disk).
 const fontName = computed(() => (t.needsFont ? item.value?.font ?? null : null));
 const fontStored = computed(() => fontsTick.value >= 0 && !!fontName.value && getFont(fontName.value) != null);
+// The state the selected scenario starts from, when the page must supply it.
+const stateName = computed(() => (t.needsFont ? item.value?.state ?? null : null));
 const modelId = computed(() => run.value?.model ?? item.value?.model ?? null);
 const model = computed(() => props.models.find((m) => m.id === modelId.value) ?? null);
 const active = computed(() => run.value && run.value.phase !== "done");
@@ -89,6 +97,8 @@ watch(
     if (p) u.searchParams.set("scenario", p);
     history.replaceState(null, "", u);
     source.value = "";
+    stateFile.value = null;
+    stateError.value = "";
     if (!p || !t.available) return;
     try {
       source.value = await t.source(p);
@@ -108,6 +118,7 @@ async function start() {
   const opts = { speed: Number(pace.value), seed: seed.value.trim() };
   if (upload.value) opts.bytes = new Uint8Array(await upload.value.arrayBuffer());
   else if (image.value.trim()) opts.image = image.value.trim();
+  if (stateFile.value) opts.state = { bytes: stateFile.value.bytes };
   try {
     await t.start(item.value.path, opts, {
       event: (m) => {
@@ -170,6 +181,36 @@ async function pickFont(ev) {
     fontError.value = e.message;
   }
   fontsTick.value += 1;
+}
+
+// The states this browser keeps for the scenario's model (the Save state
+// panel's list), offered for its `state` header.
+watch(
+  () => (stateName.value ? item.value?.model : null),
+  async (m) => {
+    savedStates.value = m ? await listStates(m).catch(() => []) : [];
+  },
+  { immediate: true },
+);
+
+async function pickState(ev) {
+  const f = ev.target.files?.[0];
+  ev.target.value = "";
+  stateError.value = "";
+  if (f) stateFile.value = { label: f.name, bytes: new Uint8Array(await f.arrayBuffer()) };
+}
+
+async function chooseSaved(ev) {
+  const id = Number(ev.target.value);
+  ev.target.value = "";
+  stateError.value = "";
+  if (!id) return;
+  try {
+    const s = await getState(id);
+    if (s) stateFile.value = { label: `"${s.name}" (saved)`, bytes: s.bytes };
+  } catch (e) {
+    stateError.value = e.message;
+  }
 }
 
 function forgetFont() {
@@ -258,6 +299,22 @@ onBeforeUnmount(() => {
           </template>
           <span v-if="fontError" class="bad">{{ fontError }}</span>
         </div>
+        <div v-if="stateName" class="fontbox statebox" :class="{ missing: !stateFile }">
+          <span>starts from the state <code>{{ stateName }}</code>:</span>
+          <template v-if="stateFile">
+            <span class="ok mono">{{ stateFile.label }}</span>
+            <button class="mini" title="choose another" :disabled="active" @click="stateFile = null">✕</button>
+          </template>
+          <template v-else>
+            <label class="file pick">choose the file…<input type="file" accept=".wltstate" :disabled="active" @change="pickState" /></label>
+            <select v-if="savedStates.length" class="saved" :disabled="active" @change="chooseSaved">
+              <option value="">or one saved in this browser…</option>
+              <option v-for="s in savedStates" :key="s.id" :value="s.id">{{ s.name }}</option>
+            </select>
+            <span class="dim">The page has no files: pick the <code>.wltstate</code> (written by <code>state save</code>, or the Save state panel).</span>
+          </template>
+          <span v-if="stateError" class="bad">{{ stateError }}</span>
+        </div>
         <p v-if="t.kind === 'wasm' && item.hostSteps" class="note bad">This scenario starts host tools or opens a bridge: run it with a local <code>wltemu serve</code> or <code>wltemu script</code>.</p>
 
         <p v-if="item.error" class="note bad mono">{{ item.error }}</p>
@@ -271,6 +328,7 @@ onBeforeUnmount(() => {
         <div v-if="run" class="progress mono dim">
           <span>{{ run.phase === "preparing" || run.phase === "starting" ? "preparing (fetching firmware, booting)…" : `${stepCount.done}/${stepCount.all} steps` }}</span>
           <span>{{ (run.virtualMs / 1000).toFixed(2) }} s virtual</span>
+          <span v-if="run.resumed" class="resumed" :title="`the steps up to line ${run.resumed.line} were not run: their results are the ones the run that kept the prefix state had`">resumed from checkpoint {{ run.resumed.checkpoint }} at {{ (run.resumed.atMs / 1000).toFixed(2) }} s</span>
           <span v-if="run.image">image {{ run.image }}</span>
           <span v-if="run.seed">seed {{ run.seed }}</span>
           <span v-if="run.done?.wallMs !== undefined">{{ (run.done.wallMs / 1000).toFixed(1) }} s wall</span>
@@ -278,7 +336,7 @@ onBeforeUnmount(() => {
 
         <div v-if="run?.steps.length" class="runbody" :class="{ split: hasWire }">
         <ol ref="stepsEl" class="steps mono">
-          <li v-for="s in run.steps" :key="s.index" :data-s="s.state" :class="{ on: s.index === run.current && active }">
+          <li v-for="s in run.steps" :key="s.index" :data-s="s.state" :class="{ on: s.index === run.current && active, kept: s.kept }">
             <span class="mark"></span>
             <span class="ln">{{ s.line }}</span>
             <span class="src">{{ s.source }}<span v-if="s.passes > 1" class="dim"> ×{{ s.passes }}</span></span>
@@ -395,6 +453,10 @@ onBeforeUnmount(() => {
 .opts .file input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
 
 .watch :deep(.keypad), .watch :deep(.buttons), .watch :deep(.keyboard) { pointer-events: none; opacity: .55; }
+.progress .resumed { color: var(--accent); }
+.steps li.kept .src { opacity: .7; }
+.steps li.kept .mark { opacity: .55; }
+.statebox select { background: var(--raise); border: 1px solid var(--line); border-radius: 4px; color: var(--fg); padding: 3px 6px; font-size: 12px; }
 .progress { display: flex; flex-wrap: wrap; gap: 6px 18px; align-self: stretch; font-size: 12px; }
 
 .runbody { align-self: stretch; display: grid; grid-template-columns: 1fr; gap: 14px; }

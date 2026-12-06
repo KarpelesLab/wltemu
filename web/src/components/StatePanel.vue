@@ -5,7 +5,7 @@
 // it anywhere else, and this panel re-opens the image first when the
 // browser kept it.
 import { onMounted, ref, watch } from "vue";
-import { allImages, allStates, deleteImage, deleteState, downloadBytes, estimate, getImage, getState, listStates, pruneImages, putImage, putState } from "../states.js";
+import { allImages, allPrefixes, allStates, clearPrefixes, deleteImage, deleteState, downloadBytes, estimate, getImage, getState, listStates, pruneImages, putImage, putState } from "../states.js";
 
 const props = defineProps({
   model: Object,
@@ -47,21 +47,28 @@ const storage = ref(null);
 async function refreshStorage() {
   if (!storage.value) return;
   try {
-    const [states, images, est] = await Promise.all([allStates(), allImages(), estimate()]);
-    storage.value = { states, images, est };
+    const [states, images, prefixes, est] = await Promise.all([allStates(), allImages(), allPrefixes(), estimate()]);
+    storage.value = { states, images, prefixes, est };
   } catch (e) {
     emit("log", `storage: ${e.message}`, "warn");
   }
 }
 
 async function toggleStorage() {
-  storage.value = storage.value ? null : { states: [], images: [], est: null };
+  storage.value = storage.value ? null : { states: [], images: [], prefixes: [], est: null };
   await refreshStorage();
 }
 
 async function forgetState(s) {
   await deleteState(s.id);
   await Promise.all([refresh(), refreshStorage()]);
+}
+
+async function forgetPrefixes() {
+  const n = storage.value?.prefixes.length ?? 0;
+  await clearPrefixes();
+  emit("log", `dropped ${n} prefix state(s): scenario runs start from the beginning again`);
+  await refreshStorage();
 }
 
 async function forgetImage(i) {
@@ -221,6 +228,14 @@ function when(t) {
           <button class="ghost del" :title="i.refs ? 'delete it: its states then load only while it is open' : 'delete it'" @click="forgetImage(i)">×</button>
         </li>
       </ul>
+      <div class="sub">prefix states of scenario runs</div>
+      <div class="prefixes">
+        <p class="dim note">
+          <template v-if="storage.prefixes.length">{{ storage.prefixes.length }} kept, {{ kib(sum(storage.prefixes)) }}: runs that reach a <code>checkpoint</code> another run kept resume there</template>
+          <template v-else>none (kept at a scenario's <code>checkpoint</code>)</template>
+        </p>
+        <button v-if="storage.prefixes.length" class="ghost clear" title="forget them: the next runs start from the beginning" @click="forgetPrefixes">clear</button>
+      </div>
     </div>
   </section>
 </template>
@@ -244,6 +259,9 @@ function when(t) {
 .head { display: flex; justify-content: space-between; align-items: baseline; }
 .head h3 { margin-bottom: 12px; }
 .head .ghost { font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.prefixes { display: flex; align-items: baseline; gap: 6px; }
+.prefixes .note { flex: 1; }
+.prefixes .clear { font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
 .storage ul { list-style: none; margin: 0; padding: 0; }
 .storage li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 12px; }
 </style>
