@@ -125,6 +125,8 @@ onekey = [
     "rsemu/dev-stm32-spi",
     "rsemu/dev-usb-dwc2",
     "rsemu/dev-keypad-matrix",
+    # Touch / Pro: the QUADSPI NOR that holds the image's tail.
+    "rsemu/dev-flash-spinor",
 ]
 
 # Foundation Passport, Founder's Edition: the STM32H753VIT6 (Cortex-M7) with

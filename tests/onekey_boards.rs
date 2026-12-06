@@ -9,6 +9,7 @@
 //! | `WLTEMU_ONEKEY_CLASSIC1S` | `classic1s.*.signed.bin` (it carries its bootloader) |
 //! | `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT` | `classic.*.signed.bin` + `classic-boot.*.signed.bin` |
 //! | `WLTEMU_ONEKEY_PRO` + `WLTEMU_ONEKEY_PRO_BOOT` | `pro.*.signed.bin` + `pro.bootloader.*.signed.bin` |
+//! | `WLTEMU_ONEKEY_TOUCH` + `WLTEMU_ONEKEY_TOUCH_BOOT` | `touch.*.signed.bin` + the Touch's `bootloader.*.signed.bin` |
 
 #![cfg(feature = "onekey")]
 
@@ -115,15 +116,19 @@ fn a_systick_on_the_reference_clock_counts_milliseconds() {
     }
 }
 
+/// Without a bootloader, the H7 boards' boardloader stand-in jumps straight
+/// to the application; the image's first 1.5 MiB is in the MCU's flash and
+/// the rest is not (it goes to the QUADSPI NOR).
 #[test]
 fn h7_boards_direct_boot_their_application() {
     // `OKTV` vendor header (length 0x600), then `TC2F`/`OKTF`, then code whose
-    // full vector table is at +0xC00 (code +0x200).
+    // full vector table is at +0xC00 (code +0x200), as long as a release.
     for (id, magic) in [("onekey-pro", b"TC2F"), ("onekey-touch", b"OKTF")] {
         let mut code = vec![0u8; 0x200];
         code.extend_from_slice(&vectors(0x2002_0000, 0x0806_0e00, 16));
         code.resize(0x400, 0);
         code.extend_from_slice(&SPIN);
+        code.resize(0x20_0000, 0xAB);
         let mut f = vec![0u8; 0x600];
         f[..4].copy_from_slice(b"OKTV");
         f[4..8].copy_from_slice(&0x600u32.to_le_bytes());
@@ -132,7 +137,11 @@ fn h7_boards_direct_boot_their_application() {
         h[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
         f.extend_from_slice(&h);
         f.extend_from_slice(&code);
-        let mut w = open(id, &f).expect("board builds");
+        let mut w = OneKey::open(id, &f).expect("board builds");
+        // The stand-in at the boardloader's place, Thumb reset at +9.
+        assert_eq!(w.peek32(0x0800_0004), Some(0x0800_0009));
+        assert_eq!(w.peek32(0x081D_FFFC), Some(0xABAB_ABAB));
+        assert_eq!(w.peek32(0x081E_0000), Some(0xFFFF_FFFF));
         w.run_for(2_000_000).expect("runs");
         assert!(w.diag().contains("pc=0x08060e00"), "{id}: {}", w.diag());
         assert_eq!((w.frame().width, w.frame().height), (480, 800));
@@ -246,11 +255,12 @@ fn a_stock_classic1s_bootloader_runs() {
     );
 }
 
-/// A stock Pro bootloader runs through its first touch of the display
-/// pipeline (DMA2D at 0x52001000, rsemu 0.0.25) without a bus fault. It draws
-/// nothing yet (docs/wallets/onekey.md).
+/// A stock Pro bootloader, on the boardloader stand-in, runs until it reads
+/// the DSI host the H743 does not have (rsemu#174) and then draws its own
+/// fault screen ("System problem detected", "Internal error (HF)") through
+/// the LTDC (docs/wallets/onekey.md).
 #[test]
-fn a_stock_pro_bootloader_runs() {
+fn a_stock_pro_bootloader_reaches_its_dsi_host() {
     let (Some(app), Some(boot)) = (
         std::env::var_os("WLTEMU_ONEKEY_PRO"),
         std::env::var_os("WLTEMU_ONEKEY_PRO_BOOT"),
@@ -259,8 +269,42 @@ fn a_stock_pro_bootloader_runs() {
     };
     let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
     let mut w = OneKey::open_with_bootloader("onekey-pro", &app, &boot).unwrap();
-    w.run_for(300_000_000).unwrap();
+    w.run_for(1_000_000_000).unwrap();
+    assert!(
+        w.diag().contains("(last at 0x50000004)"),
+        "it stops at the DSI host: {}",
+        w.diag()
+    );
+    assert!(lit(&w) > 1000, "its fault screen is drawn");
+}
+
+/// A stock Touch bootloader, on the boardloader stand-in with its
+/// application's tail in the QUADSPI NOR, records its first boot in the
+/// flash sector past the image, draws its colour-bar screen (red, green and
+/// blue thirds) and then polls its touch controller (I2C1, 0x1A), which has
+/// no model yet (rsemu#181).
+#[test]
+fn a_stock_touch_bootloader_draws_its_colour_bars() {
+    let (Some(app), Some(boot)) = (
+        std::env::var_os("WLTEMU_ONEKEY_TOUCH"),
+        std::env::var_os("WLTEMU_ONEKEY_TOUCH_BOOT"),
+    ) else {
+        return;
+    };
+    let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
+    let mut w = OneKey::open_with_bootloader("onekey-touch", &app, &boot).unwrap();
+    assert_eq!(w.peek32(0x081E_01E0), Some(0xFFFF_FFFF));
+    w.run_for(1_500_000_000).unwrap();
     assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
+    assert_ne!(w.peek32(0x081E_01E0), Some(0xFFFF_FFFF), "the record");
+    let f = w.frame();
+    let px = |y: usize| {
+        let i = (y * usize::from(f.width) + 240) * 4;
+        (f.rgba[i], f.rgba[i + 1], f.rgba[i + 2])
+    };
+    assert_eq!(px(100), (0xFF, 0, 0), "red");
+    assert_eq!(px(400), (0, 0xFF, 0), "green");
+    assert_eq!(px(700), (0, 0, 0xFF), "blue");
 }
 
 /// A board's state (the SE and co-processor models included) survives a

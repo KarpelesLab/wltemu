@@ -8,9 +8,10 @@ learned black-box: from the published images' headers and vector tables, a
 scan of the 32-bit constants they hold (peripheral base addresses, compared
 against the ST reference manuals' memory maps), what the firmware does when
 it runs in the emulator (which registers and pins it programs, which buses
-it drives, what it draws), and, for the Classic's keys and the 1S's
-co-processor answer, a disassembly of a few routines of the published
-image's machine code (marked *from the image's code* below; no source).
+it drives, what it draws), and, for the Classic's keys, the 1S's
+co-processor answer and the Touch bootloader's delay, a disassembly of a few
+routines of the published image's machine code (marked *from the image's
+code* below; no source).
 
 ## Status
 
@@ -18,8 +19,8 @@ image's machine code (marked *from the image's code* below; no source).
 |---|---|---|---|
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
 | Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo and walks the SE handshake (state, version, two `F5` reads), then asks the BLE co-processor for its version, which the model answers | the answer never reaches it: the application receives USART2 by a byte-wide DMA stream, which faults on rsemu's F4 USART (**rsemu#168**), and it stops on "FATAL ERROR, Expr: ble_get_version…". Before the rsemu#153 stop-gap the bootloader never reached the SE and the OLED stayed blank |
-| Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published) | it reads `RCC_CR`, `CFGR`, `D1CFGR`, writes nothing, and then polls `LTDC_CDSR` (0x50001048) for ever (traced: ~900 000 reads in 300 ms) with the LTDC's clock off: it relies on the unpublished boardloader to have set up the clocks, the display pipeline and SDRAM. With those set up by hand (an experiment, not in the board: the LTDC enabled with 480 x 800 timings, SDRAM on SDNE1 initialised) it goes on, writes into SDRAM at 0xD000xxxx, and then reads the **DSI host** at 0x50000004, which the H743 does not have: a BusFault (**rsemu#174**, an H747/H757 machine). The direct-booted 4.21.0 application stops at the LTDC as well |
-| Touch | boots | the published **bootloader 2.5.2**: clocks, a USART, a timer | it settles at one PC with no peripheral access (cause open). The direct-booted 4.12.0 application touches QUADSPI (20 reads, 12 writes) and then stops at one PC as well: an external flash is probably expected [?] |
+| Pro | **bootloader draws its fault screen** | the published **bootloader 2.8.4** on the *boardloader stand-in* (below), 4.21.0's tail in the QUADSPI NOR | it sets its display up, writes into SDRAM, then reads the **DSI host** at 0x50000004, which the H743 does not have: a BusFault, after which it draws its own "System problem detected / Internal error (HF) / Hold power button to shutdown" screen, shown on the emulated panel. Blocked on **rsemu#174** (an H747/H757 machine with the DSI host: fixed on rsemu master, not in a release yet) |
+| Touch | **bootloader draws its first screen** | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, 4.12.0's tail in the QUADSPI NOR | it records 32 bytes at 0x081E01E0 (the flash sector past the image: its first boot), fills the panel with red / green / blue thirds through DMA2D, and polls its **touch controller** (I2C1, 7-bit 0x1A, register 0xD000) for ever: no model of the part (**rsemu#181**). Its secure element is next (*Touch*, below): bit-banged single wire on PD13, **rsemu#180** |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
 classic.3.12.0…, classic-boot.2.0.0…)`, 16 s; 128 x 64, two pixel rows per
@@ -52,11 +53,13 @@ line):
 ```
 
 Tests: `tests/onekey_boards.rs` (synthetic images in CI, a save/load round
-trip, the SysTick stop-gap; real releases, which check the Classic
-application's first SE command and its keys, and the 1S's walk to its
-co-processor, with
-`WLTEMU_ONEKEY_CLASSIC1S`, `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT`,
-`WLTEMU_ONEKEY_PRO` + `WLTEMU_ONEKEY_PRO_BOOT`).
+trip, the SysTick stop-gap, the H7 stand-in and image split; real releases,
+which check the Classic application's first SE command and its keys, the
+1S's walk to its co-processor, the Pro bootloader's stop at the DSI host and
+its fault screen, the Touch bootloader's first-boot record and colour bars,
+with `WLTEMU_ONEKEY_CLASSIC1S`, `WLTEMU_ONEKEY_CLASSIC` +
+`WLTEMU_ONEKEY_CLASSIC_BOOT`, `WLTEMU_ONEKEY_PRO` + `WLTEMU_ONEKEY_PRO_BOOT`,
+`WLTEMU_ONEKEY_TOUCH` + `WLTEMU_ONEKEY_TOUCH_BOOT`).
 
 ## Classic: scenarios
 
@@ -140,17 +143,100 @@ on H747/H757). The emulator boards use rsemu's `stm32f427`, `stm32f205` (with
   the end of the file: where it ends is not marked). Through `wallet::open`
   (one image) the application is direct-booted instead (below).
 - **Touch / Pro**: the bootloader is published (`TC2B`/`OKTB`, 1 KiB header,
-  linked at 0x08020000); the boardloader at 0x08000000 is not. The board boots
-  the bootloader through its own vector table (reset `VTOR` = 0x08020400).
-- **Direct boot** (Classic without its bootloader, Touch/Pro without theirs):
-  reset `VTOR` points at the application's own vector table.
+  linked at 0x08020000); the boardloader at 0x08000000 is not. The board puts
+  a *boardloader stand-in* there (below), which jumps to the bootloader's
+  vector table (0x08020400), or to the application's (0x08060C00) when no
+  bootloader is given.
+- **Direct boot** (the Classic without its bootloader): reset `VTOR` points
+  at the application's own vector table.
 
-**Declared stand-in.** Code that runs first without its real predecessor
+**Declared stand-in (Classic).** The Classic application, direct-booted,
 reads the RNG without enabling it, and spins for ever on a disabled RNG. The
 board sets `RCC_AHB2ENR.RNGEN` and `RNG_CR.RNGEN` (bus writes before the first
-instruction) on the Classic when direct-booted and on Touch/Pro always. This
-is the emulator doing a step the device's earlier stage does; it is named in
-`src/wallet/onekey.rs` (`stand_in`). Nothing else is pre-initialised.
+instruction). This is the emulator doing a step the device's earlier stage
+does; it is named in `src/wallet/onekey.rs` (`stand_in`).
+
+### Boardloader stand-in (Touch, Pro)
+
+Nothing about the Touch and Pro boardloader is published, and both later
+stages lean on it. `H7_BOARDLOADER` in `src/wallet/onekey.rs` is a stub of
+ours (wltemu's direct-boot stub, `src/wallet/trezor/direct.rs`) at
+0x08000000 that replays a table of register writes and jumps on. Each entry
+is something a published stage was seen to use without setting it up:
+
+| what | why (observed) | value |
+|---|---|---|
+| RNG clock and block | both stages read `RNG_DR` without enabling it and spin | `RCC_AHB2ENR.RNGEN`, `RNG_CR.RNGEN` |
+| FMC SDRAM on SDNE1 | both bootloaders draw into 0xD0000000 and never touch the FMC | `FMCEN`; 9 column / 13 row bits, 16-bit, 4 banks, CAS 3 = 32 MiB [?]; RM0433 §22.9.3's sequence |
+| DMA2D clock | the Touch bootloader programs DMA2D (its colour bars are a DMA2D fill) without enabling it | `RCC_AHB3ENR.DMA2DEN` |
+| LTDC, layer 1 | the Pro bootloader polls `LTDC_CDSR` before it programs anything (900 000 reads in 300 ms otherwise); the Touch bootloader never writes the LTDC and draws a 480 x 800 **RGB565** picture at **0xD0000000** (decoded from SDRAM) | `LTDCEN`; sync 2/2, porches 40/20 [?]; layer 1 full-panel, RGB565, from 0xD0000000 |
+| I2C1 clock | the Touch bootloader programs I2C1 and addresses its touch controller without enabling it | `RCC_APB1LENR.I2C1EN` |
+| SysTick | the Touch bootloader's delay waits on a millisecond counter in RAM (*from the image's code*: the routine at 0x0802CFFC re-reads the word at 0x20000FD8 until it has moved on by the delay) that advances only once SysTick runs, and it never programs SysTick: without this it waits for ever in its first delay; with SysTick running it goes on | 1 kHz from the core clock, interrupt on; last in the table |
+
+Not done, deliberately: the clock tree (the core stays on the 64 MHz HSI;
+the firmware reads RCC and derives its clocks from what it finds, so its
+timing is right for that clock), the DSI host and its panel (the H743 has
+none: rsemu#174), and anything the bootloaders do themselves. The SDRAM
+geometry and panel timings are ours [?]. A real boardloader also checks and
+installs the bootloader; the stand-in does neither.
+
+## Touch and Pro: what runs
+
+**The image's tail in the QUADSPI NOR.** Every Touch and Pro application
+holds, in one literal pool, `0x90000000` (QUADSPI's memory-mapped window),
+`0xD1C00000` (SDRAM) and `0xD1C00000 + (file length - 0x180000)` (*from the
+image's constants*; seen in touch 4.0.0 and 4.12.0, pro 4.21.0). The 32-bit
+pointers inside the file past offset 0x180000 resolve at 0xD1C00000 + offset
+- 0x180000 (3600 string starts against noise), those before it at
+0x08060000. So the release file's first 1.5 MiB goes to the MCU's flash
+(0x08060000-0x081DFFFF) and the rest to the external NOR at offset 0, from
+where the application copies it to SDRAM. The board programs it that way
+(`qspi_split`), as the device's bootloader would have. The applications set
+QUADSPI up for a 16 MiB part (`DCR.FSIZE` = 0x17) and read it with `EBh`
+(quad I/O fast read, six dummy cycles), memory-mapped: the board fits rsemu's
+`flash.spinor` (W25Q-class, 16 MiB) on `qspi` [?].
+
+**Touch bootloader 2.5.2** (the last published; release `touch/v4.10.0`),
+on the stand-in, with application 4.12.0:
+
+1. programs one 32-byte flash word at **0x081E01E0**, the sector past the
+   image, which is erased after an install (a first-boot record; what the
+   32 bytes are is open);
+2. fills the panel with **red, green and blue thirds** (a DMA2D fill);
+3. probes its touch controller on **I2C1 (PB6/PB7, AF4), 7-bit 0x1A**:
+   writes `A8` and reads one byte, then writes `D0 00` and reads seven bytes,
+   every few ms, for ever. The 16-bit register address and the seven-byte
+   report at 0xD000 match a **Hynitron CST3xx-class** controller [?]. rsemu
+   has no model of it (**rsemu#181**); nothing answers, so the bootloader
+   gets NACKs and retries. Neither rsemu's placeholder register file nor
+   a logger that answered with anything moved it on.
+
+With the sector past the image holding image bytes instead (an earlier
+layout of the board), the same bootloader went another way: it tried its
+**secure element**, a CryptoAuthLib-driven part ("FATAL ERROR, expr:
+atca_read_config_zone((uint8_t *)&atca_configuration) … file:
+embed/trezorhal/atca/atca_api.c:278, func: atca_config_check"; an
+ATECC608-class part [?]) and drew that screen, "System problem detected …
+Tap to restart". It drives the part on **one GPIO, PD13** (push-pull, high
+speed, pull-up; output and input in turn): a ~100 µs low pulse (an ATECC
+wake, tWLO ≥ 60 µs), then ~2.7 ms of listening, three times. That is the
+single-wire interface bit-banged; rsemu's ATECC speaks it only through a
+UART host (**rsemu#180**).
+
+Also seen: UART4 (PA0 TX / PA1 RX, AF8, 115200 Bd, receive interrupt on;
+nothing sent while it waits: a co-processor [?]), TIM1 channel 1 as a PWM
+(the backlight [?]), PC1 and PK0 driven high (function open).
+
+**Touch application, direct-booted** (no bootloader): it waits in `WFI` with
+only the QUADSPI interrupt enabled after setting QUADSPI to memory-mapped
+mode, before copying its tail; cause open (it may expect its bootloader's
+hand-off).
+
+**Pro bootloader 2.8.4**, on the stand-in: draws into SDRAM, reads `DSI_CR`
+region (0x50000004), takes the BusFault, and its fault handler draws "System
+problem detected / Internal error (HF) / Hold power button to shutdown …"
+on the panel. That is as far as an H743 goes: the Pro's MCU has a DSI host
+(an H747/H757), which rsemu#174 added on master after 0.0.27.
 
 ## Board wiring (observed)
 
@@ -323,19 +409,28 @@ Open, filed from this bring-up:
   replays the same run). The firmware would read the scaled value back from
   `SYST_RVR`, and `SYST_CVR` counts the 8x range. Remove with rsemu's
   `systick-ref-div`.
-- **#168**: `st.usart` on the F4 layout faults byte and half-word accesses,
-  which RM0090 §2.1's AHB/APB bridge widens instead; a DMA stream reading
-  `DR` byte-wide (the 1S's co-processor link) gets `TEIF`. No board-level
-  workaround: the 1S stops at its co-processor.
-- **#174**: an STM32H747/H757 machine with the DSI host at 0x50000000: the
-  Pro bootloader reads it once its display is set up (*Status*).
+- **#168** (fixed on master after 0.0.27, not released): `st.usart` on the
+  F4 layout faults byte and half-word accesses, which RM0090 §2.1's AHB/APB
+  bridge widens instead; a DMA stream reading `DR` byte-wide (the 1S's
+  co-processor link) gets `TEIF`. No board-level workaround (checked again
+  2026-12-06): the access width is the USART model's, the stream's
+  configuration is the firmware's, and another USART variant would be
+  another register map. The 1S stops at its co-processor until a release.
+- **#174** (fixed on master after 0.0.27, not released): an STM32H747/H757
+  machine with the DSI host at 0x50000000: the Pro bootloader reads it once
+  its display is set up (*Status*). Its fix also makes `SDCMR`'s mode bits
+  read back as zero, which the Pro bootloader's own SDRAM set-up needs.
+- **#180**: the ATECC's single-wire interface from a GPIO (bit-banged) host:
+  the Touch bootloader's secure element on PD13.
+- **#181**: a Hynitron CST3xx-class touch controller (I2C 0x1A, 16-bit
+  registers): the Touch bootloader polls it before anything else.
 
 DSI: the H743 has none (rsemu is right); the Touch/Pro images hold DSI
 constants and the Pro bootloader reads the DSI host's registers, so their
 part is an H747/H757 (#174). rsemu 0.0.27's DSI host is on `stm32f469` only.
 The H7 board fits a 32 MiB SDRAM on SDNE1 [?] (the frame buffers are at
-0xD000xxxx; the size is not known), which answers once firmware (on the
-device, the unpublished boardloader) has initialised it.
+0xD000xxxx and the image's tail is linked up to 0xD1FFFFFF), initialised by
+the boardloader stand-in.
 
 ## Image format
 
@@ -344,7 +439,10 @@ device, the unpublished boardloader) has initialised it.
   The Mini uses `MINI` as its magic. The 1S header's word at +4 is the
   application's reset vector.
 - Touch: `OKTV` vendor header (length at +4, 0x600) then `OKTF`. Pro: `OKTV`
-  then `TC2F`. Bootloaders: `TC2B` (Pro) / `OKTB` (Touch), 0x400 bytes.
+  then `TC2F`. Bootloaders: `TC2B` (Pro) / `OKTB` (Touch), 0x400 bytes. The
+  first 0x180000 bytes of a Touch/Pro application go to the MCU's flash at
+  0x08060000, the rest to the QUADSPI NOR at offset 0, linked at 0xD1C00000
+  in SDRAM (*Touch and Pro: what runs*).
 - Header version reads `2.99.99` in every application seen; the release version
   is in the asset name.
 - Assets carry a GitHub `digest` from mid-2025 on; older ones (classic-boot
@@ -365,12 +463,17 @@ device, the unpublished boardloader) has initialised it.
 - The BLE co-processor (USART2 frames `5A A5 …`): only its version is
   answered, and its real version is not known; the Classic's `04`/`05`
   requests are never answered.
-- Where the Pro's image beyond 2 MiB lives on the device.
-- The Touch and Pro boardloader: unpublished, and both later stages rely on
-  it for clocks, the display (LTDC, DSI on an H747/H757 [?]) and probably
-  SDRAM. Without it they need a declared stand-in that sets all of that up.
-- The exact MCU part numbers; the H7 boards' displays and touch controllers.
-- The Touch and Pro SDRAM: whether fitted, on which bank, and its size.
-- What the Touch bootloader and application stop on (QUADSPI flash [?]).
+- The Touch and Pro boardloader: unpublished. What the stand-in does is what
+  was seen to be needed; the clock tree it leaves, the SDRAM's geometry and
+  the panel's timings are not known.
+- The exact MCU part numbers; the H7 boards' displays and touch controllers
+  (the Touch's: CST3xx-class at 0x1A [?]); the QUADSPI NOR's make and size;
+  the Touch's secure element (ATECC608-class on a single wire, PD13 [?]).
+- The Touch and Pro SDRAM's size (32 MiB fits what the images address).
+- The 32 bytes the Touch bootloader writes at 0x081E01E0 on its first boot;
+  what its colour bars wait for (a touch [?]).
+- Why the direct-booted Touch application waits in `WFI` with only the
+  QUADSPI interrupt enabled.
+- What is on the Touch's UART4 (PA0/PA1), and PC1 / PK0.
 - The OneKey Mini (`mini.*`, STM32F2-class like the Classic) has no catalog
   entry.

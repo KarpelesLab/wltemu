@@ -23,11 +23,12 @@
 //!   application is **direct-booted**: reset `VTOR` at its vector table, plus
 //!   a declared stand-in for what the bootloader leaves enabled (the RNG).
 //! * **Touch, Pro**: the bootloader is published, the boardloader below it is
-//!   not. [`OneKey::open_with_bootloader`] boots the bootloader through its
-//!   own vector table; otherwise the application is direct-booted. Both get
-//!   the RNG stand-in, since both read it without enabling it.
+//!   not. A declared stand-in of ours runs in its place (`H7_BOARDLOADER`:
+//!   what the later stages were seen to rely on) and jumps to the bootloader
+//!   given to [`OneKey::open_with_bootloader`], or straight to the
+//!   application. The image's tail goes to the QUADSPI NOR.
 //!
-//! Nothing is synthesised in flash: what is not programmed stays erased.
+//! Nothing else is synthesised in flash: what is not programmed stays erased.
 //!
 //! **Parts modelled here** (protocol-level: their firmware is not run): the
 //! THD89 secure element on I2C1 ([`thd89`]) and the Bluetooth / power
@@ -35,6 +36,15 @@
 
 pub mod ble;
 pub mod thd89;
+
+// The boardloader stand-in's stub: the Trezor boards' direct-boot stub (MIT,
+// ours), compiled here too when a build has no Trezor boards.
+#[cfg(not(feature = "trezor"))]
+#[allow(dead_code)]
+#[path = "trezor/direct.rs"]
+mod direct;
+#[cfg(feature = "trezor")]
+use super::trezor::direct;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -79,9 +89,9 @@ struct Board {
     /// The size of the bootloader the application carries for itself to
     /// install (0: none).
     embedded_boot: usize,
-    /// Where a separately published bootloader goes, and the edit that boots
-    /// it; `None`: the model has none published.
-    boot_edit: Option<Edit>,
+    /// Where a separately published bootloader goes (its 1 KiB header
+    /// first), 0 when the model has none published (the Classic's comes in
+    /// an updater: `boot_from_updater`).
     boot_base: u32,
     /// The bootloader is published only inside a bootloader-updater
     /// application (`classic-boot.*`), which carries it to write over
@@ -93,6 +103,18 @@ struct Board {
     /// stand-in for that stage (docs/wallets/onekey.md), empty when the real
     /// boot chain runs.
     stand_in: &'static [(u32, u32)],
+    /// A declared stand-in for an unpublished first stage that has to run as
+    /// code: the hand-off table a stub of ours at 0x08000000 replays before
+    /// it jumps on ([`direct`]; docs/wallets/onekey.md, *Boardloader
+    /// stand-in*). Replaces `stand_in` and any `VTOR` edit.
+    boardloader: Option<&'static [direct::Step]>,
+    /// The application's vector table, where the stub jumps without a
+    /// bootloader.
+    app_vectors: u32,
+    /// Where the image stops being programmed into the MCU's flash and the
+    /// rest goes to the external NOR flash on QUADSPI, at its offset 0 (0:
+    /// all of it in the MCU's flash).
+    qspi_split: usize,
     /// Device paths of the TRNGs, in [`Model::entropy_sources`] order; `None`
     /// for a chip with no model (yet).
     entropy: &'static [Option<&'static str>],
@@ -139,10 +161,12 @@ const CLASSIC1S: Board = Board {
     flash: 2 << 20,
     image_base: 0x0801_0000,
     embedded_boot: 0x1_0000,
-    boot_edit: None,
     boot_base: 0,
     boot_from_updater: false,
     stand_in: &[],
+    boardloader: None,
+    app_vectors: 0x0801_0400,
+    qspi_split: 0,
     entropy: &[Some("rng"), None],
     // OTG FS on PA11/PA12 (docs/wallets/onekey.md, *Board wiring*).
     usb_bus: "usb",
@@ -185,12 +209,14 @@ const CLASSIC: Board = Board {
     flash: 1 << 20,
     image_base: 0x0801_0000,
     embedded_boot: 0,
-    boot_edit: None,
     boot_base: 0,
     boot_from_updater: true,
     // The application reads the RNG without enabling it: RCC_AHB2ENR.RNGEN
     // (RM0033 §5.3.12) and RNG_CR.RNGEN (§20.4.1).
     stand_in: &[(0x4002_3834, 1 << 6), (0x5006_0800, 1 << 2)],
+    boardloader: None,
+    app_vectors: 0x0801_0400,
+    qspi_split: 0,
     entropy: &[Some("rng"), None],
     // OTG FS on PA11/PA12 (docs/wallets/onekey.md, *Board wiring*).
     usb_bus: "usb",
@@ -198,17 +224,15 @@ const CLASSIC: Board = Board {
 
 /// Touch and Pro: an STM32H7 with 150 IRQ vectors. The images are linked at
 /// 0x08060000 (`OKTV` vendor header there, the firmware header at +0x600,
-/// code at +0xA00, the full vector table at +0xC00). Direct boot through the
-/// full table. The images are larger than the 2 MiB of flash past
-/// 0x08060000; only what fits is programmed (docs/wallets/onekey.md).
+/// code at +0xA00, the full vector table at +0xC00). Their first 1.5 MiB is
+/// programmed into the MCU's flash and the rest into the QUADSPI NOR
+/// (`qspi_split`, docs/wallets/onekey.md, *Image format*). The boardloader
+/// at 0x08000000 is not published: a declared stand-in ([`H7_BOARDLOADER`])
+/// runs there and jumps to the bootloader, or straight to the application
+/// without one.
 const H7: Board = Board {
     mcu: "stm32h743",
     edits: &[
-        Edit {
-            find: "    vtor          = flash-base",
-            replace: "    vtor          = 0x08060c00",
-            why: "direct boot: reset through the application's vector table",
-        },
         // The LTDC's panel: the catalog's 480 x 800 portrait glass, not the
         // MCU file's 480 x 272 default.
         Edit {
@@ -223,6 +247,13 @@ const H7: Board = Board {
             replace: "  param sdram2 = 32M",
             why: "SDRAM on SDNE1 (0xD0000000) [?]",
         },
+        // The Touch bootloader's touch controller (7-bit 0x1A) is on I2C1;
+        // the parts there are byte-level models (none is fitted yet).
+        Edit {
+            find: "  object i2c1 \"st.i2c-v2\" { clock = pclk1, link = \"wired\" }",
+            replace: "  object i2c1 \"st.i2c-v2\" { clock = pclk1, link = \"transactional\", bus = \"i2c1\" }",
+            why: "I2C1's parts are byte-level models",
+        },
     ],
     wiring: include_str!("../../machines/onekey-h7.board"),
     flash: 2 << 20,
@@ -230,20 +261,76 @@ const H7: Board = Board {
     embedded_boot: 0,
     // The published bootloader: a 1 KiB `TC2B`/`OKTB` header, then its
     // vector table, linked at 0x08020000 (its string pointers resolve there).
-    boot_edit: Some(Edit {
-        find: "    vtor          = flash-base",
-        replace: "    vtor          = 0x08020400",
-        why: "boot the published bootloader (no boardloader is published)",
-    }),
     boot_base: 0x0802_0000,
     boot_from_updater: false,
-    // Bootloader and application both read the RNG without enabling it:
-    // RCC_AHB2ENR.RNGEN (RM0433 §8.7.41) and RNG_CR.RNGEN (§34.7.1).
-    stand_in: &[(0x5802_44DC, 1 << 6), (0x4802_1800, 1 << 2)],
+    stand_in: &[],
+    boardloader: Some(H7_BOARDLOADER),
+    app_vectors: 0x0806_0C00,
+    qspi_split: 0x18_0000,
     entropy: &[Some("rng"), None, None],
     // Which of the two OTG controllers reaches the connector is open [?].
     usb_bus: "usb1",
 };
+
+/// The STM32H7 boards' **boardloader stand-in**: what the published
+/// bootloaders (and the applications, direct-booted) were seen to use
+/// without setting it up, so what the unpublished boardloader leaves behind
+/// on the device. Each item, and how it was found, is in
+/// docs/wallets/onekey.md (*Boardloader stand-in*); the values only the
+/// boardloader knows (the SDRAM's geometry, the panel's timings) are ours
+/// [?]. Not done: the clock tree (the core stays on the 64 MHz HSI, and the
+/// firmware derives its clocks from what it reads in RCC), the DSI host and
+/// its panel (the H743 has none: rsemu#174).
+const H7_BOARDLOADER: &[direct::Step] = &[
+    // The RNG, its clock and the block (RM0433 §8.7.41 RCC_AHB2ENR.RNGEN,
+    // §34.7.1 RNG_CR.RNGEN): both stages read it without enabling it.
+    direct::Step::Word(0x5802_44DC, 1 << 6),
+    direct::Step::Word(0x4802_1800, 1 << 2),
+    // FMC SDRAM on SDNE1 (RM0433 §22.9.3): the bootloaders draw into
+    // 0xD0000000 without touching the FMC. RCC_AHB3ENR.FMCEN; SDCR1 holds
+    // the shared SDCLK = HCLK/2 and RBURST, SDCR2 the device: 9 column and
+    // 13 row bits, 16 bits wide, four internal banks, CAS 3 (32 MiB) [?].
+    direct::Step::Word(0x5802_44D4, (1 << 12) | (1 << 4)),
+    direct::Step::Word(0x5200_4140, 0x0000_19D9),
+    direct::Step::Word(0x5200_4144, 0x0000_01D9),
+    // SDCMR to bank 2 (CTB2): clock enable, precharge all, eight
+    // auto-refreshes, load mode register (burst 1, CAS 3); the refresh rate
+    // (SDRTR); the FMC on (BCR1.FMCEN, the rest its reset value).
+    direct::Step::Word(0x5200_4150, 0x0000_0009),
+    direct::Step::Word(0x5200_4150, 0x0000_000A),
+    direct::Step::Word(0x5200_4150, 0x0000_00EB),
+    direct::Step::Word(0x5200_4150, 0x0004_600C),
+    direct::Step::Word(0x5200_4154, 0x0000_0C06),
+    direct::Step::Word(0x5200_4000, 0x8000_30DB),
+    // The LTDC (RM0433 §32): the Pro bootloader polls `LTDC_CDSR` before it
+    // programs anything, and the Touch bootloader draws a 480 x 800 RGB565
+    // picture at 0xD0000000 and never writes the LTDC. RCC_APB3ENR.LTDCEN;
+    // sync 2/2, back porch 40/20, front porch 40/20 [?]; layer 1 over the
+    // whole panel from 0xD0000000, RGB565; reloaded (SRCR.IMR), enabled.
+    direct::Step::Word(0x5802_44E4, 1 << 3),
+    direct::Step::Word(0x5000_1008, 0x0001_0001),
+    direct::Step::Word(0x5000_100C, 0x0029_0015),
+    direct::Step::Word(0x5000_1010, 0x0209_0335),
+    direct::Step::Word(0x5000_1014, 0x0231_0349),
+    direct::Step::Word(0x5000_1088, 0x0209_002A),
+    direct::Step::Word(0x5000_108C, 0x0335_0016),
+    direct::Step::Word(0x5000_1094, 2),
+    direct::Step::Word(0x5000_10AC, 0xD000_0000),
+    direct::Step::Word(0x5000_10B0, (960 << 16) | (960 + 7)),
+    direct::Step::Word(0x5000_10B4, 800),
+    direct::Step::Word(0x5000_1084, 1),
+    direct::Step::Word(0x5000_1024, 1),
+    direct::Step::Word(0x5000_1018, 1),
+    // I2C1's clock (RCC_APB1LENR.I2C1EN): the Touch bootloader programs I2C1
+    // and talks to its touch controller without enabling it.
+    direct::Step::Word(0x5802_44E8, 1 << 21),
+    // SysTick, last: the Touch bootloader's millisecond delay counts SysTick
+    // interrupts and it never programs SysTick (without this it waits for
+    // ever in its first delay). 1 ms of the 64 MHz core clock.
+    direct::Step::Word(0xE000_E014, 63_999),
+    direct::Step::Word(0xE000_E018, 0),
+    direct::Step::Word(0xE000_E010, 0b111),
+];
 
 /// `boot`: a published bootloader (Touch, Pro) or the `classic-boot` updater
 /// that carries one (Classic), as [`OneKey::open_with_bootloader`] takes it;
@@ -346,14 +433,13 @@ impl OneKey {
         let edits: Vec<Edit>;
         let edits = match bootloader {
             // A published bootloader replaces the direct boot: the core
-            // resets through *its* vector table instead.
+            // resets through the first stage's vector table instead.
             Some(_) => {
                 edits = board
                     .edits
                     .iter()
                     .filter(|e| !e.why.starts_with("direct boot"))
                     .copied()
-                    .chain(board.boot_edit)
                     .collect();
                 &edits[..]
             }
@@ -365,31 +451,33 @@ impl OneKey {
         let source = crate::board::compose_with(entry.source, edits, model.id, board.wiring)?;
 
         // Erased flash reads 0xFF; the release file, headers and all, goes
-        // where the device's bootloader would have written it.
+        // where the device's bootloader would have written it: into the
+        // MCU's flash, and past `qspi_split` into the external NOR.
         let mut flash = vec![0xFFu8; board.flash];
         let off = (board.image_base - FLASH_BASE) as usize;
         let len = (img.code_offset as usize + img.code_len as usize).min(raw.len());
-        let room = board.flash.saturating_sub(off);
-        if len > room && board.mcu != "stm32h743" {
+        let (here, external) = match board.qspi_split {
+            0 => (len, &[][..]),
+            split => (len.min(split), raw.get(split..len).unwrap_or(&[])),
+        };
+        if here > board.flash.saturating_sub(off) {
             return Err(Error::BadImage("the image does not fit this board's flash"));
         }
-        // The H7 images run past the end of the array; see `H7`.
-        let len = len.min(room);
-        flash[off..off + len].copy_from_slice(&raw[..len]);
+        flash[off..off + here].copy_from_slice(&raw[..here]);
         if board.embedded_boot > 0 {
             let boot = embedded_bootloader(&raw[..len], board.embedded_boot)
                 .ok_or(Error::BadImage("no embedded bootloader in the image"))?;
             flash[..boot.len()].copy_from_slice(boot);
         }
         if let Some(boot) = bootloader {
-            let base = match (board.boot_from_updater, board.boot_edit) {
+            let base = match (board.boot_from_updater, board.boot_base) {
                 (true, _) => FLASH_BASE,
-                (false, Some(_)) => board.boot_base,
-                (false, None) => {
+                (false, 0) => {
                     return Err(Error::Unimplemented(
                         "this board takes no separate bootloader",
                     ));
                 }
+                (false, base) => base,
             };
             let at = (base - FLASH_BASE) as usize;
             let room = (board.image_base - base) as usize;
@@ -399,6 +487,17 @@ impl OneKey {
                 ));
             }
             flash[at..at + boot.len()].copy_from_slice(boot);
+        }
+        // The boardloader stand-in, where the boardloader would be; it ends
+        // by jumping to the bootloader's vector table (after its 1 KiB
+        // header) or, without one, to the application's.
+        if let Some(steps) = board.boardloader {
+            let to = match bootloader {
+                Some(_) => board.boot_base + 0x400,
+                None => board.app_vectors,
+            };
+            let stub = direct::image(FLASH_BASE, to, steps);
+            flash[..stub.len()].copy_from_slice(&stub);
         }
 
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
@@ -429,6 +528,9 @@ impl OneKey {
             .with_classes(classes)
             .with_bindings(bindings);
         options.realize.media.insert("firmware", flash);
+        if !external.is_empty() {
+            options.realize.media.insert("qspi", external.to_vec());
+        }
         // The machine seed (rsemu's `seed` parameter of the MCU file): the
         // TRNG's stream and the UID derive from it.
         if let Some(s) = seed {
@@ -532,7 +634,9 @@ impl OneKey {
 
     /// [`OneKey::open`] with a published bootloader image (`TC2B`/`OKTB`,
     /// Touch and Pro) programmed below the application and booted instead of
-    /// the application itself. The boardloader below it is still absent.
+    /// the application itself (by the boardloader stand-in, the real one
+    /// being unpublished), or the `classic-boot` updater carrying the
+    /// Classic's.
     pub fn open_with_bootloader(id: &str, image: &[u8], bootloader: &[u8]) -> Result<OneKey> {
         let model = crate::catalog::model(id).ok_or(Error::UnknownModel)?;
         if model.vendor != crate::catalog::Vendor::OneKey {
@@ -581,6 +685,16 @@ impl OneKey {
             .map(|(n, p)| (*n, p.drain()))
             .filter(|(_, b)| !b.is_empty())
             .collect()
+    }
+
+    /// Bring-up: bytes into a USART character port's receive side, as the
+    /// part on the other end of the line would send them. `false` for a
+    /// port the board does not have (or that is wired to a modelled part).
+    pub fn serial_feed(&self, port: &str, bytes: &[u8]) -> bool {
+        self.ports
+            .iter()
+            .find(|(n, _)| *n == port)
+            .is_some_and(|(_, p)| p.feed(bytes) == bytes.len())
     }
 
     /// The core, for bring-up tools (registers, PC).
