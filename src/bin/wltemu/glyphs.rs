@@ -13,7 +13,7 @@
 //! the glyphs of the frame (or of one line) with the text given, `|`
 //! separating lines, and writes the font. See `wltemu::drive::glyph`.
 
-use wltemu::drive::glyph::{Bitmap, Font, segment};
+use wltemu::drive::glyph::{Bitmap, Font, segment_pitched};
 use wltemu::drive::png;
 
 use super::fw::{take_flag, take_opt};
@@ -102,7 +102,7 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
                 Some(p) => Some(Font::parse(&std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?)?),
                 None => None,
             };
-            for (i, l) in segment(&bm).iter().enumerate() {
+            for (i, l) in segment_pitched(&bm, font.as_ref().map_or(0, |f| f.pitch)).iter().enumerate() {
                 let read = font.as_ref().map(|f| f.read_line(l)).unwrap_or_default();
                 println!(
                     "line {i}: rows {}..{}, {} glyphs{}",

@@ -225,9 +225,18 @@ against the line's baseline (`-` vs `_`); a gap of at least the learned space
 width is a space. A text condition matches if one line contains the text, or
 the whole screen does once whitespace is removed.
 
+A face set so tight that no blank row separates its lines (the Coldcard's
+13-row story text, where a `g` touches the capital under it) reads as one
+band. A font that says `pitch N` (by hand, in the file: the rows from one
+line to the next) has such a band, taller than one and a half lines, taken
+apart into its 8-connected pieces, each piece given to the line it starts
+in (a piece starting two thirds of a pitch below the line's first starts
+the next line), so a descender stays with its letter. Fonts without it
+read as before.
+
 Limits: a blob with a letter not learned yet reads as one unknown glyph
 (`?`); identical bitmaps (`l`/`I` in some fonts) cannot be told apart.
-Fonts are plain text (`font`, `space`, optional `overlap`,
+Fonts are plain text (`font`, `space`, optional `overlap` and `pitch`,
 `glyph <char> <w> <h> <rise> <rows...>`), one per firmware
 font. **Learned fonts are renders of vendor fonts, so they are kept out of
 the repository**: scenarios name them by file, looked up beside the scenario
@@ -270,6 +279,7 @@ png     after-pin.png
 | `show` | log the screen's hash and text |
 | `diag` | log the wallet's diagnostics line (PC, faults, USB state) |
 | `power cycle` | cut and restore power (`Wallet::power_cycle`): what a person does when the device asks to be unplugged; flash, secure elements and the card keep their contents |
+| `nfc tap [TEXT]` | a phone taps the NFC antenna (`Wallet::nfc_tap`: field on, Inventory, a read of the tag's first 256 bytes, field off, at one virtual instant; Coldcard Mk4/Mk5/Q); with TEXT, what it read must contain it ("NFC is working"). The bytes read go to the log |
 | `usb send <hex>`, `usb expect <hex> [within <time>]` | raw USB payloads via `Wallet::usb_send/usb_take` |
 | `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |
 | `card eject` | take it out |

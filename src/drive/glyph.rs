@@ -82,7 +82,10 @@
 //! glyph reads as: one character, or several for letters that touch in a
 //! bold anti-aliased face (learned with `{ab}` in the text); `\u{XX}` (hex)
 //! for whitespace and `\`. `overlap N` (optional, written only when not 0):
-//! the columns two touching letters may share when a blob is split.
+//! the columns two touching letters may share when a blob is split. `pitch
+//! N` (optional, by hand): the rows from one line of text to the next, for
+//! a face set so tight that a descender touches the next line's capitals
+//! ([`segment_pitched`]).
 
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -224,10 +227,86 @@ pub struct Line {
 
 /// Split a bitmap into lines of glyphs (see the module documentation).
 pub fn segment(bm: &Bitmap) -> Vec<Line> {
+    segment_pitched(bm, 0)
+}
+
+/// [`segment`], for a font whose lines are `pitch` rows apart (0: not
+/// known): a band of ink taller than one and a half lines is lines set so
+/// close that no blank row separates them (a descender above the next
+/// line's capitals), and is taken apart by [`split_by_pitch`].
+pub fn segment_pitched(bm: &Bitmap, pitch: usize) -> Vec<Line> {
     let mut out = Vec::new();
-    segment_into(bm, 0, bm.width, 0, bm.height, true, &mut out);
+    segment_into(bm, 0, bm.width, 0, bm.height, true, pitch, &mut out);
     out.sort_by_key(|l| (l.top, l.glyphs.first().map_or(0, |g| g.x)));
     out
+}
+
+/// Lines with no blank row between them, taken apart: the band's ink in
+/// 8-connected pieces (a letter, the dot of an `i`), the pieces in order of
+/// their top row, and a piece that starts at least two thirds of a `pitch`
+/// below the first piece of the current line starts the next one (a
+/// line's capitals and its lower case start within a third of a line of
+/// each other; the next line's start a whole line lower). Each line is
+/// then a bitmap of its own pieces only, so a descender stays with its
+/// letter and the letters under it are not cut. `None` when the band holds
+/// one line after all.
+fn split_by_pitch(
+    bm: &Bitmap,
+    x0: usize,
+    x1: usize,
+    top: usize,
+    bottom: usize,
+    pitch: usize,
+) -> Option<Vec<Bitmap>> {
+    let w = bm.width;
+    let mut seen = alloc::vec![false; bm.ink.len()];
+    // (top row, pixels) of each piece.
+    let mut pieces: Vec<(usize, Vec<usize>)> = Vec::new();
+    for y in top..bottom {
+        for x in x0..x1 {
+            let i = y * w + x;
+            if !bm.ink[i] || seen[i] {
+                continue;
+            }
+            seen[i] = true;
+            let mut stack = alloc::vec![i];
+            let mut px = Vec::new();
+            while let Some(j) = stack.pop() {
+                px.push(j);
+                let (jx, jy) = (j % w, j / w);
+                for ny in jy.saturating_sub(1)..=(jy + 1).min(bottom - 1) {
+                    for nx in jx.saturating_sub(1).max(x0)..=(jx + 1).min(x1 - 1) {
+                        let k = ny * w + nx;
+                        if ny >= top && bm.ink[k] && !seen[k] {
+                            seen[k] = true;
+                            stack.push(k);
+                        }
+                    }
+                }
+            }
+            pieces.push((y, px));
+        }
+    }
+    pieces.sort_by_key(|p| p.0);
+    let next = (2 * pitch).div_ceil(3);
+    let mut lines: Vec<(usize, Bitmap)> = Vec::new();
+    for (t, px) in pieces {
+        if lines.last().is_none_or(|l| t >= l.0 + next) {
+            lines.push((
+                t,
+                Bitmap {
+                    width: bm.width,
+                    height: bm.height,
+                    ink: alloc::vec![false; bm.ink.len()],
+                },
+            ));
+        }
+        let line = &mut lines.last_mut()?.1;
+        for j in px {
+            line.ink[j] = true;
+        }
+    }
+    (lines.len() > 1).then(|| lines.into_iter().map(|l| l.1).collect())
 }
 
 fn bands(bm: &Bitmap, x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<(usize, usize)> {
@@ -263,6 +342,7 @@ fn bands(bm: &Bitmap, x0: usize, x1: usize, y0: usize, y1: usize) -> Vec<(usize,
     merged
 }
 
+#[allow(clippy::too_many_arguments)]
 fn segment_into(
     bm: &Bitmap,
     x0: usize,
@@ -270,9 +350,19 @@ fn segment_into(
     y0: usize,
     y1: usize,
     allow_invert: bool,
+    pitch: usize,
     out: &mut Vec<Line>,
 ) {
     for (top, bottom) in bands(bm, x0, x1, y0, y1) {
+        if pitch > 0
+            && bottom - top > pitch + pitch / 2
+            && let Some(lines) = split_by_pitch(bm, x0, x1, top, bottom, pitch)
+        {
+            for l in &lines {
+                segment_into(l, x0, x1, top, bottom, allow_invert, 0, out);
+            }
+            continue;
+        }
         // Horizontal extent of this band.
         let lx0 = (x0..x1)
             .find(|&x| bm.col_has_ink(x, top, bottom))
@@ -297,7 +387,7 @@ fn segment_into(
             let mut inv = bm.crop(lx0, top, lx1 - lx0, bottom - top);
             inv.ink.iter_mut().for_each(|p| *p = !*p);
             let mut sub = Vec::new();
-            segment_into(&inv, 0, inv.width, 0, inv.height, false, &mut sub);
+            segment_into(&inv, 0, inv.width, 0, inv.height, false, 0, &mut sub);
             for mut l in sub {
                 l.top += top;
                 l.bottom += top;
@@ -417,13 +507,13 @@ fn split_beside_tall(
     let mut cur: Option<(usize, usize)> = None;
     let flush = |cur: &mut Option<(usize, usize)>, out: &mut Vec<Line>| {
         if let Some((a, b)) = cur.take() {
-            segment_into(bm, a, b, top, bottom, true, out);
+            segment_into(bm, a, b, top, bottom, true, 0, out);
         }
     };
     for g in glyphs {
         if bar(g) {
             flush(&mut cur, out);
-            segment_into(bm, g.x, g.x + g.bitmap.width, top, bottom, true, out);
+            segment_into(bm, g.x, g.x + g.bitmap.width, top, bottom, true, 0, out);
         } else if stacked && tall(g) {
             // An icon beside stacked text: a line of its own.
             flush(&mut cur, out);
@@ -483,6 +573,10 @@ pub struct Font {
     /// default, splits only letters that touch side by side. Set by hand
     /// (`overlap N` in the file): more is more ways to misread.
     pub overlap: usize,
+    /// Rows from one line of text to the next, for a face set so tight that
+    /// no blank row separates its lines ([`segment_pitched`]); 0, the
+    /// default, splits lines at blank rows only. Set by hand (`pitch N`).
+    pub pitch: usize,
     /// The glyphs.
     pub glyphs: Vec<Template>,
 }
@@ -990,7 +1084,10 @@ impl Font {
 
     /// Every line of text on a bitmap, top to bottom.
     pub fn read(&self, bm: &Bitmap) -> Vec<String> {
-        segment(bm).iter().map(|l| self.read_line(l)).collect()
+        segment_pitched(bm, self.pitch)
+            .iter()
+            .map(|l| self.read_line(l))
+            .collect()
     }
 
     /// Learn from `bm`, whose lines read `text` (one entry per segmented
@@ -1015,7 +1112,7 @@ impl Font {
         text: &[&str],
         force: bool,
     ) -> Result<usize, String> {
-        let lines = segment(bm);
+        let lines = segment_pitched(bm, self.pitch);
         let chosen: Vec<&Line> = match only {
             Some(i) => alloc::vec![lines.get(i).ok_or_else(|| format!(
                 "there is no line {i}: the frame has {} lines",
@@ -1286,6 +1383,9 @@ impl Font {
         if self.overlap > 0 {
             s += &format!("overlap {}\n", self.overlap);
         }
+        if self.pitch > 0 {
+            s += &format!("pitch {}\n", self.pitch);
+        }
         let mut gl: Vec<&Template> = self.glyphs.iter().collect();
         gl.sort_by_key(|t| (t.ch.clone(), t.rise));
         for t in gl {
@@ -1333,6 +1433,12 @@ impl Font {
                         .next()
                         .and_then(|v| v.parse().ok())
                         .ok_or_else(|| err("overlap wants a number"))?
+                }
+                Some("pitch") => {
+                    f.pitch = w
+                        .next()
+                        .and_then(|v| v.parse().ok())
+                        .ok_or_else(|| err("pitch wants a number"))?
                 }
                 Some("glyph") => {
                     let ch = w.next().ok_or_else(|| err("glyph wants a character"))?;
@@ -1436,6 +1542,26 @@ pub(crate) mod tests {
         // Round trip through the text format.
         let g = Font::parse(&f.to_text()).unwrap();
         assert_eq!(g.read(&bm), ["HI OK", "OH-_"]);
+    }
+
+    #[test]
+    fn a_pitch_splits_lines_with_no_blank_row_between_them() {
+        // Two lines five rows apart: no blank row between them, so they
+        // segment as one band without a pitch. (Side by side, so no letter
+        // touches one of the other line, as in a real face.)
+        let px = render(32, 16, &[(1, 1, "HI"), (12, 6, "OK")]);
+        let bm = Bitmap::from_rgba(32, 16, &px);
+        assert_eq!(segment(&bm).len(), 1);
+        let lines = segment_pitched(&bm, 5);
+        assert_eq!(lines.len(), 2);
+        let mut f = Font {
+            pitch: 5,
+            ..Font::default()
+        };
+        f.learn(&bm, None, &["HI", "OK"], false).unwrap();
+        assert_eq!(f.read(&bm), ["HI", "OK"]);
+        // The directive survives the text format.
+        assert_eq!(Font::parse(&f.to_text()).unwrap().pitch, 5);
     }
 
     #[test]
