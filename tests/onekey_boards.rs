@@ -162,3 +162,27 @@ fn a_stock_pro_bootloader_runs() {
     w.run_for(300_000_000).unwrap();
     assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
 }
+
+/// A board's state (the SE and co-processor models included) survives a
+/// save and a load into a fresh board built from the same image.
+#[test]
+fn a_classic1s_board_saves_and_restores() {
+    let mut code = vectors(0x2003_0000, 0x0801_0600, 16);
+    code.resize(0x200, 0);
+    code.extend_from_slice(&SPIN);
+    code.resize(0x400, 0);
+    let mut boot = vectors(0x2002_fff8, 0x0800_0100, 16);
+    boot.resize(0x100, 0);
+    boot.extend_from_slice(&SPIN);
+    boot.resize(0x1_0000, 0);
+    code.extend_from_slice(&boot);
+    let img = trzf(b"C2B2", &code);
+
+    let mut a = OneKey::open("onekey-classic1s", &img).unwrap();
+    a.run_for(1_000_000).unwrap();
+    let state = a.save_state().unwrap();
+    let mut b = OneKey::open("onekey-classic1s", &img).unwrap();
+    b.load_state(&state).unwrap();
+    assert_eq!(a.diag(), b.diag());
+    assert_eq!(b.save_state().unwrap(), state);
+}

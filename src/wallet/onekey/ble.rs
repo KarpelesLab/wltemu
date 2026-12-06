@@ -37,6 +37,7 @@ use rsemu::bus::uart::{LinkEnd, Side, links};
 use rsemu::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
 use rsemu::core::props::{Props, ValueKind};
 use rsemu::core::sched::{Budget, Consumed};
+use rsemu::core::state::{ChunkReader, ChunkWriter, Sink, Source};
 use rsemu::core::sync::{LockRank, Mutex};
 use rsemu::host::chardev::CharDevice;
 use rsemu::machine::validate::{ClassSchema, PropSchema};
@@ -224,6 +225,27 @@ impl Device for Ble {
     fn run(&self, budget: Budget) -> Consumed {
         self.pump();
         Consumed::new(budget.ticks)
+    }
+
+    fn save(&self, w: &mut ChunkWriter<'_>) -> rsemu::Result<()> {
+        {
+            let s = self.state.lock();
+            w.write_bytes(&s.rx)?;
+            let tx: Vec<u8> = s.tx.iter().copied().collect();
+            w.write_bytes(&tx)?;
+        }
+        // What the MCU sent and the model has not read yet.
+        rsemu::bus::uart::save_in_flight(Some(&self.line), w)
+    }
+
+    fn load(&self, r: &mut ChunkReader<'_>) -> rsemu::Result<()> {
+        let rx = r.read_bytes()?.to_vec();
+        let tx = r.read_bytes()?.iter().copied().collect();
+        rsemu::bus::uart::load_in_flight(Some(&self.line), r)?;
+        let mut s = self.state.lock();
+        s.rx = rx;
+        s.tx = tx;
+        Ok(())
     }
 }
 

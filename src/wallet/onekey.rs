@@ -517,8 +517,7 @@ impl OneKey {
 
     /// The whole machine, serialised (rsemu's `Machine::save`): a bring-up
     /// checkpoint, restored with [`OneKey::load_state`] on a board built from
-    /// the same images. The SE and co-processor models keep no state in it
-    /// yet (their `save` is the default).
+    /// the same images. The SE and co-processor models are in it.
     pub fn save_state(&self) -> Result<Vec<u8>> {
         self.machine.save().map_err(rs)
     }

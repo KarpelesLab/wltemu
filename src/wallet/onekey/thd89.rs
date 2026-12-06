@@ -54,6 +54,7 @@ use alloc::vec::Vec;
 use rsemu::bus::i2c::{Ack, Address, Direction, I2cBus, I2cSlave, buses};
 use rsemu::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
 use rsemu::core::props::{Props, ValueKind};
+use rsemu::core::state::{ChunkReader, ChunkWriter, Sink, Source};
 use rsemu::core::sync::{LockRank, Mutex};
 use rsemu::machine::validate::{ClassSchema, PropSchema};
 use rsemu::machine::{Bindings, Instance};
@@ -369,6 +370,34 @@ impl Device for Thd89 {
             s.log.clear();
             s.applet = Applet::new(self.seed);
         }
+    }
+
+    fn save(&self, w: &mut ChunkWriter<'_>) -> rsemu::Result<()> {
+        let s = self.target.state.lock();
+        w.write_u64(s.applet.rng)?;
+        w.write_u32(s.applet.keys.len() as u32)?;
+        for (p1, key) in &s.applet.keys {
+            w.write_u32(u32::from(*p1))?;
+            w.write_bytes(key)?;
+        }
+        w.write_bytes(&s.answer)?;
+        w.write_u64(s.at as u64)
+    }
+
+    fn load(&self, r: &mut ChunkReader<'_>) -> rsemu::Result<()> {
+        let mut applet = Applet::new(r.read_u64()?);
+        for _ in 0..r.read_u32()?.min(256) {
+            let p1 = r.read_u32()? as u8;
+            applet.keys.insert(p1, r.read_bytes()?.to_vec());
+        }
+        let answer = r.read_bytes()?.to_vec();
+        let at = r.read_u64()? as usize;
+        let mut s = self.target.state.lock();
+        s.applet = applet;
+        s.answer = answer;
+        s.at = at;
+        s.open = None;
+        Ok(())
     }
 }
 
