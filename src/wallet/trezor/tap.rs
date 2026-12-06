@@ -295,3 +295,45 @@ mod tests {
         assert_eq!(fix_up(&mut c, alloc::vec![0x82]), alloc::vec![0x82]);
     }
 }
+
+/// A bring-up tap on an SPI chip select (`WLTEMU_SPI=<bus>`): forwards every
+/// word to the part it replaces and prints each selected burst (chip select
+/// down to up) as hex on stderr, with the part's own words in brackets when
+/// it answers anything but zero. Commands and display data travel the same
+/// way, so a 128-byte burst on an OLED is a page of pixels and the short
+/// ones between are commands. Native builds only; it adds no time.
+#[cfg(feature = "std")]
+#[derive(Debug)]
+pub struct SpiLog {
+    pub name: alloc::string::String,
+    pub part: Arc<dyn rsemu::bus::spi::SpiSlave>,
+    pub burst: Mutex<Vec<u8>>,
+}
+
+#[cfg(feature = "std")]
+impl rsemu::bus::spi::SpiSlave for SpiLog {
+    fn format(&self) -> rsemu::bus::spi::Format {
+        self.part.format()
+    }
+
+    fn select(&self, selected: bool) {
+        if !selected {
+            let b = core::mem::take(&mut *self.burst.lock());
+            if !b.is_empty() {
+                let hex: alloc::string::String =
+                    b.iter().map(|x| alloc::format!("{x:02x}")).collect();
+                std::eprintln!("spi {} [{}] {hex}", self.name, b.len());
+            }
+        }
+        self.part.select(selected);
+    }
+
+    fn transfer(&self, mosi: u32) -> u32 {
+        self.burst.lock().push(mosi as u8);
+        self.part.transfer(mosi)
+    }
+
+    fn peek(&self) -> u32 {
+        self.part.peek()
+    }
+}

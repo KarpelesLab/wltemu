@@ -79,6 +79,13 @@ fn the_safe_3_hands_over_to_the_firmware_secure() {
     assert_eq!(w.peek32(0x0c00_0030), Some(0xffff_ffff));
     let f = w.frame();
     assert_eq!((f.width, f.height), (128, 64));
+    // The boardloader stand-in leaves the OLED's SPI1 set up (what 2.8.10 –
+    // 2.10.0 expect): clocked, configured, idle, and PG5/PG8 driven high.
+    assert_eq!(w.peek32(0x4602_0ca4).map(|v| v & (1 << 12)), Some(1 << 12));
+    assert_eq!(w.peek32(0x5001_3008), Some(0x3007_0007));
+    assert_eq!(w.peek32(0x5001_300c), Some(0x2042_0000));
+    assert_eq!(w.peek32(0x5001_3000), Some(0));
+    assert_eq!(w.peek32(0x5202_1814).map(|v| v & 0x120), Some(0x120));
 }
 
 #[test]

@@ -28,9 +28,11 @@
 //! * the boardloader is not published, so the sectors from `0x0C004000` up to
 //!   the bootloader hold our stub ([`direct`]), with SECBOOTADD0 pointing at
 //!   it (an edit of the MCU file's `boot`). It enters the bootloader (or,
-//!   with none given, the firmware: direct boot, lower fidelity). It replays
-//!   no hand-off table: both the bootloaders and the firmware set up their
-//!   clocks, pins, the FSMC and the panel themselves.
+//!   with none given, the firmware: direct boot, lower fidelity). Its
+//!   hand-off table is short: the RNG running ([`HANDOFF`]) and, on the Safe
+//!   3, the OLED up on SPI1 ([`HANDOFF_T3B1`]), which the older releases
+//!   (bootloader 2.1.10, firmware 2.8.10–2.10.0) expect; the later ones set
+//!   up their clocks, pins, the FSMC or SPI and the panel themselves.
 //!
 //! What a real boot chain does and this does not: verify signatures, set the
 //! option bytes, the watermarks and write protection, and whatever else the
@@ -92,6 +94,78 @@ const HANDOFF: &[direct::Step] = &[
     direct::Step::Word(0x420c_0800, 1 << 2),
 ];
 
+/// What the Safe 3 rev. B's boardloader stand-in leaves on top of
+/// [`HANDOFF`]: the OLED up and running on SPI1. Firmware 2.8.10–2.10.0
+/// never set up the display: they leave SPI1 unclocked, port G's pins and
+/// PC8 at their reset values, and send the panel nothing but `00 10 40` and
+/// the 1024 bytes of a frame, so the boardloader must leave all of it so
+/// [?]. Black-box (`WLTEMU_SPI=spi1`, `WLTEMU_PEEK`): what 2.12.5 and 2.13.1
+/// set up themselves, the same way:
+///
+/// * PWR clocked (`RCC_AHB3ENR.PWREN`) and VDDIO2 declared valid
+///   (`PWR_SVMCR.IO2SV`, bit 29): port G is on VDDIO2 (RM0456 §10);
+/// * GPIOA–G clocked (`RCC_AHB2ENR1` bits 0–6, with the RNG's), SPI1
+///   clocked (`RCC_APB2ENR.SPI1EN`, bit 12);
+/// * PG5 and PG8 driven high and made outputs, PG2 (SCK) and PG4 (MOSI) on
+///   AF5, PC8 (D/C) an output;
+/// * SPI1's `CFG1` = `0x30070007` (PCLK/16, 8-bit) and `CFG2` = `0x20420000`
+///   (SSOE, master, simplex transmit), as 2.13.1 leaves them;
+/// * [`OLED_INIT`] sent with D/C low, one transfer of up to 8 bytes at a
+///   time (RM0456 §68.4: `TSIZE`, `CSTART`, then `EOT`).
+///
+/// 2.12 and later send all of this themselves, so it changes nothing for
+/// them.
+const HANDOFF_T3B1: &[direct::Step] = &[
+    direct::Step::Word(0x4602_0c94, 1 << 2),
+    direct::Step::Word(0x4602_0810, 1 << 29),
+    direct::Step::Word(0x4602_0c8c, (1 << 18) | 0x7f),
+    direct::Step::Word(0x4602_0ca4, 1 << 12),
+    direct::Step::Word(GPIOG + 0x14, (1 << 5) | (1 << 8)),
+    direct::Step::Word(GPIOG + 0x20, 0x0005_0500),
+    direct::Step::Word(GPIOG, 0xfffd_f6ef),
+    direct::Step::Word(GPIOC, 0xfffd_ffff),
+    direct::Step::Word(SPI1 + 0x08, 0x3007_0007),
+    direct::Step::Word(SPI1 + 0x0c, 0x2042_0000),
+];
+
+/// GPIOC, GPIOG and SPI1 at their Secure aliases (TZEN = 1).
+const GPIOC: u32 = 0x5202_0800;
+const GPIOG: u32 = 0x5202_1800;
+const SPI1: u32 = 0x5001_3000;
+
+/// The OLED's initialisation as firmware 2.12.5 and 2.13.1 send it, byte for
+/// byte, before their first frame (SSD1306 rev 1.1 §9, §10): display off;
+/// clock D5 80; multiplex A8 3F (64 rows); offset D3 00; start line 40;
+/// charge pump 8D 14 (on); horizontal addressing 20 00; segment remap A1
+/// and COM scan C8 (the glass mounted turned); COM pins DA 12; contrast 81
+/// CF; pre-charge D9 F1; VCOMH DB 40; A4, A6; display on.
+pub const OLED_INIT: &[u8] = &[
+    0xae, 0xd5, 0x80, 0xa8, 0x3f, 0xd3, 0x00, 0x40, 0x8d, 0x14, 0x20, 0x00, 0xa1, 0xc8, 0xda, 0x12,
+    0x81, 0xcf, 0xd9, 0xf1, 0xdb, 0x40, 0xa4, 0xa6, 0xaf,
+];
+
+/// [`HANDOFF`], then [`HANDOFF_T3B1`], then [`OLED_INIT`] over SPI1.
+fn t3b1_handoff() -> Vec<direct::Step> {
+    use direct::Step::{Byte, Wait, Word};
+    let mut v = HANDOFF.to_vec();
+    v.extend_from_slice(HANDOFF_T3B1);
+    for chunk in OLED_INIT.chunks(8) {
+        // D/C low (BSRR reset bit), TSIZE, SPE, CSTART, the bytes, wait for
+        // EOT, clear EOT and TXTF, SPE off.
+        v.push(Word(GPIOC + 0x18, 1 << (8 + 16)));
+        v.push(Word(SPI1 + 0x04, chunk.len() as u32));
+        v.push(Word(SPI1, 1));
+        v.push(Word(SPI1, (1 << 9) | 1));
+        for &b in chunk {
+            v.push(Byte(SPI1 + 0x20, b));
+        }
+        v.push(Wait(SPI1 + 0x14, 1 << 3));
+        v.push(Word(SPI1 + 0x18, (1 << 3) | (1 << 4)));
+        v.push(Word(SPI1, 0));
+    }
+    v
+}
+
 /// SECBOOTADD0 at the stub, as the option bytes of a provisioned device
 /// point it at the boardloader.
 const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
@@ -109,6 +183,8 @@ struct Variant {
     optiga: &'static str,
     /// An IPS TFT whose colours rsemu 0.0.27 complements (rsemu#151).
     ips: bool,
+    /// What our boardloader stand-in leaves.
+    handoff: fn() -> Vec<direct::Step>,
 }
 
 const T3B1: Variant = Variant {
@@ -117,6 +193,7 @@ const T3B1: Variant = Variant {
     touch: None,
     optiga: "i2c1",
     ips: false,
+    handoff: t3b1_handoff,
 };
 
 const T3T1: Variant = Variant {
@@ -125,6 +202,7 @@ const T3T1: Variant = Variant {
     touch: Some("touch"),
     optiga: "i2c3",
     ips: true,
+    handoff: || HANDOFF.to_vec(),
 };
 
 fn variant(model: &Model) -> Result<&'static Variant> {
@@ -164,13 +242,18 @@ pub fn bootloader(bytes: &[u8], tag: &[u8; 4]) -> Option<(u32, [u8; 3])> {
 
 /// The flash contents: the firmware at [`FIRMWARE_BASE`], the bootloader (if
 /// any) at [`BOOTLOADER_BASE`], our stub at the start, entering `vectors`.
-fn flash_image(bytes: &[u8], bootloader_image: Option<&[u8]>, vectors: u32) -> Result<Vec<u8>> {
+fn flash_image(
+    bytes: &[u8],
+    bootloader_image: Option<&[u8]>,
+    vectors: u32,
+    handoff: &[direct::Step],
+) -> Result<Vec<u8>> {
     let mut flash = vec![0xFFu8; FLASH_SIZE];
     boot::place(&mut flash, FLASH_BASE, FIRMWARE_BASE, bytes)?;
     if let Some(bl) = bootloader_image {
         boot::place(&mut flash, FLASH_BASE, BOOTLOADER_BASE, bl)?;
     }
-    let stub = direct::image(STUB_BASE, vectors, HANDOFF);
+    let stub = direct::image(STUB_BASE, vectors, handoff);
     debug_assert!(stub.len() <= STUB_MAX);
     boot::place(&mut flash, FLASH_BASE, STUB_BASE, &stub)?;
     Ok(flash)
@@ -200,11 +283,11 @@ fn build(
         Some(bl) if !bl.is_empty() => {
             let (hdr, version) = bootloader(bl, v.tag)
                 .ok_or(Error::BadImage("not a bootloader for this model (TRZB)"))?;
-            let flash = flash_image(bytes, Some(bl), BOOTLOADER_BASE + hdr)?;
+            let flash = flash_image(bytes, Some(bl), BOOTLOADER_BASE + hdr, &(v.handoff)())?;
             (flash, Boot::Stock { version })
         }
         _ => (
-            flash_image(bytes, None, FIRMWARE_BASE + img.code_offset)?,
+            flash_image(bytes, None, FIRMWARE_BASE + img.code_offset, &(v.handoff)())?,
             Boot::Direct,
         ),
     };
@@ -340,7 +423,7 @@ mod tests {
 
     #[test]
     fn the_stub_resets_into_the_secure_alias() {
-        let flash = flash_image(&[0u8; 0x900], None, FIRMWARE_BASE + 0x800).unwrap();
+        let flash = flash_image(&[0u8; 0x900], None, FIRMWARE_BASE + 0x800, HANDOFF).unwrap();
         let stub = (STUB_BASE - FLASH_BASE) as usize;
         assert_eq!(&flash[stub + 4..stub + 8], &0x0c00_4009u32.to_le_bytes());
         assert_eq!(

@@ -164,6 +164,25 @@ impl Board {
         };
 
         let machine = rsemu::machine::build(spec.name, &source, &registry, &options).map_err(rs)?;
+        // WLTEMU_SPI=<bus>: print the bursts on that bus's chip select 0.
+        #[cfg(feature = "std")]
+        if let Ok(name) = std::env::var("WLTEMU_SPI") {
+            use rsemu::bus::spi::{ChipSelect, buses};
+            if let Ok(Some(bus)) = buses::get(&options.realize.hosts, &name)
+                && let Some(part) = bus.slave(ChipSelect(0))
+            {
+                bus.detach(ChipSelect(0));
+                let tap = tap::SpiLog {
+                    name,
+                    part,
+                    burst: rsemu::core::sync::Mutex::with_rank(
+                        rsemu::core::sync::LockRank::LEAF,
+                        Vec::new(),
+                    ),
+                };
+                bus.attach(ChipSelect(0), Arc::new(tap)).map_err(rs)?;
+            }
+        }
         let cpu = cores
             .last()
             .ok_or(Error::Unimplemented("the board has no Cortex-M core"))?;
@@ -357,6 +376,20 @@ impl Board {
         s += &alloc::format!(" vtor={vtor:#010x}");
         if let Some(u) = &self.usb {
             s += &u.describe();
+        }
+        // WLTEMU_PEEK=<hex>,<hex>,...: the 32-bit words at those addresses,
+        // read as a debugger reads them (a bring-up aid, as on the Coldcard).
+        #[cfg(feature = "std")]
+        if let Ok(list) = std::env::var("WLTEMU_PEEK") {
+            for a in list.split(',') {
+                let Ok(addr) = u32::from_str_radix(a.trim().trim_start_matches("0x"), 16) else {
+                    continue;
+                };
+                match self.peek32(addr) {
+                    Some(v) => s += &alloc::format!(" [{addr:x}]={v:08x}"),
+                    None => s += &alloc::format!(" [{addr:x}]=-"),
+                }
+            }
         }
         s
     }
