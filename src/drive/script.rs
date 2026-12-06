@@ -3265,6 +3265,7 @@ mod tests {
     /// A wallet with a card slot that "signs" a PSBT: two seconds after a
     /// card with `unsigned.psbt` goes in, `unsigned-signed.psbt` appears on
     /// it, as a Coldcard writes it.
+    #[cfg(feature = "fat")]
     #[derive(Debug)]
     struct Signer {
         fake: Fake,
@@ -3272,6 +3273,7 @@ mod tests {
         since: u64,
     }
 
+    #[cfg(feature = "fat")]
     impl crate::wallet::Wallet for Signer {
         fn model(&self) -> &'static crate::catalog::Model {
             self.fake.model()
@@ -3334,6 +3336,7 @@ mod tests {
         assert!(parse("camera qr\n").is_err());
     }
 
+    #[cfg(feature = "fat")]
     #[test]
     fn card_steps_put_a_psbt_on_and_take_the_signed_one_off() {
         let s = parse(

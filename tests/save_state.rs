@@ -7,6 +7,10 @@
 //! published Trezor Model One image is used when `WLTEMU_T1_FW` names one
 //! (e.g. `~/.cache/wltemu/fw/files/trezor/trezor-t1b1-1.14.3.bin`).
 
+// The boards these tests build depend on the features enabled; with only
+// some of them, part of what is imported here goes unused.
+#![allow(unused_imports, dead_code)]
+
 use wltemu::drive::{Driver, frame_hash};
 use wltemu::wallet::{InputEvent, Wallet, open, open_opts};
 

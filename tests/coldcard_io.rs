@@ -4,7 +4,7 @@
 //! The firmware is a hand-assembled loop that reads SD_SW (PA9) and spins at
 //! one of two addresses, so the core's PC says what the switch reads.
 
-#![cfg(feature = "coldcard")]
+#![cfg(all(feature = "coldcard", feature = "fat"))]
 
 use wltemu::fat;
 use wltemu::wallet::{Wallet, open};

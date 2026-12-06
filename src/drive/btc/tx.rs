@@ -147,6 +147,7 @@ pub fn funding_tx_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
     use outscript::btcraw::TapSighash;
 
     /// The transaction with every scriptSig and witness emptied: what it
