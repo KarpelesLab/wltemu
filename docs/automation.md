@@ -185,7 +185,12 @@ trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS
 and writes such a state with `state save <file>` (the CLI puts it in
 `--out`; a run in the web UI shows it with the run's files to download, and
 the browser build also keeps it with its image in the *Save state*
-panel's IndexedDB store). `wltemu script X.wlt --load-state FILE` is the
+panel's IndexedDB store). In the browser build, which has no files, the
+scenarios tab asks for the state a `state` header names (the listing's
+`state`): a `.wltstate` file the user picks, or one of the states the
+browser keeps for the model (those the *Save state* panel saved, and those
+`state save` steps wrote); the page hands it over by the header's name
+(`wltemu_stage` kind 4, `BundleHost::add_input`). `wltemu script X.wlt --load-state FILE` is the
 header given on the command line (relative to the current directory, where
 the header is relative to the scenario). The state must be of the
 scenario's model and image (and bootloader, machine seed, wltemu and rsemu
@@ -239,10 +244,14 @@ state the run started from (`state` header), if any; the driver's timings
 and clock at the start; and every step up to the checkpoint **as parsed**
 (the command, not its spelling: comments, spacing and the line it sits on
 do not matter, so the same `include` at another line of another scenario
-shares it). The CLI's cache also folds in a hash of the running
-executable, so a rebuilt wltemu never resumes from an older build's
-states. Without a cache a `checkpoint` does nothing; it may not sit inside
-a `repeat`.
+shares it). Every cache keeps a state under the key's **name**
+(`script::prefix_name`): the first 16 hex digits of the build's identity,
+a dash, and the FNV-1a 128 of `<build>/<key>`, where the build's identity
+is the FNV-1a 128 of the running executable (the CLI, `wltemu serve`) or of
+the `wltemu.wasm` the page fetched (the browser), so a rebuilt wltemu never
+resumes from an older build's states and a cache tells its own build's
+states from others' by name. Without a cache a `checkpoint` does nothing;
+it may not sit inside a `repeat`.
 
 A resumed run is **the same run**: the steps before the checkpoint are
 reported with the results and virtual times the run that kept them had
@@ -264,12 +273,45 @@ save itself is refused (a ckcc session or a bridge attached, a busy Trezor
 session, the USB host enumerating).
 
 `Host::prefix_enabled` / `prefix_load` / `prefix_save` are the front end's
-side: the CLI's `DirHost` keeps one `.wltstate` per key in a directory
-(written aside and renamed, so concurrent runs never read half a file);
-`MemoryHost { prefixes: Some(..) }` keeps them in memory. The server's and
-the browser's scenario runs keep none yet. Delete the directory to drop
-the states (each is about 0.5 MB for a Model One; old builds' states are
-never read again).
+side. Where each front end keeps them:
+
+| front end | prefix cache |
+|---|---|
+| `wltemu script` | `--prefix-state DIR` (none without it) |
+| `wltemu matrix` | `--prefix-state DIR`, default `prefix-states/` in the firmware cache (`~/.cache/wltemu/fw/prefix-states`); `--no-prefix-state` for none |
+| `wltemu serve` | the same as the matrix, for every scenario run of the page (`--prefix-state DIR`, `--no-prefix-state`) |
+| the browser build | the page's IndexedDB (`prefixes` store, `web/src/states.js`), for in-tab runs |
+| tests | `MemoryHost { prefixes: Some(..) }`, in memory |
+
+The CLI's `DirHost` keeps one `<name>.wltstate` per key in the directory
+(written aside and renamed, so concurrent runs never read half a file). A
+resumed run reports it: the server's and the browser's runs send a
+`resumed` message (`index, line, checkpoint, atMs`, repeated as `resumed`
+in `done`; `null` when the run went from the start), and the scenarios tab
+shows *resumed from checkpoint NAME at T s*, the steps up to it marked as
+kept rather than run.
+
+The browser cannot read IndexedDB from inside a blocked worker, so an
+in-tab run asks first: the worker calls `wltemu_scenario_keys` (the
+library's `script::prefix_keys`: the keys of every `checkpoint`, after the
+`state` header is loaded, as the run computes them), salts them with
+`wltemu_build_salt` (the module's FNV-1a 128), posts the names to the
+page, stages the states the page found (`wltemu_stage` kind 5), and runs;
+a state the run keeps leaves through the `prefix_keep` import and the page
+stores it (`library::Prefixes` on the `BundleHost`).
+
+**Pruning.** Each state is about 0.5 MB for a Model One, 1.5 MB for a
+Coldcard. After every state it keeps, a CLI cache drops other builds'
+states not used for a day (another worktree's build may still use its
+own), half-written files older than an hour, then the least recently used
+states (a state resumed from counts as used) until the directory fits its
+cap: 2 GiB, or `--prefix-cap MB` (`script`, `matrix`, `serve`; 0 for no
+cap). `wltemu matrix --prune-prefix-states` drops every other build's
+state and applies the cap at once (alone it does only that; with
+`--scenario` the matrix then runs). The browser drops other builds'
+states whenever it keeps one (a page runs one build) and the least
+recently used above 512 MiB; the *Save state* panel's *storage* view lists
+them (how many, how much) and *clear* forgets them all.
 
 ## Reading text: glyph templates
 
@@ -732,7 +774,7 @@ Requests, on the session's WebSocket (src/serve/session.rs has the rest):
 
 | call | args | answer |
 |---|---|---|
-| `scenarios` | | `[{path, title, model, image, font, bootloader, steps, hostSteps, error}]` (`drive::library::Listing`); `title` is the file's first comment line, `hostSteps` whether it has `host`/`bridge` steps (which only a server can run), `error` why it does not parse |
+| `scenarios` | | `[{path, title, model, image, font, bootloader, state, steps, hostSteps, error}]` (`drive::library::Listing`); `title` is the file's first comment line, `state` its `state` header's file, `hostSteps` whether it has `host`/`bridge` steps (which only a server can run), `error` why it does not parse |
 | `bootloaderAuto` | `{model, note}` | the file of Trezor's data tree (`bootloader/t2t1/bootloader-t2t1-2.1.16.bin`) that `bootloader auto` means for a release whose listing note is `note` (`firmware::sources::trezor_bootloader_auto`); the device view uses it to boot a Model T release on its stock bootloader |
 | `firmwareList` | `{model}` | one entry per source of the model's catalog `firmware`: `{versions: [{file, label, date, sha256, note}], warnings}` or `{error}` (`src/serve/firmware.rs`; the `wltemu fw` fetcher and cache) |
 | `firmwareFetch` | `{model, source, file, bootloader?}` | the listed image, downloaded into the cache (or read from it) and checked; with `bootloader`, also its stock bootloader. `{name, label, file, size, sha256, verified, note, boot, report}`; the bytes stay staged on the server for `open {model, staged: true}` |
@@ -756,7 +798,8 @@ as text pushes `{"push":"run","run":<id>,"event":<event>,...}`:
 | `output` | `proc, text` | what it wrote since the last one (chunks, not lines), at most every 200 ms of wall time and at each step's end |
 | `file` | `name, url, bytes` | a file saved (`png`, `card get`, `card save`, `final.png`); `url` is under `files` |
 | `status` | `virtualMs, speed, entropy` | about five times a second while time runs (`entropy` as the session's status push) |
-| `done` | `passed, cancelled, virtualMs, wallMs, finalHash, failure: {line, source, error} \| null, report` — or `passed: false, error` when it could not start | the end; `report` is the JSON `wltemu matrix` writes (`drive::report::json`), for a matrix of one |
+| `resumed` | `index, line, checkpoint, atMs` | the run resumed from the prefix state kept at the `checkpoint` step `index` ("Prefix states"), at `atMs`: the `step` events before it replayed the results of the run that kept the state |
+| `done` | `passed, cancelled, virtualMs, wallMs, finalHash, resumed, failure: {line, source, error} \| null, report` — or `passed: false, error` when it could not start | the end; `resumed` is the `resumed` event's fields or `null`; `report` is the JSON `wltemu matrix` writes (`drive::report::json`), for a matrix of one |
 
 On the page, the step list gets a *trezor wire* pane beside it for a scenario
 with `trezor` steps (each message labelled with the line of the step that
@@ -795,6 +838,9 @@ server: open the **scenarios** tab, pick one, run it. What it runs:
   wherever `wltemu glyphs learn` wrote it); it is kept in the browser's
   local storage under the scenario's name for it, and never sent anywhere.
   A run without it fails before booting, saying which font it needs.
+- **The state** a `state` header names: picked by the user, a file or a
+  state kept in the browser ("Scenarios from a state").
+- **Prefix states** from the page's IndexedDB ("Prefix states").
 - **The host** is `drive::library::BundleHost`: files the run saves (`png`,
   `final.png`, `report.json`) stay in memory and are shown inline (object
   URLs); `host` and `bridge` steps are refused with a message saying where
@@ -808,11 +854,13 @@ The runner is synchronous (a step blocks until it is done), so the page runs
 it in a **Web Worker** (`web/src/scenario-worker.js`) with its own instance
 of the module (compiled once, posted to the worker): the tab stays
 responsive and the screen updates live. The worker stages the inputs
-(`wltemu_stage`: bundle files, image, boot code, font) and calls
-`wltemu_scenario_run({id, path, image, seed, speed})`, which runs
+(`wltemu_stage`: bundle files, image, boot code, font, a `state` header's
+file, the prefix states the page found) and calls
+`wltemu_scenario_run({id, path, image, seed, speed, prefix})`, which runs
 `drive::runner::execute` and returns when the run is over; the messages
 above, the screens and the files leave through the module's `wltemu_host`
-imports (`event`, `done`, `frame`, `file`, `now`, `post`/`take`) and are
+imports (`event`, `done`, `frame`, `file`, `now`, `post`/`take`,
+`prefix_keep`) and are
 posted to the page. The wall clock (`now`, `performance.now()`) only paces
 and throttles, as on the server. **Stop** terminates the worker: the page
 ends the run itself with `done` (`cancelled: true`), since a blocked worker
@@ -1031,18 +1079,14 @@ and skip without it.
 
 ## Open points
 
-- Prefix states are kept by the CLI (`wltemu script --prefix-state`,
-  `wltemu matrix`) only: the server's and the browser's scenario runs have
-  no prefix cache yet (`Host::prefix_*` in `wltemu serve`'s `DirHost`, and
-  IndexedDB behind the browser's `BundleHost`), and a browser run cannot
-  take a `state` header (the bundle holds only `.wlt`/`.inc` files).
 - A run state keeps a Trezor host session only when it is idle, and no
   ckcc session, bridge or host process at all, so Coldcard scenarios that
   talk ckcc before their checkpoint keep nothing yet. Only the Model One's
   `recover-abandon.inc` ends with a `checkpoint` so far; the other Trezor
   models' includes would take one the same way.
-- The prefix cache is never pruned: delete its directory to drop old
-  builds' states.
+- A browser run's `include`d files and `card insert` files other than a
+  `state` header's are still only the bundled texts: binary inputs beyond
+  the state file are not handed over yet.
 - A save is refused while the USB host is enumerating (rsemu#167).
 - `usb` steps are raw payloads; vendor tools go through bridges (`ckcc`,
   `udp`). The web UI has no bridge or card controls yet (the local server

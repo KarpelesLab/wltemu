@@ -26,7 +26,7 @@ rectangles), speed and entropy counters, and the page only renders them
 | `src/fonts.js` | glyph fonts the user picked for in-tab runs, kept in local storage |
 | `virtual:wltemu-scenarios` | the repository's `scenarios/` texts, bundled at build time (`vite.config.js`) |
 | `src/components/` | `ModelList`, `DeviceFace`, `FirmwarePanel`, `StatePanel` (save states, storage), `CameraPanel` (camera / QR scanner), `TrezorPanel`, `HardwareSheet`, `ScenarioPanel` (the scenarios tab) |
-| `src/states.js` | save states and the images they need, in IndexedDB |
+| `src/states.js` | save states and the images they need, and the prefix states of in-tab scenario runs, in IndexedDB |
 | `e2e/` | the browser tests (below) |
 | `public/wltemu.wasm` | *not committed*: copy the cargo build product in |
 
@@ -60,7 +60,10 @@ literal only, and a WebSocket only from the origin it served the page from.
 The **scenarios** tab (`?view=scenarios`) runs the end-to-end scenarios
 under `--scenarios DIR` (default `scenarios/`) on the server and shows them
 live: the screen, the steps, host output, captured variables, screenshots and
-the report (docs/automation.md, "Scenarios from the web UI").
+the report (docs/automation.md, "Scenarios from the web UI"). Runs keep and
+resume prefix states (`checkpoint`) in the server's cache (`--prefix-state
+DIR`, default `~/.cache/wltemu/fw/prefix-states`); a resumed run shows
+*resumed from checkpoint NAME*.
 
 The browser-only build runs the same tab without a server: the repository's
 scenarios are bundled into the page, and the same runner runs them in a Web
@@ -68,7 +71,12 @@ Worker (docs/automation.md, *In the browser*). Firmware comes from the
 published sources (`fw:<version>`, and `bootloader auto` for the Model T)
 or an upload. Scenarios that read the screen need their glyph font, which is
 learned from vendor renders and so not shipped: the panel asks for the file
-once and keeps it in the browser. `host`/`bridge` steps need the server.
+once and keeps it in the browser; a scenario with a `state` header asks for
+its `.wltstate` the same way (a file, or a state this browser keeps).
+Prefix states (`checkpoint`) are kept in IndexedDB, under the names the CLI
+uses salted with this `wltemu.wasm`'s hash; the *Save state* panel's
+*storage* view shows them and clears them. `host`/`bridge` steps need the
+server.
 To try it locally:
 
 ```sh
@@ -130,6 +138,8 @@ screenshot.
 | trezor host: generic form | `GetAddress` with a multisig of two pubkeys (nested messages, paths, hex bytes) and two signatures (repeated bytes): what was sent, field by field; *edit & resend* refills the form and the changed message goes out |
 | camera | on a Passport: a QR code of text, a PNG, nothing |
 | scenarios tab | a scenario on an uploaded image runs to *passed* |
+| scenarios tab: resumed | a scenario with a `checkpoint` run twice: the second resumes there (*resumed from checkpoint*, the kept steps marked) and ends on the same screen; in the tab, the storage view lists the prefix state and *clear* makes the next run start over (`wltemu serve` keeps its states in the test's work directory) |
+| scenarios tab: `state` header | (tab only) a scenario's `state save` file, kept in the browser, chosen for another scenario's `state` header, which runs from it |
 
 CI runs them on both backends (`.github/workflows/ci.yml`): the wasm job
 after the page build, the test job against the debug `wltemu` that
