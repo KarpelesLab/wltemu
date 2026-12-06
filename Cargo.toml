@@ -30,7 +30,7 @@ required-features = ["cli"]
 [features]
 # The binary's set: the CLI and every wallet family. An embedder turns the
 # defaults off and names the wallets it wants.
-default = ["cli", "coldcard", "trezor", "onekey", "passport", "krux"]
+default = ["cli", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter"]
 
 # The standard library. Everything under `src/` except the CLI and the host
 # glue is meant to stay `no_std + alloc`, like rsemu's emulation core.
@@ -156,6 +156,31 @@ krux = [
     "purecrypto/hash",
 ]
 
+# BitBox02 and BitBox02 Nova: the ATSAMD51J20A (Cortex-M4F), the ATECC608
+# (BitBox02) or OPTIGA Trust M (Nova) secure chip, and the 128x64 OLED.
+# The touch sliders need the SAMD51's PTC, which rsemu does not model yet
+# (rsemu#140). docs/wallets/bitbox02.md.
+bitbox = [
+    "rsemu/machine-samd51j20a",
+    "rsemu/dev-atecc",
+    "rsemu/dev-optiga",
+    "rsemu/dev-ssd1306",
+    # The board builder it shares with Specter (src/wallet/specter_board.rs)
+    # names the touch and scanner host ports.
+    "rsemu/dev-ft6x06",
+    "rsemu/dev-gm65",
+]
+
+# Specter DIY: the STM32F469I-DISCO (DSI panel, FT6x06 touch, QSPI NOR,
+# SDRAM, microSD, USB OTG FS) and the GM65-class QR scanner on a USART.
+# docs/wallets/specter.md.
+specter = [
+    "rsemu/machine-stm32f469",
+    "rsemu/dev-gm65",
+    "rsemu/dev-stm32-sdio",
+    "rsemu/dev-usb-dwc2",
+]
+
 # FAT card images (`wltemu::fat`): put files on an SD card image and take
 # them off, for the scenario `card` steps and `wltemu run --card`. Native
 # only (see the fstool comment below).
@@ -166,7 +191,7 @@ fat = ["dep:fstool"]
 wasm = ["std"]
 
 # What the GitHub Pages site is built with: the boundary plus every wallet.
-web = ["wasm", "coldcard", "trezor", "onekey", "passport", "krux", "btc"]
+web = ["wasm", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter", "btc"]
 
 [dependencies]
 # The emulation framework: CPU cores, buses, the machine-description language,

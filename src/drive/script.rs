@@ -129,6 +129,9 @@ pub enum Command {
     /// `power cycle`: cut and restore power ([`crate::wallet::Wallet::power_cycle`]):
     /// what a person does when the device asks to be unplugged.
     PowerCycle,
+    /// `qr <text>`: hold a code up to the QR scanner
+    /// ([`crate::wallet::Wallet::show_code`]); the rest of the line, verbatim.
+    Qr(String),
     /// `keytime <down> <gap>`: how long `press` holds a key, and the pause.
     KeyTime(u64, u64),
     /// `snapshot <name>`: keep the wallet's save state and the driver's
@@ -622,6 +625,11 @@ fn command(w: &[String]) -> Result<Command, String> {
         "png" => Command::Png(one("file name")?),
         "show" => Command::Show,
         "diag" => Command::Diag,
+        "replug" => Command::PowerCycle,
+        "qr" => match w.len() {
+            1 => return Err("qr wants the text the code holds".into()),
+            _ => Command::Qr(w[1..].join(" ")),
+        },
         "power" => match w.get(1).map(String::as_str) {
             Some("cycle") if w.len() == 2 => Command::PowerCycle,
             _ => return Err("power cycle".into()),
@@ -1630,6 +1638,10 @@ fn step(
             Ok(())
         }
         Command::PowerCycle => d.wallet_mut().power_cycle().map_err(DriveError::Wallet),
+        Command::Qr(text) => d
+            .wallet_mut()
+            .show_code(text.as_bytes())
+            .map_err(DriveError::Wallet),
         Command::KeyTime(down, gap) => {
             d.key_down_ns = *down;
             d.key_gap_ns = *gap;

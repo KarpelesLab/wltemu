@@ -17,6 +17,8 @@ use crate::catalog::{self, Model};
 use crate::firmware::{self, Image};
 use crate::{Error, Result};
 
+#[cfg(feature = "bitbox")]
+pub mod bitbox;
 #[cfg(feature = "coldcard")]
 pub mod coldcard;
 #[cfg(feature = "krux")]
@@ -25,10 +27,20 @@ pub mod krux;
 pub mod onekey;
 #[cfg(feature = "passport")]
 pub mod passport;
+#[cfg(feature = "specter")]
+pub mod specter;
+#[cfg(any(feature = "bitbox", feature = "specter"))]
+#[allow(dead_code)] // each board uses part of it
+pub(crate) mod specter_board;
 pub mod state;
 #[cfg(feature = "trezor")]
 pub mod trezor;
-#[cfg(any(feature = "coldcard", feature = "trezor"))]
+#[cfg(any(
+    feature = "coldcard",
+    feature = "trezor",
+    feature = "specter",
+    feature = "bitbox"
+))]
 pub(crate) mod usb;
 
 /// Non-character keys for [`InputEvent::Key`], above the Unicode range so
@@ -263,6 +275,14 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn power_cycle(&mut self) -> Result<()> {
         Err(Error::Unimplemented("power cycle on this board"))
     }
+    /// Hold a code up to the board's QR scanner: `code` is what the scanner
+    /// decodes from it, verbatim (no camera image is modelled). Codes shown
+    /// faster than the firmware reads them queue, so the frames of an
+    /// animated QR can be shown one after another.
+    fn show_code(&mut self, code: &[u8]) -> Result<()> {
+        let _ = code;
+        Err(Error::Unimplemented("a QR scanner on this board"))
+    }
     /// What a save state of this wallet belongs to: its model and the image
     /// it was built from ([`state::Identity`]). A wallet from [`open`] and
     /// its siblings knows its image; a board built directly does not, and
@@ -371,6 +391,9 @@ impl Wallet for Opened {
     fn power_cycle(&mut self) -> Result<()> {
         self.board.power_cycle()
     }
+    fn show_code(&mut self, code: &[u8]) -> Result<()> {
+        self.board.show_code(code)
+    }
     fn identity(&self) -> state::Identity {
         self.identity.clone()
     }
@@ -428,6 +451,16 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
         return Err(Error::Unimplemented(
             "a machine seed on this board (only the Trezor and OneKey boards take one yet)",
         ));
+    }
+    // Boards whose images have no container `firmware::identify` knows:
+    // the board checks the bytes itself.
+    #[cfg(feature = "specter")]
+    if model.vendor == catalog::Vendor::CryptoAdvance {
+        return specter::open(model, image);
+    }
+    #[cfg(feature = "bitbox")]
+    if model.vendor == catalog::Vendor::BitBox {
+        return bitbox::open(model, image, boot);
     }
     #[cfg(feature = "onekey")]
     let raw = image;

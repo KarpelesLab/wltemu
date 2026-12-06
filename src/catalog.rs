@@ -23,6 +23,10 @@ pub enum Vendor {
     Foundation,
     /// Krux (selfcustody), on third-party K210 boards.
     Krux,
+    /// BitBox Swiss, formerly Shift Crypto (BitBox02).
+    BitBox,
+    /// Crypto Advance (Specter DIY).
+    CryptoAdvance,
 }
 
 impl Vendor {
@@ -34,6 +38,8 @@ impl Vendor {
             Vendor::OneKey => "OneKey",
             Vendor::Foundation => "Foundation Devices",
             Vendor::Krux => "Krux",
+            Vendor::BitBox => "BitBox Swiss",
+            Vendor::CryptoAdvance => "Crypto Advance",
         }
     }
 
@@ -45,6 +51,8 @@ impl Vendor {
             Vendor::OneKey => "onekey",
             Vendor::Foundation => "foundation",
             Vendor::Krux => "krux",
+            Vendor::BitBox => "bitbox",
+            Vendor::CryptoAdvance => "cryptoadvance",
         }
     }
 }
@@ -902,6 +910,149 @@ pub static MODELS: &[Model] = &[
         // MaixPy runs (loaded by the boot ROM model) and stops formatting its
         // filesystem (rsemu#166); docs/wallets/krux.md.
         status: Status::Boots,
+    },
+    // ---- BitBox Swiss BitBox02 ----------------------------------------------
+    // Firmware Apache-2.0 (licence-safe to read; black-box first all the
+    // same, docs/wallets/bitbox02.md). Releases: from 9.23,
+    // `firmware-bitbox02[nova]-{multi,btconly}.v*.signed.bin`; before,
+    // `firmware.v*` (multi) and `firmware-btc.v*` (Bitcoin-only), each also
+    // unsigned. The `.signed.bin` carries the header the bootloader checks.
+    Model {
+        id: "bitbox02",
+        vendor: Vendor::BitBox,
+        name: "BitBox02",
+        internal: "bitbox02",
+        year: 2019,
+        mcu: Chip {
+            part: "ATSAMD51J20A",
+            role: "Cortex-M4F @ 120 MHz",
+            trng: true,
+        },
+        secure: &[Chip {
+            part: "ATECC608B [?]",
+            role: "secure chip: KDF keys, attestation, monotonic counter",
+            trng: true,
+        }],
+        other: &[Chip {
+            part: "microSD",
+            role: "backups",
+            trng: false,
+        }],
+        display: Display {
+            controller: "OLED, controller unknown [?]",
+            width: 128,
+            height: 64,
+            format: PixelFormat::Mono,
+        },
+        input: &[Input::Touch("two capacitive sliders on the SAMD51 PTC [?]")],
+        firmware: &[
+            FirmwareSource::GithubReleases {
+                label: "BitBox02",
+                repo: "BitBoxSwiss/bitbox02-firmware",
+                prefix: "firmware-bitbox02-",
+            },
+            FirmwareSource::GithubReleases {
+                label: "BitBox02 multi (before 9.23)",
+                repo: "BitBoxSwiss/bitbox02-firmware",
+                prefix: "firmware.",
+            },
+            FirmwareSource::GithubReleases {
+                label: "BitBox02 Bitcoin-only (before 9.23)",
+                repo: "BitBoxSwiss/bitbox02-firmware",
+                prefix: "firmware-btc.",
+            },
+        ],
+        status: Status::Planned,
+    },
+    Model {
+        id: "bitbox02-nova",
+        vendor: Vendor::BitBox,
+        name: "BitBox02 Nova",
+        internal: "bitbox02nova",
+        year: 2025,
+        mcu: Chip {
+            part: "ATSAMD51J20A [?]",
+            role: "Cortex-M4F @ 120 MHz",
+            trng: true,
+        },
+        secure: &[Chip {
+            part: "OPTIGA Trust M [?]",
+            role: "secure chip",
+            trng: true,
+        }],
+        other: &[
+            Chip {
+                part: "DA14531 [?]",
+                role: "Bluetooth LE co-processor (to be modelled at its protocol)",
+                trng: false,
+            },
+            Chip {
+                part: "microSD",
+                role: "backups",
+                trng: false,
+            },
+        ],
+        display: Display {
+            controller: "OLED, controller unknown [?]",
+            width: 128,
+            height: 64,
+            format: PixelFormat::Mono,
+        },
+        input: &[Input::Touch("two capacitive sliders on the SAMD51 PTC [?]")],
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "BitBox02 Nova",
+            repo: "BitBoxSwiss/bitbox02-firmware",
+            prefix: "firmware-bitbox02nova-",
+        }],
+        status: Status::Planned,
+    },
+    // ---- Crypto Advance Specter DIY ------------------------------------------
+    // MIT. An STM32F469I-DISCO (ST UM1932) with a GM65-class QR scanner on
+    // the Arduino header's D0/D1 (specter-diy docs/assembly.md, its wiring
+    // photo). `initial_firmware_v*.bin` is the flash from 0x08000000: the
+    // start-up code, the bootloader and the firmware.
+    Model {
+        id: "specter-diy",
+        vendor: Vendor::CryptoAdvance,
+        name: "Specter DIY",
+        internal: "STM32F469I-DISCO",
+        year: 2019,
+        mcu: Chip {
+            part: "STM32F469NIH6",
+            role: "Cortex-M4F @ 180 MHz",
+            trng: true,
+        },
+        secure: &[],
+        other: &[
+            Chip {
+                part: "N25Q128A",
+                role: "16 MiB QSPI NOR",
+                trng: false,
+            },
+            Chip {
+                part: "GM65 / Waveshare barcode scanner",
+                role: "QR codes in, on USART6 (D0/D1) [?]",
+                trng: false,
+            },
+            Chip {
+                part: "microSD",
+                role: "upgrades, backups",
+                trng: false,
+            },
+        ],
+        display: Display {
+            controller: "OTM8009A (NT35510 on later boards [?])",
+            width: 480,
+            height: 800,
+            format: PixelFormat::Rgb565,
+        },
+        input: &[Input::Touch("FT6x06")],
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "Specter",
+            repo: "cryptoadvance/specter-diy",
+            prefix: "initial_firmware_",
+        }],
+        status: Status::Planned,
     },
 ];
 

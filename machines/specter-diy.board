@@ -1,0 +1,32 @@
+  # Specter DIY: an STM32F469I-DISCO with a QR scanner on the Arduino header.
+  #
+  # Spliced into rsemu's `stm32f469` machine (the STM32F469NIH6 with the
+  # DISCO board's SDRAM, QSPI NOR, DSI panel and FT6x06 touch controller on
+  # I2C1 with INT on PJ5, already there) by src/board. Names not declared
+  # here (usart6, sd-slot, ...) are the MCU file's.
+  #
+  # Sources: ST UM1932 (STM32F469I-DISCO user manual) for the board;
+  # specter-diy docs/assembly.md and its wiring photo for the scanner (its TX
+  # to D0, its RX to D1); the GROW GM65 manual for the module (rsemu's
+  # `grow.gm65`). Facts inferred rather than read off a schematic carry [?].
+
+  # -- the QR scanner: a GM65-class module on USART6 [?] ---------------------
+  #
+  # The Arduino header's D0 and D1 are PG9 (USART6_RX) and PG14 (USART6_TX)
+  # on the DISCO board [?] (UM1932's Arduino connector table). The MCU file's
+  # USART6 is put on the `qr` link by src/wallet/specter.rs; the module is
+  # the other end. Its trigger pin is not connected (D0/D1, VCC and GND only),
+  # so the firmware runs it in command or continuous mode.
+  object qr "grow.gm65" { clock = hse / 8, link = "qr", codes = "scanner" }
+
+  # -- STOP-GAP: byte and half-word access to the flash interface ------------
+  #
+  # rsemu's `st.flash` takes only word accesses to its registers; ST's
+  # drivers store bytes to ACR and OPTCR (src/wallet/specter/lanes.rs). The
+  # registers themselves are moved to 0x5FF00000 by src/wallet/specter.rs.
+  object flashlanes "wltemu.byte-lanes" { space = mem, target = 0x5ff00000, size = 0x1c }
+  map mem 0x40023c00 size 0x1c = flashlanes
+
+  # -- microSD (UM1932: the SDIO socket, D0-D3 PC8-PC11, CK PC12, CMD PD2):
+  # a card only when the host supplies the `sd` drive.
+  object card "sd.card" { drive = "sd", slot = sd-slot }

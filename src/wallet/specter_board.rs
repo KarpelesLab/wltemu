@@ -1,0 +1,289 @@
+//! The board builder the Specter DIY and BitBox02 boards share: an rsemu MCU
+//! machine composed with our wiring (`crate::board`), its Cortex-M core kept
+//! for diagnostics, the panel captured into an RGBA surface, the touch port,
+//! the QR scanner's code port and the USB host. The shape follows the Trezor
+//! boards' (`wallet::trezor::board`), which are behind another feature.
+
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use rsemu::core::Captured;
+use rsemu::core::clock::GlobalTime;
+use rsemu::core::entropy::EntropyMeter;
+use rsemu::cpu::arm::v7m::ArmV7m;
+use rsemu::dev::ft6x06::{Panel, touch};
+use rsemu::dev::gm65::{Scanner, codes};
+use rsemu::host::display::panel::{PanelScanout, capture};
+use rsemu::host::display::{PixelFormat, Scanout, Surface};
+use rsemu::machine::{BuildOptions, Machine, catalog};
+
+use crate::board::Edit;
+use crate::wallet::usb::{FRAME_NS, UsbHost};
+use crate::wallet::{EntropyCount, Frame};
+use crate::{Error, Result};
+
+/// How to build one board.
+pub(crate) struct Spec<'a> {
+    /// The board's name (the catalog id).
+    pub name: &'a str,
+    /// rsemu's MCU machine, by catalog name.
+    pub mcu: &'a str,
+    /// Changes inside the MCU's own statements.
+    pub edits: &'a [Edit],
+    /// Our wiring, `machines/<board>.board`.
+    pub fragment: &'a str,
+    /// Media the machine file names, with their bytes.
+    pub media: Vec<(&'a str, Vec<u8>)>,
+    /// Device paths of the TRNGs, in `entropy_sources` order.
+    pub entropy: &'a [&'a str],
+    /// The FT6x06 touch port, if any.
+    pub touch: Option<&'a str>,
+    /// The GM65 code port, if any.
+    pub scanner: Option<&'a str>,
+    /// The USB bus, and the interface class the host talks to on it.
+    pub usb: Option<(&'a str, Option<u8>)>,
+    /// Board-specific device classes to add to the build.
+    pub install: Option<Install>,
+    /// The machine has a panel to capture (a board still being brought up
+    /// may not know its display yet).
+    pub panel: bool,
+}
+
+/// Adds device classes to a build.
+pub(crate) type Install = fn(
+    &mut rsemu::core::Registry,
+    &mut rsemu::machine::validate::ClassTable,
+    &mut rsemu::machine::Bindings,
+) -> rsemu::Result<()>;
+
+/// A built board.
+pub(crate) struct Board {
+    pub machine: Machine,
+    pub cpu: Arc<ArmV7m>,
+    panel: Option<PanelScanout>,
+    surface: Surface,
+    seen: u64,
+    generation: u64,
+    meters: Vec<Option<Arc<EntropyMeter>>>,
+    touch: Option<Arc<Panel>>,
+    scanner: Option<Arc<Scanner>>,
+    usb: Option<UsbHost>,
+}
+
+impl core::fmt::Debug for Board {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Board")
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+pub(crate) fn rs(e: rsemu::Error) -> Error {
+    Error::Emulator(alloc::format!("{e}"))
+}
+
+impl Board {
+    pub fn build(spec: Spec<'_>) -> Result<Board> {
+        let entry = catalog::machine(spec.mcu).ok_or(Error::Unimplemented(
+            "the MCU machine is not compiled into rsemu",
+        ))?;
+        let source =
+            crate::board::compose_with(entry.source, spec.edits, spec.name, spec.fragment)?;
+
+        let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
+        let kept = Arc::clone(&cores);
+        let mut registry = catalog::registry().map_err(rs)?;
+        let mut bindings = catalog::bindings().map_err(rs)?;
+        let mut classes = catalog::classes();
+        if let Some(install) = spec.install {
+            install(&mut registry, &mut classes, &mut bindings).map_err(rs)?;
+        }
+        bindings.replace("cpu.arm.v7m", move |props| {
+            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            kept.push(&cpu);
+            Ok(cpu)
+        });
+        let mut options = BuildOptions::new()
+            .with_classes(classes)
+            .with_bindings(bindings);
+        for (name, bytes) in spec.media {
+            options.realize.media.insert(name, bytes);
+        }
+        capture::install(&mut options).map_err(rs)?;
+        let usb = match spec.usb {
+            Some((name, class)) => {
+                let bus =
+                    rsemu::bus::usb::buses::open(&options.realize.hosts, name, 1).map_err(rs)?;
+                Some(match class {
+                    Some(c) => UsbHost::with_class(bus, c),
+                    None => UsbHost::new(bus),
+                })
+            }
+            None => None,
+        };
+        let touch = match spec.touch {
+            Some(port) => Some(touch::open(&options.realize.hosts, port).map_err(rs)?),
+            None => None,
+        };
+        let scanner = match spec.scanner {
+            Some(port) => Some(codes::open(&options.realize.hosts, port).map_err(rs)?),
+            None => None,
+        };
+
+        let machine = rsemu::machine::build(spec.name, &source, &registry, &options).map_err(rs)?;
+        let cpu = cores
+            .last()
+            .ok_or(Error::Unimplemented("the board has no Cortex-M core"))?;
+        let panel = capture::take(&options.realize.hosts);
+        if spec.panel && panel.is_none() {
+            return Err(Error::Unimplemented("the board has no panel"));
+        }
+        let (w, h) = panel
+            .as_ref()
+            .map_or((1, 1), |p| (p.info().width, p.info().height));
+        let surface = Surface::new(PixelFormat::RGBA8888, w, h);
+        let meters = spec
+            .entropy
+            .iter()
+            .map(|path| machine.entropy_meter(path))
+            .collect();
+        let mut b = Board {
+            machine,
+            cpu,
+            panel,
+            surface,
+            seen: u64::MAX,
+            generation: 0,
+            meters,
+            touch,
+            scanner,
+            usb,
+        };
+        b.refresh();
+        Ok(b)
+    }
+
+    fn refresh(&mut self) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let now = panel.frame_counter();
+        if now != self.seen {
+            self.seen = now;
+            panel.capture(&mut self.surface);
+            self.generation += 1;
+        }
+    }
+
+    pub fn run_for(&mut self, ns: u64) -> Result<()> {
+        let mut left = ns;
+        let mut r = Ok(());
+        while left > 0 && r.is_ok() {
+            let step = if self.usb.is_some() {
+                left.min(FRAME_NS)
+            } else {
+                left
+            };
+            r = self
+                .machine
+                .run_for(GlobalTime::from_nanos(step))
+                .map_err(rs);
+            if let Some(u) = self.usb.as_mut() {
+                u.frame();
+            }
+            left -= step;
+        }
+        self.refresh();
+        r
+    }
+
+    pub fn usb_take(&mut self) -> alloc::boxed::Box<[u8]> {
+        self.usb.as_mut().map_or_else(
+            || alloc::boxed::Box::from([]),
+            |u| core::mem::take(&mut u.received).into_boxed_slice(),
+        )
+    }
+
+    pub fn usb_ready(&self) -> bool {
+        self.usb.as_ref().is_some_and(UsbHost::ready)
+    }
+
+    pub fn usb_send(&mut self, data: &[u8]) {
+        if let Some(u) = self.usb.as_mut() {
+            for chunk in data.chunks(64) {
+                u.outgoing.push(chunk.to_vec());
+            }
+        }
+    }
+
+    pub fn frame(&self) -> Frame<'_> {
+        Frame {
+            width: self.surface.width() as u16,
+            height: self.surface.height() as u16,
+            rgba: self.surface.pixels(),
+            generation: self.generation,
+        }
+    }
+
+    pub fn touch(&self, x: u16, y: u16, down: bool) {
+        if let Some(p) = &self.touch {
+            p.set(0, down, x, y);
+        }
+    }
+
+    /// A power-on reset: registers to their reset values, RAM lost, the
+    /// non-volatile state (the flash array and its option bytes, the QSPI
+    /// NOR, a card) kept.
+    pub fn power_cycle(&mut self) {
+        self.machine.reset(rsemu::core::device::ResetKind::Cold);
+        self.refresh();
+    }
+
+    /// Hold a code in front of the scanner's camera.
+    pub fn show_code(&self, code: &[u8]) -> bool {
+        self.scanner.as_ref().map(|s| s.show(code)).is_some()
+    }
+
+    pub fn entropy(&self) -> Vec<EntropyCount> {
+        self.meters
+            .iter()
+            .map(|m| {
+                m.as_ref()
+                    .map_or_else(EntropyCount::default, |m| EntropyCount {
+                        draws: m.draws(),
+                        delivered: m.delivered(),
+                        internal: m.internal(),
+                    })
+            })
+            .collect()
+    }
+
+    pub fn diag(&self) -> String {
+        let (faults, addr) = self.cpu.bus_faults();
+        let mut s = alloc::format!(
+            "pc={:#010x} xpsr={:#010x} sp={:#010x} lr={:#010x} bus-faults={faults}",
+            self.cpu.pc(),
+            self.cpu.xpsr(),
+            self.cpu.reg(13),
+            self.cpu.reg(14)
+        );
+        if faults > 0 {
+            s += &alloc::format!(" (last at {addr:#010x})");
+        }
+        let (cfsr, hfsr, bfar, vtor) = self
+            .cpu
+            .with_sys(|sys| (sys.cfsr, sys.hfsr, sys.bfar, sys.vtor));
+        if cfsr | hfsr != 0 {
+            s += &alloc::format!(" cfsr={cfsr:#010x} hfsr={hfsr:#010x} bfar={bfar:#010x}");
+        }
+        s += &alloc::format!(" vtor={vtor:#010x}");
+        if let Some(sc) = &self.scanner {
+            s += &alloc::format!(" qr-waiting={} qr-reads={}", sc.waiting(), sc.reads());
+        }
+        if let Some(u) = &self.usb {
+            s += &u.describe();
+        }
+        s
+    }
+}
