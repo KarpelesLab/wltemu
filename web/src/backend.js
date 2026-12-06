@@ -142,6 +142,33 @@ export class WasmBackend {
     return this.#result(this.e.wltemu_diag());
   }
 
+  // -- save states (src/wallet/state.rs) -------------------------------------
+
+  /** The session's `.wltstate` bytes; throws with the reason it cannot save. */
+  async saveState() {
+    if (!this.e.wltemu_save_state) throw new Error("this wltemu.wasm predates save states; rebuild it");
+    const ok = this.e.wltemu_save_state();
+    const len = this.e.wltemu_result_len();
+    if (!ok) throw new Error(JSON.parse(this.#result(len)).error);
+    const ptr = this.e.wltemu_result_ptr();
+    return new Uint8Array(this.e.memory.buffer.slice(ptr, ptr + len));
+  }
+
+  /** Continue the session from `.wltstate` bytes; throws if they are refused. */
+  async loadState(bytes) {
+    if (!this.e.wltemu_load_state) throw new Error("this wltemu.wasm predates save states; rebuild it");
+    const r = JSON.parse(this.#withBytes(bytes, (p, n) => this.#result(this.e.wltemu_load_state(p, n))));
+    if ("error" in r) throw new Error(r.error);
+  }
+
+  /** `{model, image, wltemu, rsemu, sections, fits, why?}` of `.wltstate` bytes. */
+  async stateInfo(bytes) {
+    if (!this.e.wltemu_state_info) throw new Error("this wltemu.wasm predates save states; rebuild it");
+    const r = JSON.parse(this.#withBytes(bytes, (p, n) => this.#result(this.e.wltemu_state_info(p, n))));
+    if ("error" in r) throw new Error(r.error);
+    return r.ok;
+  }
+
   // -- the Trezor host panel (src/drive/trezor/live.rs) ----------------------
 
   /**
@@ -172,6 +199,8 @@ export class WsBackend {
   #handlers = {};
   #listeners = new Map();
   #frame = null;
+  // The last save state the server sent (binary type 2), for `saveState`.
+  #state = null;
 
   constructor(ws) {
     this.ws = ws;
@@ -215,6 +244,10 @@ export class WsBackend {
   // the page a new frame object (same pixels buffer) so it redraws.
   #screen(buf) {
     const v = new DataView(buf);
+    if (v.getUint8(0) === 2) {
+      this.#state = new Uint8Array(buf.slice(4));
+      return;
+    }
     if (v.getUint8(0) !== 1) return;
     const [width, height, x, y, w, h] = [8, 10, 12, 14, 16, 18].map((o) => v.getUint16(o, true));
     const old = this.#frame;
@@ -321,6 +354,18 @@ export class WsBackend {
   input(ev) { this.#send("input", ev); }
   entropy() { return this.#call("entropy"); }
   diag() { return this.#call("diag"); }
+  /** As WasmBackend.saveState: the file arrives as a binary message before the answer. */
+  async saveState() {
+    this.#state = null;
+    await this.#call("saveState");
+    const s = this.#state;
+    this.#state = null;
+    if (!s) throw new Error("the server sent no state");
+    return s;
+  }
+  /** As WasmBackend.loadState. A paused server stays paused: `pause(false)` runs it on. */
+  async loadState(bytes) { await this.#call("loadState", {}, bytes); }
+  stateInfo(bytes) { return this.#call("stateInfo", {}, bytes); }
   /** The Trezor host panel's calls; new history arrives as `trezor` pushes. */
   trezor(call, args = {}) { return this.#call(call, args); }
 }

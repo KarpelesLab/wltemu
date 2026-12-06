@@ -8,6 +8,7 @@ import HardwareSheet from "./components/HardwareSheet.vue";
 import EntropyLeds from "./components/EntropyLeds.vue";
 import ScenarioPanel from "./components/ScenarioPanel.vue";
 import TrezorPanel from "./components/TrezorPanel.vue";
+import StatePanel from "./components/StatePanel.vue";
 
 const backend = shallowRef(null);
 const version = ref("");
@@ -30,6 +31,9 @@ let loop = 0;
 // it, so the panel starts afresh.
 const opened = ref(0);
 const live = ref(false);
+// The image the open wallet runs, when this page holds its bytes (for the
+// save-state panel to keep beside the states taken on it).
+const current = shallowRef(null);
 
 // One animation frame's worth of emulation: run in 1 ms slices of virtual
 // time until ~12 ms of wall time is spent, then show what changed.
@@ -146,8 +150,10 @@ async function onImage({ name, bytes, boot, staged }) {
   }
   if (running.value) stop();
   const res = staged ? await backend.value.openStaged(model.value.id) : await backend.value.open(model.value.id, bytes, boot);
+  current.value = staged ? null : { name, bytes, boot };
   if (res.error) {
     live.value = false;
+    current.value = null;
     say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");
   } else {
     say(`${model.value.name}: running ${name}${res.boot === "kept" ? " on the bootloader already in flash" : res.boot === "direct" ? " (direct boot)" : ""}`);
@@ -156,6 +162,21 @@ async function onImage({ name, bytes, boot, staged }) {
     start();
   }
   return report;
+}
+
+// The save-state panel re-opens the image a state was taken on.
+async function reopen(img) {
+  await onImage(img);
+  return live.value;
+}
+
+// A state was loaded: the wallet goes on from it. A Trezor host session
+// stopped with the state it belonged to, so the panel starts afresh.
+function onStateLoaded() {
+  opened.value += 1;
+  live.value = true;
+  backend.value.pause?.(false);
+  if (!running.value) start();
 }
 
 function onInput(ev) {
@@ -215,6 +236,7 @@ function onInput(ev) {
       <aside class="side">
         <template v-if="model">
           <FirmwarePanel :model="model" :backend="backend" :key="model.id" :on-image="onImage" @log="say" />
+          <StatePanel :model="model" :backend="backend" :live="live" :image="current" :reopen="reopen" @log="say" @loaded="onStateLoaded" />
           <HardwareSheet :model="model" />
         </template>
       </aside>
