@@ -98,7 +98,9 @@ impl<'a> BootParts<'a> {
     ///
     /// - a bootloader: 256 KiB whose vector table points into
     ///   `0x0802_0000..0x0806_0000`, at the start of a file or carried
-    ///   inside a `blupdater.bin` ([`kk::bootloader_in`]);
+    ///   inside a `blupdater.bin` ([`kk::bootloader_in`], which knows the
+    ///   1.1.0 updater's shorter blob); or a shorter bootloader file (1.0.x),
+    ///   which must come last: it runs to the end;
     /// - a variant: starts `KKWL` (every `variant.*.bin` of the DIY
     ///   repository), up to the next recognised part;
     /// - a bootstrap: a vector table pointing into the first 16 KiB, up to
@@ -112,8 +114,7 @@ impl<'a> BootParts<'a> {
                     let r = &b[o..];
                     r.starts_with(VARIANT_MAGIC)
                         || r.starts_with(b"KPKY")
-                        || (r.len() >= BOOTLOADER_LEN
-                            && kk::bootloader_in(&r[..BOOTLOADER_LEN]).is_some())
+                        || kk::is_bootloader(r)
                         || (o >= 256 && kk::is_bootstrap(&r[..r.len().min(1024)]))
                 })
                 .unwrap_or(b.len())
@@ -126,15 +127,23 @@ impl<'a> BootParts<'a> {
                 b = &b[n..];
             } else if b.starts_with(b"KPKY") {
                 // An updater: the bootloader it carries.
-                parts.bootloader = Some(kk::bootloader_in(b).ok_or(Error::BadImage(
+                let n = crate::firmware::le32(b, 4)
+                    .map_or(b.len(), |n| n as usize + 256)
+                    .min(b.len());
+                parts.bootloader = Some(kk::bootloader_in(&b[..n]).ok_or(Error::BadImage(
                     "a KeepKey image in the boot code that carries no bootloader",
                 ))?);
-                let n = crate::firmware::le32(b, 4).map_or(b.len(), |n| n as usize + 256);
-                b = &b[n.min(b.len())..];
+                b = &b[n..];
             } else if b.len() >= BOOTLOADER_LEN && kk::bootloader_in(&b[..BOOTLOADER_LEN]).is_some()
             {
                 parts.bootloader = Some(&b[..BOOTLOADER_LEN]);
                 b = &b[BOOTLOADER_LEN..];
+            } else if b.len() < BOOTLOADER_LEN && kk::is_bootloader(b) {
+                // A shorter bootloader file (1.0.x): the rest, so it comes
+                // last (a bootloader's code may hold anything a boundary
+                // search would take for the next part).
+                parts.bootloader = Some(b);
+                b = &[];
             } else if kk::is_bootstrap(&b[..b.len().min(16 * 1024)]) {
                 let n = next(b);
                 parts.bootstrap = Some(&b[..n]);
@@ -175,6 +184,52 @@ fn flip_rows(rgba: &mut [u8], width: usize) {
         let (top, bottom) = rgba.split_at_mut((rows - 1 - y) * row);
         top[y * row..(y + 1) * row].swap_with_slice(&mut bottom[..row]);
     }
+}
+
+/// The STM32F205's OTP area (RM0033 §2.3.3, Table 2: "0x1FFF 7800 -
+/// 0x1FFF 7A0F", sixteen 32-byte blocks, then one lock byte a block).
+const OTP_BASE: u32 = 0x1FFF_7800;
+/// The lock bytes: `0x00` locks the block they stand for.
+const OTP_LOCK: u32 = 0x1FFF_7A00;
+/// What a KeepKey's factory leaves in OTP block 0: the word every firmware
+/// from 6.x on compares, and the bootloader updaters write when it is
+/// missing (observed in the images: the literal sits beside `0x1FFF7800` in
+/// `bl_v1.1.0` and `bl_v2.0.0`'s `blupdater.bin` and in every 6.x/7.x
+/// firmware). Without it the firmware takes the board for one still on the
+/// line: it fills the panel white inside a one-pixel border (a display
+/// test) instead of its home screen, and treats `Ping` with a model name as
+/// the factory's order to write this flag and the model.
+const OTP_MANUFACTURED: u32 = 0x0801_2015;
+/// The model name block 1 holds (32 bytes, zero-padded): the retail
+/// KeepKey's, first of the six names 7.14.2's `Ping` accepts for it
+/// (`K1-14AM`, then the white-label `K1-14WL-*`).
+const OTP_MODEL: &[u8] = b"K1-14AM";
+
+/// Program the OTP as the factory leaves it: block 0 the manufactured flag,
+/// block 1 the model name, both locked. What 7.14.2's `Ping` handler
+/// writes on an unprovisioned board given `K1-14AM` (its flash calls, block
+/// for block, observed), done here through the debug port before the core
+/// runs, as a production programmer would. Nothing in it is a secret or
+/// per-device.
+fn provision_otp(cpu: &ArmV7m) -> Result<()> {
+    use rsemu::core::space::MemAttrs;
+    let space = cpu
+        .space()
+        .ok_or(Error::Unimplemented("the core has no address space"))?;
+    let mut model = [0u8; 32];
+    model[..OTP_MODEL.len()].copy_from_slice(OTP_MODEL);
+    // A byte at a time: the area's write side is the controller's, which
+    // takes no bulk transfer.
+    let write = |at: u32, b: &[u8]| {
+        b.iter().zip(at..).try_for_each(|(v, a)| {
+            space
+                .write_bytes(u64::from(a), &[*v], MemAttrs::DEBUG)
+                .map_err(|e| Error::Emulator(alloc::format!("OTP at {a:#x}: {e:?}")))
+        })
+    };
+    write(OTP_BASE, &OTP_MANUFACTURED.to_le_bytes())?;
+    write(OTP_BASE + 32, &model)?;
+    write(OTP_LOCK, &[0, 0])
 }
 
 fn place(flash: &mut [u8], at: u32, bytes: &[u8]) -> Result<()> {
@@ -332,6 +387,7 @@ impl KeepKey {
         let cpu = cores
             .last()
             .ok_or(Error::Unimplemented("the board has no Cortex-M core"))?;
+        provision_otp(&cpu)?;
         let panel = capture::take(&options.realize.hosts)
             .ok_or(Error::Unimplemented("the board has no panel"))?;
         let info = panel.info();
@@ -526,5 +582,11 @@ mod tests {
         assert_eq!(p.bootloader.map(<[u8]>::len), Some(BOOTLOADER_LEN));
         assert_eq!(p.variant.map(<[u8]>::len), Some(0x40));
         assert!(BootParts::split(b"nonsense").is_err());
+        // A shorter (1.0.x) bootloader file, last.
+        let short = &bl[..152_264];
+        let all = [bootstrap.clone(), short.to_vec()].concat();
+        let p = BootParts::split(&all).unwrap();
+        assert_eq!(p.bootstrap.map(<[u8]>::len), Some(816));
+        assert_eq!(p.bootloader.map(<[u8]>::len), Some(152_264));
     }
 }

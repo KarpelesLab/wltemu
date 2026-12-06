@@ -127,16 +127,68 @@ fn vectors_at(b: &[u8], o: usize, lo: u32, hi: u32) -> bool {
         && (1..7).all(|i| w(i).is_some_and(|a| a & 1 == 1 && (lo..hi).contains(&a)))
 }
 
-/// Where a 256 KiB bootloader sits in `b`: at 0 when `b` is a bootloader
+/// Where a bootloader sits in `b`: at 0 when `b` is a 256 KiB bootloader
 /// file (its vectors point into `0x0802_0000..0x0806_0000`), or carried
-/// inside a bootloader updater. The blob is not word-aligned in an updater,
-/// so every byte offset is tried.
+/// inside a bootloader updater (a `KPKY` image). The blob is not
+/// word-aligned in an updater, so every byte offset is tried; its length is
+/// [`carried_len`]'s.
 pub fn bootloader_in(b: &[u8]) -> Option<&[u8]> {
     let hi = BOOTLOADER_BASE + BOOTLOADER_LEN as u32;
-    let last = b.len().checked_sub(BOOTLOADER_LEN)?;
-    (0..=last)
-        .find(|&o| vectors_at(b, o, BOOTLOADER_BASE, hi))
-        .map(|o| &b[o..o + BOOTLOADER_LEN])
+    if !b.starts_with(b"KPKY") {
+        let w = b.get(..BOOTLOADER_LEN)?;
+        return vectors_at(w, 0, BOOTLOADER_BASE, hi).then_some(w);
+    }
+    let last = b.len().checked_sub(28)?;
+    let o = (HEADER_LEN as usize..=last).find(|&o| vectors_at(b, o, BOOTLOADER_BASE, hi))?;
+    b.get(o..o + carried_len(b, o)?)
+}
+
+/// How long the bootloader an updater carries at file offset `o` is. The
+/// updater runs from `0x0806_0000`, header included, so the blob is at
+/// `start = 0x0806_0000 + o`, and the updater's literal pool says where it
+/// ends (observed):
+///
+/// - `bl_v2.0.0` and `v7.3.2`: the words `start` and `start + 0x40000`,
+///   side by side: 256 KiB.
+/// - `bl_v1.1.0`: the words `len` (`0x2AF00`), `0x0802_0000` (where it
+///   writes the blob) and `start + len` (the blob's SHA-256 is stored
+///   there): 175,872 bytes.
+///
+/// So: the shortest `len` of at least 16 KiB and at most 256 KiB for which
+/// `start + len` is a word of the code before the blob, and `len` is one
+/// too or is the whole 256 KiB. Failing that (an updater laid out
+/// otherwise), 256 KiB if the file holds that much.
+pub fn carried_len(b: &[u8], o: usize) -> Option<usize> {
+    let start = FIRMWARE_BASE + o as u32;
+    let words: alloc::vec::Vec<u32> = (HEADER_LEN as usize..o.saturating_sub(3))
+        .step_by(4)
+        .filter_map(|p| le32(b, p))
+        .collect();
+    let found = words
+        .iter()
+        .filter_map(|&w| w.checked_sub(start))
+        .filter(|&len| {
+            len >= 16 * 1024
+                && len as usize <= BOOTLOADER_LEN
+                && (len as usize == BOOTLOADER_LEN || words.contains(&len))
+        })
+        .min()
+        .map(|l| l as usize);
+    found
+        .or((b.len() >= o + BOOTLOADER_LEN).then_some(BOOTLOADER_LEN))
+        .filter(|&l| o + l <= b.len())
+}
+
+/// A bootloader file of any length up to 256 KiB, as KeepKey published
+/// 1.0.x (`v4.0.1/bootloader_main.bin`, 152,264 bytes): its vectors at 0
+/// point into the bootloader's sectors.
+pub fn is_bootloader(b: &[u8]) -> bool {
+    vectors_at(
+        b,
+        0,
+        BOOTLOADER_BASE,
+        BOOTLOADER_BASE + BOOTLOADER_LEN as u32,
+    )
 }
 
 /// A bootstrap file: its vectors point into the first 16 KiB sector.
@@ -202,5 +254,34 @@ mod tests {
         assert!(parse(&f).unwrap().unwrap().updater);
         assert!(bootloader_in(bl).is_some());
         assert!(!is_bootstrap(bl));
+    }
+
+    /// The 1.1.0 updater's layout: `len`, the destination and `start + len`
+    /// in its literal pool, a shorter blob, its hash after it.
+    #[test]
+    fn carried_short_bootloader() {
+        let len = 0x2AF00usize;
+        let at = 0x300; // code offset of the blob
+        let mut code = vec![0u8; at + len + 32];
+        let start = FIRMWARE_BASE + HEADER_LEN + at as u32;
+        for (i, w) in [len as u32, BOOTLOADER_BASE, start + len as u32, start]
+            .into_iter()
+            .enumerate()
+        {
+            code[0x40 + 4 * i..0x44 + 4 * i].copy_from_slice(&w.to_le_bytes());
+        }
+        let mut o = at;
+        for w in [0x2001_fff8u32, 0x0802_36a7, 0x0802_0d85, 0x0802_d4a5]
+            .into_iter()
+            .chain([0x0802_d4a5; 3])
+        {
+            code[o..o + 4].copy_from_slice(&w.to_le_bytes());
+            o += 4;
+        }
+        let f = image(&code);
+        let bl = bootloader_in(&f).expect("carried");
+        assert_eq!(bl.len(), len);
+        assert_eq!(&bl[..4], &0x2001_fff8u32.to_le_bytes());
+        assert!(is_bootloader(bl));
     }
 }

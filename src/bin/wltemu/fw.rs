@@ -552,7 +552,7 @@ fn onekey_bootloader_auto(cache: &Cache, model: &Model) -> Result<(Entry, Vec<u8
 fn keepkey_boot_auto(cache: &Cache, image: &Entry) -> Result<(Entry, Vec<u8>), String> {
     let files = sources::keepkey_boot(&image.version).ok_or_else(|| {
         format!(
-            "{}: no published bootloader known to run it (KeepKey before 6.1 needs a 1.x bootloader; docs/wallets/keepkey.md)",
+            "{}: no published bootloader known to run it (KeepKey before 5.6; docs/wallets/keepkey.md, *Firmware before 6.1*)",
             image.label()
         )
     })?;
