@@ -1086,6 +1086,8 @@ mod tests {
                 Vendor::OneKey => "onekey-",
                 Vendor::Foundation => "passport-",
                 Vendor::Krux => "krux-",
+                Vendor::BitBox => "bitbox02",
+                Vendor::CryptoAdvance => "specter-",
             };
             assert!(m.id.starts_with(family), "{}", m.id);
             assert!(
