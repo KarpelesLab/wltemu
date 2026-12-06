@@ -188,3 +188,51 @@ fn the_sign_psbt_fixture_is_the_generated_psbt() {
     }
     assert_eq!(std::fs::read_to_string(file).unwrap(), text);
 }
+
+/// Stock firmware speaks ckcc over the emulated USB, and wltemu's host
+/// session (`drive::ckcc`) speaks it back: `vers` in the clear, the
+/// encrypted link (`ncry` v1: ECDH on secp256k1, AES-256-CTR both ways),
+/// then `vers` and `blkc` over it. The factory self-test (11 s of virtual
+/// time after reset) already has USB up, so this runs on a released rsemu
+/// without a seed or the microSD step. Runs only when `WLTEMU_MK3_DFU`
+/// names a release `.dfu` (v4.2.0: docs/wallets/coldcard.md, "ckcc").
+#[cfg(feature = "btc")]
+#[test]
+fn a_stock_mk3_speaks_ckcc_over_an_encrypted_link() {
+    use wltemu::drive::ckcc::{Op, Session};
+    use wltemu::drive::{Driver, ms};
+    let Some(path) = std::env::var_os("WLTEMU_MK3_DFU") else {
+        return;
+    };
+    let img = std::fs::read(path).unwrap();
+    let mut d = Driver::new(open("coldcard-mk3", &img).unwrap());
+    d.attach(Box::new(Session::new()));
+    let ask = |d: &mut Driver, op: Op| {
+        d.attachment_mut::<Session>().unwrap().queue(op);
+        for _ in 0..30_000 {
+            d.run(ms(1)).unwrap();
+            if let Some(o) = d.attachment_mut::<Session>().unwrap().take() {
+                return o;
+            }
+        }
+        panic!("no answer: {}", d.wallet().diag());
+    };
+    // The firmware is up and has USB configured well within 20 s.
+    let o = ask(&mut d, Op::Raw(b"vers".to_vec()));
+    assert_eq!(o.name, "asci");
+    let text = |o: &wltemu::drive::ckcc::Outcome, k: &str| {
+        wltemu::drive::proto::get(&o.fields, k).unwrap().text()
+    };
+    let vers = text(&o, "text");
+    assert!(vers.ends_with("\nmk3"), "{vers:?}");
+    let o = ask(&mut d, Op::Encrypt(1));
+    assert_eq!(o.name, "mypb");
+    assert!(d.attachment::<Session>().unwrap().encrypted());
+    // Over the link: the same answer, encrypted both ways.
+    let o = ask(&mut d, Op::Raw(b"vers".to_vec()));
+    assert_eq!(text(&o, "text"), vers);
+    let o = ask(&mut d, Op::Raw(b"blkc".to_vec()));
+    assert_eq!(text(&o, "text"), "BTC");
+    let enc = d.attachment::<Session>().unwrap().history.len();
+    assert!(enc >= 8, "{enc} messages");
+}

@@ -474,7 +474,18 @@ impl Session {
             fields,
             auto: false,
         };
-        self.log.push(format!("ckcc: {} done", line(&l)));
+        // The outcome of a plain request is its reply, logged already.
+        let same = self
+            .history
+            .last()
+            .is_some_and(|h| h.dir == Dir::In && h.name == l.name && h.fields == l.fields);
+        if !same {
+            self.log.push(format!(
+                "ckcc => {} {}",
+                l.name,
+                Value::Msg(l.fields.clone()).text()
+            ));
+        }
         self.inbox.push_back(l);
     }
 

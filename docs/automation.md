@@ -337,6 +337,14 @@ png     after-pin.png
 | `tap-match TEXT region X Y W H [region X Y W H ...]` | touch the centre of the region whose text (spaces ignored) is TEXT (a quiz answer) |
 | `press-match TEXT KEY region X Y W H [KEY region X Y W H ...]` | press the key of the region whose text (spaces ignored) is TEXT (a quiz on a keypad: Coldcard's "Word N is?") |
 | `capture NAME trezor <field>[:base64]` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
+| `ckcc start [v1\|v2\|clear]` | a native ckcc host session on a Coldcard's USB (below): the encrypted link first (`ncry`, version 1 unless named), or none with `clear` |
+| `ckcc send OPCODE [hex:BYTES \| TEXT]` | one request as is (`vers`, `blkc`, `ping hex:0102`); its reply is the next outcome |
+| `ckcc expect NAME [name=value ...] [within <time>]` | the next outcome is NAME (a reply code: `okay`, `asci`, `biny`, `int1`, `mypb`, `smrx`, `strx`, `refu`, `err_`, `fram`; or a helper's: `xpub`, `addr`, `msg`, `psbt`, `tx`, `mitm`), with those field values (default limit 60 s) |
+| `ckcc xpub PATH`, `ckcc addr PATH FORMAT` | `xpub`; `show` (the address on the screen too). FORMAT `p2pkh`, `p2wpkh`, `p2sh-p2wpkh`, `p2tr` or a number. Outcomes `xpub` {xpub}, `addr` {address} |
+| `ckcc msg PATH FORMAT TEXT` | `smsg`, then `smok` polled every 250 ms while the scenario approves on the device; outcome `msg` {address, signature} |
+| `ckcc sign-psbt FILE [finalize]` | the PSBT (binary, Base64 or hex) uploaded, `stxn`, `stok` polled while the scenario approves, the result downloaded and its SHA-256 checked; outcome `psbt` {psbt, sha256}, or `tx` {tx} with `finalize`. Needs the encrypted link |
+| `ckcc mitm` | the device signs the session key with its master key; outcome `mitm` once the signature checks against the xpub `mypb` gave |
+| `capture NAME ckcc <field>[:base64]`, `break if ckcc received NAME` | a field of the last outcome `ckcc expect` took; an outcome waiting |
 
 The `btc` steps are `wltemu::drive::btc`, a thin layer over the outscript
 crate (KarpelesLab, MIT, no_std): its BIP-39, BIP-32, addresses, BIP-137
@@ -438,6 +446,38 @@ wait    screen ~ "Confirm"  within 30s
 press   right
 trezor expect Address
 capture ADDR trezor address
+```
+
+### ckcc steps: a Coldcard's USB protocol, natively
+
+`ckcc start` attaches a `wltemu::drive::ckcc::Session`: the host side of
+Coinkite's ckcc protocol, written from hw-reference
+`usb-ckcc-protocol.md` (no Coinkite code read), with nothing installed.
+It frames requests into 64-byte reports (flag byte: length, `0x40`
+encrypted, `0x80` last), sets up the encrypted link (the host's ephemeral
+secp256k1 key, the device's `mypb`, SHA-256 of the shared point as an
+AES-256-CTR key, one keystream each way), encrypts every request once it
+is up, and runs what the scenario queues one request at a time. The
+compound operations (sign a message, sign a PSBT) poll the device every
+250 ms of virtual time while the scenario presses its keys, and end in one
+outcome. Every message both ways goes to the log (`ckcc -> upld {offset:
+0, total: 236, length: 236}`, `(auto)` for polls) and to the web UI's wire
+log. The host key is derived from a counter, so a run is deterministic.
+Version 3 of the link (authenticated, newer firmware) is not spoken yet.
+
+```text
+ckcc start
+ckcc expect mypb within 30s           # {pubkey, xfp, xpub}
+ckcc xpub m/84h/0h/0h
+ckcc expect xpub within 30s
+capture XPUB ckcc xpub
+btc xpub "$WORDS" m/84h/0h/0h "$XPUB"
+ckcc sign-psbt unsigned.psbt
+wait screen ~ "TO SEND?" within 60s
+press ok
+ckcc expect psbt within 120s
+capture SIGNED ckcc psbt:base64
+btc psbt "$SIGNED" spends ... pays ...
 ```
 
 ## Cards: microSD images
