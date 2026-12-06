@@ -23,7 +23,6 @@
   #     supply pin, so the Mk5 panel lights whether or not firmware raises it.
   #   * SD_DETECT (PC13), USB_ACTIVE (PC6) and SD_ACTIVE (PC7): rsemu has no
   #     LED or switch class to hang on them; they read their pulls.
-  #   * NFC_ED (PC4), the ST25DV's GPO: left unconnected.
   #   * The genuine light: SE1's own GPIO, not an MCU pin (rsemu's ATECC has
   #     it since 0.0.25; not wired yet).
 
@@ -117,6 +116,12 @@
   wire nfc.scl  -> gpiob.in6
   wire gpiob.p7 -> nfc.sda  { pull = "up" }
   wire nfc.sda  -> gpiob.in7
+  # NFC_ED (PC4): the tag's GPO, an active-low interrupt into the MCU, which
+  # the firmware reads with its internal pull-up (secure-elements.md; the
+  # pull-up and active-low polarity are why the GPO is the open-drain kind,
+  # the model's default). The firmware enables RF activity and RF write on it
+  # (coldcard-emu NFC-ST25DV-PROTOCOL.md §4.4).
+  wire nfc.gpo  -> gpioc.in4 { pull = "up" }
 
   # -- PSRAM: 8 MiB ESP-PSRAM64H (an APS6404L die) on OCTOSPI1's port, quad,
   # memory-mapped at 0x90000000 (storage.md).

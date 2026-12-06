@@ -199,9 +199,14 @@ rsemu 0.0.27, as of 2026-12-06:
   in its diagnostics. These are the bootloader's own acceptance rules
   (platform.md), read black-box from the flash array.
 - Entropy meters in `Model::entropy_sources` order: `rng`, `se1`, `se2`.
+- NFC_ED (PC4; PD6 on the Q) is the ST25DV's open-drain GPO, pulled up.
+  rsemu's tag has an RF reader door (`st25dv-rf`), but wltemu offers no
+  `Wallet` method or scenario step for a tap yet, and the factory
+  self-test's NFC step waits for one (BOOT-SEQUENCE.md §7).
 - Not modelled: V12EN (PC1; the SSD1306 model has no supply pin), the SD
-  activity LEDs (PC6, PC7), NFC_ED (PC4, the ST25DV's GPO), and the genuine
-  light (SE1's GPIO: rsemu has it, not wired yet).
+  activity LEDs (PC6, PC7), and the genuine light (SE1's GPIO: the part
+  drives its `gpio` port, but rsemu has no LED class to hang on it and
+  wltemu does not read it out; on these unblessed units it stays red).
 - `tests/coldcard_mk4.rs` builds and runs both boards on a synthetic factory
   image in CI, checks that a plain release is refused, and checks a power
   cycle. With `WLTEMU_MK4_FACTORY_DFU=<factory.dfu>` it also runs the stock

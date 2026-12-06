@@ -26,7 +26,7 @@
   #     USB power (NOT_BATTERY high), the power button is never pressed, and a
   #     power-off request does nothing.
   #   * The second microSD slot (SD_MUX PC13): one card, on slot A.
-  #   * BL_ENABLE (PE3), the activity LEDs, NFC_ED (PD6), NFC_ACTIVE (PE4).
+  #   * BL_ENABLE (PE3), the activity LEDs, NFC_ACTIVE (PE4).
 
   # -- LCD: ST7789, 320x240 RGB565 in landscape (MADCTL 60h), on SPI1 (SCK
   # PA5, MOSI PA7), software CS PA4, D/C PA8, RESET PA6 (display.md). Its
@@ -136,6 +136,9 @@
   wire nfc.scl  -> gpiob.in6
   wire gpiob.p7 -> nfc.sda  { pull = "up" }
   wire nfc.sda  -> gpiob.in7
+  # NFC_ED (PD6 on the Q): the tag's open-drain GPO, active low, into the
+  # MCU with its internal pull-up, as on the Mk4.
+  wire nfc.gpo  -> gpiod.in6 { pull = "up" }
 
   # -- PSRAM: 8 MiB ESP-PSRAM64H on OCTOSPI1's port (storage.md).
   object psram "psram.qspi" {
