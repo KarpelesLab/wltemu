@@ -49,7 +49,9 @@ line):
 |                                                                                                                   ██████████▀▀ |
 ```
 
-Tests: `tests/onekey_boards.rs` (synthetic images in CI; real releases with
+Tests: `tests/onekey_boards.rs` (synthetic images in CI, a save/load round
+trip; real releases, which check the Classic application's first SE command
+and the 1S's walk to its co-processor, with
 `WLTEMU_ONEKEY_CLASSIC1S`, `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT`,
 `WLTEMU_ONEKEY_PRO` + `WLTEMU_ONEKEY_PRO_BOOT`).
 
@@ -150,7 +152,7 @@ onboarding (from a checkpoint at its language screen, one candidate per run):
 |---|---|---|
 | `ok` | PC2, internal pull-up | each press moves on a screen (language → … → the recovery words, one per press) |
 | `back` | PA1, no internal pull (an external pull-up [?]) | on the "Create new wallet / Import wallet" menu, goes back to the screen before |
-| `up`, `down` | not found | on that menu, nothing else moves the selection: not PC3, PC5, PA6, PA8, PA9, PC0, PC1, PC6-PC8, PC10, PC12 (pulled low one at a time). Left: PC11 (the firmware gives it a pull-down: an active-high switch [?]), PC13-PC15 |
+| `up`, `down` | not found | on that menu, nothing else moves the selection: not PC3, PC5, PA6, PA8, PA9, PC0, PC1, PC6-PC8, PC10, PC12 (pulled low one at a time). Left: PC11 (the firmware gives it a pull-down: an active-high switch [?]; one experiment with it tied to `vcc` stopped the flow after one `ok`, inconclusive), PC13-PC15 |
 
 PC2, PC3 and PC5 are the only inputs the firmware gives an internal pull-up.
 rsemu ignores a pull-up on an unwired pin (**rsemu#159**), so they read low:

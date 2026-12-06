@@ -13,7 +13,7 @@
 #![cfg(feature = "onekey")]
 
 use wltemu::wallet::onekey::OneKey;
-use wltemu::wallet::{InputEvent, Wallet, open};
+use wltemu::wallet::{InputEvent, Wallet, open, open_with};
 
 /// A Thumb `b .` (branch to itself).
 const SPIN: [u8; 2] = [0xfe, 0xe7];
@@ -128,6 +128,46 @@ fn a_stock_classic_bootloader_draws_its_first_screen() {
     let mut w = OneKey::open_with_bootloader("onekey-classic", &app, &boot).unwrap();
     w.run_for(1_500_000_000).unwrap();
     assert!(lit(&w) > 200, "the screen is still blank: {}", w.diag());
+}
+
+/// The stock Classic chain hands over to the application, which asks its SE
+/// (the `onekey.thd89` model) for its version first.
+#[test]
+fn a_stock_classic_application_talks_to_its_se() {
+    let (Some(app), Some(boot)) = (
+        std::env::var_os("WLTEMU_ONEKEY_CLASSIC"),
+        std::env::var_os("WLTEMU_ONEKEY_CLASSIC_BOOT"),
+    ) else {
+        return;
+    };
+    let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
+    // The Wallet path takes the updater too (a scenario's `bootloader`).
+    assert!(open_with("onekey-classic", &app, Some(&boot)).is_ok());
+    let mut w = OneKey::open_with_bootloader("onekey-classic", &app, &boot).unwrap();
+    w.run_for(8_000_000_000).unwrap();
+    let log = w.se_log();
+    assert!(
+        log.iter().any(|l| l.starts_with("W 10: 00 05 00 f7")),
+        "{log:?} {}",
+        w.diag()
+    );
+}
+
+/// The Classic 1S application walks its SE handshake on the model and then
+/// asks the co-processor for its version (whose answer is open).
+#[test]
+fn a_stock_classic1s_application_reaches_its_coprocessor() {
+    let Some(path) = std::env::var_os("WLTEMU_ONEKEY_CLASSIC1S") else {
+        return;
+    };
+    let mut w = OneKey::open("onekey-classic1s", &std::fs::read(path).unwrap()).unwrap();
+    w.run_for(8_000_000_000).unwrap();
+    let se = w.se_log();
+    assert!(
+        se.iter().any(|l| l.starts_with("W 10: 00 05 00 f5 00 06")),
+        "{se:?}"
+    );
+    assert!(w.ble_log().iter().any(|l| l == "06 01 01"), "{}", w.diag());
 }
 
 /// A stock Classic 1S release runs the bootloader it carries.

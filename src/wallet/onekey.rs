@@ -28,6 +28,10 @@
 //!   the RNG stand-in, since both read it without enabling it.
 //!
 //! Nothing is synthesised in flash: what is not programmed stays erased.
+//!
+//! **Parts modelled here** (protocol-level: their firmware is not run): the
+//! THD89 secure element on I2C1 ([`thd89`]) and the Bluetooth / power
+//! co-processor on USART2 ([`ble`]), on the Classic and the Classic 1S.
 
 pub mod ble;
 pub mod thd89;
