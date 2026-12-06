@@ -254,6 +254,9 @@ pub(crate) fn open(
         touch: Some(TOUCH),
         usb: Some("usbhs"),
         seed,
+        optiga: None,
+        invert: false,
+        buttons: false,
     })?;
     Ok(Box::new(ModelT { model, board, how }))
 }

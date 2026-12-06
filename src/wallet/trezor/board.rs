@@ -10,15 +10,19 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use rsemu::bus::i2c::{I2cSlave, buses as i2c_buses};
 use rsemu::core::Captured;
 use rsemu::core::clock::GlobalTime;
 use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::arm::v7m::ArmV7m;
 use rsemu::dev::ft6x06::{Panel, touch};
+use rsemu::dev::infineon::optiga::Optiga;
+use rsemu::dev::keypad::{DEFAULT_KEYPAD_PORT, Keys, keys};
 use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
+use super::tap;
 use crate::board::Edit;
 use crate::wallet::usb::{FRAME_NS, UsbHost};
 use crate::wallet::{EntropyCount, Frame};
@@ -46,6 +50,17 @@ pub(crate) struct Spec<'a> {
     /// The machine seed (rsemu's `seed` parameter of the MCU file: the
     /// TRNG's stream and the UID derive from it); `None` keeps the default.
     pub seed: Option<u64>,
+    /// The I²C bus the fragment's OPTIGA (`object optiga`) sits on: the part
+    /// is reached through [`super::tap`] (its trace, `WLTEMU_OPTIGA=1`, and
+    /// the rsemu#155 stop-gap).
+    pub optiga: Option<&'a str>,
+    /// STOP-GAP (rsemu#151, fixed upstream after 0.0.27): the panel is IPS
+    /// glass, normally black, so the `INVON` the firmware sends shows true
+    /// colours on the device; rsemu 0.0.27's ST7789 has no property for the
+    /// glass and complements them. `true` complements the capture back.
+    pub invert: bool,
+    /// Whether the fragment has a `keypad.matrix` on the default port.
+    pub buttons: bool,
 }
 
 /// A built board.
@@ -58,7 +73,10 @@ pub(crate) struct Board {
     generation: u64,
     meters: Vec<Option<Arc<EntropyMeter>>>,
     touch: Option<Arc<Panel>>,
+    keys: Option<Arc<Keys>>,
     usb: Option<UsbHost>,
+    /// STOP-GAP (rsemu#151): complement every captured pixel.
+    invert: bool,
 }
 
 impl core::fmt::Debug for Board {
@@ -78,8 +96,19 @@ impl Board {
         let entry = catalog::machine(spec.mcu).ok_or(Error::Unimplemented(
             "the MCU machine is not compiled into rsemu",
         ))?;
-        let source =
-            crate::board::compose_with(entry.source, spec.edits, spec.name, spec.fragment)?;
+        let tapped = spec.optiga;
+        #[cfg(feature = "std")]
+        let print = std::env::var_os("WLTEMU_OPTIGA").is_some();
+        #[cfg(not(feature = "std"))]
+        let print = false;
+        let fragment = match tapped {
+            Some(bus) => spec.fragment.replace(
+                &alloc::format!("\"infineon.optiga\" {{ bus = \"{bus}\""),
+                &alloc::format!("\"infineon.optiga\" {{ bus = \"{}\"", tap::INNER_BUS),
+            ),
+            None => String::from(spec.fragment),
+        };
+        let source = crate::board::compose_with(entry.source, spec.edits, spec.name, &fragment)?;
 
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
         let kept = Arc::clone(&cores);
@@ -91,6 +120,15 @@ impl Board {
             kept.push(&cpu);
             Ok(cpu)
         });
+        let optiga: Arc<Captured<dyn I2cSlave>> = Arc::new(Captured::new());
+        if tapped.is_some() {
+            let kept = Arc::clone(&optiga);
+            bindings.replace("infineon.optiga", move |props| {
+                let part = Arc::new(Optiga::new(props)?);
+                kept.push(&part.slave());
+                Ok(part)
+            });
+        }
         let mut options = BuildOptions::new()
             .with_classes(classes)
             .with_bindings(bindings);
@@ -104,11 +142,21 @@ impl Board {
             options.realize.media.insert(name, bytes);
         }
         capture::install(&mut options).map_err(rs)?;
+        if let Some(bus) = tapped {
+            i2c_buses::open(&options.realize.hosts, bus)
+                .and_then(|b| b.attach(Arc::new(tap::OptigaTap::new(optiga, print))))
+                .map_err(rs)?;
+        }
         let usb = match spec.usb {
             Some(name) => Some(UsbHost::new(
                 rsemu::bus::usb::buses::open(&options.realize.hosts, name, 1).map_err(rs)?,
             )),
             None => None,
+        };
+        let keys = if spec.buttons {
+            Some(keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?)
+        } else {
+            None
         };
         let touch = match spec.touch {
             Some(port) => Some(touch::open(&options.realize.hosts, port).map_err(rs)?),
@@ -137,7 +185,9 @@ impl Board {
             generation: 0,
             meters,
             touch,
+            keys,
             usb,
+            invert: spec.invert,
         };
         b.refresh();
         Ok(b)
@@ -149,6 +199,13 @@ impl Board {
         if now != self.seen {
             self.seen = now;
             self.panel.capture(&mut self.surface);
+            if self.invert {
+                for px in self.surface.pixels_mut().as_chunks_mut::<4>().0 {
+                    px[0] = !px[0];
+                    px[1] = !px[1];
+                    px[2] = !px[2];
+                }
+            }
             self.generation += 1;
         }
     }
@@ -243,6 +300,13 @@ impl Board {
     pub fn touch(&self, x: u16, y: u16, down: bool) {
         if let Some(p) = &self.touch {
             p.set(0, down, x, y);
+        }
+    }
+
+    /// Press or release the button the fragment's keypad names `name`.
+    pub fn press(&self, name: &str, down: bool) {
+        if let Some(k) = &self.keys {
+            k.press(name, down);
         }
     }
 

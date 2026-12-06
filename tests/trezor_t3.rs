@@ -73,8 +73,10 @@ fn the_safe_3_hands_over_to_the_firmware_secure() {
     let d = w.diag();
     assert!(d.contains("pc=0x0c050640"), "{d}");
     assert_eq!(w.boot(), &Boot::Direct);
-    // The stub's reset vector is in the Secure alias.
-    assert_eq!(w.peek32(0x0c00_0004), Some(0x0c00_0009));
+    // The stub (SECBOOTADD0) is past the secret area, in the Secure alias,
+    // and the secret area is erased, as the factory leaves it.
+    assert_eq!(w.peek32(0x0c00_4004), Some(0x0c00_4009));
+    assert_eq!(w.peek32(0x0c00_0030), Some(0xffff_ffff));
     let f = w.frame();
     assert_eq!((f.width, f.height), (128, 64));
 }
@@ -100,7 +102,7 @@ fn an_image_for_another_model_is_refused() {
 }
 
 /// What a published release gets to (docs/wallets/trezor.md): it runs, draws
-/// on the RNG and, on the Safe 5, puts something on the screen. Runs only
+/// on the RNG and puts something on the screen. Runs only
 /// when the model's `WLTEMU_<MODEL>_BIN` names one.
 fn a_release_runs(id: &str, env: &str, screen: bool) {
     let Some(path) = std::env::var_os(format!("WLTEMU_{env}_BIN")) else {
@@ -135,5 +137,5 @@ fn a_safe_5_release_runs() {
 
 #[test]
 fn a_safe_3_release_runs() {
-    a_release_runs("trezor-t3b1", "T3B1", false);
+    a_release_runs("trezor-t3b1", "T3B1", true);
 }

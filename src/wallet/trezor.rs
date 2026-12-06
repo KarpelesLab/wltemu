@@ -29,6 +29,7 @@ pub mod direct;
 pub mod t1;
 pub mod t2;
 pub mod t3;
+pub(crate) mod tap;
 
 pub(crate) fn open(
     model: &'static Model,

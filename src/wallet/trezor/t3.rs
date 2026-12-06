@@ -15,23 +15,34 @@
 //!   `0x0C010000` ([`BOOTLOADER_BASE`]), its vector table at the header's
 //!   length (+0x400): 125 (Safe 3, 2.1.18) and 174 (Safe 5, 2.1.16) pointers
 //!   land on string starts with that base, at most 6 with any other tried;
-//! * the boardloader is not published, so the first 64 KiB hold our stub
-//!   ([`direct`]), which enters the bootloader (or, with none given, the
-//!   firmware: direct boot, lower fidelity). It replays no hand-off table:
-//!   both the bootloaders and the firmware set up their clocks, pins, the
-//!   FSMC and the panel themselves (the same screens with and without one).
+//! * the first two 8 KiB sectors (`0x0C000000`–`0x0C003FFF`) are the
+//!   **secret area**, and stay erased, as a factory leaves them: the
+//!   bootloaders' flash-area table names it (sectors 0–1) and keep their
+//!   monotonic counters in it, a 16-byte block written per step at +0x30
+//!   (the bootloader's) and +0x430 (the firmware's), counted up to the first
+//!   erased block, anything written past that a failure (the
+//!   "version_check.c:29" screen when our stub sat there). A `TRZS` header
+//!   at +0 and a 32-byte key at +0x10, which the bootloader copies into
+//!   TAMP's backup registers (SAES's boot hardware key) when present, are
+//!   left to the bootloader to create;
+//! * the boardloader is not published, so the sectors from `0x0C004000` up to
+//!   the bootloader hold our stub ([`direct`]), with SECBOOTADD0 pointing at
+//!   it (an edit of the MCU file's `boot`). It enters the bootloader (or,
+//!   with none given, the firmware: direct boot, lower fidelity). It replays
+//!   no hand-off table: both the bootloaders and the firmware set up their
+//!   clocks, pins, the FSMC and the panel themselves.
 //!
 //! What a real boot chain does and this does not: verify signatures, set the
 //! option bytes, the watermarks and write protection, and whatever else the
-//! boardloader leaves in the TrustZone controllers and the secret areas.
+//! boardloader leaves in the TrustZone controllers.
 //!
 //! # How far it gets (rsemu 0.0.27)
 //!
-//! Not far; docs/wallets/trezor.md has the account. The Safe 5's bootloader
-//! hashes the firmware and stops on "version_check.c:29"; direct boot reaches
-//! the firmware's "Invalid bootloader header" screen; colours show inverted
-//! (the ST7789 model has no IPS glass polarity). The Safe 3's OLED is not
-//! wired to the U5 SPI rsemu now has, so it draws nothing.
+//! Both reach their lock screens on their stock bootloaders, with USB
+//! enumerated (docs/wallets/trezor.md has the account). Stop-gaps until the
+//! next rsemu release: the OPTIGA's HMAC authorization ([`super::tap`],
+//! rsemu#155), the CRS placed by the board files (rsemu#156) and the Safe
+//! 5's colours complemented back (IPS glass, rsemu#151).
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -40,7 +51,7 @@ use alloc::vec::Vec;
 use super::board::{Board, Spec};
 use super::boot;
 use super::direct;
-use crate::catalog::Model;
+use crate::catalog::{Input, Model};
 use crate::firmware::trezor::TrezorImage;
 use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 use crate::{Error, Result};
@@ -60,26 +71,49 @@ pub const FIRMWARE_BASE: u32 = 0x0c05_0000;
 pub const BOOTLOADER_BASE: u32 = 0x0c01_0000;
 /// The bootloader's room: up to the firmware.
 const BOOTLOADER_MAX: usize = (FIRMWARE_BASE - BOOTLOADER_BASE) as usize;
-/// The stub's room (the boardloader's 64 KiB).
-const STUB_MAX: usize = (BOOTLOADER_BASE - FLASH_BASE) as usize;
+/// The secret area: the first two 8 KiB sectors. The bootloaders keep their
+/// monotonic counters in it (16-byte blocks at +0x30 and +0x430, a block
+/// written per increment), so it must stay erased as the factory leaves it.
+const SECRET_SIZE: u32 = 0x4000;
+/// Where our boardloader stand-in goes, and where the core resets to
+/// (SECBOOTADD0): the sector after the secret area.
+const STUB_BASE: u32 = FLASH_BASE + SECRET_SIZE;
+/// The stub's room (up to the bootloader).
+const STUB_MAX: usize = (BOOTLOADER_BASE - STUB_BASE) as usize;
+
+/// SECBOOTADD0 at the stub, as the option bytes of a provisioned device
+/// point it at the boardloader.
+const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
+    find: "  param boot         = 0x0C000000",
+    replace: "  param boot         = 0x0C004000",
+    why: "SECBOOTADD0 at the boardloader, past the secret area",
+}];
 
 /// One of the two U5 models.
 struct Variant {
     tag: &'static [u8; 4],
     fragment: &'static str,
     touch: Option<&'static str>,
+    /// The I2C bus the OPTIGA sits on.
+    optiga: &'static str,
+    /// An IPS TFT whose colours rsemu 0.0.27 complements (rsemu#151).
+    ips: bool,
 }
 
 const T3B1: Variant = Variant {
     tag: b"T3B1",
     fragment: include_str!("../../../machines/trezor-t3b1.board"),
     touch: None,
+    optiga: "i2c1",
+    ips: false,
 };
 
 const T3T1: Variant = Variant {
     tag: b"T3T1",
     fragment: include_str!("../../../machines/trezor-t3t1.board"),
     touch: Some("touch"),
+    optiga: "i2c3",
+    ips: true,
 };
 
 fn variant(model: &Model) -> Result<&'static Variant> {
@@ -125,9 +159,9 @@ fn flash_image(bytes: &[u8], bootloader_image: Option<&[u8]>, vectors: u32) -> R
     if let Some(bl) = bootloader_image {
         boot::place(&mut flash, FLASH_BASE, BOOTLOADER_BASE, bl)?;
     }
-    let stub = direct::image(FLASH_BASE, vectors, &[]);
+    let stub = direct::image(STUB_BASE, vectors, &[]);
     debug_assert!(stub.len() <= STUB_MAX);
-    boot::place(&mut flash, FLASH_BASE, FLASH_BASE, &stub)?;
+    boot::place(&mut flash, FLASH_BASE, STUB_BASE, &stub)?;
     Ok(flash)
 }
 
@@ -166,13 +200,16 @@ fn build(
     let board = Board::build(Spec {
         name: model.id,
         mcu: MCU,
-        edits: &[],
+        edits: EDITS,
         fragment: v.fragment,
         media: vec![("firmware", flash)],
         entropy: ENTROPY,
         touch: v.touch,
         usb: Some("usb"),
         seed,
+        optiga: Some(v.optiga),
+        invert: v.ips,
+        buttons: v.touch.is_none(),
     })?;
     Ok(SafeU5 { model, board, how })
 }
@@ -225,8 +262,18 @@ impl Wallet for SafeU5 {
     }
 
     fn input(&mut self, ev: InputEvent) {
-        if let InputEvent::Touch { x, y, down } = ev {
-            self.board.touch(x, y, down);
+        match ev {
+            InputEvent::Touch { x, y, down } => self.board.touch(x, y, down),
+            InputEvent::Button { index, down } => {
+                let labels = self.model.input.iter().find_map(|i| match i {
+                    Input::Buttons(l) => Some(*l),
+                    _ => None,
+                });
+                if let Some(name) = labels.and_then(|l| l.get(usize::from(index))) {
+                    self.board.press(name, down);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -283,8 +330,14 @@ mod tests {
     #[test]
     fn the_stub_resets_into_the_secure_alias() {
         let flash = flash_image(&[0u8; 0x900], None, FIRMWARE_BASE + 0x800).unwrap();
-        assert_eq!(&flash[4..8], &0x0c00_0009u32.to_le_bytes());
-        assert_eq!(&flash[0x54..0x58], &0x0c05_0800u32.to_le_bytes());
+        let stub = (STUB_BASE - FLASH_BASE) as usize;
+        assert_eq!(&flash[stub + 4..stub + 8], &0x0c00_4009u32.to_le_bytes());
+        assert_eq!(
+            &flash[stub + 0x54..stub + 0x58],
+            &0x0c05_0800u32.to_le_bytes()
+        );
         assert_eq!(flash[0x5_0000], 0);
+        // The secret area is left erased, as the factory leaves it.
+        assert!(flash[..SECRET_SIZE as usize].iter().all(|&b| b == 0xff));
     }
 }
