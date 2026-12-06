@@ -137,6 +137,21 @@ impl CameraImage {
         })
     }
 
+    /// A QR code of `data` (byte mode, level M), black on white, centred in
+    /// a 640 × 480 picture, the VGA frame the wallets' sensors deliver.
+    /// `None` when it is too long for a QR code. What a scenario's `camera
+    /// qr`, the web UI and the server's `camera` call show.
+    pub fn qr(data: &[u8]) -> Option<CameraImage> {
+        const W: u32 = 640;
+        const H: u32 = 480;
+        let s = crate::drive::qr::encode(data, crate::drive::qr::Ecc::M)?;
+        Some(CameraImage {
+            width: W,
+            height: H,
+            pixels: crate::drive::qr::render(&s, W, H),
+        })
+    }
+
     /// rsemu's form of it, for a board's camera scene.
     #[cfg(any(feature = "krux", feature = "passport"))]
     pub(crate) fn into_rsemu(self) -> rsemu::dev::camera::Image {

@@ -106,7 +106,14 @@ fn a_release_boots() {
     let mut w = open_board("krux-m5stickv", &bytes).expect("board builds");
     let mut done = 0;
     while done < ms {
-        w.run_for(100_000_000).expect("runs");
+        // `WLTEMU_KRUX_STEP=<ns>`: run in slices that short (bring-up).
+        let step: u64 = std::env::var("WLTEMU_KRUX_STEP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100_000_000);
+        for _ in 0..100_000_000 / step {
+            w.run_for(step).expect("runs");
+        }
         done += 100;
         if std::env::var_os("WLTEMU_KRUX_TRACE").is_some() {
             eprintln!("{done:>6} ms {}", w.diag());

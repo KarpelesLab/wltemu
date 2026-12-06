@@ -501,6 +501,21 @@ impl Session {
                 self.reply(&id, Ok(format!("{g}")))?;
                 return self.push_frame(true);
             }
+            // `{"call":"camera","args":{"qr":"text"}}` holds a QR code of the
+            // text in front of the camera; no `qr` takes it away (wasm's
+            // `wltemu_camera_qr`, a scenario's `camera qr`).
+            "camera" => match self.wallet.as_mut() {
+                None => Err(String::from("no session")),
+                Some(w) => match args.get("qr").str() {
+                    Some(t) => match crate::wallet::CameraImage::qr(t.as_bytes()) {
+                        Some(img) => w.wallet_mut().camera(Some(img)),
+                        None => Err(crate::Error::BadImage("too long for a QR code")),
+                    },
+                    None => w.wallet_mut().camera(None),
+                }
+                .map(|()| String::from("null"))
+                .map_err(|e| format!("{e}")),
+            },
             "input" => {
                 if let (Some(w), Some(ev)) = (self.wallet.as_mut(), input(args)) {
                     w.wallet_mut().input(ev);

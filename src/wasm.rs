@@ -264,6 +264,38 @@ pub extern "C" fn wltemu_input(kind: u32, a: u32, b: u32, down: u32) {
     });
 }
 
+/// Hold a QR code of the `len` bytes at `ptr` in front of the session's
+/// camera (`len` 0: take it away). The reply is `null`, or the error as a
+/// JSON string (no camera on this board, too long for a QR code). The same
+/// as the server's `camera` call and a scenario's `camera qr`.
+///
+/// # Safety
+///
+/// `ptr` must point at `len` initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_camera_qr(ptr: *const u8, len: u32) -> u32 {
+    // SAFETY: the caller guarantees `len` readable bytes at `ptr`.
+    let text = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
+    let out = SESSION.with(|s| match s.borrow_mut().as_mut() {
+        Some(w) => match crate::wallet::CameraImage::qr(text) {
+            Some(img) => w
+                .wallet_mut()
+                .camera((!text.is_empty()).then_some(img))
+                .map_or_else(
+                    |e| {
+                        let mut o = String::new();
+                        crate::json::string(&mut o, &alloc::format!("{e}"));
+                        o
+                    },
+                    |()| String::from("null"),
+                ),
+            None => String::from("\"too long for a QR code\""),
+        },
+        None => String::from("\"no session\""),
+    });
+    reply(out)
+}
+
 /// The session's entropy counters as JSON
 /// (`[{"draws":..,"delivered":..,"internal":..}, ...]`), or `null`.
 #[unsafe(no_mangle)]

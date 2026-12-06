@@ -36,6 +36,7 @@ pub mod glyph;
 pub mod library;
 pub mod png;
 pub mod proto;
+pub mod qr;
 pub mod report;
 #[cfg(feature = "std")]
 pub mod runner;

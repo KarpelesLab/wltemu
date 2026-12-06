@@ -134,6 +134,13 @@ export class WasmBackend {
     else this.e.wltemu_input(2, ev.x, ev.y, d);
   }
 
+  /** Hold a QR code of `text` in front of the camera (`""`: take it away). */
+  cameraQr(text) {
+    if (!this.e.wltemu_camera_qr) throw new Error("this wltemu.wasm predates the camera; rebuild it");
+    const r = JSON.parse(this.#withBytes(enc.encode(text), (p, n) => this.#result(this.e.wltemu_camera_qr(p, n))));
+    if (r !== null) throw new Error(r);
+  }
+
   entropy() {
     return JSON.parse(this.#result(this.e.wltemu_entropy()));
   }
@@ -352,6 +359,8 @@ export class WsBackend {
   /** The last pushed frame. */
   frame() { return this.#frame; }
   input(ev) { this.#send("input", ev); }
+  /** Hold a QR code of `text` in front of the camera (`""`: take it away). */
+  cameraQr(text) { return this.#call("camera", text ? { qr: text } : {}); }
   entropy() { return this.#call("entropy"); }
   diag() { return this.#call("diag"); }
   /** As WasmBackend.saveState: the file arrives as a binary message before the answer. */

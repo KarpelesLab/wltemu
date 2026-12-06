@@ -146,6 +146,8 @@ pub enum Command {
     UsbExpect(Vec<u8>, u64),
     /// `card ...`: the microSD card (slot 0), see [`CardOp`].
     Card(CardOp),
+    /// `camera ...`: what the camera sees, see [`CameraOp`].
+    Camera(CameraOp),
     /// `bridge <spec>`: open a bridge (the front end's [`Host::bridge`]) and
     /// pump it from now on.
     Bridge(String),
@@ -286,6 +288,21 @@ pub enum Cond {
     /// `trezor received <Message>`: that message from the device is
     /// waiting to be taken (by `trezor expect`).
     TrezorReceived(String),
+}
+
+/// What a `camera` step puts in front of the lens ([`Wallet::camera`]).
+///
+/// [`Wallet::camera`]: crate::wallet::Wallet::camera
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CameraOp {
+    /// `camera qr <text...>`: a QR code of the text (byte mode, level M),
+    /// black on white, centred in a 640 × 480 picture ([`super::qr`]).
+    Qr(String),
+    /// `camera <file.png>`: a picture from a file ([`Host::load`]; a PNG
+    /// [`super::png::decode`] reads).
+    Picture(String),
+    /// `camera none`: nothing in front of the lens.
+    None,
 }
 
 /// What a `card` step does. Images and files are named as the front end
@@ -722,6 +739,12 @@ fn command(w: &[String]) -> Result<Command, String> {
                         .into(),
                 );
             }
+        }),
+        "camera" => Command::Camera(match w {
+            [_, q, text @ ..] if q == "qr" && !text.is_empty() => CameraOp::Qr(text.join(" ")),
+            [_, n] if n == "none" => CameraOp::None,
+            [_, f] if f != "qr" => CameraOp::Picture(f.clone()),
+            _ => return Err("camera qr <text> | camera <file.png> | camera none".into()),
         }),
         "bridge" => Command::Bridge(one("spec (udp:21324)")?),
         "env" => match w {
@@ -1658,6 +1681,13 @@ fn step(
             }
         }
         Command::Card(op) => card(d, op, host),
+        Command::Camera(op) => {
+            let op = match op {
+                CameraOp::Qr(t) => CameraOp::Qr(st.expand(t)),
+                other => other.clone(),
+            };
+            camera(d, &op, host)
+        }
         Command::Nth(name, list, text) => {
             let (list, text) = (st.expand(list), st.expand(text));
             if text.contains(super::glyph::UNKNOWN) {
@@ -2397,6 +2427,33 @@ fn trezor_step(
     }
 }
 
+/// A `camera` step.
+fn camera(d: &mut Driver, op: &CameraOp, host: &mut dyn Host) -> Result<(), DriveError> {
+    use crate::wallet::CameraImage;
+    let err = |e: &str| DriveError::Unsupported(format!("camera: {e}"));
+    let image = match op {
+        CameraOp::None => None,
+        CameraOp::Qr(text) => {
+            Some(CameraImage::qr(text.as_bytes()).ok_or_else(|| err("too long for a QR code"))?)
+        }
+        CameraOp::Picture(f) => {
+            let bytes = host.load(f).map_err(|e| err(&e))?;
+            let p = super::png::decode(&bytes).map_err(err)?;
+            let rgb = p
+                .rgba
+                .chunks(4)
+                .flat_map(|px| [px[0], px[1], px[2]])
+                .collect();
+            Some(CameraImage {
+                width: p.width,
+                height: p.height,
+                pixels: rgb,
+            })
+        }
+    };
+    d.wallet_mut().camera(image).map_err(DriveError::Wallet)
+}
+
 fn card_err(e: impl core::fmt::Display) -> DriveError {
     DriveError::Unsupported(format!("card: {e}"))
 }
@@ -2790,6 +2847,22 @@ mod tests {
         fn eject_card(&mut self, _: usize) -> crate::Result<Vec<u8>> {
             self.card.take().ok_or(crate::Error::Unimplemented("empty"))
         }
+    }
+
+    #[test]
+    fn camera_steps_parse() {
+        let s = parse("camera qr abandon  about\ncamera seed.png\ncamera none\n").unwrap();
+        assert_eq!(
+            s.steps[0].command,
+            Command::Camera(CameraOp::Qr("abandon about".into()))
+        );
+        assert_eq!(
+            s.steps[1].command,
+            Command::Camera(CameraOp::Picture("seed.png".into()))
+        );
+        assert_eq!(s.steps[2].command, Command::Camera(CameraOp::None));
+        assert!(parse("camera\n").is_err());
+        assert!(parse("camera qr\n").is_err());
     }
 
     #[test]

@@ -90,6 +90,7 @@ fn a_release_runs() {
             }
         }
     }
+    eprintln!("{}", String::from_utf8_lossy(w.uart_log()));
     eprintln!("{}", w.diag());
     if let Some(out) = std::env::var_os("WLTEMU_PASSPORT_PNG") {
         let f = w.frame();

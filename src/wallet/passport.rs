@@ -30,6 +30,7 @@ use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::arm::v7m::ArmV7m;
 use rsemu::dev::camera::scene::{self, Scene};
 use rsemu::dev::keypad::{DEFAULT_KEYPAD_PORT, Keys, keys};
+use rsemu::host::chardev::{CharPort, ports};
 use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
@@ -52,6 +53,13 @@ const FLASH_SIZE: usize = 2 << 20;
 const CAMERA: &str = "camera";
 /// The TRNGs: the MCU's RNG and the secure element.
 const ENTROPY: &[&str] = &["rng", "se"];
+
+/// The MCU file's UART ports (UART4 is the secure element's wire instead).
+const UART_PORTS: &[&str] = &[
+    "usart1", "usart2", "console", "uart5", "usart6", "uart7", "uart8", "lpuart1",
+];
+/// UART output kept for [`Passport::uart_log`], at most.
+const LOG_KEEP: usize = 8192;
 
 /// What the board changes inside the MCU file.
 const EDITS: &[Edit] = &[
@@ -82,11 +90,11 @@ const EDITS: &[Edit] = &[
         replace: "object i2c2 \"st.i2c-v2\" { clock = pclk1, link = \"transactional\", bus = \"i2c2\" }",
         why: "the keypad controller on I2C2",
     },
-    // The panel's select is a GPIO (PA15), so SPI1 drives real wires.
+    // The NOR's select is a GPIO (PE11), so SPI4 drives real wires.
     Edit {
-        find: "object spi1 \"stm32.spi-h7\" { clock = pclk2, link = \"transactional\", bus = spi1-bus }",
-        replace: "object spi1 \"stm32.spi-h7\" { clock = pclk2, link = \"wired\" }",
-        why: "the memory LCD on SPI1 with a GPIO chip select",
+        find: "object spi4 \"stm32.spi-h7\" { clock = pclk2, link = \"transactional\", bus = spi4-bus, fifo = 8 }",
+        replace: "object spi4 \"stm32.spi-h7\" { clock = pclk2, link = \"wired\", fifo = 8 }",
+        why: "the SPI NOR on SPI4 with a GPIO chip select",
     },
 ];
 
@@ -136,6 +144,8 @@ pub struct Passport {
     /// The two `keypad.matrix` ports (`keypad`, `keypad2`).
     keys: [Arc<Keys>; 2],
     scene: Arc<Scene>,
+    uarts: Vec<(&'static str, Arc<CharPort>)>,
+    log: Vec<u8>,
     meters: Vec<Option<Arc<EntropyMeter>>>,
 }
 
@@ -175,6 +185,13 @@ impl Passport {
             keys::open(&options.realize.hosts, "keypad2").map_err(rs)?,
         ];
         let scene = scene::open(&options.realize.hosts, CAMERA).map_err(rs)?;
+        let mut uarts = Vec::new();
+        for name in UART_PORTS {
+            uarts.push((
+                *name,
+                ports::open(&options.realize.hosts, name).map_err(rs)?,
+            ));
+        }
 
         let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
         let cpu = cores
@@ -199,6 +216,8 @@ impl Passport {
             generation: 0,
             keys,
             scene,
+            uarts,
+            log: Vec::new(),
             meters,
         };
         p.refresh();
@@ -212,6 +231,25 @@ impl Passport {
             self.panel.capture(&mut self.surface);
             self.generation += 1;
         }
+        for (name, port) in &self.uarts {
+            let out = port.drain();
+            if !out.is_empty() {
+                self.log
+                    .extend_from_slice(alloc::format!("[{name}] ").as_bytes());
+                self.log.extend_from_slice(&out);
+                if self.log.len() > LOG_KEEP {
+                    let cut = self.log.len() - LOG_KEEP;
+                    self.log.drain(..cut);
+                }
+            }
+        }
+    }
+
+    /// What the firmware sent on any UART lately (the last few KiB), each
+    /// burst tagged with its port. None is wired to anything on the board;
+    /// this is the debug pads' view.
+    pub fn uart_log(&self) -> &[u8] {
+        &self.log
     }
 
     /// A debugger's read of a word of the MCU's address space.

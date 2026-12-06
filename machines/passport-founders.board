@@ -24,15 +24,17 @@
   # SCLK PA5 (SPI1_SCK), SI PA7 (SPI1_MOSI), SCS PA15 (through two 0-ohm
   # links; the inverter footprint U19 is not fitted, so active high as the
   # panel wants it), EXTCOMIN PA8 (TIM1_CH1; EXTMODE is tied to +5V0, so
-  # VCOM follows that pin), DISP PE15. src/wallet/passport.rs puts SPI1 on the
-  # wired link so the GPIO select frames the panel's transfers.
+  # VCOM follows that pin), DISP PE15. Black-box: the firmware gives PA15 to
+  # SPI1 (AF) and lets the SPI drive it (CFG2 SSOE, SSIOP active high), MSB
+  # first, so the panel sits on SPI1's transactional bus, selected by the
+  # SPI's NSS, with its bit order flipped.
   object lcd "sharp.memlcd" {
-    model    = "ls018b7dh02"
-    extcomin = true
+    model     = "ls018b7dh02"
+    extcomin  = true
+    bus       = spi1-bus
+    cs        = 0
+    bit-order = "msb"
   }
-  wire spi1.sck   -> lcd.sck
-  wire spi1.mosi  -> lcd.mosi
-  wire gpioa.p15  -> lcd.scs
   wire gpioa.p8   -> lcd.extcomin
   wire gpioe.p15  -> lcd.disp
 
@@ -118,17 +120,20 @@
   wire gpioe.p7 -> cam.pwdn
 
   # -- SPI NOR: Macronix MX25V1635F (16 Mbit, BOM) on SPI4: NSS PE11, SCK
-  # PE12, MISO PE13, MOSI PE14; single lane (WP# and HOLD# pulled up). The
-  # select is taken to be the SPI's own NSS [?]. JEDEC ID C2 23 15 (the
-  # MX25V1635F data sheet).
+  # PE12, MISO PE13, MOSI PE14; single lane (WP# and HOLD# pulled up).
+  # Black-box: the firmware drives PE11 as a GPIO (SPI4 under SSM), so
+  # src/wallet/passport.rs puts SPI4 on the wired link and the GPIO selects
+  # the part. JEDEC ID C2 23 15 (the MX25V1635F data sheet).
   object nor "flash.spinor" {
     size         = 2M
-    bus          = spi4-bus
-    cs           = 0
     manufacturer = 0xc2
     type         = 0x23
     capacity     = 0x15
   }
+  wire spi4.sck  -> nor.sck
+  wire spi4.mosi -> nor.mosi
+  wire nor.miso  -> spi4.miso
+  wire gpioe.p11 -> nor.cs { pull = "up" }
 
   # -- microSD on SDMMC1 (D0-D3 PC8-PC11, CK PC12, CMD PD2); card detect on
   # PE3, 10 k pull-up, low with a card in [?].
