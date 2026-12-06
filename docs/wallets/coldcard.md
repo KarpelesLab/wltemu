@@ -319,8 +319,18 @@ rsemu 0.0.27, as of 2026-12-06:
   - the 10×6 keyboard matrix: rows PD8–PD12 and PD7, columns PB0, PB1, PB2,
     PB5, PB8, PB9, PB10, PD13–PD15. Keys are named by their base legend, in
     input.md's `kn = row*10 + col` order;
-  - straps: REV_D (PC3) low, as on rev D and later; NOT_BATTERY (PE7) high,
-    for USB power; PWR_BTN (PB12) released; G_BUSY (PE2) pulled down.
+  - straps: REV_D (PC3) low, as on rev D and later; PWR_BTN (PB12)
+    released; G_BUSY (PE2) pulled down;
+  - the power path: NOT_BATTERY (PE7) pulled up (external power) and a
+    switch to ground that pulls it low while external power is off
+    (`Wallet::external_power`, the `power usb off|on` step, the server's
+    `externalPower`, wasm's `wltemu_external_power`); plugged in at
+    power-on. The circuit behind the pin is not in the clean-room material
+    [?]; this is what the MCU sees of it;
+  - the battery: a fixed 3.3 V [?] on VIN_SENSE (PA1, ADC1_IN6, behind
+    power.md's /2 divider, so 1650 mV at the pin), VDDA 3.3 V, as an edit
+    of rsemu's `st.adc` (`adc1-mv`, `vdda-mv`; `Q1_EDITS`). No charge or
+    discharge.
 - Keys arrive as `InputEvent::Key`, with the shared codes: the Unicode
   scalar of a printable legend, or `0x110000` + n for the others. Each code
   is one physical key, and the firmware does its own SHIFT/SYMBOL. POWER is
@@ -364,12 +374,29 @@ rsemu 0.0.27, as of 2026-12-06:
   screens draw whole within a second, and the stock v1.5.3Q factory image
   goes from the replug to its factory self-test in about 10 s of virtual
   time. The self-test opens on **"Battery Test: Connect 3.3v reference
-  cells. Remove USB plug."** and waits: the battery and its sense lines
-  (NOT_BATTERY, VIN_SENSE, hw-reference power.md) are not modelled, so the
-  Q stops there. That is the next Q piece of work, before its scenarios.
+  cells. Remove USB plug."** and waits.
+- **The battery test, read black-box** (2026-12-06, rsemu master with
+  #154/#163/#164; the image's own behaviour, no source read): the test
+  arms EXTI7 on PE7 (both edges, `SYSCFG_EXTICR2` port E) and waits for
+  NOT_BATTERY to go low; `power usb off` does that. It then converts ADC1
+  **channel 6** (`SQR1.SQ1` = 6, `SMPR1` gains channel 6's sample time),
+  i.e. VIN_SENSE on PA1, as power.md says; before the test only channel 1
+  had been set up. The status bar's icon follows the level (red, empty, at
+  0 V; the low bucket at 3.3 V). At 0 V the test keeps waiting; at 4.5 V
+  (a fresh 3xAAA pack) it shows **"VIN Sense reads: 4.5 volts"** and keeps
+  waiting; at 3.2 V and 3.3 V it accepts the reading and moves on. So the
+  Q gets past its battery test with the cells at 3.3 V (the board's
+  default) and external power pulled.
+- **The next step fails: "FAIL / Test failed: missing"**, within 100 ms of
+  the battery reading, with or without a microSD card in. The likeliest
+  reading is the QR scanner, which is not modelled: qr.md §2 has the
+  firmware's scan give up with "Scanner missing!" when the module never
+  finished its setup [?]. A QR module model on USART2 (qr.md §3-§5) is the
+  next Q piece of work.
 - Not modelled: the QR scanner (USART2 is a bare port; the firmware's probe
-  is bounded, qr.md §2), the battery (VIN_SENSE ADC, TURN_OFF), the second
-  SD slot (SD_MUX), the backlight and the activity LEDs.
+  is bounded, qr.md §2), PWR_BTN and TURN_OFF, a battery that charges or
+  drains, the second SD slot (SD_MUX), the backlight and the activity
+  LEDs.
 - `tests/coldcard_q1.rs` builds and runs the board on a synthetic image in
   CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock factory flow to
   the replug and checks the second boot's screen and its colours.
@@ -450,8 +477,8 @@ host:
   short `ncry` is answered `err_buffer too small`.
 - **The whole desktop-wallet set, on the "abandon ... about" wallet**
   (`scenarios/coldcard-mk3/usb.wlt`; rsemu 0.0.27 plus the local #160 and
-  #165 probe fixes the other Mk3 scenarios need, 155 s of virtual time,
-  about 6 min of host time). Each result is checked by wltemu's own
+  #165 probe fixes the other Mk3 scenarios need, 161 s of virtual time,
+  about 3 min of host time, 2026-12-06). Each result is checked by wltemu's own
   Bitcoin code, not the device's:
   1. `mypb` gives fingerprint `73c5da0a` and the master xpub the words
      derive; `mitm` returns 65 bytes (recovery header, r, s) that verify
@@ -477,10 +504,40 @@ host:
   every poll, so the session polls every 250 ms; a press that lands before
   a story listens is lost, as with the keypad scenarios, so the scenario
   presses again when the screen has not moved.
-- Not exercised yet: `back`/`bkok` (backup over USB), `p2sh`/`enrl`
-  (multisig), `hsms` (HSM; Mk4 and later), `stxn` with `finalize`, and the
-  v3 link. ckcc's own CLI through `--bridge ckcc` is a separate path, not
-  run here (no host tools).
+- **`stxn` with FINALIZE** (flag 1, `usb.wlt` step 6b): the same review
+  and OK, and the download is the final transaction itself, which `btc tx`
+  verifies input by input and whose outputs are the PSBT's.
+- **Backup over USB** (`scenarios/coldcard-mk3/usb-backup.wlt`, same
+  rsemu): `back` answers `okay` and the device shows "Record this (12
+  word) backup file password:", the words one to a line with the entropy
+  art beside them, then "double check your notes. There will be a test!";
+  the quiz asks four of the twelve ("Word 12 is?", "Word 10 is?", ...),
+  then "Encrypting..."; `bkok` answers `okay` until then and `strx` after
+  (1686 bytes on the bare restored wallet). **The file is in staging
+  region 0** (`dwld` file number 0): region 1, where a signed PSBT is,
+  holds other bytes whose digest is not `strx`'s. The archive is 7-Zip
+  0.3, one folder, the AES coder alone (no Copy coder) with a 16-byte salt
+  and IV and 2^13 key-derivation rounds, and a plain header with one
+  property 7zFormat.txt does not list after the folder (`01 00`, skipped as
+  7-Zip's own reader skips it). Its one file (`<word><number>.txt`)
+  decrypts under the words as read off the screen joined by single spaces,
+  passes its CRC, and is the text backup ("# Coldcard backup file! DO NOT
+  CHANGE.", `mnemonic = "..."`, `xprv`, `xpub`, the firmware version and
+  the settings). The password differs from run to run of different
+  scenarios (it comes from the TRNG at the time of the backup), so it is
+  read, never pinned.
+- **Multisig over USB** (`scenarios/coldcard-mk3/usb-multisig.wlt`): `msck
+  2 3 xor` answers `int1 0`; one `upld` of the 484-byte setup file and
+  `enrl` answer `okay`, and the device shows "Create new multisig wallet?
+  / Wallet Name: wltemu 2of3"; OK, and `msck` answers `int1 1`. `p2sh`
+  (format `0x0e`, 2 of 3, the 105-byte witness script, three 7-word
+  fingerprint+path entries in script order) shows the address on the OLED
+  and returns `bc1qm43n7nne...r6twa`, the address wltemu derives from the
+  three xpubs (`drive::btc::multisig`).
+- Not exercised yet: `rest` (restore a backup over USB), signing a
+  multisig PSBT, `hsms` (HSM; Mk4 and later), and the v3 link. ckcc's own
+  CLI through `--bridge ckcc` is a separate path, not run here (no host
+  tools).
 
 ### Checked against CatCard Mk3
 

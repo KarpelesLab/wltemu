@@ -25,6 +25,7 @@ font    coldcard-mk3.glyphs
 include factory.inc
 include pin.inc
 include restore-abandon.inc
+checkpoint mk3-abandon
 
 # Passphrase (second item), its story, then the Passphrase Menu.
 run     500ms

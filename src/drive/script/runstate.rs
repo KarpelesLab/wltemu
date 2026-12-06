@@ -408,7 +408,8 @@ pub(super) fn key(s: &Scenario, upto: usize, d: &Driver, from: Option<u128>) -> 
 }
 
 /// Whether a step reaches outside the machine, so what follows it is not
-/// decided by the steps alone (a prefix through it is not kept).
+/// decided by the steps alone (a prefix through it is not kept). A blank
+/// card (`card insert blank`) is made by wltemu, not read, so it does not.
 pub(super) fn external(c: &Command) -> bool {
     use super::{CameraOp, CardOp};
     matches!(
@@ -423,9 +424,9 @@ pub(super) fn external(c: &Command) -> bool {
             | Command::HostExit(..)
             | Command::HostOutput(..)
             | Command::Rpc(_)
-            | Command::Card(CardOp::Insert(_) | CardOp::Put(..))
+            | Command::Card(CardOp::Put(..))
             | Command::Camera(CameraOp::Picture(_))
-    )
+    ) || matches!(c, Command::Card(CardOp::Insert(f)) if f != "blank")
 }
 
 /// The steps a matrix may share between scenarios: the FNV-1a 128 of the

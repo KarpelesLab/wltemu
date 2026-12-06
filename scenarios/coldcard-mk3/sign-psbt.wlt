@@ -26,6 +26,7 @@ font    coldcard-mk3.glyphs
 include factory.inc
 include pin.inc
 include restore-abandon.inc
+checkpoint mk3-abandon
 
 # A card with the PSBT on it (card out, file on, card in), then Ready To
 # Sign, the first item: the unit finds the one PSBT and shows it.

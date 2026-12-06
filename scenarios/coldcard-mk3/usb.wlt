@@ -14,10 +14,17 @@
 #  6. unsigned.psbt uploaded, reviewed and approved on the device, the
 #     signed PSBT downloaded (`upld`/`stxn`/`stok`/`dwld`), finalized and
 #     checked here: its input verifies against the output it spends;
+#     then again with FINALIZE, and the device returns the final
+#     transaction, checked the same way;
 #  7. the passphrase "TREZOR" applied (`pass`/`pwok`) after an OK on the
 #     device; the new master xpub is the one the words and it derive.
 #
-#   wltemu script scenarios/coldcard-mk3/usb.wlt --out /tmp/mk3-usb
+#   wltemu script scenarios/coldcard-mk3/usb.wlt --out /tmp/mk3-usb \
+#       [--prefix-state ~/.cache/wltemu/prefix]
+#
+# With a prefix cache the factory flow, the PIN and the restore run once
+# (`checkpoint mk3-abandon`, shared by every scenario here) and later runs
+# resume there (docs/automation.md, "Prefix states").
 #
 # Needs rsemu#160, #162 (stop-gap in wltemu) and #165: README.md.
 
@@ -28,6 +35,7 @@ font    coldcard-mk3.glyphs
 include factory.inc
 include pin.inc
 include restore-abandon.inc
+checkpoint mk3-abandon
 
 env     WORDS "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
@@ -106,6 +114,25 @@ ckcc    expect psbt within 120s
 capture SIGNED ckcc psbt:base64
 btc     psbt "$SIGNED" spends bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu 100000 pays bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 60000 bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el 39000
 png     usb-signed.png
+
+# 6b. The same PSBT with `stxn`'s FINALIZE flag (§3.3): approved the same
+# way, and what comes back is the final transaction itself, not a PSBT.
+ckcc    sign-psbt unsigned.psbt finalize
+wait    region 0 0 122 17 ~ "TO SEND?"          within 60s
+settle  500ms within 10s
+expect  region 0 20 122 13 ~ "0.00060000 BTC"
+repeat  3
+  press ok
+  repeat 25
+    run 100ms
+    break if not region 0 0 122 17 ~ "TO SEND?"
+  end
+  break if not region 0 0 122 17 ~ "TO SEND?"
+end
+ckcc    expect tx within 120s
+capture FINALTX ckcc tx
+btc     tx "$FINALTX" spends bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu 100000 pays bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 60000 bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el 39000
+png     usb-finalized.png
 
 # 7. A passphrase, applied over USB once the device's OK is given.
 mark

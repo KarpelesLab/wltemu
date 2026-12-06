@@ -20,6 +20,7 @@ font    coldcard-mk3.glyphs
 include factory.inc
 include pin.inc
 include restore-abandon.inc
+checkpoint mk3-abandon
 png     restore-main-menu.png
 
 # Advanced (fifth) -> View Identity (first).

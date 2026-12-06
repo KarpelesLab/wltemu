@@ -26,6 +26,13 @@ struct Device {
     seen: Vec<String>,
     msg_pending: bool,
     psbt_pending: bool,
+    backup_pending: bool,
+    /// The backup file, staged in region 0 as on the Mk3.
+    backup: Vec<u8>,
+    /// Enrolled multisig setup files.
+    enrolled: Vec<Vec<u8>>,
+    /// The last `p2sh` arguments.
+    p2sh: Vec<u8>,
 }
 
 impl Device {
@@ -104,7 +111,36 @@ impl Device {
                 o.extend_from_slice(m.neuter().encode(XPUB).as_bytes());
                 o
             }
-            b"stok" | b"smok" | b"pwok" if self.waits > 0 => {
+            b"back" => {
+                self.backup = (0..1500u32).map(|i| (i * 7) as u8).collect();
+                self.backup_pending = true;
+                self.waits = 2;
+                b"okay".to_vec()
+            }
+            b"bkok" if self.waits == 0 && self.backup_pending => {
+                let mut o = b"strx".to_vec();
+                o.extend_from_slice(&(self.backup.len() as u32).to_le_bytes());
+                o.extend_from_slice(&sha256(&self.backup));
+                o
+            }
+            b"enrl" => {
+                assert_eq!(int(0), self.staged.len());
+                if args[4..36] != sha256(&self.staged) {
+                    return b"err_Checksum".to_vec();
+                }
+                self.enrolled.push(core::mem::take(&mut self.staged));
+                b"okay".to_vec()
+            }
+            b"msck" => {
+                let mut o = b"int1".to_vec();
+                o.extend_from_slice(&(self.enrolled.len() as u32).min(1).to_le_bytes());
+                o
+            }
+            b"p2sh" => {
+                self.p2sh = args.to_vec();
+                b"ascibc1qmultisig".to_vec()
+            }
+            b"stok" | b"smok" | b"pwok" | b"bkok" if self.waits > 0 => {
                 self.waits -= 1;
                 b"okay".to_vec()
             }
@@ -122,10 +158,14 @@ impl Device {
                 o
             }
             b"dwld" => {
-                assert_eq!(int(8), 1);
                 let (at, n) = (int(0), int(4));
+                let file = if int(8) == 0 {
+                    &self.backup
+                } else {
+                    &self.result
+                };
                 let mut o = b"biny".to_vec();
-                o.extend_from_slice(&self.result[at..at + n]);
+                o.extend_from_slice(&file[at..at + n]);
                 o
             }
             b"refu" => b"refu".to_vec(),
@@ -316,4 +356,56 @@ fn a_passphrase_is_applied_and_its_xpub_returned() {
         d.seen
             .ends_with(&["pass".into(), "pwok".into(), "pwok".into()])
     );
+}
+
+#[test]
+fn a_backup_is_polled_and_downloaded_from_region_0() {
+    let (mut s, mut d) = (Session::new(), Device::default());
+    s.queue(Op::Backup);
+    assert_eq!(run(&mut s, &mut d, 5).name, "error", "needs the link");
+    s.queue(Op::Encrypt(1));
+    run(&mut s, &mut d, 10);
+    s.queue(Op::Backup);
+    let o = run(&mut s, &mut d, 2000);
+    assert_eq!(o.name, "backup", "{:#?}", s.log);
+    assert_eq!(field(&o, "backup"), &Value::Bytes(d.backup.clone()));
+    assert_eq!(d.seen.iter().filter(|x| *x == "bkok").count(), 3);
+    assert_eq!(d.seen.iter().filter(|x| *x == "dwld").count(), 2);
+}
+
+#[test]
+fn a_multisig_wallet_is_enrolled_and_its_address_asked_for() {
+    use crate::drive::btc::multisig::Multisig;
+    let text = include_str!("../../../scenarios/coldcard-mk3/multisig.txt");
+    let ms = Multisig::parse(text).unwrap();
+    let (mut s, mut d) = (Session::new(), Device::default());
+    s.queue(Op::Enroll(text.as_bytes().to_vec()));
+    let o = run(&mut s, &mut d, 100);
+    assert_eq!(o.name, "okay", "{:#?}", s.log);
+    assert_eq!(d.enrolled, [text.as_bytes().to_vec()]);
+    s.queue(Op::P2sh(p2sh_args(&ms, &[0, 0]).unwrap()));
+    let o = run(&mut s, &mut d, 100);
+    assert_eq!(o.name, "addr");
+    assert_eq!(field(&o, "address").text(), "bc1qmultisig");
+    // `<IBBH`: P2WSH (0x0e), 2 of 3, the 105-byte witness script, then per
+    // key (in script order) 7 words: the fingerprint and m/48'/0'/0'/2'/0/0.
+    let a = &d.p2sh;
+    assert_eq!(&a[..8], &[0x0e, 0, 0, 0, 2, 3, 105, 0]);
+    let (script, order) = ms.script(&[0, 0]).unwrap();
+    assert_eq!(&a[8..113], &script[..]);
+    let mut at = 113;
+    for i in order {
+        assert_eq!(a[at], 7);
+        assert_eq!(&a[at + 1..at + 5], &ms.keys[i].xfp);
+        let path: Vec<u32> = a[at + 5..at + 29]
+            .chunks(4)
+            .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        assert_eq!(
+            path,
+            [0x8000_0030, 0x8000_0000, 0x8000_0000, 0x8000_0002, 0, 0]
+        );
+        at += 29;
+    }
+    assert_eq!(at, a.len());
 }

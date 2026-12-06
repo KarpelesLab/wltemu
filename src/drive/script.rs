@@ -132,6 +132,9 @@ pub enum Command {
     /// `power cycle`: cut and restore power ([`crate::wallet::Wallet::power_cycle`]):
     /// what a person does when the device asks to be unplugged.
     PowerCycle,
+    /// `power usb off|on`: pull or plug external power on a board that can
+    /// run from its battery ([`crate::wallet::Wallet::external_power`]).
+    ExternalPower(bool),
     /// `qr <text>`: hold a code up to the QR scanner
     /// ([`crate::wallet::Wallet::show_code`]); the rest of the line, verbatim.
     Qr(String),
@@ -296,6 +299,26 @@ pub enum CkccStep {
     Mitm,
     /// `ckcc passphrase TEXT`: `pass`, then `pwok` polled.
     Passphrase(String),
+    /// `ckcc backup`: `back`, `bkok` polled, the file downloaded.
+    Backup,
+    /// `ckcc enroll FILE`: a multisig setup file uploaded and `enrl`.
+    Enroll(String),
+    /// `ckcc multisig-addr FILE SUBPATH`: `p2sh` for the address of that
+    /// setup file's wallet at SUBPATH (`0/0`).
+    MultisigAddr(String, String),
+    /// `ckcc msck FILE`: `msck` with that setup file's M, N and
+    /// fingerprints.
+    Msck(String),
+    /// `ckcc backup-check WORDS [contains TEXT]`: the backup the last
+    /// `ckcc expect backup` took is a 7-Zip archive (signature, header
+    /// CRCs), encrypted with AES-256 under WORDS (the password the device
+    /// showed, words joined by single spaces), whose files decrypt and pass
+    /// their CRCs; with `contains`, one of them contains TEXT.
+    BackupCheck(String, Option<String>),
+    /// `ckcc save FIELD FILE`: write a bytes field of the last outcome
+    /// `ckcc expect` took (`backup`, `psbt`, `tx`) to FILE in the output
+    /// directory.
+    Save(String, String),
 }
 
 /// How `capture` keeps the text it read.
@@ -695,7 +718,10 @@ fn command(w: &[String]) -> Result<Command, String> {
         },
         "power" => match w.get(1).map(String::as_str) {
             Some("cycle") if w.len() == 2 => Command::PowerCycle,
-            _ => return Err("power cycle".into()),
+            Some("usb") if w.len() == 3 && (w[2] == "on" || w[2] == "off") => {
+                Command::ExternalPower(w[2] == "on")
+            }
+            _ => return Err("power cycle | power usb off|on".into()),
         },
         "nfc" => match w.get(1).map(String::as_str) {
             Some("tap") if w.len() == 2 => Command::NfcTap(None),
@@ -1810,6 +1836,10 @@ fn step(
             Ok(())
         }
         Command::PowerCycle => d.wallet_mut().power_cycle().map_err(DriveError::Wallet),
+        Command::ExternalPower(on) => d
+            .wallet_mut()
+            .external_power(*on)
+            .map_err(DriveError::Wallet),
         Command::Qr(text) => d
             .wallet_mut()
             .show_code(text.as_bytes())
@@ -2172,6 +2202,23 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
                 .map_err(|e| check_failed(what.clone(), e))?;
             format!("btc: {fp} is the mnemonic's master key fingerprint")
         }
+        ("multisig-address", [file, sub, addr]) => {
+            let raw = host.load(file).map_err(|e| check_failed(what.clone(), e))?;
+            let ms = btc::multisig::Multisig::parse(&String::from_utf8_lossy(&raw))
+                .map_err(|e| check_failed(what.clone(), e))?;
+            let got = btc::multisig::subpath(sub)
+                .and_then(|s| ms.address(&s, Network::Main))
+                .map_err(|e| check_failed(what.clone(), e))?;
+            if got != *addr {
+                return Err(check_failed(what, format!("the wallet's address is {got}")));
+            }
+            format!(
+                "btc: {addr} is the {}-of-{} {} wallet's at {sub}",
+                ms.m,
+                ms.n(),
+                ms.format.name()
+            )
+        }
         ("xpub", [words, path, xpub, ..]) => {
             btc::check_xpub(words, &opt("passphrase"), path, xpub)
                 .map_err(|e| check_failed(what.clone(), e))?;
@@ -2406,7 +2453,7 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
 
 /// Parse a `ckcc` step.
 fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
-    let usage = "ckcc start [v1|v2|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm|passphrase TEXT";
+    let usage = "ckcc start [v1|v2|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm|passphrase TEXT|backup|enroll FILE|multisig-addr FILE SUBPATH|msck FILE|save FIELD FILE|backup-check WORDS [contains TEXT]";
     Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
         (Some("start"), []) => CkccStep::Start(Some(1)),
         (Some("start"), [v]) => CkccStep::Start(match v.as_str() {
@@ -2439,6 +2486,15 @@ fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
         (Some("sign-psbt"), [f, x]) if x == "finalize" => CkccStep::SignPsbt(f.clone(), true),
         (Some("mitm"), []) => CkccStep::Mitm,
         (Some("passphrase"), [p]) => CkccStep::Passphrase(p.clone()),
+        (Some("backup"), []) => CkccStep::Backup,
+        (Some("enroll"), [f]) => CkccStep::Enroll(f.clone()),
+        (Some("multisig-addr"), [f, sub]) => CkccStep::MultisigAddr(f.clone(), sub.clone()),
+        (Some("msck"), [f]) => CkccStep::Msck(f.clone()),
+        (Some("save"), [field, f]) => CkccStep::Save(field.clone(), f.clone()),
+        (Some("backup-check"), [words]) => CkccStep::BackupCheck(words.clone(), None),
+        (Some("backup-check"), [words, c, text @ ..]) if c == "contains" && !text.is_empty() => {
+            CkccStep::BackupCheck(words.clone(), Some(text.join(" ")))
+        }
         _ => return Err(usage.into()),
     })
 }
@@ -2554,6 +2610,98 @@ fn ckcc_step(
         }
         CkccStep::Mitm => Op::Mitm,
         CkccStep::Passphrase(p) => Op::Passphrase(st.expand(p)),
+        CkccStep::Backup => Op::Backup,
+        CkccStep::Enroll(file) => Op::Enroll(
+            host.load(&st.expand(file))
+                .map_err(|e| bad("a multisig setup file", e))?,
+        ),
+        CkccStep::MultisigAddr(file, _) | CkccStep::Msck(file) => {
+            let raw = host
+                .load(&st.expand(file))
+                .map_err(|e| bad("a multisig setup file", e))?;
+            let ms = super::btc::multisig::Multisig::parse(&String::from_utf8_lossy(&raw))
+                .map_err(|e| bad("a multisig setup file", format!("{e}")))?;
+            if let CkccStep::Msck(_) = c {
+                let mut r = b"msck".to_vec();
+                for v in [ms.m as u32, ms.n() as u32, ms.xfp_xor()] {
+                    r.extend_from_slice(&v.to_le_bytes());
+                }
+                Op::Raw(r)
+            } else if let CkccStep::MultisigAddr(_, sub) = c {
+                let sub = super::btc::multisig::subpath(&st.expand(sub))
+                    .map_err(|e| bad("a subpath (0/0)", format!("{e}")))?;
+                Op::P2sh(
+                    super::ckcc::p2sh_args(&ms, &sub)
+                        .map_err(|e| bad("a multisig address", format!("{e}")))?,
+                )
+            } else {
+                unreachable!()
+            }
+        }
+        CkccStep::BackupCheck(words, text) => {
+            use super::ckcc::backup;
+            let what = "ckcc backup-check";
+            let Some(super::proto::Value::Bytes(data)) = super::proto::get(&st.ckcc_last, "backup")
+            else {
+                return Err(bad(what, "no backup (`ckcc expect backup` first)".into()));
+            };
+            let password = st
+                .expand(words)
+                .split_whitespace()
+                .map(str::to_lowercase)
+                .collect::<Vec<_>>()
+                .join(" ");
+            let shape = backup::structure(data).map_err(|e| bad(what, e))?;
+            if !shape.coders.iter().any(|c| c.name() == "AES-256") {
+                return Err(bad(what, "the archive is not encrypted".into()));
+            }
+            let a = backup::open(data, &password).map_err(|e| bad(what, e))?;
+            let coders: Vec<String> = shape.coders.iter().map(|c| c.name()).collect();
+            host.log(&format!(
+                "ckcc: backup: 7-Zip {}.{}, {} (2^{} key rounds), {}",
+                shape.version.0,
+                shape.version.1,
+                coders.join(" + "),
+                shape.cycles_power.unwrap_or(0),
+                a.files
+                    .iter()
+                    .map(|(n, b)| format!("{n} ({} bytes)", b.len()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+            if let Some(t) = text.as_ref().map(|t| st.expand(t)) {
+                let found = a
+                    .files
+                    .iter()
+                    .any(|(_, b)| b.windows(t.len()).any(|w| w == t.as_bytes()));
+                if !found {
+                    return Err(bad(
+                        &format!("{what}: a file containing {t:?}"),
+                        "none".into(),
+                    ));
+                }
+            }
+            return Ok(());
+        }
+        CkccStep::Save(field, file) => {
+            let bytes = match super::proto::get(&st.ckcc_last, field) {
+                Some(super::proto::Value::Bytes(b)) => b.clone(),
+                Some(v) => v.text().into_bytes(),
+                None => {
+                    return Err(bad(
+                        &format!("ckcc field {field}"),
+                        super::proto::Value::Msg(st.ckcc_last.clone()).text(),
+                    ));
+                }
+            };
+            host.save(&st.expand(file), &bytes)
+                .map_err(|e| bad("ckcc save", e))?;
+            host.log(&format!(
+                "ckcc: {field} ({} bytes) saved as {file}",
+                bytes.len()
+            ));
+            return Ok(());
+        }
     };
     d.attachment_mut::<Session>()
         .ok_or_else(|| bad("a ckcc session (`ckcc start` first)", "none".into()))?
@@ -3441,6 +3589,31 @@ mod tests {
         ));
         assert!(parse("ckcc start v9").is_err());
         assert!(parse("ckcc send toolong").is_err());
+        let s = parse(
+            "ckcc backup\n\
+             ckcc backup-check \"a b c\" contains x y\n\
+             ckcc enroll ms.txt\n\
+             ckcc msck ms.txt\n\
+             ckcc multisig-addr ms.txt 0/0\n\
+             ckcc save backup b.7z\n\
+             power usb off\n",
+        )
+        .unwrap();
+        let c = |i: usize| match &s.steps[i].command {
+            Command::Ckcc(c) => c.clone(),
+            o => panic!("{o:?}"),
+        };
+        assert_eq!(c(0), CkccStep::Backup);
+        assert_eq!(
+            c(1),
+            CkccStep::BackupCheck("a b c".into(), Some("x y".into()))
+        );
+        assert_eq!(c(2), CkccStep::Enroll("ms.txt".into()));
+        assert_eq!(c(3), CkccStep::Msck("ms.txt".into()));
+        assert_eq!(c(4), CkccStep::MultisigAddr("ms.txt".into(), "0/0".into()));
+        assert_eq!(c(5), CkccStep::Save("backup".into(), "b.7z".into()));
+        assert_eq!(s.steps[6].command, Command::ExternalPower(false));
+        assert!(parse("power usb maybe").is_err());
     }
 
     #[test]

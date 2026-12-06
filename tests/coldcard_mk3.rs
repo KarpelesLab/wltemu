@@ -131,8 +131,8 @@ fn a_stock_mk3_bootloader_provisions_se1_and_hands_over() {
     let img = std::fs::read(path).unwrap();
     let mut w = open("coldcard-mk3", &img).unwrap();
     let mut replugged = false;
-    // Provisioning takes about 3 s of virtual time, the second boot's verify
-    // about 5 s more.
+    // Provisioning takes about 5.7 s of virtual time (rsemu 0.0.27), the
+    // second boot's verify about 5 s more.
     for _ in 0..120 {
         w.run_for(100_000_000).unwrap();
         let d = w.diag();
@@ -235,4 +235,64 @@ fn a_stock_mk3_speaks_ckcc_over_an_encrypted_link() {
     assert_eq!(text(&o, "text"), "BTC");
     let enc = d.attachment::<Session>().unwrap().history.len();
     assert!(enc >= 8, "{enc} messages");
+}
+
+/// `scenarios/coldcard-mk3/multisig.txt`, the 2-of-3 P2WSH wallet
+/// `usb-multisig.wlt` enrols over USB, is what `wltemu::drive::btc::multisig`
+/// writes for three BIP-39 test-vector wallets at BIP-48's P2WSH account path
+/// m/48'/0'/0'/2': "abandon ... about" (the device's, 73C5DA0A), "legal
+/// winner ... yellow" and "letter advice ... above". Its first receive
+/// address (0/0) is derived here from the xpubs alone and pinned: the
+/// scenario expects the device to show it. `WLTEMU_WRITE_FIXTURES=1`
+/// rewrites the file.
+#[cfg(feature = "btc")]
+#[test]
+fn the_multisig_fixture_is_the_generated_wallet() {
+    use wltemu::drive::btc::{self, Network, multisig};
+    let words = [
+        "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        "legal winner thank year wave sausage worth useful legal winner thank yellow",
+        "letter advice cage absurd amount doctor acoustic avoid letter advice cage above",
+    ];
+    let path = "m/48h/0h/0h/2h";
+    let keys = words
+        .iter()
+        .map(|w| {
+            let master =
+                btc::outscript::bip32::ExtendedPrivKey::from_seed(&btc::seed(w, "").unwrap())
+                    .unwrap();
+            let xpub = btc::derive_key(w, "", path).unwrap().neuter();
+            multisig::Cosigner {
+                xfp: master.fingerprint(),
+                path: multisig::subpath(&path.replace("m/", "")).unwrap(),
+                text: xpub.encode(btc::outscript::bip32::XPUB),
+                xpub,
+            }
+        })
+        .collect();
+    let ms = multisig::Multisig {
+        name: "wltemu 2of3".into(),
+        m: 2,
+        keys,
+        format: multisig::Format::P2wsh,
+    };
+    let text = ms.to_text();
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/scenarios/coldcard-mk3/multisig.txt"
+    );
+    if std::env::var_os("WLTEMU_WRITE_FIXTURES").is_some() {
+        std::fs::write(file, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(file).unwrap(), text);
+    // Read back as the scenario reads it.
+    let back = multisig::Multisig::parse(&text).unwrap();
+    assert_eq!(back.keys[0].xfp, [0x73, 0xc5, 0xda, 0x0a]);
+    assert_eq!(back.xfp_xor(), ms.xfp_xor());
+    let addr = back.address(&[0, 0], Network::Main).unwrap();
+    println!("0/0: {addr}");
+    assert_eq!(
+        addr,
+        "bc1qm43n7nnev58aj3nrznz2xscgv98t7gxycq5pmp20a5vzfp5t0q2s7r6twa"
+    );
 }

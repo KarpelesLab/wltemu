@@ -394,6 +394,7 @@ png     after-pin.png
 | `show` | log the screen's hash and text |
 | `diag` | log the wallet's diagnostics line (PC, faults, USB state) |
 | `power cycle` | cut and restore power (`Wallet::power_cycle`): what a person does when the device asks to be unplugged; flash, secure elements and the card keep their contents |
+| `power usb off\|on` | pull or plug external power on a board that can run from its battery (`Wallet::external_power`; the Coldcard Q's NOT_BATTERY): the USB data link stays. The server's `externalPower` call (`{on: false}`) and wasm's `wltemu_external_power(on)` do the same |
 | `nfc tap [TEXT]` | a phone taps the NFC antenna (`Wallet::nfc_tap`: field on, Inventory, a read of the tag's first 256 bytes, field off, at one virtual instant; Coldcard Mk4/Mk5/Q); with TEXT, what it read must contain it ("NFC is working"). The bytes read go to the log |
 | `usb send <hex>`, `usb expect <hex> [within <time>]` | raw USB payloads via `Wallet::usb_send/usb_take` |
 | `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |
@@ -454,6 +455,12 @@ png     after-pin.png
 | `ckcc sign-psbt FILE [finalize]` | the PSBT (binary, Base64 or hex) uploaded, `stxn`, `stok` polled while the scenario approves, the result downloaded and its SHA-256 checked; outcome `psbt` {psbt, sha256}, or `tx` {tx} with `finalize`. Needs the encrypted link |
 | `ckcc mitm` | the device signs the session key with its master key; outcome `mitm` once the signature checks against the xpub `mypb` gave |
 | `ckcc passphrase TEXT` | `pass` (a BIP-39 passphrase), then `pwok` polled while the scenario confirms on the device; outcome `pass` {xpub}, the new master xpub. Needs the encrypted link |
+| `ckcc backup` | `back`, then `bkok` polled while the scenario takes the password words down and passes the quiz, the file downloaded (staging region 0 on the Mk3) and its SHA-256 checked; outcome `backup` {backup, sha256}. Needs the encrypted link |
+| `ckcc backup-check WORDS [contains TEXT]` | the last `backup` outcome is a 7-Zip archive (signature, header CRCs) encrypted with AES-256 under WORDS (the password the device showed), whose files decrypt and pass their CRCs (`drive::ckcc::backup`, from 7-Zip's published format); with `contains`, one holds TEXT |
+| `ckcc enroll FILE` | a multisig setup file (Coldcard's text format) uploaded and `enrl`; outcome its reply, `okay` while the device asks the person to approve |
+| `ckcc msck FILE`, `ckcc multisig-addr FILE SUBPATH` | `msck` with the file's M, N and fingerprints (outcome `int1` {value}: 1 once enrolled); `p2sh` for the file's address at SUBPATH (`0/0`): the script built from the xpubs (BIP-67 order) and each key's fingerprint and path, outcome `addr` {address} |
+| `ckcc save FIELD FILE` | a bytes field of the last outcome (`backup`, `psbt`, `tx`) written to FILE in `--out` |
+| `btc multisig-address FILE SUBPATH ADDRESS` | ADDRESS is the multisig setup file's at SUBPATH, derived from its xpubs alone (P2SH, P2WSH or P2SH-P2WSH; `drive::btc::multisig`) |
 | `capture NAME ckcc <field>[:base64]`, `break if ckcc received NAME` | a field of the last outcome `ckcc expect` took; an outcome waiting |
 
 The `btc` steps are `wltemu::drive::btc`, a thin layer over the outscript

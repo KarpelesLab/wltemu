@@ -256,6 +256,43 @@ pub enum Op {
     /// downloaded (`dwld`): ends in `psbt` {psbt, sha256}, or `tx` {tx}
     /// when the flags ask for a finalized transaction.
     SignPsbt(Vec<u8>, u32),
+    /// `back` (§3.5), `bkok` polled until the person at the device has
+    /// taken the backup's password down, and the file downloaded: ends in
+    /// `backup` {backup, sha256}. Needs the encrypted link.
+    Backup,
+    /// A multisig setup file uploaded and `enrl` sent with its length and
+    /// digest (§3.7): ends in the reply, `okay` once the device has put the
+    /// wallet in front of the person to approve.
+    Enroll(Vec<u8>),
+    /// `p2sh` with these arguments ([`p2sh_args`], §3.6): ends in `addr`
+    /// {address}.
+    P2sh(Vec<u8>),
+}
+
+/// The arguments of `p2sh` (§3.6) for the address of `ms` at `sub`:
+/// `<IBBH` address format, M, N, script length, the script (the witness
+/// script for P2WSH, the redeem script for P2SH), then for each key in
+/// script order its length in 32-bit words and its fingerprint and path
+/// from that master key, little-endian.
+pub fn p2sh_args(
+    ms: &super::btc::multisig::Multisig,
+    sub: &[u32],
+) -> Result<Vec<u8>, super::btc::Error> {
+    let (script, order) = ms.script(sub)?;
+    let mut v = ms.format.ckcc_code().to_le_bytes().to_vec();
+    v.push(ms.m as u8);
+    v.push(ms.n() as u8);
+    v.extend_from_slice(&(script.len() as u16).to_le_bytes());
+    v.extend_from_slice(&script);
+    for i in order {
+        let k = &ms.keys[i];
+        v.push((1 + k.path.len() + sub.len()) as u8);
+        v.extend_from_slice(&k.xfp);
+        for x in k.path.iter().chain(sub) {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+    }
+    Ok(v)
 }
 
 /// Where a running operation is.
@@ -558,6 +595,16 @@ impl Session {
                 }
                 (self.upload_block(data, 0), Stage::Upload(0))
             }
+            Op::Enroll(data) => (self.upload_block(data, 0), Stage::Upload(0)),
+            Op::Backup => {
+                if self.link.is_none() {
+                    return self.fail(
+                        "a backup is downloaded, which needs the encrypted link (`ckcc start`)",
+                    );
+                }
+                (req(b"back", &[]), Stage::Poll(b"bkok"))
+            }
+            Op::P2sh(args) => (req(b"p2sh", &[args]), Stage::Once),
         };
         self.current = Some((op, stage));
         self.due = Some((self.now_ns, first));
@@ -629,7 +676,7 @@ impl Session {
                 let x = get("text").unwrap_or(Value::Str(String::new()));
                 self.done("xpub", alloc::vec![("xpub".into(), x)]);
             }
-            (Op::Show(..), Stage::Once) if name == "asci" => {
+            (Op::Show(..) | Op::P2sh(_), Stage::Once) if name == "asci" => {
                 let x = get("text").unwrap_or(Value::Str(String::new()));
                 self.done("addr", alloc::vec![("address".into(), x)]);
             }
@@ -645,36 +692,44 @@ impl Session {
                     ),
                 }
             }
-            (op @ (Op::SignMessage(..) | Op::Passphrase(_)), Stage::Poll(p)) => match name.as_str()
-            {
-                "okay" => {
-                    self.current = Some((op, Stage::Poll(p)));
-                    self.due = Some((self.now_ns + POLL_NS, req(p, &[])));
+            (op @ (Op::SignMessage(..) | Op::Passphrase(_) | Op::Backup), Stage::Poll(p)) => {
+                match name.as_str() {
+                    "okay" => {
+                        self.current = Some((op, Stage::Poll(p)));
+                        self.due = Some((self.now_ns + POLL_NS, req(p, &[])));
+                    }
+                    "smrx" => self.done("msg", fields),
+                    "strx" if p == b"bkok" => {
+                        let len = get("length").and_then(|v| v.as_int()).unwrap_or(0) as usize;
+                        let sha: [u8; 32] = bytes("sha256").try_into().unwrap_or([0; 32]);
+                        self.due = Some((self.now_ns, dwld(0, len, result_file(&op))));
+                        self.current = Some((op, Stage::Download(len, sha, Vec::new())));
+                    }
+                    "asci" if p == b"pwok" => {
+                        let x = get("text").unwrap_or(Value::Str(String::new()));
+                        self.done("pass", alloc::vec![("xpub".into(), x)]);
+                    }
+                    _ => self.done(&name, fields),
                 }
-                "smrx" => self.done("msg", fields),
-                "asci" if p == b"pwok" => {
-                    let x = get("text").unwrap_or(Value::Str(String::new()));
-                    self.done("pass", alloc::vec![("xpub".into(), x)]);
-                }
-                _ => self.done(&name, fields),
-            },
-            (Op::SignPsbt(data, flags), Stage::Upload(at)) if name == "int1" => {
+            }
+            (op @ (Op::SignPsbt(..) | Op::Enroll(_)), Stage::Upload(at)) if name == "int1" => {
+                let data = match &op {
+                    Op::SignPsbt(d, _) | Op::Enroll(d) => d,
+                    _ => unreachable!(),
+                };
                 let next = (at + BLOCK).min(data.len());
+                let len = (data.len() as u32).to_le_bytes();
                 let r = if next < data.len() {
-                    let r = self.upload_block(&data, next);
-                    self.current = Some((Op::SignPsbt(data, flags), Stage::Upload(next)));
+                    let r = self.upload_block(data, next);
+                    self.current = Some((op, Stage::Upload(next)));
+                    r
+                } else if let Op::SignPsbt(_, flags) = &op {
+                    let r = req(b"stxn", &[&len, &flags.to_le_bytes(), &sha256(data)]);
+                    self.current = Some((op, Stage::Sign));
                     r
                 } else {
-                    let sha = sha256(&data);
-                    let r = req(
-                        b"stxn",
-                        &[
-                            &(data.len() as u32).to_le_bytes(),
-                            &flags.to_le_bytes(),
-                            &sha,
-                        ],
-                    );
-                    self.current = Some((Op::SignPsbt(data, flags), Stage::Sign));
+                    let r = req(b"enrl", &[&len, &sha256(data)]);
+                    self.current = Some((op, Stage::Once));
                     r
                 };
                 self.due = Some((self.now_ns, r));
@@ -686,13 +741,15 @@ impl Session {
             (op @ Op::SignPsbt(..), Stage::Poll(_)) if name == "strx" => {
                 let len = get("length").and_then(|v| v.as_int()).unwrap_or(0) as usize;
                 let sha: [u8; 32] = bytes("sha256").try_into().unwrap_or([0; 32]);
+                self.due = Some((self.now_ns, dwld(0, len, result_file(&op))));
                 self.current = Some((op, Stage::Download(len, sha, Vec::new())));
-                self.due = Some((self.now_ns, dwld(0, len)));
             }
-            (op @ Op::SignPsbt(..), Stage::Download(len, sha, mut got)) if name == "biny" => {
+            (op @ (Op::SignPsbt(..) | Op::Backup), Stage::Download(len, sha, mut got))
+                if name == "biny" =>
+            {
                 got.extend_from_slice(&bytes("data"));
                 if got.len() < len && !bytes("data").is_empty() {
-                    let r = dwld(got.len(), len);
+                    let r = dwld(got.len(), len, result_file(&op));
                     self.current = Some((op, Stage::Download(len, sha, got)));
                     self.due = Some((self.now_ns, r));
                     return;
@@ -711,7 +768,11 @@ impl Session {
                         )],
                     );
                 }
-                let what = if finalized { "tx" } else { "psbt" };
+                let what = match op {
+                    Op::Backup => "backup",
+                    _ if finalized => "tx",
+                    _ => "psbt",
+                };
                 self.done(
                     what,
                     alloc::vec![
@@ -781,7 +842,7 @@ impl Session {
         // The session's own requests: polls and the blocks of a transfer.
         let auto = matches!(
             msg.get(..4),
-            Some(b"smok" | b"stok" | b"pwok" | b"upld" | b"dwld")
+            Some(b"smok" | b"stok" | b"pwok" | b"bkok" | b"upld" | b"dwld")
         );
         let mut m = msg.to_vec();
         let encrypt = self.link.is_some();
@@ -793,15 +854,26 @@ impl Session {
     }
 }
 
-/// A `dwld` request for the result file (number 1) from `at`.
-fn dwld(at: usize, len: usize) -> Vec<u8> {
+/// The staging region an operation's result is downloaded from (§3.2:
+/// `file_number` 0 is the upload region, 1 the result region). A signed
+/// PSBT is in 1. A backup, on a stock Mk3 (v4.2.0), is in 0: file 1 then
+/// holds other bytes, and their digest is not `strx`'s (found black-box).
+fn result_file(op: &Op) -> u32 {
+    match op {
+        Op::Backup => 0,
+        _ => 1,
+    }
+}
+
+/// A `dwld` request for `len - at` more bytes of `file` from `at`.
+fn dwld(at: usize, len: usize, file: u32) -> Vec<u8> {
     let n = (len - at.min(len)).min(BLOCK);
     req(
         b"dwld",
         &[
             &(at as u32).to_le_bytes(),
             &(n as u32).to_le_bytes(),
-            &1u32.to_le_bytes(),
+            &file.to_le_bytes(),
         ],
     )
 }
@@ -826,6 +898,28 @@ fn summary(msg: &[u8]) -> (String, Fields) {
             )
         ],
         "dwld" => alloc::vec![int("offset", 0), int("length", 4), int("file", 8)],
+        "enrl" => alloc::vec![
+            int("length", 0),
+            (
+                "sha256".into(),
+                Value::Bytes(args.get(4..).unwrap_or(&[]).to_vec())
+            )
+        ],
+        "p2sh" => {
+            let byte = |i: usize| args.get(i).copied().unwrap_or(0);
+            let len = usize::from(u16::from_le_bytes([byte(6), byte(7)]));
+            alloc::vec![
+                int("format", 0),
+                (
+                    "policy".into(),
+                    Value::Str(format!("{} of {}", byte(4), byte(5)))
+                ),
+                (
+                    "script".into(),
+                    Value::Bytes(args.get(8..8 + len).unwrap_or(&[]).to_vec())
+                )
+            ]
+        }
         "stxn" => alloc::vec![
             int("length", 0),
             int("flags", 4),
@@ -928,6 +1022,8 @@ impl Attachment for Session {
         Some(self)
     }
 }
+
+pub mod backup;
 
 #[cfg(test)]
 mod tests;
