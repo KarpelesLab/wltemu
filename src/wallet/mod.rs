@@ -42,8 +42,20 @@ pub mod trezor;
     feature = "trezor",
     feature = "specter",
     feature = "bitbox",
-    feature = "keepkey"
+    feature = "keepkey",
+    feature = "onekey"
 ))]
+// The BitBox02 and Specter boards do not save states yet, so with only them
+// the host's save/load code is unused.
+#[cfg_attr(
+    not(any(
+        feature = "coldcard",
+        feature = "trezor",
+        feature = "keepkey",
+        feature = "onekey"
+    )),
+    allow(dead_code)
+)]
 pub(crate) mod usb;
 
 /// Non-character keys for [`InputEvent::Key`], above the Unicode range so

@@ -28,7 +28,7 @@ jobs:
       # Each wallet family alone, so a feature never leans on another; and
       # the Bitcoin checks, which must stay no_std.
       - run: |
-          for f in coldcard trezor onekey btc; do
+          for f in coldcard trezor onekey btc passport krux bitbox specter keepkey; do
             cargo build --no-default-features --features "$f"
           done
 
