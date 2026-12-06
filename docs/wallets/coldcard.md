@@ -391,7 +391,8 @@ rsemu 0.0.27, as of 2026-12-06:
   modelled (below) the self-test goes on: "All pixels are RED?", GREEN?,
   BLUE?, each confirmed with ENTER. The step after the colours fails,
   **"Test failed: selftest.py:60"**, and "GPU Test okay?" is drawn over it:
-  the GPU co-processor, which is absent ("The Q's GPU" below). So the unit
+  the GPU co-processor, which is absent ("The Q's GPU" below; what rsemu
+  needs for it, two machines on one board, is rsemu#184). So the unit
   cannot bag ("Bag Me Now" says "Cannot Bag / Not tested yet"); it leaves
   the factory with "Ship W/O Bag" and a power cycle, and then runs the
   normal firmware: the terms, "NOT BAGGED", Choose PIN (the Q enters both
