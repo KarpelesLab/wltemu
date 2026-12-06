@@ -45,7 +45,7 @@ The four scenarios:
 | Trezor Safe 5 (T3T1) | **runs** (native, 2.11.1 – 2.13.1) | **runs** (native: the multi-tap keyboard) | **runs** (native) | **runs** (native: transaction and message) | — older releases need unpublished bootloaders (2.1.6 – 2.1.10) |
 | Trezor Safe 3 rev. B (T3B1) | **runs** (native, 2.8.10, 2.10.0, 2.12.5, 2.13.1) | **runs** (native: the carousel keyboard) | **runs** (native) | **runs** (native: transaction and message) | 2.8.10 – 2.10.0 on bootloader 2.1.10, the OLED left up by the boardloader stand-in; 2.8.3 – 2.8.9 need bootloader 2.1.8 (unpublished) |
 | Trezor Safe 7 (T3W1) | — | — | — | — | no board: its bootloader is not published; a secure-monitor image; TROPIC01, BLE |
-| Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN (scenarios/coldcard-mk3/README.md) |
+| Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card, and over USB: native ckcc, `usb.wlt`, with a message and the passphrase too) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN (scenarios/coldcard-mk3/README.md) |
 | Coldcard Mk4 / Mk5 | runs to the quiz (rsemu master: the 12 words read off the OLED, valid BIP-39, quiz passed) | runs to the last word | runs to the restore | runs to the restore | on 0.0.27 the boot stops at the PSRAM (rsemu#154, fixed on master); on master the seed cannot be saved (the L4+ AES, rsemu#179) and the card test fails (rsemu#177), so the unit ships without a bag; NFC tap works (`nfc tap`, rsemu#176 stop-gap). `scenarios/coldcard-mk4/README.md` |
 | Coldcard Q | — | — | — | — | as Mk4; on rsemu master (#164 fixed) the self-test opens on its battery test, which needs the battery modelled; GPU co-processor absent (a supported state) |
 | OneKey Classic | **runs** (native, 3.12.0: generated on the device, words read off the OLED, the device's quiz, PIN) | **runs** (native: typed on the device letter by letter) | **runs** (native) | **runs** (native: transaction and message) | — stock bootloader 2.0.0 by `bootloader auto` (pinned SHA-256); SysTick stop-gap until rsemu#163 is released |
@@ -126,15 +126,17 @@ verification and secp256k1 (`btc` steps), offline.
 
 The Coldcard is used air-gapped as much as over USB, so its scenarios have
 two drivers: the **on-device UI** (numpad, or the Q's keyboard) with the
-**microSD card** (`card` steps, `wltemu::fat`), and the `ckcc` USB protocol
-with Coinkite's `ckcc` CLI (MIT, run black-box) over `bridge ckcc` (the
-simulator's Unix datagram socket, 64-byte HID reports; the protocol is
-specified clean-room in `../coldcard/hw-reference/usb-ckcc-protocol.md`).
+**microSD card** (`card` steps, `wltemu::fat`), and the `ckcc` USB protocol,
+spoken by wltemu itself (`ckcc` steps, `wltemu::drive::ckcc`, written from
+the clean-room specification `../coldcard/hw-reference/usb-ckcc-protocol.md`;
+Coinkite's own `ckcc` CLI can also reach the device over `bridge ckcc`).
 `scenarios/coldcard-mk3/` (onboarding, restore, passphrase, sign-psbt)
 run on the device and the card alone, checked with the `btc` steps
 (fingerprints, BIP-39, the signed PSBT finalized and its transaction
-verified); its README says what each proves. The ckcc half below is not
-written yet. `scenarios/coldcard-mk4/` has the same four for the Mk4/Mk5
+verified); `usb.wlt` does the desktop wallet's half over USB (the
+encrypted link, `mitm`, xpub, an address shown, a message and the PSBT
+signed after an OK on the device, the passphrase applied), checked the same
+way; its README says what each proves. `scenarios/coldcard-mk4/` has the same four for the Mk4/Mk5
 (v5.6.3 factory image), sharing `factory.inc` (the self-test with an
 `nfc tap`, then bagged over USB or shipped without a bag), `pin.inc`,
 `restore-abandon.inc` and `identity.inc`; its README says how far each
@@ -144,8 +146,8 @@ runs.
 |---|---|---|
 | onboarding | on the device: choose a PIN (prefix and suffix, twice), "New Seed Words", the 24 words read off the OLED (or the Q's LCD), the quiz answered from what was read | the board past SE1 provisioning; a font; the PIN screens' anti-phishing words read and confirmed |
 | restore | "Import Existing → 24 Words": letters chosen with the numpad (Mk3/4/5, scrolled per position) or typed (Q) | the keypad map (have it) |
-| passphrase | on the device (the passphrase menu), or `ckcc pass TREZOR` over `bridge ckcc`, confirmed on the device; check the XFP and xpub (`ckcc xpub`) with embit | as above |
-| signing | a PSBT from the regtest node (`tools/regtest.py`, extended to write a PSBT): `ckcc sign` over USB, confirmed on the device; or `card put` it, sign from the menu, `card get *-signed.psbt`; `bitcoin-cli finalizepsbt` + `testmempoolaccept`. `ckcc msg` for a message | as above |
+| passphrase | on the device (the passphrase menu, `passphrase.wlt`), or `ckcc passphrase TREZOR` confirmed on the device (`usb.wlt`); the new master xpub checked with `btc xpub ... passphrase TREZOR` | as above |
+| signing | `unsigned.psbt` (made by `drive::btc::psbt`) from the card (`sign-psbt.wlt`) or over USB (`ckcc sign-psbt`, `usb.wlt`), approved on the device; the signed PSBT finalized and its transaction verified by `btc psbt`; `ckcc msg` for a message, verified by `btc message` | as above |
 
 Runnable today: the four Mk3 scenarios on stock 4.2.0, on an rsemu with
 #160 and #165 fixed (docs/wallets/coldcard.md, Mk3). Mk4/Mk5/Q run the

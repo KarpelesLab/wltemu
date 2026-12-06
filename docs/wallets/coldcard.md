@@ -420,6 +420,65 @@ on every Coldcard board (`src/wallet/coldcard.rs`):
   socket Coinkite's simulator would, so stock `ckcc -x` reaches the emulated
   device unmodified (src/bridge/ckcc.rs; docs/automation.md, "Bridges").
   Give ckcc time: `CKCC_DEFAULT_TIMEOUT=600000`.
+- **ckcc, natively.** The scenario's `ckcc` steps are wltemu's own host
+  side of the protocol (`src/drive/ckcc.rs`, written from hw-reference
+  `usb-ckcc-protocol.md` alone; docs/automation.md, "ckcc steps"): the
+  64-byte report framing, the encrypted link (`ncry` versions 1 and 2:
+  the host's ephemeral secp256k1 key, SHA-256 of the shared point's X‖Y
+  as an AES-256-CTR key, one keystream each way from a zero counter),
+  `mitm` (the master key's signature over the session key, checked
+  against `mypb`'s xpub), and the operations a desktop wallet runs:
+  `xpub`, `show`, `smsg`/`smok`, `upld`/`stxn`/`stok`/`dwld`. Version 3
+  of the link (HMAC-tagged, per-direction keys; firmware after the Mk3's)
+  is not spoken yet.
+
+### ckcc on stock Mk3 v4.2.0
+
+2026-12-06, wltemu's session against stock firmware, nothing else on the
+host:
+
+- **On rsemu 0.0.27, no seed needed.** The factory self-test (about 11 s of
+  virtual time after reset) already has USB configured, and the firmware
+  answers `vers` in the clear (`2026-07-31 / 4.2.0 / 2.0.1 / 260731124828 /
+  mk3`: date, version, bootloader, build, hardware), `ncry` v1 with its
+  `mypb` (xfp 0, no xpub yet), then `vers` and `blkc` (`BTC`) encrypted
+  both ways. That is the session key agreement and the CTR streams
+  checked against the device: `tests/coldcard_mk3.rs`,
+  `a_stock_mk3_speaks_ckcc_over_an_encrypted_link` (`WLTEMU_MK3_DFU`). A
+  short `ncry` is answered `err_buffer too small`.
+- **The whole desktop-wallet set, on the "abandon ... about" wallet**
+  (`scenarios/coldcard-mk3/usb.wlt`; rsemu 0.0.27 plus the local #160 and
+  #165 probe fixes the other Mk3 scenarios need, 155 s of virtual time,
+  about 6 min of host time). Each result is checked by wltemu's own
+  Bitcoin code, not the device's:
+  1. `mypb` gives fingerprint `73c5da0a` and the master xpub the words
+     derive; `mitm` returns 65 bytes (recovery header, r, s) that verify
+     as the master key's ECDSA signature over the 32-byte session key;
+  2. `xpub m/84'/0'/0'` is BIP-84's account xpub;
+  3. `show` (format `0x07`, P2WPKH) returns BIP-84's first address and
+     shows it on the OLED, "Address:" over three lines of a fixed-pitch
+     font (read as bands); OK dismisses it;
+  4. `smsg` shows "Ok to sign this?", the message and (scrolled to) the
+     path; OK, and the next `smok` answers `smrx`: the address and a
+     65-byte BIP-137 signature (header `0x1f`, P2WPKH-in-header as Electrum
+     signs) that `btc message` verifies;
+  5. one `upld` block (364 bytes), `stxn` (flags 0), then the same "OK TO
+     SEND?" review the microSD path shows; OK, and `stok` answers `strx`
+     (478 bytes); one `dwld` from file 1, whose SHA-256 matches; the signed
+     PSBT finalizes to a transaction whose input verifies against the
+     output it spends (txid `68dffdb4...`, the one the microSD path makes
+     from the same PSBT);
+  6. `pass TREZOR` shows "Passphrase / BIP-39 passphrase (6 chars long)
+     has ..."; OK, and `pwok` returns the new master xpub, the one BIP-39
+     derives with that passphrase.
+- **What these firmware answers to while the person reads**: `okay` to
+  every poll, so the session polls every 250 ms; a press that lands before
+  a story listens is lost, as with the keypad scenarios, so the scenario
+  presses again when the screen has not moved.
+- Not exercised yet: `back`/`bkok` (backup over USB), `p2sh`/`enrl`
+  (multisig), `hsms` (HSM; Mk4 and later), `stxn` with `finalize`, and the
+  v3 link. ckcc's own CLI through `--bridge ckcc` is a separate path, not
+  run here (no host tools).
 
 ### Checked against CatCard Mk3
 

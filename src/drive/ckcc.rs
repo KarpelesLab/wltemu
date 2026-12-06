@@ -462,7 +462,18 @@ impl Session {
             fields,
             auto,
         };
-        self.log.push(line(&l));
+        // A poll and its `okay`, every quarter second while the person at
+        // the device reads: the first of a run goes to the log, the rest
+        // only to the history.
+        let n = self.history.len();
+        let repeat = l.auto
+            && n >= 2
+            && self.history[n - 2].auto
+            && self.history[n - 2].name == l.name
+            && self.history[n - 2].dir == l.dir;
+        if !repeat {
+            self.log.push(line(&l));
+        }
         self.history.push(l);
     }
 
@@ -767,11 +778,11 @@ impl Session {
     /// The request, framed (and encrypted when the link is).
     fn wire(&mut self, msg: &[u8]) -> Vec<u8> {
         let (name, fields) = summary(msg);
+        // The session's own requests: polls and the blocks of a transfer.
         let auto = matches!(
-            &self.current,
-            Some((_, Stage::Poll(_) | Stage::Upload(_) | Stage::Download(..)))
-        ) && msg.len() >= 4
-            && &msg[..4] != b"stxn";
+            msg.get(..4),
+            Some(b"smok" | b"stok" | b"pwok" | b"upld" | b"dwld")
+        );
         let mut m = msg.to_vec();
         let encrypt = self.link.is_some();
         if let Some(l) = self.link.as_mut() {

@@ -13,7 +13,9 @@
 #     as Bitcoin Core's verifymessage would;
 #  6. unsigned.psbt uploaded, reviewed and approved on the device, the
 #     signed PSBT downloaded (`upld`/`stxn`/`stok`/`dwld`), finalized and
-#     checked here: its input verifies against the output it spends.
+#     checked here: its input verifies against the output it spends;
+#  7. the passphrase "TREZOR" applied (`pass`/`pwok`) after an OK on the
+#     device; the new master xpub is the one the words and it derive.
 #
 #   wltemu script scenarios/coldcard-mk3/usb.wlt --out /tmp/mk3-usb
 #
@@ -53,17 +55,35 @@ btc     xpub "$WORDS" m/84h/0h/0h "$XPUB"
 # 4. An address, shown on the device.
 ckcc    addr m/84h/0h/0h/0/0 p2wpkh
 ckcc    expect addr address=bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu within 30s
-wait    screen ~ "bc1qcr8te4kr"                 within 10s
+# The address in three lines of a fixed-pitch font, read as bands.
+wait    region 0 20 122 14 ~ "bc1qcr8te4kr609gc" within 10s
+expect  region 0 33 122 14 ~ "awutmrza0j4xv80jy"
+expect  region 0 46 60 14 ~ "8z306fyu"
 png     usb-address.png
 press   ok
 settle  500ms within 10s
 
 # 5. A message, signed once the device's OK is given.
+# "Ok to sign this?", the message, then (scrolled to) the path and the
+# address it signs with. Answered as a person does: read to the end, OK,
+# and OK again if the first press came before the story listened.
 ckcc    msg m/84h/0h/0h/0/0 p2wpkh Hello from wltemu
-wait    screen ~ "Hello from"                   within 30s
+wait    region 0 0 122 14 ~ "Ok to sign this?"  within 30s
 settle  500ms within 10s
 png     usb-message.png
-press   ok
+repeat  6
+  press   8
+  settle  200ms within 5s
+end
+png     usb-message-end.png
+repeat  3
+  press ok
+  repeat 25
+    run 100ms
+    break if not region 0 0 122 14 ~ "Ok to sign this?"
+  end
+  break if not region 0 0 122 14 ~ "Ok to sign this?"
+end
 ckcc    expect msg address=bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu within 60s
 capture SIG ckcc signature
 btc     message bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu "$SIG" "Hello from wltemu"
@@ -74,8 +94,26 @@ wait    region 0 0 122 17 ~ "TO SEND?"          within 60s
 settle  500ms within 10s
 expect  region 0 20 122 13 ~ "0.00060000 BTC"
 png     usb-sign-review.png
-press   ok
+repeat  3
+  press ok
+  repeat 25
+    run 100ms
+    break if not region 0 0 122 17 ~ "TO SEND?"
+  end
+  break if not region 0 0 122 17 ~ "TO SEND?"
+end
 ckcc    expect psbt within 120s
 capture SIGNED ckcc psbt:base64
 btc     psbt "$SIGNED" spends bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu 100000 pays bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 60000 bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el 39000
 png     usb-signed.png
+
+# 7. A passphrase, applied over USB once the device's OK is given.
+mark
+ckcc    passphrase TREZOR
+wait    screen changed                          within 30s
+settle  1s within 10s
+png     usb-passphrase.png
+press   ok
+ckcc    expect pass within 60s
+capture PPXPUB ckcc xpub
+btc     xpub "$WORDS" m "$PPXPUB" passphrase TREZOR
