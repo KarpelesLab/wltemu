@@ -16,6 +16,9 @@ pub enum Error {
     Unimplemented(&'static str),
     /// rsemu refused to build or run the machine; the string is its message.
     Emulator(alloc::string::String),
+    /// A save state was refused (another model, image or version) or is
+    /// malformed; the string says which (`wallet::state`).
+    State(alloc::string::String),
 }
 
 impl fmt::Display for Error {
@@ -26,6 +29,7 @@ impl fmt::Display for Error {
             Error::WrongModel => f.write_str("firmware image is for a different model"),
             Error::Unimplemented(what) => write!(f, "not implemented yet: {what}"),
             Error::Emulator(msg) => write!(f, "emulator: {msg}"),
+            Error::State(msg) => write!(f, "save state: {msg}"),
         }
     }
 }

@@ -21,6 +21,7 @@ use crate::{Error, Result};
 pub mod coldcard;
 #[cfg(feature = "onekey")]
 pub mod onekey;
+pub mod state;
 #[cfg(feature = "trezor")]
 pub mod trezor;
 #[cfg(any(feature = "coldcard", feature = "trezor"))]
@@ -200,6 +201,127 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn power_cycle(&mut self) -> Result<()> {
         Err(Error::Unimplemented("power cycle on this board"))
     }
+    /// What a save state of this wallet belongs to: its model and the image
+    /// it was built from ([`state::Identity`]). A wallet from [`open`] and
+    /// its siblings knows its image; a board built directly does not, and
+    /// says so with an empty image identity.
+    fn identity(&self) -> state::Identity {
+        state::Identity {
+            model: self.model().id.into(),
+            image: alloc::string::String::new(),
+        }
+    }
+    /// **Save states, board level**: the board's whole state as bytes, the
+    /// rsemu machine snapshot and what the board keeps beside the machine
+    /// (its USB host, a secure-element tap, its bookkeeping). Front ends use
+    /// [`Wallet::save_state`], which wraps this in a checked state file.
+    ///
+    /// The state is taken between two [`Wallet::run_for`] calls and does
+    /// not change the wallet: running on from here, or from a wallet that
+    /// loaded these bytes, gives the same machine, bit for bit. A board
+    /// that cannot save yet answers [`Error::Unimplemented`] naming what is
+    /// missing; one that cannot save *at this instant* (a USB control
+    /// transfer under way) answers [`Error::State`] saying so.
+    fn save_board(&self) -> Result<alloc::vec::Vec<u8>> {
+        Err(Error::Unimplemented("save states on this board"))
+    }
+    /// Load what [`Wallet::save_board`] wrote, replacing the whole state.
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        let _ = bytes;
+        Err(Error::Unimplemented("save states on this board"))
+    }
+    /// A save state (a `.wltstate` file, [`state`]): the board's state with
+    /// the model, the image identity and the wltemu and rsemu versions, so
+    /// [`Wallet::load_state`] refuses it anywhere it does not belong.
+    fn save_state(&self) -> Result<alloc::vec::Vec<u8>> {
+        state::save(self, &[])
+    }
+    /// Continue from a save state: the screen, the firmware's RAM, every
+    /// peripheral, the virtual clock. A state of another model, image or
+    /// version is refused with [`Error::State`] and the wallet is left as
+    /// it was.
+    fn load_state(&mut self, bytes: &[u8]) -> Result<()> {
+        state::load(self, bytes).map(|_| ())
+    }
+}
+
+/// A wallet as [`open_opts`] returns it: the board, and the identity of the
+/// image it was built from, for its save states ([`Wallet::identity`]).
+///
+/// Every other call is the board's own. `missing_trait_methods` keeps it so:
+/// a method added to [`Wallet`] must be passed through here too, or clippy
+/// fails, rather than this wrapper silently answering with the default.
+struct Opened {
+    board: Box<dyn Wallet>,
+    identity: state::Identity,
+}
+
+impl core::fmt::Debug for Opened {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        self.board.fmt(f)
+    }
+}
+
+#[warn(clippy::missing_trait_methods)]
+impl Wallet for Opened {
+    fn model(&self) -> &'static Model {
+        self.board.model()
+    }
+    fn run_for(&mut self, ns: u64) -> Result<()> {
+        self.board.run_for(ns)
+    }
+    fn frame(&self) -> Frame<'_> {
+        self.board.frame()
+    }
+    fn input(&mut self, ev: InputEvent) {
+        self.board.input(ev);
+    }
+    fn diag(&self) -> alloc::string::String {
+        self.board.diag()
+    }
+    fn entropy(&self) -> alloc::vec::Vec<EntropyCount> {
+        self.board.entropy()
+    }
+    fn usb_take(&mut self) -> Box<[u8]> {
+        self.board.usb_take()
+    }
+    fn usb_send(&mut self, data: &[u8]) {
+        self.board.usb_send(data);
+    }
+    fn usb_ready(&self) -> bool {
+        self.board.usb_ready()
+    }
+    fn card_slots(&self) -> usize {
+        self.board.card_slots()
+    }
+    fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
+        self.board.insert_card(slot, image)
+    }
+    fn card(&self, slot: usize) -> Option<alloc::vec::Vec<u8>> {
+        self.board.card(slot)
+    }
+    fn eject_card(&mut self, slot: usize) -> Result<alloc::vec::Vec<u8>> {
+        self.board.eject_card(slot)
+    }
+    fn power_cycle(&mut self) -> Result<()> {
+        self.board.power_cycle()
+    }
+    fn identity(&self) -> state::Identity {
+        self.identity.clone()
+    }
+    fn save_board(&self) -> Result<alloc::vec::Vec<u8>> {
+        self.board.save_board()
+    }
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        self.board.load_board(bytes)
+    }
+    // Not the board's: the file carries *this* identity.
+    fn save_state(&self) -> Result<alloc::vec::Vec<u8>> {
+        state::save(self, &[])
+    }
+    fn load_state(&mut self, bytes: &[u8]) -> Result<()> {
+        state::load(self, bytes).map(|_| ())
+    }
 }
 
 /// Build a wallet of model `id` and program `image` into it.
@@ -242,8 +364,9 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
     let bytes = image;
     let image = firmware::identify(image)?;
     #[cfg(not(feature = "trezor"))]
-    let _ = (bytes, boot, seed);
-    match model.vendor {
+    let _ = (boot, seed);
+    let identity = state::Identity::new(model.id, bytes, boot, seed);
+    let board = match model.vendor {
         #[cfg(feature = "coldcard")]
         catalog::Vendor::Coinkite => coldcard::open(model, image, boot),
         #[cfg(feature = "trezor")]
@@ -257,7 +380,8 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
                 "this wallet family is not compiled in",
             ))
         }
-    }
+    }?;
+    Ok(Box::new(Opened { board, identity }))
 }
 
 #[allow(dead_code)]

@@ -19,6 +19,9 @@ use alloc::vec::Vec;
 use rsemu::bus::usb::host::{self as usbhost, ControlTransfer, Progress};
 use rsemu::bus::usb::{DeviceAddress, Status, UsbBus};
 
+use crate::wallet::state::{Reader, Writer};
+use crate::{Error, Result};
+
 /// How often the host side looks at the bus: the 1 ms of a full-speed frame
 /// (USB 2.0 §8.4.3.1). Interrupt endpoints are polled at most this often.
 pub(crate) const FRAME_NS: u64 = 1_000_000;
@@ -281,6 +284,100 @@ impl UsbHost {
         }
     }
 
+    /// Write the host's state for a save state ([`crate::wallet::state`]).
+    ///
+    /// Refused while a control transfer is under way (enumeration): rsemu's
+    /// `ControlTransfer` keeps its stage private and has no save of its own
+    /// (rsemu#167), so it cannot be written. Enumeration takes a few
+    /// tens of milliseconds of virtual time after the firmware connects.
+    pub(crate) fn save(&self, w: &mut Writer) -> Result<()> {
+        if self.xfer.is_some() {
+            return Err(Error::State(alloc::format!(
+                "the USB host is enumerating the device ({:?}); a state can be saved once it is done, a few milliseconds on",
+                self.phase
+            )));
+        }
+        let (tag, n) = match self.phase {
+            Phase::Detached => (0, 0),
+            Phase::Device => (1, 0),
+            Phase::Address => (2, 0),
+            Phase::AddressRecovery(n) => (3, n),
+            Phase::ConfigHead => (4, 0),
+            Phase::Config => (5, 0),
+            Phase::Configure => (6, 0),
+            Phase::Ready => (7, 0),
+            Phase::Reset(n) => (8, n),
+            Phase::Failed(during, status) => {
+                let d = FAILED_DURING.iter().position(|&s| s == during).unwrap_or(0);
+                (9 + d as u8, status_code(status))
+            }
+        };
+        w.u8(tag);
+        w.u8(n);
+        w.u16(self.max0);
+        w.bytes(&self.device);
+        w.bytes(&self.config);
+        w.opt_u8(self.ep_in);
+        w.opt_u8(self.ep_out);
+        w.opt_u8(self.class);
+        w.u32(self.outgoing.len() as u32);
+        for p in &self.outgoing {
+            w.bytes(p);
+        }
+        w.bytes(&self.received);
+        w.u32(self.naks);
+        w.u8(self.tries);
+        w.str(self.last_error.as_deref().unwrap_or(""));
+        w.bool(self.last_error.is_some());
+        // The fabric's port-enable bit is the host's (USB 2.0 §11.5: a port
+        // is enabled by the reset the host drives), and rsemu's bus keeps it
+        // outside the machine: the controller's own load sets it from its
+        // host-mode registers, which say nothing for a gadget's port.
+        w.bool(self.bus.enabled(0));
+        Ok(())
+    }
+
+    /// Read what [`UsbHost::save`] wrote. Call after the machine is loaded
+    /// (the device controller re-attaches its gadget from its registers).
+    pub(crate) fn load(&mut self, r: &mut Reader<'_>) -> Result<()> {
+        let (tag, n) = (r.u8()?, r.u8()?);
+        self.phase = match tag {
+            0 => Phase::Detached,
+            1 => Phase::Device,
+            2 => Phase::Address,
+            3 => Phase::AddressRecovery(n),
+            4 => Phase::ConfigHead,
+            5 => Phase::Config,
+            6 => Phase::Configure,
+            7 => Phase::Ready,
+            8 => Phase::Reset(n),
+            t if t >= 9 && usize::from(t - 9) < FAILED_DURING.len() => {
+                Phase::Failed(FAILED_DURING[usize::from(t - 9)], status_from(n)?)
+            }
+            t => return Err(Error::State(alloc::format!("a USB host phase {t}"))),
+        };
+        self.xfer = None;
+        self.max0 = r.u16()?;
+        self.device = r.bytes()?.to_vec();
+        self.config = r.bytes()?.to_vec();
+        self.ep_in = r.opt_u8()?;
+        self.ep_out = r.opt_u8()?;
+        self.class = r.opt_u8()?;
+        let n = r.u32()?;
+        self.outgoing.clear();
+        for _ in 0..n {
+            self.outgoing.push(r.bytes()?.to_vec());
+        }
+        self.received = r.bytes()?.to_vec();
+        self.naks = r.u32()?;
+        self.tries = r.u8()?;
+        let e = r.str()?;
+        self.last_error = r.bool()?.then_some(e);
+        let enabled = r.bool()?;
+        self.bus.set_enabled(0, enabled);
+        Ok(())
+    }
+
     /// The endpoints to move packets on: see [`endpoints`].
     fn find_endpoints(&mut self, cfg: &[u8]) {
         (self.ep_in, self.ep_out) = endpoints(cfg, self.class);
@@ -302,6 +399,38 @@ impl UsbHost {
             }
         }
     }
+}
+
+/// What a failed enumeration was doing ([`Phase::Failed`]), by index for a
+/// save state.
+const FAILED_DURING: [&str; 4] = [
+    "device descriptor",
+    "set address",
+    "configuration descriptor",
+    "set configuration",
+];
+
+fn status_code(s: Status) -> u8 {
+    match s {
+        Status::Ack => 0,
+        Status::Nak => 1,
+        Status::Stall => 2,
+        Status::NoDevice => 3,
+        Status::Babble => 4,
+        Status::Error => 5,
+    }
+}
+
+fn status_from(n: u8) -> Result<Status> {
+    Ok(match n {
+        0 => Status::Ack,
+        1 => Status::Nak,
+        2 => Status::Stall,
+        3 => Status::NoDevice,
+        4 => Status::Babble,
+        5 => Status::Error,
+        _ => return Err(Error::State(alloc::format!("a USB status {n}"))),
+    })
 }
 
 /// The IN and OUT endpoint numbers to move packets on, from a configuration

@@ -329,6 +329,40 @@ impl Driver {
         self.now_ns
     }
 
+    /// A save state of the wallet ([`Wallet::save_state`]) with the
+    /// driver's own section: its virtual clock ([`Driver::now_ns`]).
+    pub fn save_state(&self) -> Result<Vec<u8>, DriveError> {
+        let mut w = crate::wallet::state::Writer::new();
+        w.u64(self.now_ns);
+        Ok(crate::wallet::state::save(
+            self.wallet.as_ref(),
+            &[("driver", &w.into_vec())],
+        )?)
+    }
+
+    /// Continue from a save state ([`Wallet::load_state`]): the wallet as it
+    /// was, and the virtual clock as it was when the state carries the
+    /// driver's section (one saved from a bare wallet leaves the clock
+    /// where it is). A state of another model, image or version is refused
+    /// and nothing changes.
+    ///
+    /// What the driver holds beside the wallet is not in a state. A
+    /// [`trezor::Session`] attached to the driver is stopped, because its
+    /// half of the conversation belongs to the run being replaced (start a
+    /// new one); other attachments (a USB bridge) stay, and host software on
+    /// the far side sees the device as it was at the save. The screen mark
+    /// is the restored screen; the entropy counters go on counting.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<(), DriveError> {
+        let f = crate::wallet::state::load(self.wallet.as_mut(), bytes)?;
+        if let Some(d) = f.section("driver") {
+            let mut r = crate::wallet::state::Reader::new(d);
+            self.now_ns = r.u64()?;
+        }
+        self.detach::<trezor::Session>();
+        self.mark();
+        Ok(())
+    }
+
     /// Use this font for text conditions.
     pub fn set_font(&mut self, font: Option<Font>) {
         self.font = font;

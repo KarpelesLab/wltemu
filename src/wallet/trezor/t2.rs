@@ -317,4 +317,12 @@ impl Wallet for ModelT {
     fn usb_ready(&self) -> bool {
         self.board.usb_ready()
     }
+
+    fn save_board(&self) -> Result<Vec<u8>> {
+        self.board.save("trezor-t2t1/1")
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        self.board.load("trezor-t2t1/1", bytes)
+    }
 }

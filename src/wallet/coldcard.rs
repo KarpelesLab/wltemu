@@ -680,6 +680,9 @@ impl Coldcard {
     }
 }
 
+/// What [`Coldcard::secrets`] answers, by index for a save state.
+const SECRETS: [&str; 6] = ["blank", "no-se1-serial", "zero", "pending", "ok", "corrupt"];
+
 impl Wallet for Coldcard {
     fn model(&self) -> &'static Model {
         self.model
@@ -885,6 +888,52 @@ impl Wallet for Coldcard {
             .ok_or_else(|| Error::Emulator("the card slot is empty".into()))?;
         door.eject(SD_BAY).map_err(rs)?;
         Ok(bytes)
+    }
+
+    /// The machine (the card in the socket included: rsemu's `sd.card`
+    /// saves whether it is in and its bytes), the USB host, SE1's tap, and
+    /// the replug bookkeeping (`wallet::state`).
+    fn save_board(&self) -> Result<Vec<u8>> {
+        crate::wallet::state::board_section("coldcard/1", &self.machine, |w| {
+            self.usb.save(w)?;
+            self.tap.save(w);
+            w.bool(self.auto_replug);
+            w.u8(self
+                .secrets_seen
+                .and_then(|s| SECRETS.iter().position(|&k| k == s))
+                .map_or(0xFF, |i| i as u8));
+            w.bool(self.replug_wait.is_some());
+            w.u64(self.replug_wait.unwrap_or(0));
+            w.u32(self.replugs);
+            w.u64(self.since_replug_poll);
+            Ok(())
+        })
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        let mut extra = (false, None, None, 0, 0);
+        let (usb, tap) = (&mut self.usb, &self.tap);
+        crate::wallet::state::load_board_section("coldcard/1", bytes, &mut self.machine, |r| {
+            usb.load(r)?;
+            tap.load(r)?;
+            extra.0 = r.bool()?;
+            extra.1 = SECRETS.get(usize::from(r.u8()?)).copied();
+            let (waiting, waited) = (r.bool()?, r.u64()?);
+            extra.2 = waiting.then_some(waited);
+            extra.3 = r.u32()?;
+            extra.4 = r.u64()?;
+            Ok(())
+        })?;
+        (
+            self.auto_replug,
+            self.secrets_seen,
+            self.replug_wait,
+            self.replugs,
+            self.since_replug_poll,
+        ) = extra;
+        self.seen = u64::MAX;
+        self.refresh();
+        Ok(())
     }
 
     fn power_cycle(&mut self) -> Result<()> {

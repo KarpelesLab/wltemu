@@ -1,0 +1,326 @@
+//! Save states (`wallet::state`, docs/automation.md "Save states"): a wallet
+//! saved, loaded into another wallet of the same image, and run on, is the
+//! wallet that ran straight through — same screen, same diagnostics line,
+//! same rsemu state — and a state is refused where it does not belong.
+//!
+//! The CI boards are synthetic (vendor firmware is never committed); a
+//! published Trezor Model One image is used when `WLTEMU_T1_FW` names one
+//! (e.g. `~/.cache/wltemu/fw/files/trezor/trezor-t1b1-1.14.3.bin`).
+
+use wltemu::drive::{Driver, frame_hash};
+use wltemu::wallet::{InputEvent, Wallet, open, open_opts};
+
+/// Run `a` for `before` ns, save; load the state into `b` (a fresh wallet of
+/// the same image) and into `a` again after it ran on; then run all for
+/// `after` ns and compare screens and diagnostics with a straight run.
+fn forks_identically(
+    mk: &dyn Fn() -> Box<dyn Wallet>,
+    before: u64,
+    after: u64,
+    inputs: bool,
+) -> String {
+    let mut straight = mk();
+    let mut a = mk();
+    let press = |w: &mut Box<dyn Wallet>| {
+        if inputs {
+            w.input(InputEvent::Button {
+                index: 0,
+                down: true,
+            });
+        }
+    };
+    press(&mut straight);
+    press(&mut a);
+    straight.run_for(before).unwrap();
+    a.run_for(before).unwrap();
+    let state = a.save_state().expect("saves");
+    // Saving does not disturb the wallet.
+    assert_eq!(
+        a.save_state().unwrap(),
+        state,
+        "a second save is the same bytes"
+    );
+
+    // A fresh wallet, loaded.
+    let mut b = mk();
+    b.run_for(3_000_000).unwrap();
+    b.load_state(&state).expect("loads");
+    assert_eq!(
+        frame_hash(&b.frame()),
+        frame_hash(&a.frame()),
+        "the screen comes back"
+    );
+
+    // The same wallet, rewound after running on.
+    a.run_for(after / 2).unwrap();
+    a.load_state(&state).expect("loads into itself");
+
+    for w in [&mut straight, &mut a, &mut b] {
+        if inputs {
+            w.input(InputEvent::Button {
+                index: 0,
+                down: false,
+            });
+        }
+        w.run_for(after).unwrap();
+    }
+    let (h, d) = (frame_hash(&straight.frame()), straight.diag());
+    for (name, w) in [("a fresh wallet", &b), ("the wallet rewound", &a)] {
+        assert_eq!(frame_hash(&w.frame()), h, "{name}: screen");
+        assert_eq!(w.diag(), d, "{name}: diag");
+    }
+    assert_eq!(
+        b.save_state().unwrap(),
+        straight.save_state().unwrap(),
+        "the whole state"
+    );
+    d
+}
+
+#[cfg(feature = "trezor")]
+mod trezor {
+    use super::*;
+
+    /// tests/trezor_t1b1.rs's synthetic `TRZF` image (direct boot).
+    fn trzf() -> Vec<u8> {
+        let mut code = vec![0u8; 0x104];
+        code[0..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
+        code[4..8].copy_from_slice(&0x0801_0501u32.to_le_bytes());
+        code[0x100..0x102].copy_from_slice(&[0xfe, 0xe7]);
+        let mut h = vec![0u8; 1024];
+        h[..4].copy_from_slice(b"TRZF");
+        h[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        h[16..20].copy_from_slice(&[1, 99, 0, 0]);
+        h[24..28].copy_from_slice(b"T1B1");
+        h.extend_from_slice(&code);
+        h
+    }
+
+    #[test]
+    fn a_synthetic_model_one_forks_identically() {
+        let img = trzf();
+        forks_identically(
+            &|| open("trezor-t1b1", &img).unwrap(),
+            20_000_000,
+            20_000_000,
+            true,
+        );
+    }
+
+    #[test]
+    fn a_state_is_refused_where_it_does_not_belong() {
+        let img = trzf();
+        let w = open("trezor-t1b1", &img).unwrap();
+        let state = w.save_state().unwrap();
+
+        // Another image.
+        let mut other = img.clone();
+        other[0x400 + 0x102] = 1; // after the loop: same shape, other bytes
+        let mut o = open("trezor-t1b1", &other).unwrap();
+        let e = o.load_state(&state).unwrap_err().to_string();
+        assert!(e.contains("another firmware image"), "{e}");
+
+        // Another seed is another wallet.
+        let opts = wltemu::wallet::OpenOptions {
+            boot: None,
+            seed: Some(5),
+        };
+        let mut s = open_opts("trezor-t1b1", &img, opts).unwrap();
+        let e = s.load_state(&state).unwrap_err().to_string();
+        assert!(e.contains("seed 5"), "{e}");
+
+        // Not a state at all, or a truncated one: refused, the wallet runs on.
+        let mut w = open("trezor-t1b1", &img).unwrap();
+        assert!(w.load_state(b"hello").is_err());
+        assert!(w.load_state(&state[..state.len() - 9]).is_err());
+        w.run_for(1_000_000).unwrap();
+    }
+
+    #[test]
+    fn a_model_one_state_is_refused_by_a_coldcard() {
+        let img = trzf();
+        let state = open("trezor-t1b1", &img).unwrap().save_state().unwrap();
+        let info = wltemu::wallet::state::StateFile::decode(&state).unwrap();
+        assert_eq!(info.identity.model, "trezor-t1b1");
+        let mut other = info.clone();
+        other.identity.model = "coldcard-mk4".into();
+        let e = other
+            .check(&wltemu::wallet::state::Identity::new(
+                "trezor-t1b1",
+                &img,
+                None,
+                None,
+            ))
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("coldcard-mk4"), "{e}");
+    }
+
+    /// The driver's state carries its virtual clock.
+    #[test]
+    fn the_driver_clock_comes_back() {
+        let img = trzf();
+        let mut d = Driver::new(open("trezor-t1b1", &img).unwrap());
+        d.run(7_000_000).unwrap();
+        let state = d.save_state().unwrap();
+        let mut e = Driver::new(open("trezor-t1b1", &img).unwrap());
+        e.load_state(&state).unwrap();
+        assert_eq!(e.now_ns(), 7_000_000);
+        // A bare wallet loads a driver's state too (the driver's section is
+        // the driver's).
+        open("trezor-t1b1", &img)
+            .unwrap()
+            .load_state(&state)
+            .unwrap();
+    }
+
+    /// A published Model One: booted until its USB is configured, saved,
+    /// loaded into a fresh wallet, and run on with a button press, against
+    /// a straight run.
+    #[test]
+    fn a_stock_model_one_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_T1_FW") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        let boot = std::env::var_os("WLTEMU_T1_BOOT").map(|p| std::fs::read(p).unwrap());
+        let mk = || wltemu::wallet::open_with("trezor-t1b1", &img, boot.as_deref()).unwrap();
+        // Saved while its USB is configured: the host side comes back too.
+        let d = forks_identically(&mk, 4_000_000_000, 400_000_000, false);
+        assert!(d.contains("configured"), "{d}");
+        forks_identically(&mk, 2_000_000_000, 300_000_000, true);
+    }
+
+    /// A published Model T (`WLTEMU_T2T1_BIN`, on `WLTEMU_T2T1_BOOTLOADER`
+    /// if given): the touch board, saved on its way to the home screen.
+    #[test]
+    fn a_stock_model_t_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_T2T1_BIN") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        let bl = std::env::var_os("WLTEMU_T2T1_BOOTLOADER").map(|p| std::fs::read(p).unwrap());
+        let mk = || wltemu::wallet::open_with("trezor-t2t1", &img, bl.as_deref()).unwrap();
+        forks_identically(&mk, 2_500_000_000, 500_000_000, false);
+    }
+}
+
+#[cfg(feature = "coldcard")]
+mod coldcard {
+    use super::*;
+
+    /// A DfuSe file with these elements in one target (ST UM0391), as
+    /// tests/coldcard_mk3.rs builds it.
+    fn dfuse(elements: &[(u32, &[u8])]) -> Vec<u8> {
+        let mut el = Vec::new();
+        for (address, data) in elements {
+            el.extend_from_slice(&address.to_le_bytes());
+            el.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            el.extend_from_slice(data);
+        }
+        let mut t = b"Target".to_vec();
+        t.push(0);
+        t.extend_from_slice(&0u32.to_le_bytes());
+        t.extend_from_slice(&[0u8; 255]);
+        t.extend_from_slice(&(el.len() as u32).to_le_bytes());
+        t.extend_from_slice(&(elements.len() as u32).to_le_bytes());
+        t.extend_from_slice(&el);
+        let mut f = b"DfuSe\x01".to_vec();
+        f.extend_from_slice(&((11 + t.len()) as u32).to_le_bytes());
+        f.push(1);
+        f.extend_from_slice(&t);
+        f.extend_from_slice(&[0, 0, 0x11, 0xdf, 0x83, 0x04, 0x1a, 0x01]);
+        f.extend_from_slice(b"UFD\x10");
+        let mut crc = 0xFFFF_FFFFu32;
+        for &b in &f {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+            }
+        }
+        f.extend_from_slice(&crc.to_le_bytes());
+        f
+    }
+
+    /// A synthetic Mk3 release whose bootloader counts in r0 forever
+    /// (`adds r0, #1; b .-2` at 0x08000100), with a card in its slot.
+    #[test]
+    fn a_synthetic_mk3_forks_identically() {
+        let mut boot = vec![0xFFu8; 0x104];
+        boot[0..4].copy_from_slice(&0x2001_8000u32.to_le_bytes());
+        boot[4..8].copy_from_slice(&0x0800_0101u32.to_le_bytes());
+        boot[0x100..0x104].copy_from_slice(&[0x01, 0x30, 0xfd, 0xe7]);
+        let img = dfuse(&[(0x0800_8000, &[0u8; 16]), (0x0800_0000, &boot)]);
+        let mk = || {
+            let mut w = open("coldcard-mk3", &img).unwrap();
+            w.insert_card(0, &[0x5a; 4096]).unwrap();
+            w
+        };
+        let d = forks_identically(&mk, 10_000_000, 10_000_000, true);
+        assert!(d.contains("sd=card"), "{d}");
+        // The card's bytes are in the state: one loaded into a wallet with
+        // an empty slot has the card back.
+        let mut w = mk();
+        w.run_for(1_000_000).unwrap();
+        let state = w.save_state().unwrap();
+        let mut e = open("coldcard-mk3", &img).unwrap();
+        e.load_state(&state).unwrap();
+        assert_eq!(e.card(0).unwrap()[..4096], [0x5a; 4096]);
+    }
+
+    /// A published Mk3 release (`WLTEMU_MK3_DFU`) on its own bootloader,
+    /// saved part way through its boot.
+    #[test]
+    fn a_stock_mk3_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_MK3_DFU") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        let mk = || open("coldcard-mk3", &img).unwrap();
+        forks_identically(&mk, 1_000_000_000, 300_000_000, false);
+    }
+}
+
+#[cfg(feature = "onekey")]
+mod onekey {
+    use super::*;
+
+    /// tests/onekey_boards.rs's direct-boot Classic: a `TRZF` file whose
+    /// application counts in r0 (`adds r0, #1; b .-2`).
+    #[test]
+    fn a_synthetic_classic_forks_identically() {
+        let mut code = 0x2002_0000u32.to_le_bytes().to_vec();
+        for _ in 0..16 {
+            code.extend_from_slice(&0x0801_0601u32.to_le_bytes());
+        }
+        code.resize(0x200, 0);
+        code.extend_from_slice(&[0x01, 0x30, 0xfd, 0xe7]);
+        let mut img = vec![0u8; 1024];
+        img[..4].copy_from_slice(b"TRZF");
+        img[12..16].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        img[24..28].copy_from_slice(b"T1B1");
+        img.extend_from_slice(&code);
+        forks_identically(
+            &|| open("onekey-classic", &img).unwrap(),
+            10_000_000,
+            10_000_000,
+            true,
+        );
+    }
+
+    /// A published Classic 1S (`WLTEMU_ONEKEY_CLASSIC1S`), saved while its
+    /// application talks to its SE and co-processor models.
+    #[test]
+    fn a_stock_classic1s_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_ONEKEY_CLASSIC1S") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        forks_identically(
+            &|| open("onekey-classic1s", &img).unwrap(),
+            3_000_000_000,
+            500_000_000,
+            false,
+        );
+    }
+}

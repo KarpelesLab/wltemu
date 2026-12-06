@@ -660,6 +660,21 @@ impl Wallet for OneKey {
     }
 
     fn usb_send(&mut self, _data: &[u8]) {}
+
+    /// The machine: the secure elements and the co-processor are machine
+    /// devices and save with it (`wallet::state`). The bring-up logs
+    /// ([`OneKey::se_log`], [`OneKey::ble_log`]) and the free USARTs' host
+    /// buffers are not state.
+    fn save_board(&self) -> Result<Vec<u8>> {
+        crate::wallet::state::board_section("onekey/1", &self.machine, |_| Ok(()))
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        crate::wallet::state::load_board_section("onekey/1", bytes, &mut self.machine, |_| Ok(()))?;
+        self.seen = u64::MAX;
+        self.refresh();
+        Ok(())
+    }
 }
 
 /// The bootloader an application image carries to install over the one in

@@ -25,6 +25,8 @@ use rsemu::bus::swi::{SwiSlave, Token};
 use rsemu::core::Captured;
 use rsemu::core::sync::{LockRank, Mutex};
 
+use crate::wallet::state::{Reader, Writer};
+
 /// The name of an ATECC opcode (DS40001977 §9, Table 9-4).
 fn opcode_name(op: u8) -> &'static str {
     match op {
@@ -294,6 +296,40 @@ impl Se1Tap {
     /// Command groups the host has sent.
     pub(crate) fn commands(&self) -> u64 {
         self.decoder.lock().commands
+    }
+
+    /// The decoder's state, for a save state (`wallet::state`): a token
+    /// half way through a byte, a group half way through a command, and
+    /// the counters [`Se1Tap::commands`] and [`Se1Tap::last`] report.
+    pub(crate) fn save(&self, w: &mut Writer) {
+        let d = self.decoder.lock();
+        w.bool(d.phase == HostPhase::Command);
+        w.u8(d.acc);
+        w.u32(d.bits);
+        w.bytes(&d.group);
+        w.u8(d.racc);
+        w.u32(d.rbits);
+        w.bytes(&d.reply);
+        w.str(&d.last);
+        w.u64(d.commands);
+    }
+
+    /// Read what [`Se1Tap::save`] wrote.
+    pub(crate) fn load(&self, r: &mut Reader<'_>) -> crate::Result<()> {
+        let phase = if r.bool()? {
+            HostPhase::Command
+        } else {
+            HostPhase::Flag
+        };
+        let (acc, bits, group) = (r.u8()?, r.u32()?, r.bytes()?.to_vec());
+        let (racc, rbits, reply) = (r.u8()?, r.u32()?, r.bytes()?.to_vec());
+        let (last, commands) = (r.str()?, r.u64()?);
+        let mut d = self.decoder.lock();
+        d.phase = phase;
+        (d.acc, d.bits, d.group) = (acc, bits, group);
+        (d.racc, d.rbits, d.reply) = (racc, rbits, reply);
+        (d.last, d.commands) = (last, commands);
+        Ok(())
     }
 }
 

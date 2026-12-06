@@ -255,6 +255,14 @@ impl Wallet for SafeU5 {
     fn usb_ready(&self) -> bool {
         self.board.usb_ready()
     }
+
+    fn save_board(&self) -> Result<Vec<u8>> {
+        self.board.save(self.model.id)
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        self.board.load(self.model.id, bytes)
+    }
 }
 
 #[cfg(test)]

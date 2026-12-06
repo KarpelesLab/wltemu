@@ -519,4 +519,26 @@ impl Wallet for TrezorOne {
     fn usb_ready(&self) -> bool {
         self.usb.ready()
     }
+
+    /// The machine, the USB host and the rsemu#157 stop-gap's flag
+    /// (`wallet::state`).
+    fn save_board(&self) -> Result<Vec<u8>> {
+        crate::wallet::state::board_section("trezor-t1b1/1", &self.machine, |w| {
+            self.usb.save(w)?;
+            w.bool(self.sdis_settled);
+            Ok(())
+        })
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        let (usb, settled) = (&mut self.usb, &mut self.sdis_settled);
+        crate::wallet::state::load_board_section("trezor-t1b1/1", bytes, &mut self.machine, |r| {
+            usb.load(r)?;
+            *settled = r.bool()?;
+            Ok(())
+        })?;
+        self.seen = u64::MAX;
+        self.refresh();
+        Ok(())
+    }
 }
