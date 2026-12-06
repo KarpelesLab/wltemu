@@ -9,6 +9,9 @@
 //!                                  keep running, a microSD card in the
 //!                                  slot, USB bridged for host tools
 //!                                  (src/bin/wltemu/live.rs)
+//!   [--load-state FILE] [--save-state FILE]
+//!                                  continue from a save state, and write
+//!                                  one at the end (docs/automation.md)
 //! wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...
 //!   [--scenarios DIR] [--runs-dir DIR] [--cache DIR]
 //!                                  the web UI with the emulator running
@@ -46,7 +49,7 @@ use wltemu::catalog::MODELS;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]|udp:PORT] [--seed N]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]... [--scenarios DIR] [--runs-dir DIR]\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
+        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]|udp:PORT] [--seed N] [--load-state FILE] [--save-state FILE]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]... [--scenarios DIR] [--runs-dir DIR]\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
     );
     ExitCode::from(2)
 }
@@ -64,7 +67,16 @@ fn done(r: Result<bool, String>) -> ExitCode {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `run`'s save-state options, for both of its forms.
+    let states = if args.first().is_some_and(|a| a == "run") {
+        live::States {
+            load: fw::take_opt(&mut args, "--load-state"),
+            save: fw::take_opt(&mut args, "--save-state"),
+        }
+    } else {
+        live::States::default()
+    };
     let rest = || args[1..].to_vec();
     match args.first().map(String::as_str) {
         Some("fw") => return done(fw::main(rest()).map(|()| true)),
@@ -77,7 +89,7 @@ fn main() -> ExitCode {
                 .iter()
                 .any(|a| a == "--bridge" || a == "--card" || a == "--seed") =>
         {
-            return run_live(rest());
+            return run_live(rest(), states);
         }
         _ => {}
     }
@@ -117,9 +129,9 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        ["run", model, path] => run(model, path, 2000),
+        ["run", model, path] => run(model, path, 2000, &states),
         ["run", model, path, ms] => match ms.parse() {
-            Ok(ms) => run(model, path, ms),
+            Ok(ms) => run(model, path, ms, &states),
             Err(_) => usage(),
         },
         _ => usage(),
@@ -129,7 +141,7 @@ fn main() -> ExitCode {
 /// `run` with `--bridge SPEC`, `--card FILE` and/or `--seed N`: the wallet
 /// keeps running (for `ms` if given, else until `quit`) with its USB bridged
 /// and the card in its slot (src/bin/wltemu/live.rs).
-fn run_live(mut args: Vec<String>) -> ExitCode {
+fn run_live(mut args: Vec<String>, states: live::States) -> ExitCode {
     let mut opts = match live::take_options(&mut args) {
         Ok(o) => o,
         Err(e) => {
@@ -137,6 +149,7 @@ fn run_live(mut args: Vec<String>) -> ExitCode {
             return usage();
         }
     };
+    opts.states = states;
     let (model, path) = match args.as_slice() {
         [m, p] => (m.clone(), p.clone()),
         [m, p, ms] => match ms.parse() {
@@ -154,12 +167,21 @@ fn run_live(mut args: Vec<String>) -> ExitCode {
     }
 }
 
-fn run(model: &str, path: &str, ms: u64) -> ExitCode {
+fn run(model: &str, path: &str, ms: u64, states: &live::States) -> ExitCode {
     let mut w = match open_cli(model, path, None) {
         Ok(w) => w,
         Err(code) => return code,
     };
-    run_wallet(w.as_mut(), ms)
+    if let Err(e) = states.load_into(w.as_mut()) {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
+    let code = run_wallet(w.as_mut(), ms);
+    if let Err(e) = states.save_from(w.as_ref()) {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
+    code
 }
 
 /// Build the wallet `run` runs: the image from `path`, `WLTEMU_BOOTLOADER`,

@@ -19,6 +19,8 @@
 //! card save <file>        the whole card image
 //! show                    print the screen and the diagnostics line now
 //! png <file>              save the screen
+//! save <file>             write a save state (`.wltstate`) now
+//! load <file>             continue from a save state
 //! quit | q                stop
 //! ```
 
@@ -41,6 +43,47 @@ pub struct Options {
     /// The machine seed (`wallet::OpenOptions::seed`).
     pub seed: Option<u64>,
     pub ms: Option<u64>,
+    /// `--load-state`, `--save-state`.
+    pub states: States,
+}
+
+/// `run`'s `--load-state FILE` (continue from a save state) and
+/// `--save-state FILE` (write one when the run ends), for both forms of
+/// `run` (docs/automation.md, "Save states").
+#[derive(Debug, Default)]
+pub struct States {
+    pub load: Option<String>,
+    pub save: Option<String>,
+}
+
+impl States {
+    /// Load `--load-state` into `w`, if given.
+    pub fn load_into(&self, w: &mut dyn Wallet) -> Result<(), String> {
+        match &self.load {
+            Some(f) => load_state(w, f).map(|m| eprintln!("{m}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Write `--save-state` from `w`, if given.
+    pub fn save_from(&self, w: &dyn Wallet) -> Result<(), String> {
+        match &self.save {
+            Some(f) => save_state(w, f).map(|m| eprintln!("{m}")),
+            None => Ok(()),
+        }
+    }
+}
+
+fn load_state(w: &mut dyn Wallet, file: &str) -> Result<String, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    w.load_state(&bytes).map_err(|e| format!("{file}: {e}"))?;
+    Ok(format!("state: continued from {file}"))
+}
+
+fn save_state(w: &dyn Wallet, file: &str) -> Result<String, String> {
+    let bytes = w.save_state().map_err(|e| format!("{file}: {e}"))?;
+    std::fs::write(file, &bytes).map_err(|e| format!("{file}: {e}"))?;
+    Ok(format!("state: {} bytes -> {file}", bytes.len()))
 }
 
 /// Take `--bridge SPEC`, `--card FILE` and `--seed N` out of `run`'s
@@ -58,6 +101,7 @@ pub fn take_options(args: &mut Vec<String>) -> Result<Options, String> {
         card: super::fw::take_opt(args, "--card"),
         seed,
         ms: None,
+        states: States::default(),
     })
 }
 
@@ -169,6 +213,10 @@ pub fn serve(mut w: Box<dyn Wallet>, opts: &Options) -> ExitCode {
             }
         }
     }
+    if let Err(e) = opts.states.load_into(w.as_mut()) {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
     let (tx, rx) = mpsc::channel::<String>();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines() {
@@ -200,8 +248,20 @@ pub fn serve(mut w: Box<dyn Wallet>, opts: &Options) -> ExitCode {
                         virt / 1_000_000,
                         started.elapsed()
                     );
-                    return ExitCode::SUCCESS;
+                    return match opts.states.save_from(w.as_ref()) {
+                        Ok(()) => ExitCode::SUCCESS,
+                        Err(e) => {
+                            eprintln!("{e}");
+                            ExitCode::FAILURE
+                        }
+                    };
                 }
+                ["save", file] => match save_state(w.as_ref(), file) {
+                    Ok(m) | Err(m) => eprintln!("{m}"),
+                },
+                ["load", file] => match load_state(w.as_mut(), file) {
+                    Ok(m) | Err(m) => eprintln!("{m}"),
+                },
                 ["show"] => {
                     crate::print_frame(&w.frame());
                     eprintln!("{}", w.diag());
@@ -302,5 +362,11 @@ pub fn serve(mut w: Box<dyn Wallet>, opts: &Options) -> ExitCode {
     );
     eprintln!("{}", w.diag());
     crate::print_frame(&w.frame());
-    ExitCode::SUCCESS
+    match opts.states.save_from(w.as_ref()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
 }
