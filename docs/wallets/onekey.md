@@ -15,7 +15,7 @@ it programs, which buses it drives, what it draws).
 | model | status | what runs | where it stops |
 |---|---|---|---|
 | Classic | **application UI** | the stock **bootloader 2.0.0** (from the `classic-boot` updater) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model and draws its first onboarding screen, the language choice ("English" / "简体中文"), about 12 s in; holding PC2 moves on to the next screen ("Press … key to go back / … to continue") | the button mapping (PC2, PC3, PC5 seen by the firmware; a fourth not found) and the onboarding past that screen. Before rsemu#159 was worked around, the floating buttons read as held and kept it in its bootloader |
-| Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo and walks the SE handshake: state, version, a 64-byte public key | the SE handshake's next command, `00 F5 00 06 00` (open), and after it whether the firmware checks the SE's keys against a OneKey root. Before the rsemu#153 stop-gap the bootloader never reached the SE and the OLED stayed blank |
+| Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo and walks the SE handshake (state, version, two `F5` reads), then asks the BLE co-processor for its version | the co-processor's answer (its format is open): "FATAL ERROR, Expr: ble_get_version…". Before the rsemu#153 stop-gap the bootloader never reached the SE and the OLED stayed blank |
 | Pro | boots | the published **bootloader 2.8.4** (direct-booted: no boardloader is published) | it reads `RCC_CR`, `CFGR`, `D1CFGR`, writes nothing, and then polls `LTDC_CDSR` (0x50001048) for ever (traced: ~900 000 reads in 300 ms) with the LTDC's clock off: it relies on the unpublished boardloader to have set up the clocks, the display pipeline and (presumably) SDRAM. The direct-booted 4.21.0 application does the same |
 | Touch | boots | the published **bootloader 2.5.2**: clocks, a USART, a timer | it settles at one PC with no peripheral access (cause open). The direct-booted 4.12.0 application touches QUADSPI (20 reads, 12 writes) and then stops at one PC as well: an external flash is probably expected [?] |
 
@@ -174,7 +174,8 @@ in the log and on the firmware's own error path, never as a made-up success.
 | `80 E1 P1 01 20` + 32 bytes | Classic application, `P1` = 80 then 81, each after a challenge | stored; `90 00` [?] | the application goes on |
 | `00 FA 00 00 00`; `00 FA 01 00 50` + 80 bytes | Classic application | `90 00` [?] | the application goes on |
 | `00 F8 04 00 01` | Classic application | `90 00` [?] | the application goes on, to its language screen |
-| `00 F5 00 05 00`, `00 F5 00 06 00` | 1S application | not modelled yet (`6D 00`) | `6D 00` to the first: "FATAL ERROR, Expr: se_get_ecdh_pubke…". A 64-byte answer (X ‖ Y of a point) is taken; 65 bytes (with the `04` prefix) are refused as too long |
+| `00 F5 00 05 00` | 1S application | 64 bytes: the secp256k1 generator (the public key of private key 1) [?] | `6D 00`: "FATAL ERROR, Expr: se_get_ecdh_pubke…". A 64-byte answer (X ‖ Y of a point) is taken; 65 bytes (with the `04` prefix) are refused ("i2c recv error"). Which curve, and whether the firmware checks it later, is open |
+| `00 F5 00 06 00` | 1S application, next | `90 00` | any answer with data (1, 16, 32, 33, 64 bytes tried) is refused as too long; a bare `90 00` is taken and the application goes on to the co-processor (below) |
 
 The SE's challenge generator is splitmix64 seeded per device (`seed`,
 minted by the emulator), so a run replays bit for bit.
@@ -185,6 +186,26 @@ Classic's `E1`/`FA` exchange sets up, and every command not in the table.
 
 `OneKey::se_log` returns the traffic; `Thd89::script_answer` lets a bring-up
 tool answer the next command by hand, which is how the table was learned.
+
+## BLE co-processor
+
+Both F4 boards send frames to a second chip over USART2 (PA2/PA3, AF7,
+115200 Bd: `BRR` = 0x104 at 30 MHz). Its firmware is not run, so
+`onekey.ble` (src/wallet/onekey/ble.rs) is a protocol-level model on an
+rsemu UART link (`link = "ble"`), in the board in place of the host port.
+
+**Framing** (observed): `5A A5 LEN_HI LEN_LO CMD ARG… XOR`, `LEN` counting
+from `CMD` to `XOR`, `XOR` the exclusive-or of every byte before it (sync
+included). The Classic bootloader and application send `04 01 01`,
+`06 01 01` and `05 01 01` in turn, for ever, and go on without an answer.
+The 1S application sends `06 01 01` six times and then stops on "FATAL
+ERROR, Expr: ble_get_version…": it needs an answer.
+
+The 1S reads whatever comes back (traced: `SR` = `F0`, eight `DR` reads for
+an eight-byte frame) and retries at once when it does not like it. Refused so
+far: an echo of its own frame, and `06 01 01` followed by `01 00 00`, by
+ASCII versions, `06` followed by an ASCII version. **The answer's format is
+open**, and with it the 1S application past its SE handshake.
 
 ## rsemu issues
 

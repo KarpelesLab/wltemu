@@ -29,6 +29,7 @@
 //!
 //! Nothing is synthesised in flash: what is not programmed stays erased.
 
+pub mod ble;
 pub mod thd89;
 
 use alloc::boxed::Box;
@@ -103,6 +104,11 @@ const CLASSIC1S: Board = Board {
             replace: "  param i2clink = \"transactional\"",
             why: "the SE model is a byte-level I2C target",
         },
+        Edit {
+            find: "  object usart2 \"st.usart\" {\n    clock   = uartclk / 160\n    port    = console\n",
+            replace: "  object usart2 \"st.usart\" {\n    clock   = uartclk / 160\n    link    = \"ble\"\n",
+            why: "USART2 runs to the co-processor (onekey.ble), not a host port",
+        },
         // STOP-GAP (rsemu#153): the bootloader bounds its wait for `ADDR` to
         // ~1000 `SR1` reads. On the part (core 120 MHz, APB1 30 MHz, 100 kHz
         // bus, an APB read costing at least 8 core cycles) that outlasts the
@@ -153,6 +159,11 @@ const CLASSIC: Board = Board {
             find: "  object i2c1 \"st.i2c\"    { clock = pclk1, link = \"wired\" }",
             replace: "  object i2c1 \"st.i2c\"    { clock = pclk1, link = \"transactional\", bus = \"i2c1\" }",
             why: "the SE model is a byte-level I2C target",
+        },
+        Edit {
+            find: "  object usart2 \"st.usart\" { clock = uartclk, variant = \"f4\", port = console }",
+            replace: "  object usart2 \"st.usart\" { clock = uartclk, variant = \"f4\", link = \"ble\" }",
+            why: "USART2 runs to the co-processor (onekey.ble), not a host port",
         },
         Edit {
             find: "    part          = \"cortex-m3\"",
@@ -257,6 +268,8 @@ pub struct OneKey {
     ports: Vec<(&'static str, Arc<rsemu::host::chardev::CharPort>)>,
     /// The secure elements, in board order.
     ses: Vec<Arc<thd89::Thd89>>,
+    /// The co-processor on USART2, where the board has one.
+    bles: Vec<Arc<ble::Ble>>,
     /// Button labels, by the index [`InputEvent::Button`] carries.
     labels: &'static [&'static str],
 }
@@ -357,6 +370,13 @@ impl OneKey {
             kept_se.lock().push(Arc::clone(d));
         })
         .map_err(rs)?;
+        let bles: Arc<rsemu::core::sync::Mutex<Vec<Arc<ble::Ble>>>> =
+            Arc::new(rsemu::core::sync::Mutex::new(Vec::new()));
+        let kept_ble = Arc::clone(&bles);
+        ble::install(&mut registry, &mut classes, &mut bindings, move |d| {
+            kept_ble.lock().push(Arc::clone(d));
+        })
+        .map_err(rs)?;
         let mut options = BuildOptions::new()
             .with_classes(classes)
             .with_bindings(bindings);
@@ -411,6 +431,9 @@ impl OneKey {
                     .map_err(|_| Error::Emulator(alloc::format!("stand-in write at {addr:#x}")))?;
             }
         }
+        // One at a time: both locks are leaf-ranked.
+        let ses = core::mem::take(&mut *ses.lock());
+        let bles = core::mem::take(&mut *bles.lock());
         let mut ok = OneKey {
             model,
             machine,
@@ -421,7 +444,8 @@ impl OneKey {
             seen: u64::MAX,
             generation: 0,
             meters,
-            ses: core::mem::take(&mut *ses.lock()),
+            ses,
+            bles,
             ports,
             labels,
         };
@@ -491,6 +515,22 @@ impl OneKey {
         &self.cpu
     }
 
+    /// The whole machine, serialised (rsemu's `Machine::save`): a bring-up
+    /// checkpoint, restored with [`OneKey::load_state`] on a board built from
+    /// the same images. The SE and co-processor models keep no state in it
+    /// yet (their `save` is the default).
+    pub fn save_state(&self) -> Result<Vec<u8>> {
+        self.machine.save().map_err(rs)
+    }
+
+    /// Restore what [`OneKey::save_state`] wrote.
+    pub fn load_state(&mut self, bytes: &[u8]) -> Result<()> {
+        self.machine.load(bytes).map_err(rs)?;
+        self.seen = u64::MAX;
+        self.refresh();
+        Ok(())
+    }
+
     /// Bring-up: hold or release any line of the board's input keypad by its
     /// layout name (a button, or one of the pulled-up inputs whose function
     /// is still open), to find out which is which.
@@ -501,6 +541,21 @@ impl OneKey {
     /// The secure elements (bring-up).
     pub fn ses(&self) -> &[Arc<thd89::Thd89>] {
         &self.ses
+    }
+
+    /// The Bluetooth / power co-processors (bring-up).
+    pub fn bles(&self) -> &[Arc<ble::Ble>] {
+        &self.bles
+    }
+
+    /// What the firmware sent the co-processor since the last call, one line
+    /// per frame (bring-up).
+    pub fn ble_log(&self) -> Vec<alloc::string::String> {
+        self.bles
+            .iter()
+            .flat_map(|b| b.take_log())
+            .map(|f| ble::describe(&f))
+            .collect()
     }
 
     /// What the firmware said to the secure elements since the last call,

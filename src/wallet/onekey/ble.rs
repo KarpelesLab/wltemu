@@ -1,0 +1,282 @@
+//! `onekey.ble`: the Classic and Classic 1S's Bluetooth / power co-processor,
+//! at its serial protocol.
+//!
+//! The MCU talks to a second chip over USART2 (PA2/PA3, AF7). Its firmware is
+//! not run here, so this is a **protocol-level model**, learned black-box from
+//! what the MCU sends and how it reacts to answers (docs/wallets/onekey.md,
+//! *BLE co-processor*). Nothing here is from OneKey's source.
+//!
+//! # Framing (observed)
+//!
+//! ```text
+//! 5A A5  LEN_HI LEN_LO  CMD ARG...  XOR      LEN counts CMD .. XOR
+//! ```
+//!
+//! `XOR` is the exclusive-or of every byte before it, `5A A5` included: the
+//! Classic bootloader's `5A A5 00 04 04 01 01 FF`, `… 06 01 01 FD` and
+//! `… 05 01 01 FE` all check out that way.
+//!
+//! # Commands
+//!
+//! | frame | who | answer |
+//! |---|---|---|
+//! | `04 01 01`, `05 01 01`, `06 01 01` | Classic bootloader, repeated | none modelled |
+//! | `06 01 01` | 1S application, six tries, then "FATAL ERROR, Expr: ble_get_version…" | none modelled |
+//!
+//! **Not modelled yet**: any answer. The model records the frames
+//! ([`Ble::take_log`]) and a bring-up tool can answer by hand
+//! ([`Ble::script_answer`]).
+
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
+use alloc::string::{String, ToString};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use rsemu::bus::uart::{LinkEnd, Side, links};
+use rsemu::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
+use rsemu::core::props::{Props, ValueKind};
+use rsemu::core::sched::{Budget, Consumed};
+use rsemu::core::sync::{LockRank, Mutex};
+use rsemu::host::chardev::CharDevice;
+use rsemu::machine::validate::{ClassSchema, PropSchema};
+use rsemu::machine::{Bindings, Instance};
+
+/// The class name a board file writes.
+pub const CLASS_NAME: &str = "onekey.ble";
+
+/// The frame's start bytes.
+const SYNC: [u8; 2] = [0x5A, 0xA5];
+/// The longest frame kept whole; longer ones are dropped.
+const MAX_FRAME: usize = 1024;
+
+#[derive(Debug, Default)]
+struct State {
+    /// Bytes from the MCU not yet framed.
+    rx: Vec<u8>,
+    /// Bytes on their way to the MCU.
+    tx: VecDeque<u8>,
+    /// Every complete frame from the MCU (payload: `CMD ..`, without the
+    /// sync, length and checksum).
+    log: Vec<Vec<u8>>,
+    /// Bring-up: raw bytes to send after the next frame, in order.
+    scripted: VecDeque<Vec<u8>>,
+}
+
+impl State {
+    /// Cut complete frames out of `rx`.
+    fn frames(&mut self) {
+        loop {
+            let Some(at) = self.rx.windows(2).position(|w| w == SYNC) else {
+                // Keep a trailing 0x5A: it may start the next frame.
+                let keep = usize::from(self.rx.last() == Some(&SYNC[0]));
+                let cut = self.rx.len() - keep;
+                self.rx.drain(..cut);
+                return;
+            };
+            self.rx.drain(..at);
+            let Some(&[hi, lo]) = self.rx.get(2..4).map(|b| <&[u8; 2]>::try_from(b).unwrap())
+            else {
+                return;
+            };
+            let len = usize::from(u16::from_be_bytes([hi, lo]));
+            if len == 0 || len > MAX_FRAME {
+                self.rx.drain(..2);
+                continue;
+            }
+            let Some(frame) = self.rx.get(..4 + len) else {
+                return;
+            };
+            let (body, check) = frame.split_at(frame.len() - 1);
+            if xor(body) == check[0] {
+                let payload = frame[4..frame.len() - 1].to_vec();
+                if self.log.len() < 4096 {
+                    self.log.push(payload);
+                }
+                if let Some(answer) = self.scripted.pop_front() {
+                    self.tx.extend(answer);
+                }
+                self.rx.drain(..4 + len);
+            } else {
+                self.rx.drain(..2);
+            }
+        }
+    }
+}
+
+fn xor(b: &[u8]) -> u8 {
+    b.iter().fold(0, |a, b| a ^ b)
+}
+
+/// A frame for the wire around `payload` (`CMD ARG..`).
+pub fn frame(payload: &[u8]) -> Vec<u8> {
+    let mut f = SYNC.to_vec();
+    f.extend_from_slice(&((payload.len() + 1) as u16).to_be_bytes());
+    f.extend_from_slice(payload);
+    f.push(xor(&f));
+    f
+}
+
+/// The device.
+#[derive(Debug)]
+pub struct Ble {
+    line: Arc<LinkEnd>,
+    state: Mutex<State>,
+}
+
+impl Ble {
+    fn new(props: &Props) -> rsemu::Result<Ble> {
+        let mut r = props.reader();
+        let link = r.require_str("link")?.to_string();
+        let side = r.or_enum("side", "b", &["a", "b"])?;
+        r.finish()?;
+        let side = Side::parse(side).unwrap_or(Side::B);
+        Ok(Ble {
+            line: links::attach(props, &link)?.end(side),
+            state: Mutex::with_rank(LockRank::DEVICE, State::default()),
+        })
+    }
+
+    /// Bring-up: send `payload` (framed here) after the next frame from the
+    /// MCU. For learning what the firmware accepts.
+    pub fn script_answer(&self, payload: &[u8]) {
+        self.state.lock().scripted.push_back(frame(payload));
+    }
+
+    /// Bring-up: send `bytes` as they are (no framing) after the next frame.
+    pub fn script_raw(&self, bytes: &[u8]) {
+        self.state.lock().scripted.push_back(bytes.to_vec());
+    }
+
+    /// The frames received so far (payloads), oldest first, and forget them.
+    pub fn take_log(&self) -> Vec<Vec<u8>> {
+        core::mem::take(&mut self.state.lock().log)
+    }
+
+    fn pump(&self) {
+        let mut buf = [0u8; 256];
+        let out: Vec<u8> = {
+            let mut s = self.state.lock();
+            loop {
+                let n = self.line.read(&mut buf);
+                if n == 0 {
+                    break;
+                }
+                s.rx.extend_from_slice(&buf[..n]);
+                s.frames();
+            }
+            s.tx.iter().copied().collect()
+        };
+        if out.is_empty() {
+            return;
+        }
+        // Outside the lock: the far end may answer at once.
+        let sent = self.line.write(&out);
+        let mut s = self.state.lock();
+        let sent = sent.min(s.tx.len());
+        s.tx.drain(..sent);
+    }
+}
+
+static CLASS: DeviceClass = DeviceClass {
+    name: CLASS_NAME,
+    version: 1,
+    summary: "OneKey's Bluetooth / power co-processor at its serial protocol (protocol-level model)",
+    properties: &[
+        PropertySpec {
+            name: "link",
+            kind: ValueKind::Str,
+            required: true,
+            summary: "the serial link to the MCU's USART, by name",
+        },
+        PropertySpec {
+            name: "side",
+            kind: ValueKind::Str,
+            required: false,
+            summary: "which end of the link this is (default \"b\")",
+        },
+    ],
+    construct: |props| Ok(Box::new(Ble::new(props)?)),
+};
+
+impl Device for Ble {
+    fn class(&self) -> &'static DeviceClass {
+        &CLASS
+    }
+
+    fn realize(&self, _ctx: &mut RealizeCtx<'_>) -> rsemu::Result<()> {
+        Ok(())
+    }
+
+    fn reset(&self, kind: ResetKind) {
+        if kind.is_power_on() {
+            let mut s = self.state.lock();
+            s.rx.clear();
+            s.tx.clear();
+            s.log.clear();
+        }
+    }
+
+    fn is_runnable(&self) -> bool {
+        true
+    }
+
+    fn run(&self, budget: Budget) -> Consumed {
+        self.pump();
+        Consumed::new(budget.ticks)
+    }
+}
+
+impl Instance for Ble {}
+
+/// Add the class to a build. `keep` sees every instance constructed.
+pub fn install(
+    registry: &mut rsemu::core::Registry,
+    classes: &mut rsemu::machine::validate::ClassTable,
+    bindings: &mut Bindings,
+    keep: impl Fn(&Arc<Ble>) + Send + Sync + 'static,
+) -> rsemu::Result<()> {
+    registry.add(&CLASS)?;
+    classes.insert(
+        ClassSchema::new(CLASS_NAME)
+            .prop(PropSchema::new("link", ValueKind::Str).required())
+            .prop(PropSchema::new("side", ValueKind::Str)),
+    );
+    bindings.bind(CLASS_NAME, move |props| {
+        let dev = Arc::new(Ble::new(props)?);
+        keep(&dev);
+        Ok(dev)
+    })
+}
+
+/// A payload as one log line: `06 01 01`.
+pub fn describe(payload: &[u8]) -> String {
+    let mut s = String::new();
+    for (i, b) in payload.iter().enumerate() {
+        if i > 0 {
+            s.push(' ');
+        }
+        s += &alloc::format!("{b:02x}");
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_match_the_captured_ones() {
+        assert_eq!(
+            frame(&[0x06, 0x01, 0x01]),
+            [0x5A, 0xA5, 0x00, 0x04, 0x06, 0x01, 0x01, 0xFD]
+        );
+        assert_eq!(frame(&[0x04, 0x01, 0x01])[7], 0xFF);
+        let mut s = State::default();
+        s.rx.extend_from_slice(&[0x00, 0x5A]);
+        s.frames();
+        s.rx.extend_from_slice(&frame(&[0x05, 0x01, 0x01])[1..]);
+        s.frames();
+        assert_eq!(s.log, [vec![0x05, 0x01, 0x01]]);
+    }
+}

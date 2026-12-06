@@ -33,6 +33,8 @@
 //! | `80 E1 P1 01 20 +32` | Classic app, P1 = 80, 81 | stored, `90 00` | each after a challenge [?] |
 //! | `00 FA 00 00 00`, `00 FA 01 00 50 +80` | Classic app | `90 00` | [?] |
 //! | `00 F8 04 00 01` | Classic app | `90 00` | [?] |
+//! | `00 F5 00 05 00` | 1S app | 64 bytes: the secp256k1 generator | "se_get_ecdh_pubke…" without it; 65 bytes are refused; the real key [?] |
+//! | `00 F5 00 06 00` | 1S app | `90 00` | any data is refused as too long |
 //!
 //! Anything else is answered `6D 00` (ISO 7816-4: instruction not
 //! supported), so a command the model does not know shows up in the log and
@@ -66,6 +68,13 @@ const SW_INS_UNKNOWN: [u8; 2] = [0x6D, 0x00];
 
 /// `80 CA 00 00`'s answer in application state.
 const STATE_APP: u8 = 0x55;
+/// The secp256k1 generator, uncompressed without its `04` (SEC 2 §2.4.1).
+const SECP256K1_G: [u8; 64] = [
+    0x79, 0xBE, 0x66, 0x7E, 0xF9, 0xDC, 0xBB, 0xAC, 0x55, 0xA0, 0x62, 0x95, 0xCE, 0x87, 0x0B, 0x07,
+    0x02, 0x9B, 0xFC, 0xDB, 0x2D, 0xCE, 0x28, 0xD9, 0x59, 0xF2, 0x81, 0x5B, 0x16, 0xF8, 0x17, 0x98,
+    0x48, 0x3A, 0xDA, 0x77, 0x26, 0xA3, 0xC4, 0x65, 0x5D, 0xA4, 0xFB, 0xFC, 0x0E, 0x11, 0x08, 0xA8,
+    0xFD, 0x17, 0xB4, 0x48, 0xA6, 0x85, 0x54, 0x19, 0x9C, 0x47, 0xD0, 0x8F, 0xFB, 0x10, 0xD4, 0xB8,
+];
 /// The applet version this model reports [?].
 const VERSION: &[u8] = b"1.3.2";
 
@@ -147,6 +156,12 @@ impl Applet {
                 Vec::new()
             }
             (0x00, 0xFA, 0x00 | 0x01, 0x00) | (0x00, 0xF8, 0x04, 0x00) => Vec::new(),
+            // 1S: a 64-byte public key (X || Y), then `P2` = 06 with no data.
+            // Which key, on which curve, is open: the model answers the
+            // secp256k1 generator (the public key of private key 1), which
+            // the firmware takes; so does P-256's [?].
+            (0x00, 0xF5, 0x00, 0x05) => SECP256K1_G.to_vec(),
+            (0x00, 0xF5, 0x00, 0x06) => Vec::new(),
             _ => return SW_INS_UNKNOWN.to_vec(),
         };
         out.extend_from_slice(&SW_OK);
