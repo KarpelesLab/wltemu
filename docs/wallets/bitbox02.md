@@ -16,6 +16,11 @@ Verified: `wltemu run bitbox02 firmware-btc.v9.23.0.signed.bin` (direct
 boot) and with `WLTEMU_BOOTLOADER=bootloader_1.0.1_btconly.bin`; unit tests
 in `src/wallet/bitbox.rs` for image placement.
 
+Save states (`Wallet::save_state`; the machine and the USB host): a
+synthetic application and firmware 9.29.0 (btconly, direct boot) saved,
+loaded into a fresh board and run on match a straight run bit for bit
+(`tests/save_state.rs`, `WLTEMU_BITBOX02_BIN`).
+
 ## Firmware
 
 GitHub releases of `BitBoxSwiss/bitbox02-firmware` (the catalog's three

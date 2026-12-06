@@ -217,6 +217,38 @@ impl Board {
         }
     }
 
+    /// The board's save-state section (`wallet::state`): the machine (the
+    /// touch panel's contacts and the scanner's queued codes are device
+    /// state in it) and the USB host. `tag` names the board's layout.
+    pub fn save(&self, tag: &str) -> Result<Vec<u8>> {
+        crate::wallet::state::board_section(tag, &self.machine, |w| {
+            w.bool(self.usb.is_some());
+            if let Some(u) = &self.usb {
+                u.save(w)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Load what [`Board::save`] wrote.
+    pub fn load(&mut self, tag: &str, bytes: &[u8]) -> Result<()> {
+        let usb = &mut self.usb;
+        crate::wallet::state::load_board_section(tag, bytes, &mut self.machine, |r| {
+            if r.bool()? != usb.is_some() {
+                return Err(Error::State(
+                    "the save state's board has another USB".into(),
+                ));
+            }
+            if let Some(u) = usb.as_mut() {
+                u.load(r)?;
+            }
+            Ok(())
+        })?;
+        self.seen = u64::MAX;
+        self.refresh();
+        Ok(())
+    }
+
     pub fn frame(&self) -> Frame<'_> {
         Frame {
             width: self.surface.width() as u16,

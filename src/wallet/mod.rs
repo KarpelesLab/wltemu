@@ -45,17 +45,6 @@ pub mod trezor;
     feature = "keepkey",
     feature = "onekey"
 ))]
-// The BitBox02 and Specter boards do not save states yet, so with only them
-// the host's save/load code is unused.
-#[cfg_attr(
-    not(any(
-        feature = "coldcard",
-        feature = "trezor",
-        feature = "keepkey",
-        feature = "onekey"
-    )),
-    allow(dead_code)
-)]
 pub(crate) mod usb;
 
 /// Non-character keys for [`InputEvent::Key`], above the Unicode range so
@@ -498,11 +487,15 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
     // the board checks the bytes itself.
     #[cfg(feature = "specter")]
     if model.vendor == catalog::Vendor::CryptoAdvance {
-        return specter::open(model, image);
+        let identity = state::Identity::new(model.id, image, None, None);
+        let board = specter::open(model, image)?;
+        return Ok(Box::new(Opened { board, identity }));
     }
     #[cfg(feature = "bitbox")]
     if model.vendor == catalog::Vendor::BitBox {
-        return bitbox::open(model, image, boot);
+        let identity = state::Identity::new(model.id, image, boot, None);
+        let board = bitbox::open(model, image, boot)?;
+        return Ok(Box::new(Opened { board, identity }));
     }
     #[cfg(feature = "onekey")]
     let raw = image;

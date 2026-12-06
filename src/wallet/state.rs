@@ -510,7 +510,14 @@ impl<'a> Reader<'a> {
 /// A board's `board` section: a tag naming the board's layout, then the
 /// rsemu machine snapshot, then the board's own fields (`extra`).
 #[cfg_attr(
-    not(any(feature = "coldcard", feature = "trezor", feature = "onekey")),
+    not(any(
+        feature = "coldcard",
+        feature = "trezor",
+        feature = "onekey",
+        feature = "keepkey",
+        feature = "specter",
+        feature = "bitbox"
+    )),
     allow(dead_code)
 )]
 pub(crate) fn board_section(
@@ -528,7 +535,14 @@ pub(crate) fn board_section(
 /// Read what [`board_section`] wrote: the machine is loaded, then `extra`
 /// reads the board's fields.
 #[cfg_attr(
-    not(any(feature = "coldcard", feature = "trezor", feature = "onekey")),
+    not(any(
+        feature = "coldcard",
+        feature = "trezor",
+        feature = "onekey",
+        feature = "keepkey",
+        feature = "specter",
+        feature = "bitbox"
+    )),
     allow(dead_code)
 )]
 pub(crate) fn load_board_section(
@@ -551,7 +565,14 @@ pub(crate) fn load_board_section(
 }
 
 #[cfg_attr(
-    not(any(feature = "coldcard", feature = "trezor", feature = "onekey")),
+    not(any(
+        feature = "coldcard",
+        feature = "trezor",
+        feature = "onekey",
+        feature = "keepkey",
+        feature = "specter",
+        feature = "bitbox"
+    )),
     allow(dead_code)
 )]
 fn emulator(e: rsemu::Error) -> Error {

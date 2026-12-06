@@ -17,6 +17,7 @@ communication, security model), UM1932 and the part datasheets.
 | touch | FT6x06 on I2C1 (rsemu's), `InputEvent::Touch`: on the PIN screen each tap enters a digit (the anti-phishing words grow by one), Next goes to "Confirm your PIN code", a mismatch gives "PIN codes are different!" | bring-up runs from a snapshot at the PIN screen |
 | QR scanner | rsemu's `grow.gm65` on USART6, codes from `Wallet::show_code` / the `qr` scenario step; the module reads a shown code at once in its factory (continuous) mode | `tests/specter.rs`; the firmware's use of it not yet exercised |
 | USB | OTG FS on bus `usb`, the host on the CDC data interface (`usb send`/`usb expect`) | not yet seen enumerating |
+| save states | the machine (touch contacts and the scanner's queued codes are device state in it) and the USB host; saved, loaded and run on, bit for bit the straight run | `tests/save_state.rs` (synthetic, and the published image with `WLTEMU_SPECTER_BIN`) |
 | microSD | the SDIO socket with `sd.card` (no `Wallet` card methods yet) | — |
 
 ## Firmware

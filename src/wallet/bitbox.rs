@@ -42,6 +42,9 @@ const FRAGMENT: &str = include_str!("../../machines/bitbox02.board");
 /// The TRNG's device path.
 const ENTROPY: &[&str] = &["trng"];
 
+/// The layout of the board's save-state section.
+const STATE_TAG: &str = "bitbox02/1";
+
 /// The flash array: 1 MiB at `0x0`.
 pub const FLASH_SIZE: usize = 1 << 20;
 /// Where the application runs.
@@ -197,6 +200,14 @@ impl Wallet for BitBox02 {
     fn power_cycle(&mut self) -> Result<()> {
         self.board.power_cycle();
         Ok(())
+    }
+
+    fn save_board(&self) -> Result<Vec<u8>> {
+        self.board.save(STATE_TAG)
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        self.board.load(STATE_TAG, bytes)
     }
 }
 

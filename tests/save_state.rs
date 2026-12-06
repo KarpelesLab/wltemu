@@ -460,3 +460,114 @@ mod keepkey {
         assert!(d.contains("configured"), "{d}");
     }
 }
+
+#[cfg(feature = "specter")]
+mod specter {
+    use super::*;
+
+    /// tests/specter.rs's synthetic image: a vector table and a `b .`.
+    fn image() -> Vec<u8> {
+        let mut f = vec![0u8; 0x44];
+        f[0..4].copy_from_slice(&0x2005_0000u32.to_le_bytes());
+        for v in 1..16 {
+            f[v * 4..v * 4 + 4].copy_from_slice(&0x0800_0041u32.to_le_bytes());
+        }
+        f[0x40..0x42].copy_from_slice(&[0xfe, 0xe7]);
+        f
+    }
+
+    /// With a finger on the panel and codes queued in front of the
+    /// scanner, so their state is in the fork too.
+    fn held(img: &[u8]) -> Box<dyn Wallet> {
+        let mut w = open("specter-diy", img).unwrap();
+        w.input(InputEvent::Touch {
+            x: 100,
+            y: 700,
+            down: true,
+        });
+        for code in [&b"first"[..], b"second", b"third"] {
+            w.show_code(code).unwrap();
+        }
+        w
+    }
+
+    #[test]
+    fn a_synthetic_specter_forks_identically() {
+        let img = image();
+        let d = forks_identically(&|| held(&img), 20_000_000, 20_000_000, false);
+        assert!(d.contains("qr-reads="), "{d}");
+        // Another image is refused.
+        let state = open("specter-diy", &img).unwrap().save_state().unwrap();
+        let mut other = img.clone();
+        other[0x42] = 1;
+        let e = open("specter-diy", &other)
+            .unwrap()
+            .load_state(&state)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("another firmware image"), "{e}");
+    }
+
+    /// A published `initial_firmware` (`WLTEMU_SPECTER_BIN`): saved in its
+    /// bootloader, at the first boot's read-protection screen.
+    #[test]
+    fn a_stock_specter_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_SPECTER_BIN") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        forks_identically(
+            &|| open("specter-diy", &img).unwrap(),
+            400_000_000,
+            200_000_000,
+            false,
+        );
+    }
+}
+
+#[cfg(feature = "bitbox")]
+mod bitbox {
+    use super::*;
+
+    /// tests/bitbox.rs's synthetic signed application.
+    fn signed_image() -> Vec<u8> {
+        let mut app = vec![0u8; 0x44];
+        app[0..4].copy_from_slice(&0x2001_0000u32.to_le_bytes());
+        for v in 1..16 {
+            app[v * 4..v * 4 + 4].copy_from_slice(&0x0001_0041u32.to_le_bytes());
+        }
+        app[0x40..0x42].copy_from_slice(&[0xfe, 0xe7]);
+        let mut f = vec![0x5au8; 588];
+        f.extend_from_slice(&app);
+        f
+    }
+
+    #[test]
+    fn a_synthetic_bitbox02_forks_identically() {
+        let img = signed_image();
+        let d = forks_identically(
+            &|| open("bitbox02", &img).unwrap(),
+            20_000_000,
+            20_000_000,
+            false,
+        );
+        assert!(d.contains("boot=direct"), "{d}");
+    }
+
+    /// A published `firmware*.signed.bin` (`WLTEMU_BITBOX02_BIN`, on
+    /// `WLTEMU_BITBOX02_BOOTLOADER` if given).
+    #[test]
+    fn a_stock_bitbox02_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_BITBOX02_BIN") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        let bl = std::env::var_os("WLTEMU_BITBOX02_BOOTLOADER").map(|p| std::fs::read(p).unwrap());
+        forks_identically(
+            &|| wltemu::wallet::open_with("bitbox02", &img, bl.as_deref()).unwrap(),
+            500_000_000,
+            200_000_000,
+            false,
+        );
+    }
+}

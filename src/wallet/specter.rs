@@ -72,6 +72,9 @@ const EDITS: &[crate::board::Edit] = &[
     },
 ];
 
+/// The layout of the board's save-state section.
+const STATE_TAG: &str = "specter-diy/1";
+
 /// The flash array.
 pub const FLASH_BASE: u32 = 0x0800_0000;
 /// 2 MiB on the STM32F469NI.
@@ -184,6 +187,14 @@ impl Wallet for Specter {
         } else {
             Err(Error::Unimplemented("a QR scanner on this board"))
         }
+    }
+
+    fn save_board(&self) -> Result<Vec<u8>> {
+        self.board.save(STATE_TAG)
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        self.board.load(STATE_TAG, bytes)
     }
 }
 
