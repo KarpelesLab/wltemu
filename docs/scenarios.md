@@ -45,8 +45,8 @@ The four scenarios:
 | Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | boards boot (rsemu 0.0.27); the Safe 5 bootloader stops on "version_check.c:29", the Safe 3's OLED is not wired yet; OPTIGA |
 | Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |
 | Coldcard Mk3 | **runs** (on the device, 4.2.0) | **runs** (on the device: the Seed Word Nest Menu) | **runs** (on the device: the passphrase editor, "TREZOR") | **runs** (a PSBT from the microSD card) | rsemu#160 and #165 (fixed locally, not released); each starts from a blank unit: self-test, bagged over USB, PIN (scenarios/coldcard-mk3/README.md) |
-| Coldcard Mk4 / Mk5 | — | — | — | — | the factory bootloader's SE1 provisioning stops at a `GenDig` the ATECC model refuses (open); the main firmware after it |
-| Coldcard Q | — | — | — | — | as Mk4, plus the GPU (display path) |
+| Coldcard Mk4 / Mk5 | draft | draft | draft | draft | on 0.0.27 the factory flow stops at the PSRAM on the second boot (rsemu#154); with #154 and #163 fixed locally the firmware's self-test waits for an NFC tap, which no scenario step makes yet (`scenarios/coldcard-mk4/`) |
+| Coldcard Q | — | — | — | — | as Mk4; its screen DMA is ~35 s a frame (rsemu#164); GPU co-processor absent (a supported state) |
 | OneKey Classic / Classic 1S | — | — | — | — | Classic: application 3.12.0 onboards to a generated recovery phrase (a valid BIP-39 mnemonic read off the screen); `up`/`down` not found, so its word check is not reached; 1S: application 3.21.0 in its SE handshake (rsemu#153 stop-gap) |
 | OneKey Touch / Pro | — | — | — | — | nothing drawn yet on rsemu 0.0.25 (DMA2D, LTDC and SDRAM are there now); SDRAM size open |
 
