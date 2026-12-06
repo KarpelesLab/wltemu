@@ -25,14 +25,13 @@
 //! option bytes, the watermarks and write protection, and whatever else the
 //! boardloader leaves in the TrustZone controllers and the secret areas.
 //!
-//! # How far it gets (rsemu 0.0.26)
+//! # How far it gets (rsemu 0.0.27)
 //!
 //! Not far; docs/wallets/trezor.md has the account. The Safe 5's bootloader
-//! draws its logo and stops hashing the firmware (rsemu's HASH under DMA);
-//! direct boot reaches the firmware's "Invalid bootloader header" screen;
-//! every picture is garbled (rsemu's ST7789 COLMOD decoding). The Safe 3's
-//! bootloader and firmware stop at their first OLED transfer (no U5 SPI in
-//! rsemu).
+//! hashes the firmware and stops on "version_check.c:29"; direct boot reaches
+//! the firmware's "Invalid bootloader header" screen; colours show inverted
+//! (the ST7789 model has no IPS glass polarity). The Safe 3's OLED is not
+//! wired to the U5 SPI rsemu now has, so it draws nothing.
 
 use alloc::boxed::Box;
 use alloc::vec;

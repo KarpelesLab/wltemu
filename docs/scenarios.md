@@ -42,7 +42,7 @@ The four scenarios:
 | Trezor Model One (T1B1) | **runs** (native) | **runs** (native) | **runs** (native) | **runs** (native: transaction and message) | — no host tools since 2026-12-06: wltemu speaks the wire protocol, checks with BIP-39/32/script verification from outscript, offline |
 | Trezor Model T (T2T1) | **runs** (native, 2.6.4 – 2.13.1) | **runs** (native: the device's multi-tap keyboard; 2.1.8 – 2.13.1 but 2.5) | **runs** (native, 2.1.8 – 2.13.1 but 2.5) | **runs** (native: transaction and message, 2.1.8 – 2.13.1 but 2.5) | — (2.5.x draws its colours byte-swapped: open question in docs/wallets/trezor.md) |
 | Trezor Safe 3 rev. A (T2B1) | — | — | — | — | no board yet: OPTIGA Trust M model |
-| Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | no board yet (rsemu 0.0.25 has the TrustZone U585, `stm32u585-tz`, and its DMA2D); OPTIGA |
+| Trezor Safe 3 rev. B / Safe 5 (T3B1, T3T1) | — | — | — | — | boards boot (rsemu 0.0.27); the Safe 5 bootloader stops on "version_check.c:29", the Safe 3's OLED is not wired yet; OPTIGA |
 | Trezor Safe 7 (T3W1) | — | — | — | — | as above, plus TROPIC01, BLE; and THP (trezorlib speaks it) |
 | Coldcard Mk3 | draft | draft | draft | draft (card half runs) | the factory flow runs and stock 4.2.0 draws its UI (rsemu 0.0.25); the drafts have not been run yet: factory mode, then the keypad |
 | Coldcard Mk4 / Mk5 | — | — | — | — | the factory bootloader's SE1 provisioning stops at a `GenDig` the ATECC model refuses (open); the main firmware after it |

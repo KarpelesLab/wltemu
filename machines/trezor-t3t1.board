@@ -28,9 +28,10 @@
   # PD14, PD15, PD0, PD1, PE7-PE10, NOE PD4, NWE PD5, NE1 PD7, A16 PD11, all
   # AF12 (GPIOD AFR = c0cc00cc/cc00c000, GPIOE AFRH = 00000ccc).
   #
-  # rsemu#147: the firmware sends COLMOD = 05h, 16 bpp on the MCU
-  # interface (ST7789VW §9.1.32, D2-D0), which the model decodes as 18-bit,
-  # so the picture lands three bytes a pixel and is garbled.
+  # The firmware sends COLMOD = 05h, 16 bpp on the MCU interface (ST7789VW
+  # §9.1.32, D2-D0; decoded since rsemu 0.0.27, #147). Colours show
+  # inverted: the model applies INVON, and has no property for IPS glass,
+  # which is normally black [?] (rsemu#151).
   object lcd "sitronix.st77xx" {
     variant   = "st7789v"
     interface = "i8080-8"
@@ -47,76 +48,6 @@
   # bit 12), and the firmware's vector table handles EXTI12 (IRQ 23). With
   # no edges there it never draws.
   wire lcd.te -> gpiod.in12
-
-  # -- STOP-GAP: TAMP (rsemu#149) -------------------------------------------
-  #
-  # TAMP (RM0456 §2.3: 0x46007C00) is not in the U5 machine; the firmware
-  # programs it first thing (TAMP_CR2) and handles its interrupt (IRQ 4).
-  # Plain storage until rsemu has the block: no tamper detection, and the
-  # backup registers do not survive a power cycle.
-  object tamp "ram" { size = 1K }
-  map mem 0x46007c00 size 1K = tamp
-  map mem 0x56007c00 size 1K = tamp
-
-  # -- STOP-GAP: I2C1-3 (rsemu#149) -----------------------------------------
-  #
-  # The U5 machine places no I2C. The block is the v2 one rsemu has (RM0456
-  # I2C chapter; its AUTOCR at 0x2C is not in the model), mapped here at
-  # RM0456's addresses without the GTZC gate, enabled by RCC APB1ENR1 bits
-  # 21/22 and APB3ENR bit 7, interrupts per `stm32u585xx.h` (the firmware's
-  # vector table handles exactly these six).
-  object i2c1 "st.i2c-v2" { clock = pclk1, link = "transactional", bus = "i2c1" }
-  map mem 0x40005400 size 0x2c = i2c1
-  map mem 0x50005400 size 0x2c = i2c1
-  wire i2c1.ev -> cpu.irq55
-  wire i2c1.er -> cpu.irq56
-  wire rcc.apb1en21 -> i2c1.enable
-  wire rcc.apb1rst21 -> i2c1.reset
-
-  object i2c2 "st.i2c-v2" { clock = pclk1, link = "transactional", bus = "i2c2" }
-  map mem 0x40005800 size 0x2c = i2c2
-  map mem 0x50005800 size 0x2c = i2c2
-  wire i2c2.ev -> cpu.irq57
-  wire i2c2.er -> cpu.irq58
-  wire rcc.apb1en22 -> i2c2.enable
-  wire rcc.apb1rst22 -> i2c2.reset
-
-  object i2c3 "st.i2c-v2" { clock = pclk3, link = "transactional", bus = "i2c3" }
-  map mem 0x46002800 size 0x2c = i2c3
-  map mem 0x56002800 size 0x2c = i2c3
-  wire i2c3.ev -> cpu.irq88
-  wire i2c3.er -> cpu.irq89
-  wire rcc.apb3en7 -> i2c3.enable
-  wire rcc.apb3rst7 -> i2c3.reset
-
-  # -- STOP-GAP: HASH's DMA request (rsemu#149) -----------------------------
-  #
-  # The bootloader hashes the firmware with HASH fed by GPDMA1 channel 12,
-  # REQSEL 89 (CxTR2 = 0x459 as it leaves it); the machine wires no request
-  # line. Even so the transfer stops after one block (rsemu#148).
-  wire hash.dma -> gpdma1.req89
-
-  # -- STOP-GAP: USB OTG FS (rsemu#149) -------------------------------------
-  #
-  # Both the bootloader's and the firmware's vector tables handle OTG_FS
-  # (IRQ 73). RM0456: OTG_FS at 0x42040000, 6 endpoints, 12 channels,
-  # 1.25 KiB of FIFO; its clock is the 48 MHz domain (hse * 3), enabled by
-  # RCC AHB2ENR1 bit 14 [?]. The core is the L4's Synopsys block [?]. Not
-  # exercised yet: neither image gets as far as starting it.
-  object otgfs "usb.dwc2" {
-    clock     = hse * 3
-    bus       = "usb"
-    variant   = "l4"
-    channels  = 12
-    endpoints = 6
-    fifo      = 320
-    cid       = 0x2000
-  }
-  map mem 0x42040000 size 256K = otgfs
-  map mem 0x52040000 size 256K = otgfs
-  wire otgfs.irq -> cpu.irq73
-  wire rcc.ahb2en14 -> otgfs.enable
-  wire rcc.ahb2rst14 -> otgfs.reset
 
   # -- touch: a FocalTech FT6x06-class controller at 0x38 on I2C1 [?] ------
   #

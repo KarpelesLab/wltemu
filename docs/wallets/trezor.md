@@ -352,8 +352,7 @@ edit in `t2.rs` (#99); and an edge on the touch /INT reaches EXTI4 through
 
 `machines/trezor-t3t1.board`, `machines/trezor-t3b1.board`,
 `src/wallet/trezor/t3.rs`, `tests/trezor_t3.rs`. Status in the catalog:
-**Boots** (both); neither reaches its UI on rsemu 0.0.26, for rsemu reasons
-(rsemu#147, #148, #149, below). Learned from firmware 2.13.1 (both),
+**Boots** (both); neither reaches its UI on rsemu 0.0.27 (below). Learned from firmware 2.13.1 (both),
 bootloaders 2.1.16 (Safe 5) and 2.1.16/2.1.18 (Safe 3), on 2026-12-06.
 
 ### Boot
@@ -381,24 +380,25 @@ into Secure SRAM (`0x30032000` for the firmware).
 `WLTEMU_BOOTLOADER=<file>` runs a stock bootloader behind the stub, as on the
 Model T; without one the stub enters the firmware (direct boot).
 
-### How far each model gets (rsemu 0.0.26)
+### How far each model gets (rsemu 0.0.27, 2026-12-06)
 
 | model, path | what happens | blocked on |
 |---|---|---|
-| Safe 5, bootloader 2.1.16 | the "Trezor Safe" logo with a padlock (garbled, below), then polls a DMA handle forever while hashing the firmware: GPDMA1 channel 12 moves 64 bytes into HASH and stops (`HASH_SR = 0xA00C`) | rsemu#148 |
+| Safe 5, bootloader 2.1.16 | hashes the firmware through GPDMA1 into HASH (rsemu#148, fixed in 0.0.27), then shows the error screen **"Internal error / version_check.c:29"** by 2 s of virtual time and stays there. On 0.0.26 it stopped earlier, polling the DMA while hashing | open: what the version check compares (a monotonic counter in OTP or the option bytes, a minimum version a boardloader would leave [?]) |
 | Safe 5, direct | the firmware runs, initialises touch (0x38 on I2C1) and the OPTIGA (0x30 on I2C3), then shows the red error screen **"Invalid bootloader header"** (`boot_image.c`): as on the Model T from 2.6, the firmware checks the bootloader | (needs the bootloader path) |
-| Safe 5, direct with the bootloader also in flash (experiment, not a mode) | the firmware passes that check and bus-faults on **SAES** (`0x520C0C04`): RSOD "BF" | rsemu#149 (SAES) |
-| Safe 3, bootloader 2.1.16 / 2.1.18 | stops at its first OLED transfer, polling SPI1's status register | rsemu#149 (U5 SPI) |
-| Safe 3, direct | the same: the firmware's first access to SPI1 bus-faults (`0x50013000`); with storage mapped there to see further, it polls SPI1_SR forever | rsemu#149 (U5 SPI) |
+| Safe 5, direct with the bootloader also in flash (experiment, not a mode) | on 0.0.26 the firmware passed that check and bus-faulted on **SAES** (`0x520C0C04`); 0.0.27 has SAES, not re-tried | — |
+| Safe 3, bootloader 2.1.16 / 2.1.18 | on 0.0.26: stops at its first OLED transfer, polling SPI1's status register. 0.0.27 has the U5's SPI; the OLED is not wired to it yet | the board: wire the OLED to `spi1` |
+| Safe 3, direct | the same on 0.0.26 (the firmware's first access to SPI1 bus-faulted at `0x50013000`) | as above |
 
-**Every Safe 5 picture is garbled** (rsemu#147): the firmware sends
-`COLMOD = 05h`, 16 bpp on the MCU interface (ST7789VW §9.1.32, D2–D0), which
-the model decodes as 18-bit, so frames land three bytes a pixel over the top
-two-thirds of the glass. The text is still legible ("Internal error",
-"Cannot initialize optiga", "Touch screen panel was not loaded properly",
-"Invalid bootloader header" were all read this way).
+**Colours are inverted on the Safe 5.** Until 0.0.26 every picture was
+garbled (rsemu#147: `COLMOD = 05h` decoded as 18-bit); 0.0.27 decodes it, and
+the pictures are clean, but the error screen ("RSOD", red screen of death)
+shows cyan, the exact complement of red. The ST7789 model applies `INVON` as
+a complement of the driven value (§8.2.17), which is the controller's
+behaviour; an IPS panel is normally black, so on the device `INVON` gives true
+colours [?]. The model has no property for the glass's polarity: rsemu#151.
 
-**USB**: OTG_FS is placed (a stop-gap) on both boards, but neither image
+**USB**: OTG_FS is rsemu's (`variant = "u5"`, since 0.0.27), but neither image
 reaches the point of starting it, so no `Initialize`/`Features` exchange is
 possible yet; whether these releases speak THP on top of the wire protocol is
 not established.
@@ -448,20 +448,17 @@ Safe 3 rev. B (T3B1):
 
 ### Stop-gaps in wltemu
 
-In the board files, each marked `STOP-GAP` and filed as rsemu#149:
-I2C1–3 (`st.i2c-v2`, mapped ungated by GTZC, without the U5's `AUTOCR`),
-OTG_FS (`usb.dwc2`, `variant = "l4"` [?]), the HASH → GPDMA1 request 89
-wire, and TAMP as plain storage (no tamper detection; its backup registers do
-not survive a power cycle). The OPTIGA is rsemu's model, minted from the
+None since rsemu 0.0.27, which places the U5's I2C1–4, SPI1–3, OTG_FS,
+GPDMA1's request lines (HASH at request 89), TAMP and SAES itself; the boards'
+stand-ins for them (rsemu#149) are gone. The OPTIGA is rsemu's model, minted from the
 machine seed; the pairing a factory does between it and the MCU is not
 modelled.
 
 ## rsemu work
 
-- Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD = 05h` read as 18-bit),
-  rsemu#148 (HASH's DMA request drops at 16 words), rsemu#149 (U5: I2C,
-  OTG_FS and GPDMA requests not placed; the U5 SPI, TAMP and SAES not
-  modelled).
+- Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
+  DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
+  0.0.27 (#149 itself is still open). Next: the ST7789 glass polarity, rsemu#151.
 - Done, in 0.0.25: Model One rsemu#94, #96, #98, #107; Model T #101, #102,
   #99 (TE), #116; the TrustZone-enabled U585 #117.
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
