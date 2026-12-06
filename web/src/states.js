@@ -61,8 +61,50 @@ export function getState(id) {
   return tx("states", "readonly", (st) => st.get(id));
 }
 
-export function deleteState(id) {
-  return tx("states", "readwrite", (st) => st.delete(id));
+/** Forget a state, and the image it was taken on once no state needs it. */
+export async function deleteState(id) {
+  await tx("states", "readwrite", (st) => st.delete(id));
+  await pruneImages();
+}
+
+/** Every state, all models, without their bytes. */
+export async function allStates() {
+  const all = await tx("states", "readonly", (st) => st.getAll());
+  return all.map(({ bytes, ...rest }) => rest).sort((a, b) => b.created - a.created);
+}
+
+/**
+ * Every image kept, without its bytes: `{image, name, size, refs}`, `size`
+ * the bytes it holds (bootloader included), `refs` how many states need it.
+ */
+export async function allImages() {
+  const [imgs, states] = await Promise.all([tx("images", "readonly", (st) => st.getAll()), allStates()]);
+  return imgs.map(({ image, name, bytes, boot }) => ({
+    image,
+    name,
+    size: (bytes?.length ?? 0) + (boot?.length ?? 0),
+    refs: states.filter((s) => s.image === image).length,
+  }));
+}
+
+export function deleteImage(image) {
+  return tx("images", "readwrite", (st) => st.delete(image));
+}
+
+/** Drop every image no state was taken on; the number dropped. */
+export async function pruneImages() {
+  const unused = (await allImages()).filter((i) => i.refs === 0);
+  if (unused.length) await tx("images", "readwrite", (st) => unused.forEach((i) => st.delete(i.image)));
+  return unused.length;
+}
+
+/** The browser's figures for this origin: `{usage, quota}` in bytes, or null. */
+export async function estimate() {
+  try {
+    return (await navigator.storage?.estimate?.()) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** Keep the image a state was taken on: `{image, name, bytes, boot}`. */

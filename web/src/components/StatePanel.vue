@@ -5,7 +5,7 @@
 // it anywhere else, and this panel re-opens the image first when the
 // browser kept it.
 import { onMounted, ref, watch } from "vue";
-import { deleteState, downloadBytes, getImage, getState, listStates, putImage, putState } from "../states.js";
+import { allImages, allStates, deleteImage, deleteState, downloadBytes, estimate, getImage, getState, listStates, pruneImages, putImage, putState } from "../states.js";
 
 const props = defineProps({
   model: Object,
@@ -33,8 +33,49 @@ async function refresh() {
     emit("log", `saved states: ${e.message}`, "warn");
   }
 }
-onMounted(refresh);
+onMounted(async () => {
+  await refresh();
+  // Images an earlier page kept beside states since deleted.
+  const n = await pruneImages().catch(() => 0);
+  if (n) emit("log", `dropped ${n} firmware image(s) no saved state needs any more`);
+});
 watch(() => props.model.id, refresh);
+
+// The storage view: everything this browser keeps for the page, all models.
+const storage = ref(null);
+
+async function refreshStorage() {
+  if (!storage.value) return;
+  try {
+    const [states, images, est] = await Promise.all([allStates(), allImages(), estimate()]);
+    storage.value = { states, images, est };
+  } catch (e) {
+    emit("log", `storage: ${e.message}`, "warn");
+  }
+}
+
+async function toggleStorage() {
+  storage.value = storage.value ? null : { states: [], images: [], est: null };
+  await refreshStorage();
+}
+
+async function forgetState(s) {
+  await deleteState(s.id);
+  await Promise.all([refresh(), refreshStorage()]);
+}
+
+async function forgetImage(i) {
+  await deleteImage(i.image);
+  await refreshStorage();
+}
+
+function kib(n) {
+  return n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MiB` : `${Math.max(1, Math.round(n / 1024))} KiB`;
+}
+
+function sum(list) {
+  return list.reduce((n, x) => n + x.size, 0);
+}
 
 function stamp() {
   return new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -59,7 +100,7 @@ async function save() {
     }
     emit("log", `saved state "${n}" (${bytes.length.toLocaleString()} bytes)`);
     name.value = "";
-    await refresh();
+    await Promise.all([refresh(), refreshStorage()]);
   } catch (e) {
     emit("log", `save state: ${e.message}`, "error");
   } finally {
@@ -104,7 +145,7 @@ async function downloadSaved(s) {
 
 async function remove(s) {
   await deleteState(s.id);
-  await refresh();
+  await Promise.all([refresh(), refreshStorage()]);
 }
 
 async function onFile(file) {
@@ -118,7 +159,10 @@ function when(t) {
 
 <template>
   <section class="panel states">
-    <h3>Save state</h3>
+    <div class="head">
+      <h3>Save state</h3>
+      <button class="ghost" :class="{ on: storage }" title="what this browser keeps: states and firmware images" @click="toggleStorage">storage</button>
+    </div>
     <div class="row">
       <input v-model="name" class="name" :placeholder="`${model.id} <time>`" :disabled="!live || busy" @keydown.enter="save" />
       <button class="act" :disabled="!live || busy" @click="save">save</button>
@@ -150,6 +194,34 @@ function when(t) {
         </li>
       </ul>
     </template>
+
+    <div v-if="storage" class="storage">
+      <div class="sub">kept in this browser, all models</div>
+      <p class="dim note">
+        {{ storage.states.length }} state(s), {{ kib(sum(storage.states)) }} · {{ storage.images.length }} image(s), {{ kib(sum(storage.images)) }}
+        <template v-if="storage.est"> · the browser counts {{ kib(storage.est.usage) }} of {{ kib(storage.est.quota) }} for this page</template>
+      </p>
+      <ul class="states">
+        <li v-for="s in storage.states" :key="s.id">
+          <div class="what">
+            <span class="n">{{ s.name }}</span>
+            <span class="dim mono">{{ s.model }} · {{ kib(s.size) }}</span>
+          </div>
+          <button class="ghost del" title="delete this state" @click="forgetState(s)">×</button>
+        </li>
+      </ul>
+      <div class="sub">firmware images kept for them</div>
+      <p v-if="!storage.images.length" class="dim note">none</p>
+      <ul class="images">
+        <li v-for="i in storage.images" :key="i.image">
+          <div class="what">
+            <span class="n">{{ i.name }}</span>
+            <span class="dim mono">{{ kib(i.size) }} · {{ i.refs }} state(s)</span>
+          </div>
+          <button class="ghost del" :title="i.refs ? 'delete it: its states then load only while it is open' : 'delete it'" @click="forgetImage(i)">×</button>
+        </li>
+      </ul>
+    </div>
   </section>
 </template>
 
@@ -168,5 +240,10 @@ function when(t) {
 .what .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .what .mono { font-size: 11px; }
 .ghost { color: var(--dim); padding: 4px 6px; }
-.ghost:hover { color: var(--fg); }
+.ghost:hover, .ghost.on { color: var(--fg); }
+.head { display: flex; justify-content: space-between; align-items: baseline; }
+.head h3 { margin-bottom: 12px; }
+.head .ghost { font: 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.storage ul { list-style: none; margin: 0; padding: 0; }
+.storage li { display: flex; align-items: center; gap: 6px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 12px; }
 </style>
