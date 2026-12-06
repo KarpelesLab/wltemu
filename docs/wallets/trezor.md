@@ -51,7 +51,8 @@ rsemu's `stm32f205` and reading what they programmed (GPIO `MODER`/`PUPDR`/
 | OLED CS = PA4, D/C = PB0, RESET = PB1 | outputs configured; with this wiring every bootloader and firmware draws correctly on the SSD1306 model, any other swap does not | high |
 | OLED speaks the SSD1306 command set, 128×64 | correct pictures from all 38 releases | high (the controller's part number is not confirmed) |
 | Buttons: switches to ground on PC5 (left) and PC2 (right), MCU pull-ups | `GPIOC_PUPDR = 0x410`, nothing drives them; which is which from bootloader 1.6.1's "Unofficial firmware" screen, which labels its left choice *Abort* and its right one *I'll take the risk*: PC5 aborts, PC2 proceeds | high |
-| USB OTG FS on PA11/PA12 (AF10), PA10 (ID) pulled up | `GPIOA_AFRH = 0x000A_AA00`; the device enumerates as `1209:53C1` (1.7.1 on) or `534C:0001` (1.5.0 to 1.6.3) | high |
+| USB OTG FS on PA11/PA12 (AF10), PA10 (ID) pulled up | `GPIOA_AFRH = 0x000A_AA00`; the device enumerates as `1209:53C1` (1.7.1 on) or `534C:0001` (1.3.6 to 1.6.3) | high |
+| VBUS sensed on PA9 | 1.5.0 and later set `GCCFG = 0x0009_0000` (`PWRDWN`, `VBUSBSEN`, no `NOVBUSSENS`), so on the silicon their D+ pull-up connects only once VBUS is valid on PA9 (RM0033 §29.5.2, *Powered state*); they work on the device, so VBUS reaches PA9. Not modelled: rsemu's OTG FS takes the B-session as always valid (a cable always in) | medium `[?]`: inferred, no schematic |
 | Flash layout: bootloader in sectors 0-1 (32 KiB), firmware from `0x0801_0000` | see *Boot* below | high (observed) |
 | Bootloaders set `RDP` level 2 and write-protect sectors 0-1 | `FLASH_OPTCR = 0x0FFC_CCEC` at hand-off | high |
 
@@ -91,7 +92,7 @@ difference was 1.8.0 – 1.9.3, blocked by rsemu#107):
 
 | firmware | bootloader | result |
 |---|---|---|
-| 1.3.6 – 1.4.2 | none carried: direct boot, or 1.4.0 supplied | home screen ("Go to mytrezor.com"); identical picture both ways. USB stays soft-disconnected within 10 s (open question) |
+| 1.3.6 – 1.4.2 | none carried: direct boot, or 1.4.0 supplied | home screen ("Go to mytrezor.com"); identical picture both ways. USB `534C:0001` enumerates (since the rsemu#157 stop-gap, below) |
 | 1.5.0 – 1.6.0 | direct boot, or 1.4.0 supplied | home screen, USB `534C:0001` enumerates |
 | 1.6.1 | 1.4.0 (carried) | home screen, USB enumerates |
 | 1.6.2 – 1.7.3 | 1.5.0, 1.5.1, 1.6.0, 1.6.1 (carried) | home screen, USB enumerates |
@@ -169,10 +170,24 @@ the interpreter's MPU check (rsemu#127).
 
 ### Workarounds in wltemu
 
-None since rsemu 0.0.25, which has the option bytes (#94), the `gnd` rail
-the buttons are wired from (#96), `SET_ADDRESS` taking effect after its
-status stage on the `f4` `dwc2` (#98), and the F2 flash stalling an access
-during a program (#107).
+One, a STOP-GAP for **rsemu#157** (`TrezorOne::sdis_stopgap` in `t1.rs`):
+rsemu's `dwc2` brings `DCTL` out of reset (and out of a `GRSTCTL.CSRST`
+core reset) with `SDIS` set, where RM0033 Rev 10 (`OTG_FS_DCTL`, p. 1001)
+and RM0090 Rev 23 give it the reset value `0x0000_0000`: on an F2/F4 the
+device is soft-connected as soon as it is in device mode. Firmware 1.5.0
+and later clear `SDIS` themselves; 1.3.6 to 1.4.2 never do, and so never
+connected (the old open question "USB stays soft-disconnected"). Found
+black-box: after their USB init they leave `GUSBCFG = 0x4000_3E40`
+(`FDMOD`), `GINTMSK = 0x8004_2810`, `GCCFG = 0` and `DCTL = 0x2`, and one
+debugger write clearing `SDIS` makes them enumerate and answer. The board
+clears it once, the first time it sees the core in device mode with `SDIS`
+still set, which is what the reset value would have done; later soft
+disconnects are the firmware's own. It goes when rsemu#157 is released.
+
+Everything else is rsemu's since 0.0.25: the option bytes (#94), the `gnd`
+rail the buttons are wired from (#96), `SET_ADDRESS` taking effect after
+its status stage on the `f4` `dwc2` (#98), and the F2 flash stalling an
+access during a program (#107).
 
 ## Model T (T2T1)
 
@@ -459,6 +474,9 @@ modelled.
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
   DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
   0.0.27 (#149 itself is still open). Next: the ST7789 glass polarity, rsemu#151.
+- Model One: rsemu#157 (`dwc2` `DCTL` reset value on the F2/F4), a
+  stop-gap in `t1.rs` until it is released.
+- Model T 2.5.x colours: rsemu#150 (`RAMCTRL.ENDIAN`), in 0.0.27.
 - Done, in 0.0.25: Model One rsemu#94, #96, #98, #107; Model T #101, #102,
   #99 (TE), #116; the TrustZone-enabled U585 #117.
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
@@ -467,9 +485,12 @@ modelled.
 ## Open questions
 
 - Every `[?]` above, and the Model One's MCU marking from a board photo.
-- Model One 1.3.6–1.4.2: USB stays soft-disconnected in 10 s; whether those
-  releases wait for something (VBUS sensing on PA9, a host action) is not
-  established.
+- Model One 1.3.6–1.4.2 leave `GCCFG = 0` (`PWRDWN` clear: "Power down
+  active", RM0033) after their USB init, yet work on the device: whether
+  they write `GCCFG` before their core reset and it survives one on the
+  silicon, or the F2's transceiver works without `PWRDWN`, is not
+  established (it matters only if rsemu starts acting on `PWRDWN` for the
+  F2/F4; noted on rsemu#157).
 - Model One releases before 1.6.1 carry no bootloader, and the bootloaders
   they shipped with (1.2.x/1.3.x) are not published; 1.4.0 (carried by 1.6.1)
   is the oldest one available.

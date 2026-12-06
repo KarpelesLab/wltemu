@@ -181,6 +181,13 @@ fn handoff() -> Vec<Step> {
     v
 }
 
+/// `OTG_FS_GUSBCFG`, and its `FDMOD` bit (device mode forced).
+const OTG_GUSBCFG: u32 = 0x5000_000C;
+const GUSBCFG_FDMOD: u64 = 1 << 30;
+/// `OTG_FS_DCTL`, and its `SDIS` bit (soft disconnect).
+const OTG_DCTL: u32 = 0x5000_0804;
+const DCTL_SDIS: u64 = 1 << 1;
+
 /// How the board was started.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Boot {
@@ -282,6 +289,8 @@ pub struct TrezorOne {
     labels: &'static [&'static str],
     boot: Boot,
     usb: UsbHost,
+    /// STOP-GAP (rsemu#157): whether [`TrezorOne::sdis_stopgap`] is done.
+    sdis_settled: bool,
 }
 
 impl core::fmt::Debug for TrezorOne {
@@ -369,9 +378,46 @@ impl TrezorOne {
             labels,
             boot,
             usb: UsbHost::new(bus),
+            sdis_settled: false,
         };
         t.refresh();
         Ok(t)
+    }
+
+    /// STOP-GAP (rsemu#157): rsemu's `dwc2` brings `DCTL` out of reset with
+    /// `SDIS` set, where RM0033 Rev 10 (OTG_FS_DCTL, p. 1001) gives it the
+    /// reset value `0x0000_0000`: on the F205 the device is soft-connected
+    /// as soon as it is in device mode. Firmware 1.5.0 and later clear
+    /// `SDIS` themselves; 1.3.6 to 1.4.2 never do, and stayed off the bus.
+    /// So the first time the core is seen in device mode (`GUSBCFG.FDMOD`)
+    /// with `SDIS` set, it is cleared, once: what the reset value would have
+    /// been. Later soft disconnects are the firmware's and are left alone.
+    /// Goes when rsemu#157 is released.
+    fn sdis_stopgap(&mut self) {
+        use rsemu::core::space::MemAttrs;
+        use rsemu::core::value::Width;
+        if self.sdis_settled {
+            return;
+        }
+        let Some(mem) = self.machine.space("mem") else {
+            return;
+        };
+        let read = |a: u32| mem.read(u64::from(a), Width::U32, MemAttrs::DEBUG).ok();
+        let (Some(usbcfg), Some(dctl)) = (read(OTG_GUSBCFG), read(OTG_DCTL)) else {
+            return;
+        };
+        if usbcfg & GUSBCFG_FDMOD == 0 {
+            return;
+        }
+        if dctl & DCTL_SDIS != 0 {
+            // A debugger's write has no side effects on a register that
+            // models them; this one has to reach the device: a privileged
+            // data access.
+            let mut attrs = MemAttrs::DEFAULT;
+            attrs.privileged = true;
+            let _ = mem.write(u64::from(OTG_DCTL), Width::U32, dctl & !DCTL_SDIS, attrs);
+        }
+        self.sdis_settled = true;
     }
 
     fn refresh(&mut self) {
@@ -396,6 +442,7 @@ impl Wallet for TrezorOne {
             self.machine
                 .run_for(GlobalTime::from_nanos(step))
                 .map_err(rs)?;
+            self.sdis_stopgap();
             self.usb.frame();
             left -= step;
         }
