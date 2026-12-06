@@ -55,6 +55,7 @@ The four scenarios:
 | Krux (M5StickV) | — | draft (camera QR) | — | — | MaixPy (v26.11.0) starts and stops formatting its SPIFFS on an SPI3 DMA read ([rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166), which also blocks Kboot); nothing drawn yet |
 | Specter DIY | — | — | — | — | the published initial firmware boots through its real bootloader to "Choose your PIN code" (`scenarios/specter-diy/boot.wlt`, ~145 s virtual); touch keyboard, QR (`qr` step, `Wallet::show_code`) and USB text commands next. Two stop-gaps (rsemu#153, #171) and slow first-start flash writes (rsemu#175) |
 | BitBox02 / Nova | — | — | — | — | bootloader 1.0.1 and firmware 9.23 run; the OLED controller (SH1107, rsemu#172) and the touch sliders (PTC, rsemu#173) are missing upstream; the secure chip unprovisioned; Noise host protocol not started |
+| KeepKey (k1-14) | **runs** (native, 7.14.2) | **runs** (native: the substitution cipher read off the screen per letter, `trezor cipher`; 7.14.2) | **runs** (native, 7.14.2) | **runs** (native: transaction and message, 7.14.2) | — only 7.14.2 run end to end; 6.1–7.2 boot on bootloader 2.0.0, before 6.1 need a 1.x bootloader |
 
 "—": not runnable yet, the plan below says how it will be driven.
 
@@ -186,3 +187,12 @@ server's `camera` call and wasm's `wltemu_camera_qr` are the same).
 
 Runnable today: none. docs/wallets/passport.md and docs/wallets/krux.md
 have where each board stops.
+
+## KeepKey (k1-14): runnable
+
+`scenarios/keepkey/` (README there: prerequisites, commands, the font).
+Native wire protocol (the Trezor framing, a schema learned from the 7.14.2
+image), the one button held to confirm, the 256x64 OLED read with a learned
+font; the restore goes through the device's substitution cipher, read off the
+screen for every letter (`trezor cipher`). All five pass on 7.14.2 behind
+KeepKey's bootloader 2.1.4.

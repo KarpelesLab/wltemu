@@ -73,6 +73,33 @@ host session is `drive::trezor::Session` with a KeepKey schema,
 7.14.2 image's message map and nanopb field tables
 (`tools/keepkey-schema/FORMAT.md`). Scenarios open it with `trezor start`.
 
+### Driving it
+
+Observed on 7.14.2, all through the native session:
+
+- A confirmation is a **held** press: the dialog's corner icon fills as a
+  circle while the button is down (about a second), then the device acts.
+  The scenarios hold 1.2 s.
+- `ResetDevice` asks `EntropyRequest` at once, then shows a backup intro
+  and the words in pages of four or five, numbered (`1.essence 2.sport`),
+  each confirmed (`ButtonRequest` `ConfirmWord`); no second pass. Then
+  `Success "Device reset"`.
+- `RecoveryDevice` (after one confirmation) asks one `CharacterRequest`
+  {`word_pos`, `character_pos`} per character and draws a fresh
+  substitution cipher for each (the alphabet over a scrambled one); the host
+  answers `CharacterAck` with the cipher letter. With `enforce_wordlist`,
+  four letters name a word; then a space, and `done` after the last word.
+  `Success "Device recovered"`.
+- `GetAddress` with `show_display` draws the address with a QR code; a
+  legacy address in a bold face, a bech32 one in the body font.
+- With passphrase protection, the device shows the passphrase the host sent
+  and asks to confirm it.
+- `SignMessage` shows the message with its spaces as `\x20`.
+- `SignTx` (P2WPKH) asks no previous transaction; it confirms the external
+  output ("Send 0.0009 BTC to" and the address), then the total and the fee.
+
+Scenarios: `scenarios/keepkey/` (all five pass on 7.14.2).
+
 ## Open questions
 
 - **Display orientation.** rsemu's SSD1322 renders the stock screens upside
@@ -87,6 +114,11 @@ host session is `drive::trezor::Session` with a KeepKey schema,
   with a one-pixel black border (the firmware's canvas really holds that);
   after the first message it draws its home screen (the KeepKey logo on
   black, a padlock icon). Whether a device does the same is unchecked.
+- **Backup pages.** The words sit on the left half of the panel and the
+  right half holds the same picture inverted; the firmware's canvas in RAM
+  holds exactly that. A firmware quirk, or an instruction the emulated core
+  gets wrong on the way (the first screen above has an inversion in it
+  too)? Unchecked against a device.
 - Bootloaders 1.x (`bootloader_main.bin`, the 1.1.0 updater) have not been
   booted; the firmware releases from before 6.1 need them.
 - The retail model name "K1-14AM" is from the white-label release tag

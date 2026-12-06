@@ -246,6 +246,10 @@ pub enum Command {
     /// screen and answer `WordAck` with the key of the cell holding the word
     /// the device asks for.
     TrezorMatrix(String),
+    /// `trezor cipher <mnemonic>`: a KeepKey recovery: read the cipher on
+    /// the screen at each `CharacterRequest` and answer `CharacterAck` with
+    /// the next letter of the word through it (`drive::keepkey`).
+    TrezorCipher(String),
 }
 
 /// How `capture` keeps the text it read.
@@ -1858,6 +1862,7 @@ fn step(
         | Command::TrezorPassphrase(_)
         | Command::TrezorAutoAck(_)
         | Command::TrezorMatrix(_)
+        | Command::TrezorCipher(_)
         | Command::TrezorSignTx(_) => trezor_step(d, cmd, st, host),
     };
     if let Some(s) = d.attachment_mut::<super::trezor::Session>() {
@@ -2162,7 +2167,7 @@ fn base64(data: &[u8]) -> String {
 
 /// Parse a `trezor` step.
 fn trezor_command(w: &[String]) -> Result<Command, String> {
-    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off|matrix MNEMONIC";
+    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off|matrix MNEMONIC|cipher MNEMONIC";
     Ok(match w.get(1).map(String::as_str) {
         Some("start") if w.len() == 2 => Command::TrezorStart,
         Some("send") if w.len() >= 3 => Command::TrezorSend(w[2].clone(), w[3..].to_vec()),
@@ -2180,6 +2185,7 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
         }
         Some("passphrase") if w.len() >= 3 => Command::TrezorPassphrase(w[2..].join(" ")),
         Some("matrix") if w.len() >= 3 => Command::TrezorMatrix(w[2..].join(" ")),
+        Some("cipher") if w.len() >= 3 => Command::TrezorCipher(w[2..].join(" ")),
         Some("sign-tx") if w.len() >= 3 => Command::TrezorSignTx(w[2..].to_vec()),
         Some("autoack") => match w.get(2).map(String::as_str) {
             Some("on") => Command::TrezorAutoAck(true),
@@ -2307,6 +2313,87 @@ fn trezor_step(
                 let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
                 let f = alloc::vec![("word".into(), super::proto::Value::Str(format!("{k}")))];
                 s.send("WordAck", f).map_err(proto_err)?;
+                if let Some(s) = d.attachment_mut::<Session>() {
+                    for l in core::mem::take(&mut s.log) {
+                        host.log(&l);
+                    }
+                }
+            }
+        }
+        Command::TrezorCipher(mnemonic) => {
+            // Answer every CharacterRequest through the cipher on the
+            // screen until the device says Success.
+            use super::keepkey::{CIPHER_ROWS, CipherAnswer, cipher_answer, cipher_table};
+            let mnemonic = st.expand(mnemonic);
+            loop {
+                let start = d.now_ns();
+                let got = loop {
+                    if let Some(m) = d.attachment_mut::<Session>().ok_or_else(no_session)?.take() {
+                        break m;
+                    }
+                    if d.now_ns() - start >= 120_000_000_000 {
+                        return Err(DriveError::Timeout {
+                            what: "trezor CharacterRequest or Success".into(),
+                            waited_ns: d.now_ns() - start,
+                            seen: d.describe(),
+                        });
+                    }
+                    d.run(d.poll_ns)?;
+                };
+                match got.name.as_str() {
+                    "Success" => {
+                        st.trezor_last = got.fields;
+                        return Ok(());
+                    }
+                    "CharacterRequest" => {}
+                    other => {
+                        return Err(DriveError::Failed {
+                            what: "trezor CharacterRequest or Success".into(),
+                            seen: format!(
+                                "{other} {}",
+                                super::proto::Value::Msg(got.fields).text()
+                            ),
+                        });
+                    }
+                }
+                let pos = |name: &str| {
+                    super::proto::get(&got.fields, name)
+                        .and_then(super::proto::Value::as_int)
+                        .unwrap_or(0) as usize
+                };
+                let (wp, cp) = (pos("word_pos"), pos("character_pos"));
+                let answer = cipher_answer(&mnemonic, wp, cp).map_err(|e| DriveError::Failed {
+                    what: "a word of the mnemonic".into(),
+                    seen: e,
+                })?;
+                let f = match answer {
+                    CipherAnswer::Letter(c) => {
+                        // The cipher is drawn anew for every letter.
+                        d.settle(300_000_000, 30_000_000_000)?;
+                        let mut rows = [String::new(), String::new(), String::new(), String::new()];
+                        for (i, (p, c)) in CIPHER_ROWS.iter().enumerate() {
+                            rows[2 * i] = read_text(d, Some(*p), None)?;
+                            rows[2 * i + 1] = read_text(d, Some(*c), None)?;
+                        }
+                        let t = cipher_table([&rows[0], &rows[1], &rows[2], &rows[3]]).map_err(
+                            |e| DriveError::Failed {
+                                what: "a cipher screen".into(),
+                                seen: e,
+                            },
+                        )?;
+                        let k = t.get(&c).copied().unwrap_or(c);
+                        host.log(&format!("cipher: word {wp} letter {cp}: {c} -> {k}"));
+                        alloc::vec![("character".into(), super::proto::Value::Str(k.to_string()))]
+                    }
+                    CipherAnswer::Space => {
+                        alloc::vec![("character".into(), super::proto::Value::Str(" ".into()))]
+                    }
+                    CipherAnswer::Done => {
+                        alloc::vec![("done".into(), super::proto::Value::Bool(true))]
+                    }
+                };
+                let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
+                s.send("CharacterAck", f).map_err(proto_err)?;
                 if let Some(s) = d.attachment_mut::<Session>() {
                     for l in core::mem::take(&mut s.log) {
                         host.log(&l);

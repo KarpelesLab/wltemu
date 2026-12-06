@@ -1105,7 +1105,7 @@ pub static MODELS: &[Model] = &[
         firmware: &[FirmwareSource::KeepKeyReleases {
             repo: "keepkey/keepkey-firmware",
         }],
-        status: Status::Planned,
+        status: Status::Runs,
     },
 ];
 

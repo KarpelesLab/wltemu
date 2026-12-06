@@ -300,6 +300,7 @@ png     after-pin.png
 | `trezor expect <Message> [name=value ...] [within <time>]` | the next message from the device is that one, with those field values (default limit 60 s) |
 | `trezor passphrase <text>`, `trezor autoack on\|off` | how the session answers `PassphraseRequest` and `ButtonRequest` by itself |
 | `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success`; on releases with no matrix recovery (1.3.6–1.4.2, scrambled words), type the word the screen names instead |
+| `trezor cipher <mnemonic>` | a KeepKey recovery (`RecoveryDevice`): at each `CharacterRequest`, read the substitution cipher off the screen and answer `CharacterAck` with the word's next letter through it (its first four letters), a space between words, `done` after the last, until `Success` (`drive::keepkey`). On a KeepKey, `trezor start` speaks the KeepKey schema (`tools/keepkey-schema/`) |
 | `btc mnemonic WORDS [count N]` | a valid BIP-39 mnemonic (of N words), checked by `wltemu::drive::btc` (below) |
 | `btc address WORDS PATH ADDRESS [passphrase P]` | the mnemonic derives that address (script type from the path's purpose: 44, 49, 84, 86) |
 | `btc fingerprint WORDS HEX [passphrase P]` | the mnemonic's master key fingerprint is HEX (8 digits, any case) |
