@@ -27,6 +27,30 @@
 import bundle from "virtual:wltemu-scenarios";
 import { bootCode, download, listVersions } from "./firmware/index.js";
 import { getFont } from "./fonts.js";
+import { putImage, putState } from "./states.js";
+
+/**
+ * The model and image identity a `.wltstate` names (its header,
+ * src/wallet/state.rs), or null when the bytes are not one.
+ */
+export function stateIdentity(bytes) {
+  if (bytes.length < 12 || new TextDecoder().decode(bytes.subarray(0, 8)) !== "WLTSTATE") return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let o = 12;
+  const str = () => {
+    const n = Number(dv.getBigUint64(o, true));
+    o += 8;
+    if (o + n > bytes.length) throw new Error("truncated save state");
+    const t = new TextDecoder().decode(bytes.subarray(o, o + n));
+    o += n;
+    return t;
+  };
+  try {
+    return { model: str(), image: str() };
+  } catch {
+    return null;
+  }
+}
 
 export class ServerScenarios {
   kind = "server";
@@ -206,6 +230,15 @@ export class WasmScenarios {
           if (old) URL.revokeObjectURL(old);
           const type = m.name.endsWith(".png") ? "image/png" : m.name.endsWith(".json") ? "application/json" : "application/octet-stream";
           this.#urls.set(m.name, URL.createObjectURL(new Blob([m.bytes], { type })));
+          // A run state (`state save`): kept with this browser's save
+          // states, and the image it was taken on, for the Save state panel.
+          const sid = m.name.endsWith(".wltstate") ? stateIdentity(m.bytes) : null;
+          if (sid) {
+            const name = `${path.replace(/\.wlt$/, "")}: ${m.name}`;
+            putState({ name, model: sid.model, image: sid.image, bytes: m.bytes })
+              .then(() => putImage({ image: sid.image, name: label, bytes: image, boot }))
+              .catch(() => {});
+          }
         } else if (m.type === "crash") {
           this.#done(id, { error: m.error });
         } else if (m.type === "end") {
