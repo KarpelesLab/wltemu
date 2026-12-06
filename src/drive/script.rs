@@ -215,6 +215,9 @@ pub enum Command {
     Multitap(String, Vec<(String, u16, u16)>, u64),
     /// `prefix NAME TEXT N`: NAME is the first N characters of TEXT.
     Prefix(String, String, usize),
+    /// `char NAME TEXT N`: NAME is TEXT's Nth character (from 1; empty past
+    /// its end). N is expanded when the step runs, so a loop's `$N` works.
+    Char(String, String, String),
     /// `tap-match TEXT region X Y W H [region X Y W H ...]`: touch the
     /// centre of the region whose text (spaces ignored) is TEXT.
     TapMatch(String, Vec<Rect>),
@@ -654,6 +657,10 @@ fn command(w: &[String]) -> Result<Command, String> {
                 k.parse().map_err(|_| "prefix NAME TEXT N")?,
             ),
             _ => return Err("prefix NAME TEXT N".into()),
+        },
+        "char" => match w {
+            [_, n, t, k] if valid_name(n) => Command::Char(n.clone(), t.clone(), k.clone()),
+            _ => return Err("char NAME TEXT N".into()),
         },
         "multitap" if w.len() >= 3 => {
             let usage = "multitap TEXT KEY=X,Y ... [gap T]";
@@ -1735,6 +1742,21 @@ fn step(
             st.set(name, v);
             Ok(())
         }
+        Command::Char(name, text, n) => {
+            let n = st.expand(n);
+            let k: usize = n.trim().parse().map_err(|_| DriveError::Failed {
+                what: format!("char: a number for N, not {n:?}"),
+                seen: d.describe(),
+            })?;
+            let v: String = st
+                .expand(text)
+                .chars()
+                .nth(k.wrapping_sub(1))
+                .map(String::from)
+                .unwrap_or_default();
+            st.set(name, v);
+            Ok(())
+        }
         Command::Multitap(text, keys, gap) => {
             let text = st.expand(text);
             let mut last: Option<usize> = None;
@@ -2803,6 +2825,29 @@ mod tests {
             host.log
         );
         assert!(o.virtual_ns >= 500_000_000);
+    }
+
+    #[test]
+    fn char_takes_the_nth_letter_with_n_expanded_when_it_runs() {
+        let s = parse(
+            "env W abandon\n\
+             env OUT \"\"\n\
+             repeat 3\n\
+             \x20 char C $W $N\n\
+             \x20 env OUT \"$OUT$C\"\n\
+             end\n\
+             char D $W 9\n\
+             env OUT \"$OUT[$D]\"\n\
+             fail $OUT\n",
+        )
+        .unwrap();
+        let mut d = Driver::new(Box::new(Fake::new()));
+        let mut host = MemoryHost::default();
+        let o = run(&s, &mut d, &mut host);
+        let f = o.failure().unwrap();
+        assert!(f.error.as_ref().unwrap().contains("aba[]"), "{f:?}");
+        assert!(parse("char C abc x\n").is_ok());
+        assert!(parse("char C abc\n").is_err());
     }
 
     /// A wallet with a card slot that "signs" a PSBT: two seconds after a
