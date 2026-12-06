@@ -218,6 +218,29 @@ mod trezor {
         let d = forks_identically(&mk, 4_000_000_000, 400_000_000, false);
         assert!(d.contains("configured"), "{d}");
         forks_identically(&mk, 2_000_000_000, 300_000_000, true);
+
+        // While the host enumerates the device, a save is refused, saying
+        // so (rsemu#167); once it is configured, it is taken.
+        let mut w = mk();
+        let mut refused = false;
+        for _ in 0..6000 {
+            w.run_for(1_000_000).unwrap();
+            let d = w.diag();
+            if d.contains("configured") {
+                break;
+            }
+            // (Between control transfers, as in the address recovery
+            // interval, a save is taken.)
+            if !d.contains("usb=detached")
+                && let Err(e) = w.save_state()
+            {
+                let e = e.to_string();
+                assert!(e.contains("enumerating"), "{e}");
+                refused = true;
+            }
+        }
+        assert!(refused, "never saw the enumeration: {}", w.diag());
+        w.save_state().unwrap();
     }
 
     /// A published Model T (`WLTEMU_T2T1_BIN`, on `WLTEMU_T2T1_BOOTLOADER`
