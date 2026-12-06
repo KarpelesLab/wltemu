@@ -9,9 +9,16 @@
   #
   # Open (docs/wallets/bitbox02.md): the OLED controller on SERCOM3's SPI,
   # the microSD (SDHC0 is a placeholder in rsemu 0.0.27), the touch sliders
-  # (the PTC, not in rsemu: rsemu#140).
+  # (the PTC, not in rsemu: rsemu#173).
 
-  # -- the OLED on SERCOM3 as SPI master [?] --------------------------------
+  # -- the OLED on SERCOM3 as SPI master ------------------------------------
+  #
+  # SCK/MOSI/MISO on PA16-PA18 (PMUX function D), chip select PA19 and D/C
+  # PB17 (low for a command): the bootloader's send-command routine clears
+  # PB17 and PA19 around each byte. The controller's commands (DCh start
+  # line, ADh DC-DC, D3h 60h on a 64-row glass) are the SH1107's [?]; rsemu
+  # has no SH1107 (rsemu#172), so this SH1106 is a STAND-IN that does not
+  # show what the firmware draws.
   object oled "solomon.ssd1306" {
     variant   = "sh1106"
     interface = "spi4"

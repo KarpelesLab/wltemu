@@ -4,7 +4,8 @@
 //! **Bring-up stage.** The board builds and runs the firmware; the display,
 //! the secure chip and the touch sliders are not wired yet (their buses and
 //! controllers are open questions in docs/wallets/bitbox02.md, and the
-//! sliders need the SAMD51's PTC, which rsemu does not model: rsemu#140).
+//! sliders need the SAMD51's PTC, which rsemu does not model: rsemu#173;
+//! the OLED is an SH1107 [?], which it has no model of: rsemu#172).
 //!
 //! # Images
 //!
@@ -160,7 +161,7 @@ impl Wallet for BitBox02 {
     }
 
     fn input(&mut self, ev: InputEvent) {
-        // The sliders need the PTC (rsemu#140).
+        // The sliders need the PTC (rsemu#173).
         let _ = ev;
     }
 

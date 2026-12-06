@@ -1,4 +1,4 @@
-//! STOP-GAP (rsemu issue, docs/wallets/specter.md): byte and half-word
+//! STOP-GAP ([rsemu#171], docs/wallets/specter.md): byte and half-word
 //! access to a register block whose rsemu model takes only words.
 //!
 //! rsemu 0.0.27's `st.flash` register file answers a byte or half-word access
@@ -17,6 +17,8 @@
 //! that is the value they hold (the start bits read back as zero), so nothing
 //! is started that the firmware did not start. Goes when rsemu takes
 //! narrower accesses on the F4 flash interface.
+//!
+//! [rsemu#171]: https://github.com/KarpelesLab/rsemu/issues/171
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;

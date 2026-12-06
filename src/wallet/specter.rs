@@ -50,7 +50,8 @@ const EDITS: &[crate::board::Edit] = &[
     // programs SysTick for 1 ms at that rate, then waits for `PLLRDY` for at
     // most two ticks. At a fixed 168 MHz a tick is 95 us and the wait times
     // out ("Platform error"). RM0386 6.2: HSI, 16 MHz, is the reset SYSCLK.
-    // Upstream: the F4 machine files keep a fixed core clock.
+    // STOP-GAP: rsemu#153 (fixed upstream, not in 0.0.27) re-rates the F4
+    // family core from the RCC; goes with the next rsemu.
     crate::board::Edit {
         find: "  object cpu \"cpu.arm.v7m\" {\n    clock         = hse * 21\n",
         replace: "  object sysclk \"clock\" { clock = hse * 2 }\n  object cpu \"cpu.arm.v7m\" {\n    clock         = sysclk\n",
@@ -61,7 +62,7 @@ const EDITS: &[crate::board::Edit] = &[
         replace: "  object rcc \"st.rcc\" {\n    clock   = hse\n    variant = \"f4\"\n    hse     = 8000000\n    sysclk  = \"sysclk\"\n",
         why: "the RCC drives the core's clock domain",
     },
-    // STOP-GAP ([`lanes`]): the flash interface's registers move to an
+    // STOP-GAP ([`lanes`], rsemu#171): the flash interface's registers move to an
     // unused address, and the fragment's byte-lane adapter answers at their
     // own, so the firmware's byte stores to `ACR` and `OPTCR` work.
     crate::board::Edit {
