@@ -141,6 +141,20 @@ export class WasmBackend {
     if (r !== null) throw new Error(r);
   }
 
+  /** Hold a picture in front of the camera: `pixels` grey or RGB, `width` x `height`. */
+  cameraImage(width, height, pixels) {
+    if (!this.e.wltemu_camera_image) throw new Error("this wltemu.wasm predates camera pictures; rebuild it");
+    const r = JSON.parse(this.#withBytes(pixels, (p, n) => this.#result(this.e.wltemu_camera_image(width, height, p, n))));
+    if (r !== null) throw new Error(r);
+  }
+
+  /** Hold a code reading `text` in front of the QR scanner (`Wallet::show_code`). */
+  showCode(text) {
+    if (!this.e.wltemu_show_code) throw new Error("this wltemu.wasm has no QR scanner input; rebuild it");
+    const r = JSON.parse(this.#withBytes(enc.encode(text), (p, n) => this.#result(this.e.wltemu_show_code(p, n))));
+    if (r !== null && r !== undefined) throw new Error(typeof r === "string" ? r : r.error ?? JSON.stringify(r));
+  }
+
   entropy() {
     return JSON.parse(this.#result(this.e.wltemu_entropy()));
   }
@@ -361,6 +375,10 @@ export class WsBackend {
   input(ev) { this.#send("input", ev); }
   /** Hold a QR code of `text` in front of the camera (`""`: take it away). */
   cameraQr(text) { return this.#call("camera", text ? { qr: text } : {}); }
+  /** As WasmBackend.cameraImage: the pixels travel as the binary message before the call. */
+  cameraImage(width, height, pixels) { return this.#call("camera", { image: { width, height } }, pixels); }
+  /** As WasmBackend.showCode. */
+  showCode(text) { return this.#call("showCode", { code: text }); }
   entropy() { return this.#call("entropy"); }
   diag() { return this.#call("diag"); }
   /** As WasmBackend.saveState: the file arrives as a binary message before the answer. */
