@@ -55,7 +55,7 @@ The four scenarios:
 | Krux (M5StickV) | — | draft (camera QR) | — | — | MaixPy (v26.11.0) starts and stops formatting its SPIFFS on an SPI3 DMA read ([rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166), which also blocks Kboot); nothing drawn yet |
 | Specter DIY | — | draft (touch keyboard) | — | — | the published initial firmware boots through its real bootloader (`boot.wlt`, ~130 s virtual); `restore.wlt` reads and types the scrambled PIN (`tap-match`), types "abandon x11 about" on the touch keyboard and stops at the firmware's error after "Generating keys...": its wallets and settings live on the QSPI NOR, which rsemu cannot read back as an N25Q128A ([rsemu#183](https://github.com/KarpelesLab/rsemu/issues/183)); the same blocks switching USB on (*Device settings → Communication*) for the text commands. Stop-gaps rsemu#153, #171; slow first-start flash writes (rsemu#175) |
 | BitBox02 / Nova | — | — | — | — | bootloader 1.0.1 and firmware 9.23 run; the OLED controller (SH1107, rsemu#172) and the touch sliders (PTC, rsemu#173) are missing upstream; the secure chip unprovisioned; Noise host protocol not started |
-| KeepKey (k1-14) | **runs** (native: every release from 5.6.1, 44) | **runs** (native: the substitution cipher read off the screen per letter from 6.3.0, the scrambled words each step names on 5.6.1-6.2.2, `trezor cipher`/`trezor words`; 44) | **runs** (native, 5.6.1 on) | **runs** (native: transaction and message; 5.6.1 and 5.7.0 sign no P2WPKH: no native segwit) | — 42 releases run all five, 5.6.1 and 5.7.0 all but sign-btc (docs/wallets/keepkey.md, *Release matrix*); before 5.6 no boot code runs them |
+| KeepKey (k1-14) | **runs** (native: every release from 5.6.1, 44) | **runs** (native: the substitution cipher read off the screen per letter from 6.3.0, the scrambled words each step names on 5.6.1-6.2.2, `trezor cipher`/`trezor words`; 44) | **runs** (native, 5.6.1 on) | **runs** (native: transaction and message; 5.6.1 and 5.7.0, with no native segwit, a P2PKH spend) | — all 44 releases run all five (docs/wallets/keepkey.md, *Release matrix*: one matrix, the restore shared by `checkpoint restored`); before 5.6 no boot code runs them |
 
 "—": not runnable yet, the plan below says how it will be driven.
 
@@ -211,5 +211,6 @@ image), the one button held to confirm, the 256x64 OLED read with a learned
 font; the restore goes through the device's substitution cipher, read off the
 screen for every letter (`trezor cipher`), or before 6.3 types the scrambled
 words each recovery step names (`trezor words`). All five pass on every
-release from 5.8.0 to 7.14.3 behind the bootloader each needs (2.1.4, 2.0.0,
-1.1.0); 5.6.1 and 5.7.0 all but sign-btc (no native segwit).
+release from 5.6.1 to 7.14.3 (44) behind the bootloader each needs (2.1.4,
+2.0.0, 1.1.0); on 5.6.1 and 5.7.0 (no native segwit) sign-btc spends a
+P2PKH output and pays a legacy address.

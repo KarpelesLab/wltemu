@@ -164,17 +164,27 @@ the step's body (`drive::keepkey::WORD_PROMPT`) and answers. 5.6.1 and
 5.7.0 have no native segwit: asked for a `SPENDWITNESS` address at
 `m/84'/0'/0'/0/0` they draw and answer the P2PKH address of that path
 (`1JaUQDVNRdhfNsVncGkXedaPSM5Gc54Hso` for "abandon x11 about", checked by
-`btc address ... script p2pkh`), and `sign-btc.wlt`'s P2WPKH spend
-(its input that legacy address, the plan's input `SPENDWITNESS`) stays on
-"PREPARING TRANSACTION..." until the step times out. Not investigated
-further: a P2PKH spend would be the scenario for those two.
+`btc address ... script p2pkh`). Nor do they take a bech32 address in a
+transaction: a `TxAck` whose output is `bc1q...` (42 characters) is
+answered `Failure UnexpectedMessage "Could not parse protocol buffer
+message"`, and the device stays on "PREPARING TRANSACTION..." (what
+`sign-btc.wlt`'s P2WPKH spend met there). So on those two `sign-btc.wlt`
+spends a P2PKH output (`m/44'/0'/0'/0/0`, `1LqBGSKu...`, change on
+`m/44'/0'/0'/1/0`) and pays `1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2`; the
+device draws "Send 0.0009 BTC to" and the address, then the total and fee,
+as later releases do, and the signature verifies under the legacy sighash
+(`btc tx`). The scenario picks the plan by the address the device draws
+for the BIP-84 path (`GetAddress ... show_display=true`), as `restore.wlt`
+does.
 
 ## Release matrix
 
 Goal: every scenario on every KeepKey release a published bootloader runs
 (`wltemu matrix --scenario X.wlt --model keepkey-k1-14 --versions all
 --jobs 4`), the scenarios tolerant of what each release draws differently
-rather than pinned to one. Run 2026-12-06 on rsemu 0.0.27 (61 releases
+rather than pinned to one. Run 2026-12-06 on rsemu 0.0.27, all five
+scenarios in one `wltemu matrix --scenario onboarding.wlt,restore.wlt,...
+--versions all --jobs 4` with the default prefix cache (61 releases
 listed; `bootloader auto` has boot code for the 44 from 5.6.1):
 
 | releases | onboarding | restore | passphrase | sign-btc | sign-message |
@@ -184,17 +194,17 @@ listed; `bootloader auto` has boot code for the 44 from 5.6.1):
 | 6.3.0, 6.4.0 (bootloader 2.0.0) | pass | pass | pass | pass | pass |
 | 6.1.0 - 6.2.2 (4, bootloader 2.0.0) | pass | pass (scrambled words) | pass | pass | pass |
 | 5.8.0 - 6.0.4 (10, bootloader 1.1.0) | pass | pass (scrambled words) | pass | pass | pass |
-| 5.6.1, 5.7.0 (bootloader 1.1.0) | pass | pass (scrambled words; BIP-84 asked, P2PKH answered) | pass | no native segwit (P2WPKH spend) | pass |
+| 5.6.1, 5.7.0 (bootloader 1.1.0) | pass | pass (scrambled words; BIP-84 asked, P2PKH answered) | pass | pass (P2PKH spend: no native segwit) | pass |
 | 1.0.3 - 5.5.0 (17) | no boot code (*Firmware before 6.1*) | | | | |
 
-So 42 releases run all five, and 5.6.1 and 5.7.0 all but `sign-btc`
-(no native segwit: a P2PKH spend would be their test). The rows from
-5.6.1 to 6.2.2 were run 2026-12-06 with the scrambled-word recovery
-(`trezor words`; restore, passphrase, sign-btc, sign-message on all 16, and
-6.3.0, 6.5.1, 7.0.3, 7.9.3, 7.14.2 again after the scenarios changed),
-and again with `checkpoint restored` and a prefix cache: onboarding and
-restore on 5.6.1 to 7.1.0, the other three resumed from the prefix state
-on 5.6.1, 6.2.2 and 7.14.2.
+So all 44 releases with boot code run all five: 220 of 220 runs pass
+(the 85 others are the 17 releases before 5.6, refused for want of a
+bootloader). The table rests on that one run (2828 s of wall time on a
+shared host): onboarding and restore ran on every release, and
+passphrase, sign-btc and sign-message resumed from the restore's prefix
+state on all 44 (132 runs). 5.6.1 and 5.7.0 sign a P2PKH spend paying a
+legacy address (*Scrambled-word recovery* above: no native segwit, no bech32
+in a transaction); every later release the P2WPKH one.
 What is left: the releases before 5.6.
 
 ## Open questions

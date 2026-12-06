@@ -16,7 +16,7 @@ deterministic.
 | `onboarding.wlt` | `ResetDevice` (12 words): the seed is generated on the device (with the host's `EntropyAck`); the backup words are read off the OLED, page by page, each page confirmed by holding the button | the words are a valid BIP-39 mnemonic and derive the address the device then reports |
 | `restore.wlt` | `RecoveryDevice`: "abandon ×11 about" entered through the device's substitution cipher, read off the screen for every letter (6.3 on), or by the scrambled words each step names (5.6.1 to 6.2.2; `trezor cipher` does both); the BIP-84 and BIP-44 addresses shown on the OLED (read there) and confirmed | the BIP-84/BIP-44 vector addresses, derived again by wltemu; the account zpub |
 | `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device; the passphrase `TREZOR` (sent on `PassphraseRequest`) shown by the device and confirmed; the BIP-44 address | derived from BIP-39's seed for that passphrase |
-| `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input, an external output, change); the session answers every `TxRequest` (legacy `TxAck`); the output address and amount, then the total and the fee, read on the OLED and confirmed | the input's signature verified against the spent output (BIP-143, Bitcoin Core's standard script rules); outputs and fee compared |
+| `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input, an external output, change; on 5.6.1 and 5.7.0, which have no native segwit, the same plan as a P2PKH spend paying a legacy address); the session answers every `TxRequest` (legacy `TxAck`); the output address and amount, then the total and the fee, read on the OLED and confirmed | the input's signature verified against the spent output (BIP-143, or the legacy sighash for P2PKH; Bitcoin Core's standard script rules); outputs and fee compared |
 | `sign-message.wlt` | `SignMessage`: the message shown on the device and confirmed | the signature verified by public-key recovery against the address |
 
 `recover-abandon.inc` is the restore the last four share (`include`), ending
@@ -90,7 +90,12 @@ wltemu glyphs learn ... ping.png --line 1 --text "ABCDEFGHIJKLM"
   word "nose".`) or a word of the seed by its place; the same step reads
   and answers them. 5.6.1 and 5.7.0 have no native segwit (they answer
   the BIP-84 path with its P2PKH address, which `restore.wlt` checks as
-  such; `sign-btc.wlt` does not pass there).
+  such) and take no bech32 address in a transaction, so `sign-btc.wlt`
+  spends a P2PKH output there (the first BIP-44 address, BIP-44 change,
+  paying `1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2`): it shows the BIP-84
+  address first and picks the plan by what the device draws, as
+  `restore.wlt` does. The legacy address on the transaction screen is in
+  the bold face, learned from 5.6.1's (`--line 1`).
 - 6.7 to 7.2 and 7.14.0/7.14.1 draw the amount and address of the
   transaction screen in a face of their own: learned from 6.7.0's
   "Send 0.0009 BTC to" screen (`--region` per line).
