@@ -14,6 +14,16 @@
   #     through the port `ptc` (src/wallet/bitbox.rs maps a touch on the
   #     picture to them).
   #
-  # Nothing is added here yet. Open (docs/wallets/bitbox02.md): the microSD
-  # socket (rsemu's SDHC0 drives `sdhc0`; the card detect pin is not known),
-  # the BitBox02 Nova's OPTIGA Trust M and Bluetooth co-processor.
+  # Open (docs/wallets/bitbox02.md): the BitBox02 Nova's OPTIGA Trust M and
+  # Bluetooth co-processor.
+
+  # -- microSD: the MCU file's SDHC0 socket (`sdcard`, a 32 MiB card the
+  # host puts in and takes out; src/wallet/bitbox.rs gives it its size).
+  # The socket's detect switch is on PA01, active low (BitBox02 firmware,
+  # Apache-2.0: `src/platform/bitbox02_pins.h` PIN_SD_CD, and
+  # `src/sd_mmc/sd_mmc_start.c`, which takes level 0 for a card). The
+  # firmware sets the pin up with its pull off (`driver_init.c`), so the
+  # board holds it high while the socket is empty: a pull-up [?] (not read
+  # off a schematic; the level the firmware's detect needs). The card's
+  # power switch PA02 (PIN_SD_PWON) is driven high and not modelled.
+  wire sdcard.cd -> port.in_pa1 { pull = "up" }

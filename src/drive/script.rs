@@ -332,6 +332,12 @@ pub enum BitboxStep {
     /// `device_info`, `pub`, or `failed`), with these fields. Its fields
     /// are left in `$BITBOX_<FIELD>`.
     Expect(String, Vec<String>, u64),
+    /// `bitbox backup-put NAME TIMESTAMP MNEMONIC`: a microSD backup of the
+    /// phrase's seed, named NAME and made at TIMESTAMP (Unix time), written
+    /// onto the card as the device writes one (`drive::bitbox::backup`: the
+    /// directory `bitbox02/<id>`, three copies); `$BITBOX_BACKUP_ID` is the
+    /// id.
+    BackupPut(String, String, String),
 }
 
 /// A `ckcc` step.
@@ -2950,7 +2956,7 @@ fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
 }
 
 fn bitbox_command(w: &[String]) -> Result<BitboxStep, String> {
-    let usage = "bitbox start|info|reset|pair|send NAME [field=value ...]|expect NAME [field=value ...] [within T]|type TEXT|word WORD|words MNEMONIC";
+    let usage = "bitbox start|info|reset|pair|send NAME [field=value ...]|expect NAME [field=value ...] [within T]|type TEXT|word WORD|words MNEMONIC|backup-put NAME TIMESTAMP MNEMONIC";
     Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
         (Some("start"), []) => BitboxStep::Start,
         (Some("info"), []) => BitboxStep::Info,
@@ -2960,6 +2966,9 @@ fn bitbox_command(w: &[String]) -> Result<BitboxStep, String> {
         (Some("type"), [text]) => BitboxStep::Type(text.clone()),
         (Some("word"), [word]) => BitboxStep::Word(word.clone()),
         (Some("words"), rest) if !rest.is_empty() => BitboxStep::Words(rest.join(" ")),
+        (Some("backup-put"), [name, ts, words @ ..]) if !words.is_empty() => {
+            BitboxStep::BackupPut(name.clone(), ts.clone(), words.join(" "))
+        }
         (Some("expect"), [name, rest @ ..]) => {
             let mut args = rest.to_vec();
             let t = match args.iter().position(|a| a == "within") {
@@ -3026,6 +3035,26 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
         }
         return Ok(());
     }
+    if let BitboxStep::BackupPut(name, ts, m) = c {
+        let (name, ts, m) = (st.expand(name), st.expand(ts), st.expand(m));
+        let words = super::btc::normalize(m.trim_matches('"'));
+        let entropy =
+            outscript::bip39::mnemonic_to_entropy(outscript::bip39::Language::English, &words)
+                .map_err(|e| bad("bitbox backup-put: a BIP-39 phrase", format!("{e:?}")))?;
+        let ts: u32 = ts
+            .parse()
+            .map_err(|_| bad("bitbox backup-put: a Unix time", ts.clone()))?;
+        let (id, file, bytes) =
+            super::bitbox::backup(entropy.as_ref(), name.trim_matches('"'), ts, ts, "wltemu")
+                .map_err(|e| bad("bitbox backup-put", e))?;
+        let dir = format!("bitbox02/{id}");
+        let files: Vec<(String, Vec<u8>)> = (0..3)
+            .map(|n| (format!("{dir}/{}", file(n)), bytes.clone()))
+            .collect();
+        card_put_dirs(d, &["bitbox02", &dir], &files)?;
+        st.set("BITBOX_BACKUP_ID", id);
+        return Ok(());
+    }
     if *c == BitboxStep::Start {
         d.detach::<Session>();
         d.attach(alloc::boxed::Box::new(Session::new()));
@@ -3061,9 +3090,14 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
             let (k, v) = a
                 .split_once('=')
                 .ok_or_else(|| bad("bitbox expect NAME field=value", a.clone()))?;
-            let ok = super::proto::all(&got.fields, k)
-                .iter()
-                .any(|x| x.text() == v);
+            // `a.b` (`info.name`, `info[1].id`) is a path into the result.
+            let ok = if k.contains(['.', '[']) {
+                super::proto::get(&got.fields, k).is_some_and(|x| x.text() == v)
+            } else {
+                super::proto::all(&got.fields, k)
+                    .iter()
+                    .any(|x| x.text() == v)
+            };
             if !ok {
                 return Err(bad(
                     &format!("bitbox {name} {k}={v}"),
@@ -3086,6 +3120,7 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
         }
         BitboxStep::Start
         | BitboxStep::Expect(..)
+        | BitboxStep::BackupPut(..)
         | BitboxStep::Type(_)
         | BitboxStep::Word(_)
         | BitboxStep::Words(_) => unreachable!(),
@@ -3790,6 +3825,39 @@ fn card_put(d: &mut Driver, name: &str, data: &[u8]) -> Result<(), DriveError> {
     d.wallet_mut()
         .insert_card(0, &img)
         .map_err(DriveError::Wallet)
+}
+
+/// Card out (a blank one if the slot is empty), the directories `dirs`
+/// made where missing and `files` written, card back in.
+#[cfg(all(feature = "fat", feature = "btc"))]
+fn card_put_dirs(
+    d: &mut Driver,
+    dirs: &[&str],
+    files: &[(String, Vec<u8>)],
+) -> Result<(), DriveError> {
+    use crate::fat;
+    let mut img = match d.wallet().card(0) {
+        Some(_) => d.wallet_mut().eject_card(0).map_err(DriveError::Wallet)?,
+        None => fat::format(fat::DEFAULT_CARD, "").map_err(card_err)?,
+    };
+    for dir in dirs {
+        if fat::list(&img, dir).is_err() {
+            fat::mkdir(&mut img, dir).map_err(card_err)?;
+        }
+    }
+    for (name, data) in files {
+        fat::write(&mut img, name, data).map_err(card_err)?;
+    }
+    d.wallet_mut()
+        .insert_card(0, &img)
+        .map_err(DriveError::Wallet)
+}
+
+#[cfg(all(not(feature = "fat"), feature = "btc"))]
+fn card_put_dirs(_: &mut Driver, _: &[&str], _: &[(String, Vec<u8>)]) -> Result<(), DriveError> {
+    Err(card_err(
+        "files on a card need the `fat` feature (not in the browser build)",
+    ))
 }
 
 #[cfg(not(feature = "fat"))]

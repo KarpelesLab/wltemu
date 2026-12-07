@@ -14,11 +14,11 @@ use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::arm::v7m::ArmV7m;
 use rsemu::dev::ft6x06::{Panel, touch};
 use rsemu::dev::gm65::{Scanner, codes};
-#[cfg(feature = "specter")]
+#[cfg(any(feature = "specter", feature = "bitbox"))]
 use rsemu::dev::medium::{self, MediaPort};
 #[cfg(feature = "bitbox")]
 use rsemu::dev::samd51::adc::{Electrodes, ptc};
-#[cfg(feature = "specter")]
+#[cfg(any(feature = "specter", feature = "bitbox"))]
 use rsemu::dev::sd::slots::{self, Slot};
 use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
@@ -33,7 +33,7 @@ use crate::wallet::{EntropyCount, Frame};
 use crate::{Error, Result};
 
 /// The bay of rsemu's `sd.card` socket.
-#[cfg(feature = "specter")]
+#[cfg(any(feature = "specter", feature = "bitbox"))]
 const SD_BAY: &str = "card";
 
 /// USB CDC data class (USB CDC 1.2 §4.5).
@@ -184,7 +184,7 @@ pub(crate) struct Board {
     /// a CDC data interface.
     cdc: Option<(Arc<UsbBus>, LineState)>,
     /// The microSD socket (what rsemu's `sd.card` holds), and its door.
-    #[cfg(feature = "specter")]
+    #[cfg(any(feature = "specter", feature = "bitbox"))]
     sd: Option<(Arc<Slot>, MediaPort)>,
 }
 
@@ -260,13 +260,13 @@ impl Board {
             Some(port) => Some(ptc::open(&options.realize.hosts, port).map_err(rs)?),
             None => None,
         };
-        #[cfg(not(feature = "specter"))]
+        #[cfg(not(any(feature = "specter", feature = "bitbox")))]
         if spec.sd_slot.is_some() {
             return Err(Error::Unimplemented(
-                "a microSD socket (the specter feature)",
+                "a microSD socket (the specter or bitbox feature)",
             ));
         }
-        #[cfg(feature = "specter")]
+        #[cfg(any(feature = "specter", feature = "bitbox"))]
         let sd_slot = match spec.sd_slot {
             Some(name) => Some(slots::open(&options.realize.hosts, name).map_err(rs)?),
             None => None,
@@ -289,7 +289,7 @@ impl Board {
         // that size to load into (rsemu's door copies an image into the card
         // it has). Take it out before the first instruction: a board starts
         // with an empty socket.
-        #[cfg(feature = "specter")]
+        #[cfg(any(feature = "specter", feature = "bitbox"))]
         let sd = match sd_slot {
             Some(slot) => match medium::attached(&machine)
                 .into_iter()
@@ -323,7 +323,7 @@ impl Board {
             ptc,
             usb,
             cdc,
-            #[cfg(feature = "specter")]
+            #[cfg(any(feature = "specter", feature = "bitbox"))]
             sd,
         };
         b.refresh();
@@ -465,7 +465,7 @@ impl Board {
     }
 }
 
-#[cfg(feature = "specter")]
+#[cfg(any(feature = "specter", feature = "bitbox"))]
 impl Board {
     /// Card slots: one with a microSD socket.
     pub fn card_slots(&self) -> usize {

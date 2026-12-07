@@ -790,6 +790,123 @@ pub fn request(name: &str, args: &[String]) -> Result<Fields, String> {
 }
 
 // ---------------------------------------------------------------------------
+// microSD backups
+// ---------------------------------------------------------------------------
+//
+// A backup is a directory `bitbox02/<id>` on the card holding three copies
+// of one protobuf `Backup` (`messages/backup.proto`), each
+// `backup_<weekday>_<date>T<time>Z_<n>.bin`; `<id>` is HMAC-SHA256 keyed
+// "backup" over the seed padded to 32 bytes, in hex, and the copy carries a
+// SHA-256 checksum over its fields (BitBox02 firmware
+// `src/rust/bitbox02-rust/src/backup.rs`, Apache-2.0). The seed is the
+// BIP-39 entropy.
+
+/// A backup of `entropy` (16, 24 or 32 bytes) as the device writes it:
+/// the directory name (`<id>`), a copy's file name for copy `n`, and the
+/// bytes of one copy. `timestamp` is the backup's (and the file name's)
+/// time, `birthdate` the seed's.
+pub fn backup(
+    entropy: &[u8],
+    name: &str,
+    timestamp: u32,
+    birthdate: u32,
+    generator: &str,
+) -> Result<(String, impl Fn(usize) -> String, Vec<u8>), String> {
+    if !matches!(entropy.len(), 16 | 24 | 32) || name.len() > 63 || generator.len() > 19 {
+        return Err("backup: a 16-, 24- or 32-byte seed, a name of at most 63 bytes".into());
+    }
+    let mut seed = [0u8; 32];
+    seed[..entropy.len()].copy_from_slice(entropy);
+    let mut mac = purecrypto::hash::HmacSha256::new(b"backup");
+    mac.update(&seed);
+    let id = proto::hex(mac.finalize().as_ref());
+    // The checksum (`compute_checksum`): the metadata's timestamp, mode
+    // (0, plaintext) and name padded to 64; the data's seed length, seed
+    // padded to 32, birthdate and generator padded to 20; the obsolete
+    // length (0 since 9.13).
+    let mut h = Vec::with_capacity(137);
+    h.extend_from_slice(&timestamp.to_le_bytes());
+    h.push(0);
+    let mut padded = [0u8; 64];
+    padded[..name.len()].copy_from_slice(name.as_bytes());
+    h.extend_from_slice(&padded);
+    h.extend_from_slice(&(entropy.len() as u32).to_le_bytes());
+    h.extend_from_slice(&seed);
+    h.extend_from_slice(&birthdate.to_le_bytes());
+    let mut gen20 = [0u8; 20];
+    gen20[..generator.len()].copy_from_slice(generator.as_bytes());
+    h.extend_from_slice(&gen20);
+    h.extend_from_slice(&0u32.to_le_bytes());
+    let checksum = sha256(&h);
+    // Protobuf, by hand: proto3 leaves zero scalars out.
+    fn key(out: &mut Vec<u8>, tag: u32, wire: u8) {
+        varint(out, u64::from(tag << 3 | u32::from(wire)));
+    }
+    fn varint(out: &mut Vec<u8>, mut v: u64) {
+        while v >= 0x80 {
+            out.push(v as u8 | 0x80);
+            v >>= 7;
+        }
+        out.push(v as u8);
+    }
+    fn uint(out: &mut Vec<u8>, tag: u32, v: u32) {
+        if v != 0 {
+            key(out, tag, 0);
+            varint(out, u64::from(v));
+        }
+    }
+    fn bytes(out: &mut Vec<u8>, tag: u32, b: &[u8]) {
+        if !b.is_empty() {
+            key(out, tag, 2);
+            varint(out, b.len() as u64);
+            out.extend_from_slice(b);
+        }
+    }
+    let mut meta = Vec::new();
+    uint(&mut meta, 1, timestamp);
+    bytes(&mut meta, 2, name.as_bytes());
+    let mut data = Vec::new();
+    uint(&mut data, 1, entropy.len() as u32);
+    bytes(&mut data, 2, &seed);
+    uint(&mut data, 3, birthdate);
+    bytes(&mut data, 4, generator.as_bytes());
+    let mut content = Vec::new();
+    bytes(&mut content, 1, &checksum);
+    bytes(&mut content, 2, &meta);
+    bytes(&mut content, 4, &data);
+    let mut v1 = Vec::new();
+    bytes(&mut v1, 1, &content);
+    let mut file = Vec::new();
+    bytes(&mut file, 1, &v1);
+    let when = datetime(timestamp);
+    Ok((id, move |n| format!("backup_{when}_{n}.bin"), file))
+}
+
+/// `Mon_2020-09-28T08-30-09Z` for a Unix time (UTC), as the device names
+/// its backup files.
+pub fn datetime(t: u32) -> String {
+    let days = i64::from(t / 86_400);
+    let secs = t % 86_400;
+    // Days since 1970-01-01 to a civil date (H. Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let wd = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][(days % 7) as usize];
+    format!(
+        "{wd}_{y:04}-{m:02}-{d:02}T{:02}-{:02}-{:02}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
+}
+
+// ---------------------------------------------------------------------------
 // The device's text entry
 // ---------------------------------------------------------------------------
 //
@@ -945,6 +1062,21 @@ mod tests {
         let taps = mnemonic_taps(&[&head[..], &["about"]].concat().join(" ")).unwrap();
         assert_eq!(taps.len(), 12);
         assert_ne!(taps[11], about);
+    }
+
+    #[test]
+    fn backups_are_named_and_laid_out_as_the_device_writes_them() {
+        // The firmware's own test (`backup.rs`, `test_create_uninitialized`)
+        // names the files of a backup made at 1601281809 so.
+        assert_eq!(datetime(1_601_281_809), "Mon_2020-09-28T08-30-09Z");
+        assert_eq!(datetime(0), "Thu_1970-01-01T00-00-00Z");
+        let (id, file, bytes) =
+            backup(&[0u8; 16], "My BitBox", 1_601_281_809, 0, "v9.29.0").unwrap();
+        assert_eq!(id.len(), 64);
+        assert_eq!(file(2), "backup_Mon_2020-09-28T08-30-09Z_2.bin");
+        // Backup { backup_v1 { content { checksum (32 bytes) ... } } }
+        assert_eq!(bytes[0], 0x0a);
+        assert!(backup(&[0u8; 15], "x", 0, 0, "").is_err());
     }
 
     #[test]

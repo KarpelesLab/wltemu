@@ -13,7 +13,8 @@ this page says what was used.
 | `bitbox02-nova` | none yet (the BitBox02 board runs it, with the wrong secure chip and screen) | — | OPTIGA Trust M wiring, the SSD1312 glass, DA14531 BLE protocol model |
 
 Verified: `scenarios/bitbox02/pair.wlt` (passes), `restore.wlt` (draft, to
-the KDF); `tests/bitbox.rs` (a synthetic application; with
+the KDF), `sdcard.wlt` (draft: the microSD card detected and mounted, a
+host-written backup listed and restored as far as the KDF); `tests/bitbox.rs` (a synthetic application; with
 `WLTEMU_BITBOX02_BIN` the published image reaches the lit orientation
 screen and a tap moves it on); unit tests in `src/wallet/bitbox.rs` (image
 placement, factory chunks, the slider mapping) and `src/drive/bitbox.rs`
@@ -124,6 +125,39 @@ docs/automation.md), from BitBox's Apache-2.0 sources: the Python library
   `device_info`, `device_name` (confirmed on the device),
   `restore_from_mnemonic` (to the KDF), `set_password` (to the KDF).
 
+## The microSD card
+
+The socket is rsemu's SDHC0 (`samd51.sdhc`, an `sd.card` in slot `sdhc0`);
+the firmware (`src/sd.c`, ASF4's `sd_mmc`, Apache-2.0) detects a card on
+**PA01** at level 0 (`PIN_SD_CD` in `src/platform/bitbox02_pins.h`, the
+level in `src/sd_mmc/sd_mmc_start.c`), with the pin's pull off, so
+`machines/bitbox02.board` wires the card's active-low `cd` to PA01 with a
+pull-up [?] (the level the detect needs; not read off a schematic). PA02
+(`PIN_SD_PWON`, the card's power) is driven high and not modelled. The
+`card` steps (`card insert blank`, a 32 MiB FAT32 card) and
+`Wallet::insert_card` push a card in.
+
+STOP-GAP ([rsemu#198](https://github.com/KarpelesLab/rsemu/issues/198)):
+rsemu 0.0.28's `samd51j20a` socket card has no `size`, so it holds 512
+KiB and takes no larger image, and `bitbox02` (which `extends` it) cannot
+change that. `src/wallet/bitbox.rs` composes the board on `samd51j20a`
+with the card given 32 MiB and rsemu's `bitbox02` body spliced in from its
+catalog at run time.
+
+**Backups** (`src/rust/bitbox02-rust/src/backup.rs`, `messages/backup.proto`,
+Apache-2.0): a directory `bitbox02/<id>` with three copies of one protobuf
+`Backup`, named `backup_<Mon>_<YYYY-MM-DD>T<HH-MM-SS>Z_<n>.bin`; `<id>` is
+HMAC-SHA256 (key "backup") of the seed (the BIP-39 entropy) padded to 32
+bytes, hex; each copy carries a SHA-256 checksum over its fields
+(`drive::bitbox::backup` writes one, `bitbox backup-put`). Seen on 9.29.0:
+`check_sdcard` false then true once a card is in; `list_backups` empty on a
+blank card, then the host-written backup with its id, time and name (so the
+firmware mounted the FAT32 card, read the three copies, and accepted the
+checksum and the id); `restore_backup` shows "Restore backup?", the backup's
+name, the password keyboard, and stops at the KDF ("Could not restore
+backup / SecureChip(210)"). Making a backup (`create_backup`) needs a seed,
+so the KDF, first.
+
 ## Board wiring
 
 rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
@@ -135,14 +169,14 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
 | secure chip | ATECC608A at `0x60` on SERCOM5's I2C, its configuration zone the firmware's `_configuration`, both zones and slots 0-2 locked; the wake pulse bit-banged on SDA (PA23) |
 | sliders | ADC0's PTC, Y20, Y21, Y26-Y31 |
 | USB | the device port on bus `usb` (HWW HID interface; the host here uses the first interface's endpoints) |
+| microSD | SDHC0 (PA08 CMD, PA09-PA11 and PB10 data, PB11 clock), card detect PA01 active low, power PA02 (see *The microSD card*) |
 
 ## Not modelled / open questions
 
 - The secure chip's `KDF` (rsemu#194): the password stretch needs it, so
   setting a password, restoring and creating a seed stop there.
-- The microSD: rsemu's SDHC0 is there (`sdhc0`), the card detect pin and
-  the firmware's use of it are not established; backups to card
-  (`create_backup`, `restore_backup`) not tried.
+- The microSD card detect's pull-up (PA01) is assumed, not read off a
+  schematic; `create_backup` waits for the KDF.
 - The bootloader path: where a bootloader expects the signing header and
   the boot data it leaves the firmware.
 - The keys a factory writes are fixed for every emulated unit (rsemu's

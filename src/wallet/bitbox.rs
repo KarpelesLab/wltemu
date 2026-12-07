@@ -50,13 +50,51 @@ use crate::{Error, Result};
 use super::specter_board::{Board, Spec};
 
 /// rsemu's board: the MCU with the secure chip, the OLED and the sliders.
-const MCU: &str = "bitbox02";
+const BOARD: &str = "bitbox02";
+/// The MCU file it extends.
+const MCU: &str = "samd51j20a";
 /// The wiring.
 const FRAGMENT: &str = include_str!("../../machines/bitbox02.board");
 /// The TRNG's and the secure chip's device paths, in the catalog's order.
 const ENTROPY: &[&str] = &["trng", "atecc"];
 /// ADC0's PTC touch port (rsemu's `samd51j20a.machine`).
 const PTC: &str = "ptc";
+/// SDHC0's card socket (rsemu's `samd51j20a.machine`).
+const SD_SLOT: &str = "sdhc0";
+
+/// STOP-GAP (rsemu#198): the MCU file's socket
+/// card has no `size`, so it is a 512 KiB card a 32 MiB image cannot be
+/// loaded into, and a board that `extends` the MCU cannot set one. So the
+/// board is composed on the MCU file itself, with the card given the
+/// capacity `card insert blank` formats, and rsemu's `bitbox02` body taken
+/// from its catalog at run time ([`board_source`]) ahead of our fragment.
+const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
+    find: "object sdcard  \"sd.card\"        { drive = \"sd\", slot = \"sdhc0\" }",
+    replace: "object sdcard  \"sd.card\"        { drive = \"sd\", slot = \"sdhc0\", size = 32M }",
+    why: "a 32 MiB microSD card the host puts in and takes out",
+}];
+
+/// rsemu's `bitbox02` machine body (what it adds to the MCU), then our
+/// wiring: the fragment spliced into the MCU file ([`EDITS`]).
+fn board_source() -> Result<alloc::string::String> {
+    let board = rsemu::machine::catalog::machine(BOARD)
+        .ok_or(Error::Unimplemented(
+            "rsemu's bitbox02 machine is not compiled in",
+        ))?
+        .source;
+    let head = alloc::format!("machine \"{BOARD}\" extends \"{MCU}\" {{");
+    let body = board
+        .find(&head)
+        .map(|at| at + head.len())
+        .zip(board.rfind('}'))
+        .and_then(|(open, close)| board.get(open..close))
+        .ok_or(Error::Emulator(alloc::format!(
+            "rsemu's {BOARD} machine is no longer `{head} ... }}`"
+        )))?;
+    Ok(alloc::format!(
+        "  # ---- rsemu's machines/{BOARD}.machine ----\n{body}\n{FRAGMENT}"
+    ))
+}
 
 /// A firm touch, in femtofarads (rsemu's `samd51.adc`, "The PTC": about
 /// 2 pF on a line).
@@ -116,7 +154,7 @@ pub mod factory {
 }
 
 /// The layout of the board's save-state section.
-const STATE_TAG: &str = "bitbox02/2";
+const STATE_TAG: &str = "bitbox02/3";
 
 /// The flash array: 1 MiB at `0x0`.
 pub const FLASH_SIZE: usize = 1 << 20;
@@ -199,18 +237,19 @@ pub(crate) fn open(
     bootloader: Option<&[u8]>,
 ) -> Result<Box<dyn Wallet>> {
     let (flash, how) = flash_image(image, bootloader)?;
+    let fragment = board_source()?;
     let board = Board::build(Spec {
         name: model.id,
         mcu: MCU,
-        edits: &[],
-        fragment: FRAGMENT,
+        edits: EDITS,
+        fragment: &fragment,
         media: vec![("firmware", flash)],
         entropy: ENTROPY,
         touch: None,
         scanner: None,
         ptc: Some(PTC),
         usb: Some(("usb", None)),
-        sd_slot: None,
+        sd_slot: Some(SD_SLOT),
         install: None,
         panel: true,
     })?;
@@ -284,6 +323,23 @@ impl Wallet for BitBox02 {
 
     fn usb_ready(&self) -> bool {
         self.board.usb_ready()
+    }
+
+    /// One: the microSD socket on SDHC0, its detect switch on PA01.
+    fn card_slots(&self) -> usize {
+        self.board.card_slots()
+    }
+
+    fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
+        self.board.insert_card(slot, image)
+    }
+
+    fn card(&self, slot: usize) -> Option<Vec<u8>> {
+        self.board.card(slot)
+    }
+
+    fn eject_card(&mut self, slot: usize) -> Result<Vec<u8>> {
+        self.board.eject_card(slot)
     }
 
     fn power_cycle(&mut self) -> Result<()> {
