@@ -162,3 +162,37 @@ fn user_images_reach_the_first_screen() {
         w.diag()
     );
 }
+
+/// The user's images (`WLTEMU_NANOS`): the right button held through boot
+/// starts recovery mode, which comes up on USB (the first screen does not).
+/// Needs rsemu's SETUP fix (rsemu 070e1e25, after 0.0.29): before it, the
+/// device's SET_ADDRESS stalls.
+#[test]
+fn right_held_through_boot_comes_up_on_usb() {
+    let Some(list) = std::env::var_os("WLTEMU_NANOS") else {
+        eprintln!("skipped: set WLTEMU_NANOS to the images to load");
+        return;
+    };
+    let mut bytes = Vec::new();
+    for path in std::env::split_paths(&list) {
+        bytes.extend(std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
+    }
+    let mut w = open(MODEL, &bytes).expect("board builds");
+    w.input(InputEvent::Button {
+        index: 1,
+        down: true,
+    });
+    w.run_for(4_000_000_000).expect("runs with right held");
+    assert!(
+        !w.usb_ready(),
+        "not on USB while the button is held: {}",
+        w.diag()
+    );
+    w.input(InputEvent::Button {
+        index: 1,
+        down: false,
+    });
+    w.run_for(2_000_000_000).expect("runs");
+    assert!(w.usb_ready(), "{}", w.diag());
+    assert!(w.diag().contains("2c97:0001"), "{}", w.diag());
+}

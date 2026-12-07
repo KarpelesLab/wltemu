@@ -62,8 +62,19 @@ its hidden EDES keys and the stand-in serial number, and the MCU's UID.
 the MCU releases the SE, the ISO 7816 session starts, the firmware's
 first screen reaches the OLED and both buttons together move it on, on
 rsemu's ROM and system-area stand-ins alone as well as with the optional
-images given. On the CI's synthetic
-images both chips run and a save state forks identically.
+images given.
+
+**Recovery mode**: the right button held through boot (released after
+about 4 s) starts the MCU's recovery mode, which comes up on USB as
+`2c97:0001`, configured, one HID interface with interrupt endpoints `0x82`
+IN and `0x02` OUT (`tests/ledger.rs`, `right_held_through_boot_comes_up_on_usb`).
+That needs rsemu's SETUP fix (rsemu 070e1e25, after 0.0.29): on 0.0.29 the
+device's `SET_ADDRESS` stalls, because its control endpoint's reception
+buffer is left at zero between control transfers and the model refused a
+`SETUP` that did not fit it. The first screen is not on USB, as on the
+device.
+
+On the CI's synthetic images both chips run and a save state forks identically.
 
 Save states: the machine (both chips, the link, the SE's flash as the
 firmware rewrote it) and the USB host model.
@@ -74,8 +85,5 @@ replug); USB beyond enumeration has not been exercised.
 
 ## Open questions
 
-- USB: at the first screen the MCU has not attached to the bus (the
-  host model reports `usb=detached`). Whether the firmware attaches only
-  later, on a request from the SE, or whether something
-  is missing in the model (VBUS sensing, the CRS sync) is not yet known. The
-  HID transport (APDUs over 64-byte reports) has not been driven.
+- USB traffic: recovery mode enumerates, but nothing has been sent over
+  its HID interface yet.
