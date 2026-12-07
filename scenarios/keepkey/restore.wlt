@@ -16,6 +16,13 @@ env     KIND p2pkh
 mark    screen
 trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS show_display=true
 wait    screen changed within 30s
+# Until the address is drawn: 5.11.0 fades the home screen out and
+# leaves the panel dark for about a second first, longer than a settle.
+repeat  300
+  break if screen ~ "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
+  break if screen ~ "dhfNsVncGkXed"
+  run     100ms
+end
 settle  800ms within 30s
 png     address-84.png
 repeat  1

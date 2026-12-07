@@ -182,7 +182,8 @@ does.
 Goal: every scenario on every KeepKey release a published bootloader runs
 (`wltemu matrix --scenario X.wlt --model keepkey-k1-14 --versions all
 --jobs 4`), the scenarios tolerant of what each release draws differently
-rather than pinned to one. Run 2026-12-06 on rsemu 0.0.27, all five
+rather than pinned to one. Run 2026-12-07 on rsemu 0.0.28 (the board's
+display row flip gone, *Board*), all five
 scenarios in one `wltemu matrix --scenario onboarding.wlt,restore.wlt,...
 --versions all --jobs 4` with the default prefix cache (61 releases
 listed; `bootloader auto` has boot code for the 44 from 5.6.1):
@@ -199,10 +200,17 @@ listed; `bootloader auto` has boot code for the 44 from 5.6.1):
 
 So all 44 releases with boot code run all five: 220 of 220 runs pass
 (the 85 others are the 17 releases before 5.6, refused for want of a
-bootloader). The table rests on that one run (2828 s of wall time on a
-shared host): onboarding and restore ran on every release, and
-passphrase, sign-btc and sign-message resumed from the restore's prefix
-state on all 44 (132 runs). 5.6.1 and 5.7.0 sign a P2PKH spend paying a
+bootloader). That run (3756 s of wall time on a shared host) passed 218:
+5.11.0's `restore.wlt` and `sign-btc.wlt` took the address screen for
+drawn too early. Asked for an address with `show_display`, 5.11.0 fades
+the home screen out and leaves the panel dark for about a second before
+it draws the address; that gap outlasted the scenarios' 800 ms `settle`,
+which then settled on the dark panel (it fit inside it on rsemu 0.0.27).
+Both now wait for the address itself (its text, or for the P2PKH one of
+5.6.1/5.7.0 the part the font reads) before settling, and a second run of
+those two scenarios on every release passed 88 of 88 (694 s). Onboarding
+and restore ran on every release, and passphrase, sign-btc and
+sign-message resumed from the restore's prefix state. 5.6.1 and 5.7.0 sign a P2PKH spend paying a
 legacy address (*Scrambled-word recovery* above: no native segwit, no bech32
 in a transaction); every later release the P2WPKH one.
 What is left: the releases before 5.6.
