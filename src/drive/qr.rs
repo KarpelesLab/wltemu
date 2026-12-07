@@ -275,6 +275,109 @@ fn gf_mul(a: u8, b: u8) -> u8 {
 
 /// The generator polynomial of `degree`, highest coefficient (always 1)
 /// dropped.
+/// `a` to the power `n` in GF(2^8).
+fn gf_pow(a: u8, n: usize) -> u8 {
+    (0..n % 255).fold(1, |r, _| gf_mul(r, a))
+}
+
+/// The inverse of `a` (not 0) in GF(2^8): `a^254`.
+fn gf_inv(a: u8) -> u8 {
+    gf_pow(a, 254)
+}
+
+/// The value at `x` of a polynomial, its coefficients from degree 0 up.
+fn poly_eval(p: &[u8], x: u8) -> u8 {
+    p.iter().rev().fold(0, |r, &c| gf_mul(r, x) ^ c)
+}
+
+/// Correct `block` (data then `ecc_len` error-correction codewords, the
+/// first byte of the highest degree; the generator's roots are α^0 to
+/// α^(ecc_len-1), §7.5.2) in place, if it holds at most `max_errors`
+/// wrong codewords: syndromes, Berlekamp-Massey for the error locator, a
+/// Chien search for the positions and Forney's formula for the values.
+/// `false` when it holds more, or the result does not check.
+fn rs_correct(block: &mut [u8], ecc_len: usize, max_errors: usize) -> bool {
+    let n = block.len();
+    let syndromes = |b: &[u8]| -> Vec<u8> {
+        (0..ecc_len)
+            .map(|i| {
+                let x = gf_pow(2, i);
+                b.iter().fold(0, |r, &c| gf_mul(r, x) ^ c)
+            })
+            .collect()
+    };
+    let s = syndromes(block);
+    if s.iter().all(|&v| v == 0) {
+        return true;
+    }
+    // Berlekamp-Massey: the error locator Λ, from degree 0.
+    let mut lambda = vec![1u8];
+    let mut prev = vec![1u8];
+    let (mut l, mut m, mut b) = (0usize, 1usize, 1u8);
+    for k in 0..ecc_len {
+        let mut d = s[k];
+        for i in 1..=l.min(lambda.len() - 1) {
+            d ^= gf_mul(lambda[i], s[k - i]);
+        }
+        if d == 0 {
+            m += 1;
+            continue;
+        }
+        let coef = gf_mul(d, gf_inv(b));
+        let mut next = lambda.clone();
+        if next.len() < prev.len() + m {
+            next.resize(prev.len() + m, 0);
+        }
+        for (i, &c) in prev.iter().enumerate() {
+            next[i + m] ^= gf_mul(coef, c);
+        }
+        if 2 * l <= k {
+            l = k + 1 - l;
+            prev = lambda;
+            b = d;
+            m = 1;
+        } else {
+            m += 1;
+        }
+        lambda = next;
+    }
+    while lambda.len() > 1 && lambda[lambda.len() - 1] == 0 {
+        lambda.pop();
+    }
+    let errors = lambda.len() - 1;
+    if errors == 0 || errors > max_errors || errors != l {
+        return false;
+    }
+    // Ω = S Λ mod x^ecc_len; Λ' its formal derivative.
+    let mut omega = vec![0u8; ecc_len];
+    for (i, &li) in lambda.iter().enumerate() {
+        for (j, &sj) in s.iter().enumerate() {
+            if i + j < ecc_len {
+                omega[i + j] ^= gf_mul(li, sj);
+            }
+        }
+    }
+    let deriv: Vec<u8> = (1..lambda.len())
+        .map(|i| if i % 2 == 1 { lambda[i] } else { 0 })
+        .collect();
+    let mut found = 0;
+    for deg in 0..n {
+        let x = gf_pow(2, deg);
+        let xinv = gf_inv(x);
+        if poly_eval(&lambda, xinv) != 0 {
+            continue;
+        }
+        let den = poly_eval(&deriv, xinv);
+        if den == 0 {
+            return false;
+        }
+        let e = gf_mul(x, gf_mul(poly_eval(&omega, xinv), gf_inv(den)));
+        block[n - 1 - deg] ^= e;
+        found += 1;
+    }
+    found == errors && syndromes(block).iter().all(|&v| v == 0)
+}
+
 fn rs_divisor(degree: usize) -> Vec<u8> {
     let mut d = vec![0u8; degree];
     d[degree - 1] = 1;
@@ -604,8 +707,11 @@ pub fn render(symbol: &Symbol, width: u32, height: u32) -> Vec<u8> {
 // frame. Screen renders are exact: axis-aligned, every module the same
 // whole number of pixels or nearly, no blur, no noise. So the reader is the
 // standard's decoding steps without the parts a camera image needs: no
-// perspective, no error correction (the Reed-Solomon check must pass as
-// read, or the read fails rather than guessing). Same sources as the
+// perspective. Each block is Reed-Solomon corrected as any reader does
+// (§7.5.2, within the misdecode-protection limit of the small symbols): a
+// phone reads a symbol with a wrong module, and so must a scenario (Krux
+// v26.11.0 on the M5StickV shows the last BBQr part of a signed PSBT with
+// its bottom-right module light where the mask says dark). Same sources as the
 // encoder: finder patterns §6.3.3 and the 1:1:3:1:1 ratio of §12 (the
 // reference decode algorithm, step c-e), format information §7.9, data
 // placement §7.7.3, block structure §7.6, the modes of §7.4.
@@ -954,11 +1060,23 @@ impl Bitmap {
                 e.push(it.next()?);
             }
         }
-        let divisor = rs_divisor(ecc_len);
-        for (d, e) in data.iter().zip(&ecw) {
-            if rs_remainder(d, &divisor) != *e {
+        // Each block corrected as a reader does (§7.5.2: up to half its
+        // error-correction codewords, less the misdecode-protection ones
+        // of the smallest symbols), then the data taken.
+        let p = match (version, ecc) {
+            (1, Ecc::L) => 3,
+            (1, Ecc::M) | (2, Ecc::L) => 2,
+            (1, _) | (3, Ecc::L) => 1,
+            _ => 0,
+        };
+        for (d, e) in data.iter_mut().zip(&ecw) {
+            let n = d.len();
+            let mut block = d.clone();
+            block.extend_from_slice(e);
+            if !rs_correct(&mut block, ecc_len, (ecc_len - p) / 2) {
                 return None;
             }
+            d.copy_from_slice(&block[..n]);
         }
         let stream: Vec<u8> = data.concat();
         let payload = parse_segments(&stream, version)?;
@@ -1511,6 +1629,31 @@ mod tests {
             sequence(&hex_psbt, Sequence::Bbqr(120)).unwrap(),
             sequence(PSBT, Sequence::Bbqr(120)).unwrap()
         );
+    }
+
+    #[test]
+    fn reed_solomon_corrects() {
+        // A version 5-Q block: 15 data codewords, 18 error-correction ones.
+        let data: Vec<u8> = (0..15u8).map(|i| i.wrapping_mul(37) ^ 0x5a).collect();
+        let mut block = data.clone();
+        block.extend(rs_remainder(&data, &rs_divisor(18)));
+        let good = block.clone();
+        assert!(rs_correct(&mut block, 18, 9));
+        for wrong in 1..=9usize {
+            let mut b = good.clone();
+            for k in 0..wrong {
+                let at = (k * 7 + 3) % good.len();
+                b[at] ^= 0x80 | (k as u8 + 1);
+            }
+            assert!(rs_correct(&mut b, 18, 9), "{wrong} errors");
+            assert_eq!(b, good, "{wrong} errors");
+        }
+        // More than the limit is refused, never "corrected" to another word.
+        let mut b = good.clone();
+        for k in 0..3 {
+            b[k * 5] ^= 0x11;
+        }
+        assert!(!rs_correct(&mut b, 18, 2));
     }
 
     #[test]
