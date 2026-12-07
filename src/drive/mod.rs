@@ -31,6 +31,8 @@ use crate::catalog::Input;
 use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 
 #[cfg(feature = "btc")]
+pub mod bitbox;
+#[cfg(feature = "btc")]
 pub mod btc;
 #[cfg(feature = "btc")]
 pub mod ckcc;
@@ -685,6 +687,25 @@ impl Driver {
         self.run(self.key_down_ns)?;
         self.wallet.input(InputEvent::Touch { x, y, down: false });
         self.run(self.key_gap_ns)
+    }
+
+    /// Put a finger down at (x, y) and leave it there (`down`), or lift it:
+    /// a contact held while other steps run. No time passes.
+    pub fn touch_contact(&mut self, x: u16, y: u16, down: bool) -> Result<(), DriveError> {
+        if !self
+            .wallet
+            .model()
+            .input
+            .iter()
+            .any(|i| matches!(i, Input::Touch(_)))
+        {
+            return Err(DriveError::Unsupported(
+                "this model has no touch panel".into(),
+            ));
+        }
+        self.mark();
+        self.wallet.input(InputEvent::Touch { x, y, down });
+        Ok(())
     }
 
     /// Drag a finger from (x0, y0) to (x1, y1) over `ns` of virtual time, in

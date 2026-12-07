@@ -1,0 +1,993 @@
+//! The host side of the BitBox02's USB protocol, spoken natively: what the
+//! BitBoxApp or BitBox's Python library does, done by the scenario itself,
+//! as [`super::trezor`] does for Trezor's wire protocol and
+//! [`super::ckcc`] for Coldcard's.
+//!
+//! The firmware and its host library are Apache-2.0, so this follows their
+//! sources (read for it: `py/bitbox02/bitbox02/communication/u2fhid/`,
+//! `bitbox_api_protocol.py`, `src/hww.c`, `src/usb/usb_frame.h` and
+//! `messages/*.proto` of `BitBoxSwiss/bitbox02-firmware`;
+//! docs/wallets/bitbox02.md):
+//!
+//! * **Framing**: U2F-HID style 64-byte reports. The first is the channel
+//!   id (big-endian u32), the command (`0xC1`, the first vendor command
+//!   `0xC0` + 1: HWW), the length (big-endian u16) and 57 bytes; each next
+//!   one the channel id, a sequence number and 59 bytes. [`frame`],
+//!   [`Reassembly`].
+//! * **Arbitration** (firmware 7.0 on): a request starts with `00` (new),
+//!   `01` (retry), `02` (cancel) or `03` (reset); a reply with `00` (ack,
+//!   then the payload), `01` (not ready: poll with a retry), `02` (busy) or
+//!   `03` (nack). `i` alone asks for the device info, answered bare.
+//! * **Ops** inside a new request: `h` (start a handshake), `H` (a
+//!   handshake message), `v` (wait for the pairing to be confirmed on the
+//!   device), `n` (an encrypted message), each answered by a status byte
+//!   (`00` success) and its data.
+//! * **The channel**: [`noise`], `Noise_XX_25519_ChaChaPoly_SHA256`; the
+//!   pairing code is the handshake hash in base 32.
+//! * **Messages**: protobuf `Request`/`Response` ([`SCHEMA`], from
+//!   `messages/hww.proto` and the files it imports, the fields a scenario
+//!   uses).
+//!
+//! A [`Session`] is a driver [`Attachment`], pumped every millisecond of
+//! virtual time. A scenario queues [`Op`]s; the session runs them one at a
+//! time and each ends in one entry in [`Session::inbox`]. The host's keys
+//! and channel ids come from a counter, not a random source: a run is a
+//! pure function of its inputs (CLAUDE.md).
+
+pub mod noise;
+
+use alloc::collections::VecDeque;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+
+use purecrypto::hash::sha256;
+
+use super::Attachment;
+use super::proto::{self, Field, Fields, Message, Schema, Ty, Value, hex};
+use super::trezor::{Dir, Logged};
+use crate::wallet::Wallet;
+
+/// A HID report.
+pub const REPORT: usize = 64;
+/// The HWW command: the first vendor command (`0x80 | 0x40`) plus one.
+pub const HWW_CMD: u8 = 0xc1;
+/// The error command (`0x80 | 0x3f`): its one byte is the error code.
+pub const ERROR_CMD: u8 = 0xbf;
+/// How long the session waits before it polls a request the device is
+/// still working on (or busy with), in virtual nanoseconds (the Python
+/// library's 0.2 s).
+pub const POLL_NS: u64 = 200_000_000;
+
+/// The reports of one message to the device on channel `cid`.
+pub fn frame(cid: u32, cmd: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let first = payload.len().min(REPORT - 7);
+    out.extend_from_slice(&cid.to_be_bytes());
+    out.push(cmd);
+    out.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    out.extend_from_slice(&payload[..first]);
+    out.resize(REPORT, 0xee);
+    for (seq, chunk) in payload[first..].chunks(REPORT - 5).enumerate() {
+        let start = out.len();
+        out.extend_from_slice(&cid.to_be_bytes());
+        out.push(seq as u8);
+        out.extend_from_slice(chunk);
+        out.resize(start + REPORT, 0xee);
+    }
+    out
+}
+
+/// Reassembles the device's messages from its reports.
+#[derive(Debug, Default)]
+pub struct Reassembly {
+    pending: Vec<u8>,
+    head: Option<(u32, u8, usize)>,
+    buf: Vec<u8>,
+}
+
+impl Reassembly {
+    /// Feed bytes as the device sent them; every message completed, as
+    /// (channel, command, payload).
+    pub fn feed(&mut self, bytes: &[u8]) -> Vec<(u32, u8, Vec<u8>)> {
+        self.pending.extend_from_slice(bytes);
+        let mut done = Vec::new();
+        while self.pending.len() >= REPORT {
+            let r: Vec<u8> = self.pending.drain(..REPORT).collect();
+            let cid = u32::from_be_bytes([r[0], r[1], r[2], r[3]]);
+            match self.head {
+                None if r[4] & 0x80 != 0 => {
+                    let len = usize::from(u16::from_be_bytes([r[5], r[6]]));
+                    self.head = Some((cid, r[4], len));
+                    self.buf.clear();
+                    self.buf.extend_from_slice(&r[7..]);
+                }
+                None => continue,
+                Some(_) => self.buf.extend_from_slice(&r[5..]),
+            }
+            if let Some((cid, cmd, len)) = self.head
+                && self.buf.len() >= len
+            {
+                self.buf.truncate(len);
+                done.push((cid, cmd, core::mem::take(&mut self.buf)));
+                self.head = None;
+            }
+        }
+        done
+    }
+
+    /// Nothing half-received.
+    pub fn is_idle(&self) -> bool {
+        self.head.is_none() && self.pending.is_empty()
+    }
+}
+
+macro_rules! f {
+    ($name:literal, $tag:literal, $ty:expr) => {
+        Field {
+            name: $name,
+            tag: $tag,
+            ty: $ty,
+            repeated: false,
+        }
+    };
+    ($name:literal, $tag:literal, $ty:expr, repeated) => {
+        Field {
+            name: $name,
+            tag: $tag,
+            ty: $ty,
+            repeated: true,
+        }
+    };
+}
+
+macro_rules! m {
+    ($name:literal, [$($f:expr),* $(,)?]) => {
+        Message {
+            name: $name,
+            wire_id: None,
+            fields: &[$($f),*],
+        }
+    };
+}
+
+/// The messages a scenario uses (`messages/hww.proto` and its imports, as
+/// of firmware 9.29: the fields kept are those named here).
+pub static SCHEMA: Schema = Schema {
+    messages: &[
+        m!(
+            "Request",
+            [
+                f!("device_name", 2, Ty::Msg("SetDeviceNameRequest")),
+                f!("device_language", 3, Ty::Msg("SetDeviceLanguageRequest")),
+                f!("device_info", 4, Ty::Msg("Empty")),
+                f!("set_password", 5, Ty::Msg("SetPasswordRequest")),
+                f!("create_backup", 6, Ty::Msg("CreateBackupRequest")),
+                f!("show_mnemonic", 7, Ty::Msg("Empty")),
+                f!("btc_pub", 8, Ty::Msg("BTCPubRequest")),
+                f!(
+                    "insert_remove_sdcard",
+                    12,
+                    Ty::Msg("InsertRemoveSDCardRequest")
+                ),
+                f!("check_sdcard", 13, Ty::Msg("Empty")),
+                f!(
+                    "set_mnemonic_passphrase_enabled",
+                    14,
+                    Ty::Msg("SetMnemonicPassphraseEnabledRequest")
+                ),
+                f!("list_backups", 15, Ty::Msg("Empty")),
+                f!("restore_backup", 16, Ty::Msg("RestoreBackupRequest")),
+                f!("reboot", 18, Ty::Msg("RebootRequest")),
+                f!("check_backup", 19, Ty::Msg("CheckBackupRequest")),
+                f!("reset", 21, Ty::Msg("Empty")),
+                f!("restore_from_mnemonic", 22, Ty::Msg("CreateBackupRequest")),
+                f!("fingerprint", 24, Ty::Msg("Empty")),
+                f!("change_password", 30, Ty::Msg("Empty")),
+                f!("unlock", 32, Ty::Msg("Empty")),
+                f!("unlock_continue", 33, Ty::Msg("UnlockContinueRequest")),
+            ]
+        ),
+        m!(
+            "Response",
+            [
+                f!("success", 1, Ty::Msg("Empty")),
+                f!("error", 2, Ty::Msg("Error")),
+                f!("device_info", 4, Ty::Msg("DeviceInfoResponse")),
+                f!("pub", 5, Ty::Msg("PubResponse")),
+                f!("list_backups", 7, Ty::Msg("ListBackupsResponse")),
+                f!("check_backup", 8, Ty::Msg("CheckBackupResponse")),
+                f!("check_sdcard", 10, Ty::Msg("CheckSDCardResponse")),
+                f!("fingerprint", 12, Ty::Msg("RootFingerprintResponse")),
+                f!("unlock", 19, Ty::Msg("UnlockResponse")),
+            ]
+        ),
+        m!("Empty", []),
+        m!(
+            "Error",
+            [f!("code", 1, Ty::Uint), f!("message", 2, Ty::Str)]
+        ),
+        m!("SetDeviceNameRequest", [f!("name", 1, Ty::Str)]),
+        m!("SetDeviceLanguageRequest", [f!("language", 1, Ty::Str)]),
+        m!("SetPasswordRequest", [f!("entropy", 1, Ty::Bytes)]),
+        // Also RestoreFromMnemonicRequest: the same two fields.
+        m!(
+            "CreateBackupRequest",
+            [
+                f!("timestamp", 1, Ty::Uint),
+                f!("timezone_offset", 2, Ty::Uint)
+            ]
+        ),
+        m!(
+            "BTCPubRequest",
+            [
+                f!("coin", 1, Ty::Enum("BTCCoin")),
+                f!("keypath", 2, Ty::Uint, repeated),
+                f!("xpub_type", 3, Ty::Enum("XPubType")),
+                f!("script_config", 4, Ty::Msg("BTCScriptConfig")),
+                f!("display", 5, Ty::Bool),
+            ]
+        ),
+        m!(
+            "BTCScriptConfig",
+            [f!("simple_type", 1, Ty::Enum("SimpleType"))]
+        ),
+        m!(
+            "InsertRemoveSDCardRequest",
+            [f!("action", 1, Ty::Enum("SDCardAction"))]
+        ),
+        m!(
+            "SetMnemonicPassphraseEnabledRequest",
+            [f!("enabled", 1, Ty::Bool)]
+        ),
+        m!(
+            "RestoreBackupRequest",
+            [
+                f!("id", 1, Ty::Str),
+                f!("timestamp", 2, Ty::Uint),
+                f!("timezone_offset", 3, Ty::Uint),
+            ]
+        ),
+        m!("RebootRequest", [f!("purpose", 1, Ty::Enum("Purpose"))]),
+        m!("CheckBackupRequest", [f!("silent", 1, Ty::Bool)]),
+        m!(
+            "UnlockContinueRequest",
+            [f!("request_host_entry", 1, Ty::Bool)]
+        ),
+        m!(
+            "DeviceInfoResponse",
+            [
+                f!("name", 1, Ty::Str),
+                f!("initialized", 2, Ty::Bool),
+                f!("version", 3, Ty::Str),
+                f!("mnemonic_passphrase_enabled", 4, Ty::Bool),
+                f!("monotonic_increments_remaining", 5, Ty::Uint),
+                f!("securechip_model", 6, Ty::Str),
+                f!("password_stretching_algo", 8, Ty::Str),
+                f!("language", 10, Ty::Str),
+                f!("supported_languages", 11, Ty::Str, repeated),
+            ]
+        ),
+        m!("PubResponse", [f!("pub", 1, Ty::Str)]),
+        m!(
+            "ListBackupsResponse",
+            [f!("info", 1, Ty::Msg("BackupInfo"), repeated)]
+        ),
+        m!(
+            "BackupInfo",
+            [
+                f!("id", 1, Ty::Str),
+                f!("timestamp", 2, Ty::Uint),
+                f!("name", 4, Ty::Str),
+            ]
+        ),
+        m!("CheckBackupResponse", [f!("id", 1, Ty::Str)]),
+        m!("CheckSDCardResponse", [f!("inserted", 1, Ty::Bool)]),
+        m!("RootFingerprintResponse", [f!("fingerprint", 1, Ty::Bytes)]),
+        m!("UnlockResponse", [f!("state", 1, Ty::Enum("UnlockState"))]),
+    ],
+    enums: &[
+        proto::Enum {
+            name: "BTCCoin",
+            values: &[
+                ("BTC", 0),
+                ("TBTC", 1),
+                ("LTC", 2),
+                ("TLTC", 3),
+                ("RBTC", 4),
+            ],
+        },
+        proto::Enum {
+            name: "XPubType",
+            values: &[
+                ("TPUB", 0),
+                ("XPUB", 1),
+                ("YPUB", 2),
+                ("ZPUB", 3),
+                ("VPUB", 4),
+                ("UPUB", 5),
+                ("CAPITAL_VPUB", 6),
+                ("CAPITAL_ZPUB", 7),
+                ("CAPITAL_UPUB", 8),
+                ("CAPITAL_YPUB", 9),
+            ],
+        },
+        proto::Enum {
+            name: "SimpleType",
+            values: &[("P2WPKH_P2SH", 0), ("P2WPKH", 1), ("P2TR", 2)],
+        },
+        proto::Enum {
+            name: "SDCardAction",
+            values: &[("REMOVE_CARD", 0), ("INSERT_CARD", 1)],
+        },
+        proto::Enum {
+            name: "Purpose",
+            values: &[("UPGRADE", 0), ("SETTINGS", 1)],
+        },
+        proto::Enum {
+            name: "UnlockState",
+            values: &[
+                ("PASSPHRASE_PENDING", 0),
+                ("HOST_ENTRY_READY", 1),
+                ("PASSPHRASE_ENTERED", 2),
+                ("DONE", 3),
+            ],
+        },
+    ],
+};
+
+/// What a scenario asks of the session.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op {
+    /// `i`: version, platform, edition, unlocked, initialized.
+    Info,
+    /// Reset the device's HWW session (firmware 9.28 on).
+    Reset,
+    /// The handshake, and the pairing confirmation on the device when it
+    /// asks for one. Ends in `paired` with the pairing code.
+    Pair,
+    /// One `Request`, its one field set (the oneof); ends in the
+    /// `Response`'s field name with its fields.
+    Request(Fields),
+}
+
+/// Where the op in progress is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Idle,
+    Info,
+    Reset,
+    /// `h` sent.
+    Kick,
+    /// The first handshake message sent.
+    First,
+    /// The third sent.
+    Third,
+    /// `v` sent (or being polled).
+    Verify,
+    /// An encrypted request sent (or being polled).
+    Noise,
+}
+
+/// A host session with a BitBox02.
+pub struct Session {
+    out: VecDeque<Vec<u8>>,
+    rx: Reassembly,
+    ops: VecDeque<Op>,
+    stage: Stage,
+    /// The request in progress (for a retry after BUSY).
+    request: Vec<u8>,
+    cid: u32,
+    /// Poll (send a retry, or the request again) at this time.
+    poll_at: Option<(u64, bool)>,
+    handshake: Option<noise::Handshake>,
+    channel: Option<noise::Transport>,
+    code: String,
+    device_static: Option<[u8; 32]>,
+    counter: u64,
+    /// Results, oldest first.
+    pub inbox: VecDeque<Logged>,
+    /// Every exchange both ways.
+    pub history: Vec<Logged>,
+    /// Lines not yet given to the scenario's log.
+    pub log: Vec<String>,
+    now_ns: u64,
+    reported: usize,
+}
+
+impl core::fmt::Debug for Session {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Session")
+            .field("stage", &self.stage)
+            .field("paired", &self.channel.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for Session {
+    fn default() -> Self {
+        Session::new()
+    }
+}
+
+impl Session {
+    /// A session with no channel yet.
+    pub fn new() -> Session {
+        Session {
+            out: VecDeque::new(),
+            rx: Reassembly::default(),
+            ops: VecDeque::new(),
+            stage: Stage::Idle,
+            request: Vec::new(),
+            cid: 0,
+            poll_at: None,
+            handshake: None,
+            channel: None,
+            code: String::new(),
+            device_static: None,
+            counter: 0,
+            inbox: VecDeque::new(),
+            history: Vec::new(),
+            log: Vec::new(),
+            now_ns: 0,
+            reported: 0,
+        }
+    }
+
+    /// Queue an op.
+    pub fn queue(&mut self, op: Op) {
+        self.ops.push_back(op);
+    }
+
+    /// Take the oldest result.
+    pub fn take(&mut self) -> Option<Logged> {
+        self.inbox.pop_front()
+    }
+
+    /// History entries added since the last call.
+    pub fn take_new(&mut self) -> &[Logged] {
+        let from = self.reported;
+        self.reported = self.history.len();
+        &self.history[from..]
+    }
+
+    /// The pairing code of the last handshake (`XXXXX XXXXX XXXXX XXXXX`).
+    pub fn pairing_code(&self) -> &str {
+        &self.code
+    }
+
+    /// 32 bytes from the session's counter: keys a run derives rather than
+    /// draws (`what` keeps the uses apart).
+    fn derive(&mut self, what: &str) -> [u8; 32] {
+        self.counter += 1;
+        let mut b = format!("wltemu bitbox02 host {what} ").into_bytes();
+        b.extend_from_slice(&self.counter.to_le_bytes());
+        sha256(&b)
+    }
+
+    /// The host's static key: fixed, so a device paired once knows it.
+    fn static_key() -> [u8; 32] {
+        sha256(b"wltemu bitbox02 host static key")
+    }
+
+    fn record(&mut self, dir: Dir, name: &str, fields: Fields) {
+        let l = Logged {
+            dir,
+            at_ns: self.now_ns,
+            name: name.to_string(),
+            wire_id: 0,
+            fields,
+            auto: false,
+        };
+        let arrow = if dir == Dir::Out { "->" } else { "<-" };
+        self.log.push(format!(
+            "bitbox {arrow} {name} {}",
+            Value::Msg(l.fields.clone()).text()
+        ));
+        self.history.push(l);
+    }
+
+    fn done(&mut self, name: &str, fields: Fields) {
+        self.record(Dir::In, name, fields.clone());
+        self.inbox.push_back(Logged {
+            dir: Dir::In,
+            at_ns: self.now_ns,
+            name: name.to_string(),
+            wire_id: 0,
+            fields,
+            auto: false,
+        });
+        self.stage = Stage::Idle;
+    }
+
+    fn fail(&mut self, why: String) {
+        self.done("failed", alloc::vec![("why".to_string(), Value::Str(why))]);
+    }
+
+    /// Send `payload` on a fresh channel id.
+    fn send_new(&mut self, payload: Vec<u8>) {
+        self.cid = (self.derive("cid")[0..4]
+            .iter()
+            .fold(0u32, |a, b| a << 8 | u32::from(*b)))
+        .clamp(1, 0xffff_fffe);
+        self.request = payload.clone();
+        self.out.push_back(frame(self.cid, HWW_CMD, &payload));
+    }
+
+    /// A new request: `00`, the op, its data.
+    fn send_op(&mut self, op: u8, data: &[u8]) {
+        let mut p = alloc::vec![0x00, op];
+        p.extend_from_slice(data);
+        self.send_new(p);
+    }
+
+    fn start(&mut self, op: Op) {
+        match op {
+            Op::Info => {
+                self.record(Dir::Out, "info", Vec::new());
+                self.stage = Stage::Info;
+                self.send_new(alloc::vec![b'i']);
+            }
+            Op::Reset => {
+                self.record(Dir::Out, "reset", Vec::new());
+                self.stage = Stage::Reset;
+                self.send_new(alloc::vec![0x03]);
+            }
+            Op::Pair => {
+                self.record(Dir::Out, "pair", Vec::new());
+                self.channel = None;
+                let e = self.derive("ephemeral");
+                self.handshake = Some(noise::Handshake::new(Self::static_key(), e));
+                self.stage = Stage::Kick;
+                self.send_op(b'h', &[]);
+            }
+            Op::Request(fields) => {
+                let Some(ch) = self.channel.as_mut() else {
+                    self.fail("no channel: `bitbox pair` first".into());
+                    return;
+                };
+                let req = SCHEMA.message("Request").expect("in the schema");
+                let body = match proto::encode(&SCHEMA, req, &fields) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        self.fail(e);
+                        return;
+                    }
+                };
+                let enc = ch.encrypt(&body);
+                self.record(Dir::Out, "request", fields);
+                self.stage = Stage::Noise;
+                self.send_op(b'n', &enc);
+            }
+        }
+    }
+
+    /// A reply to the request in progress.
+    fn received(&mut self, cid: u32, cmd: u8, payload: Vec<u8>) {
+        if cid != self.cid {
+            self.log
+                .push(format!("bitbox: a reply on channel {cid:08x} ignored"));
+            return;
+        }
+        if cmd == ERROR_CMD {
+            let code = payload.first().copied().unwrap_or(0);
+            self.fail(format!("U2F-HID error {code:#04x}"));
+            return;
+        }
+        match self.stage {
+            Stage::Idle => {
+                self.log
+                    .push(format!("bitbox: unasked reply {}", hex(&payload)));
+            }
+            Stage::Info => self.info(&payload),
+            Stage::Reset => match payload.first() {
+                Some(0x00) => self.done("reset", Vec::new()),
+                Some(0x02) => self.poll_at = Some((self.now_ns + POLL_NS, false)),
+                _ => self.fail(format!("reset: {}", hex(&payload))),
+            },
+            _ => self.arbitrated(&payload),
+        }
+    }
+
+    fn info(&mut self, p: &[u8]) {
+        let Some(&n) = p.first() else {
+            return self.fail("info: empty".into());
+        };
+        let n = usize::from(n);
+        let (Some(v), Some(rest)) = (p.get(1..1 + n), p.get(1 + n..)) else {
+            return self.fail(format!("info: {}", hex(p)));
+        };
+        let byte = |i: usize| rest.get(i).map_or(-1, |b| i64::from(*b));
+        let mut f: Fields = alloc::vec![(
+            "version".to_string(),
+            Value::Str(String::from_utf8_lossy(v).into_owned())
+        )];
+        f.push(("platform".into(), Value::Int(byte(0))));
+        f.push(("edition".into(), Value::Int(byte(1))));
+        f.push(("unlocked".into(), Value::Bool(byte(2) == 1)));
+        if rest.len() > 3 {
+            f.push(("initialized".into(), Value::Bool(byte(3) == 1)));
+        }
+        self.done("info", f);
+    }
+
+    /// A reply in the arbitration layer: `00` + data, `01` not ready, `02`
+    /// busy, `03` nack.
+    fn arbitrated(&mut self, p: &[u8]) {
+        match p.first() {
+            Some(0x00) => {}
+            Some(0x01) => {
+                self.poll_at = Some((self.now_ns + POLL_NS, true));
+                return;
+            }
+            Some(0x02) => {
+                self.poll_at = Some((self.now_ns + POLL_NS, false));
+                return;
+            }
+            _ => return self.fail(format!("nack: {}", hex(p))),
+        }
+        let data = &p[1..];
+        let status = data.first().copied();
+        let body = data.get(1..).unwrap_or(&[]);
+        match self.stage {
+            Stage::Kick => {
+                if status != Some(0) {
+                    return self.fail(format!("handshake refused: {}", hex(data)));
+                }
+                let m1 = self.handshake.as_mut().expect("pairing").write_first();
+                self.stage = Stage::First;
+                self.send_op(b'H', &m1);
+            }
+            Stage::First => {
+                if status != Some(0) {
+                    return self.fail(format!("handshake: {}", hex(data)));
+                }
+                let mut hs = self.handshake.take().expect("pairing");
+                if hs.read_second(body).is_none() {
+                    return self.fail("handshake: the device's message does not decrypt".into());
+                }
+                self.device_static = hs.remote_static();
+                let (m3, channel, h) = hs.write_third();
+                self.code = noise::pairing_code(&h);
+                self.channel = Some(channel);
+                self.stage = Stage::Third;
+                self.send_op(b'H', &m3);
+            }
+            Stage::Third => {
+                if status != Some(0) {
+                    self.channel = None;
+                    return self.fail(format!("handshake: {}", hex(data)));
+                }
+                // The device asks for the pairing to be confirmed (`01`)
+                // or knows this host already (`00`). This host remembers
+                // no device, so it confirms every time, as a new host does.
+                self.log.push(format!(
+                    "bitbox: pairing code {} (device {})",
+                    self.code,
+                    if body.first() == Some(&1) {
+                        "asks to confirm"
+                    } else {
+                        "knows this host"
+                    }
+                ));
+                self.stage = Stage::Verify;
+                self.send_op(b'v', &[]);
+            }
+            Stage::Verify => {
+                let ok = status == Some(0);
+                if !ok {
+                    self.channel = None;
+                }
+                let mut f: Fields = alloc::vec![
+                    ("code".to_string(), Value::Str(self.code.clone())),
+                    ("confirmed".to_string(), Value::Bool(ok)),
+                ];
+                if let Some(k) = self.device_static {
+                    f.push(("device_static".to_string(), Value::Bytes(k.to_vec())));
+                }
+                self.done("paired", f);
+            }
+            Stage::Noise => {
+                if status != Some(0) {
+                    return self.fail(format!("encrypted request refused: {}", hex(data)));
+                }
+                let Some(plain) = self.channel.as_mut().and_then(|c| c.decrypt(body)) else {
+                    return self.fail("the response does not decrypt".into());
+                };
+                let resp = SCHEMA.message("Response").expect("in the schema");
+                match proto::decode(&SCHEMA, resp, &plain) {
+                    Ok(fields) => {
+                        let (name, inner) = match fields.into_iter().next() {
+                            Some((n, Value::Msg(inner))) => (n, inner),
+                            Some((n, v)) => (n.clone(), alloc::vec![(n, v)]),
+                            None => ("empty".to_string(), Vec::new()),
+                        };
+                        self.done(&name, inner);
+                    }
+                    Err(e) => self.fail(format!("response: {e}: {}", hex(&plain))),
+                }
+            }
+            Stage::Idle | Stage::Info | Stage::Reset => {}
+        }
+    }
+
+    /// Advance the session's clock.
+    pub fn tick(&mut self, ns: u64) {
+        self.now_ns += ns;
+    }
+
+    /// Why the session cannot be written into a run state: its channel
+    /// keys are not kept, so only a session that never paired can be.
+    pub fn busy(&self) -> Option<String> {
+        if self.channel.is_some() || self.stage != Stage::Idle || !self.ops.is_empty() {
+            return Some("a BitBox02 host session (its channel is not kept)".into());
+        }
+        None
+    }
+}
+
+impl Attachment for Session {
+    fn pump(&mut self, wallet: &mut dyn Wallet) -> Result<(), String> {
+        self.tick(1_000_000);
+        for (cid, cmd, payload) in self.rx.feed(&wallet.usb_take()) {
+            self.received(cid, cmd, payload);
+        }
+        if let Some((at, retry)) = self.poll_at
+            && self.now_ns >= at
+        {
+            self.poll_at = None;
+            let p = if retry {
+                alloc::vec![0x01]
+            } else {
+                self.request.clone()
+            };
+            self.out.push_back(frame(self.cid, HWW_CMD, &p));
+        }
+        if self.stage == Stage::Idle
+            && self.poll_at.is_none()
+            && let Some(op) = self.ops.pop_front()
+        {
+            self.start(op);
+        }
+        if wallet.usb_ready()
+            && let Some(r) = self.out.pop_front()
+        {
+            wallet.usb_send(&r);
+        }
+        Ok(())
+    }
+
+    fn describe(&self) -> String {
+        "bitbox02 host session".into()
+    }
+
+    fn as_any(&mut self) -> Option<&mut dyn core::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_ref(&self) -> Option<&dyn core::any::Any> {
+        Some(self)
+    }
+}
+
+/// A `Request` from a scenario's words: the oneof field's name, then its
+/// fields as `name=value` (`device_name name=Emu`, `btc_pub coin=BTC
+/// keypath=m/84h/0h/0h xpub_type=ZPUB`). An empty request message (`device_info`)
+/// takes no fields.
+pub fn request(name: &str, args: &[String]) -> Result<Fields, String> {
+    let req = SCHEMA.message("Request").expect("in the schema");
+    let f = req
+        .fields
+        .iter()
+        .find(|f| f.name == name)
+        .ok_or_else(|| format!("Request has no {name}"))?;
+    let Ty::Msg(m) = f.ty else {
+        unreachable!("every Request field is a message")
+    };
+    let def = SCHEMA.message(m).expect("in the schema");
+    let inner = proto::parse_fields(&SCHEMA, def, args)?;
+    Ok(alloc::vec![(name.to_string(), Value::Msg(inner))])
+}
+
+// ---------------------------------------------------------------------------
+// The device's text entry
+// ---------------------------------------------------------------------------
+//
+// The firmware types on a "trinary" keyboard on the lower slider: the
+// letters on offer split in three groups, a tap picks a group, which splits
+// again, until a group of one letter is the letter typed (BitBox02 firmware
+// `src/ui/components/trinary_input_char.c`, `trinary_input_string.c`,
+// Apache-2.0). For a recovery word the letters on offer are those that
+// continue some BIP-39 word, and a prefix only one word has is completed.
+
+/// The letters the password keyboard offers in its first (lowercase) mode.
+pub const PASSWORD_LETTERS: &str = "abcdefghijklmnopqrstuvwxyz";
+
+/// How the keyboard splits `alphabet`: thirds, the middle group the smaller
+/// when the split is 2-3-3 (`trinary_input_char.c`, `_set_alphabet_internal`).
+pub fn split3(alphabet: &str) -> [&str; 3] {
+    let len = alphabet.len();
+    let (mut left, mut middle) = (len / 3, 2 * len / 3 - len / 3);
+    if left == 2 && middle == 3 {
+        left = 3;
+        middle = 2;
+    }
+    [
+        &alphabet[..left],
+        &alphabet[left..left + middle],
+        &alphabet[left + middle..],
+    ]
+}
+
+/// The groups (0 left, 1 middle, 2 right) to tap to type `c` from `alphabet`.
+pub fn letter_taps(alphabet: &str, c: char) -> Result<Vec<u8>, String> {
+    let mut a = alphabet;
+    let mut taps = Vec::new();
+    loop {
+        let parts = split3(a);
+        let i = parts
+            .iter()
+            .position(|p| p.contains(c))
+            .ok_or_else(|| format!("{c:?} is not on the keyboard ({alphabet})"))?;
+        taps.push(i as u8);
+        if parts[i].len() == 1 {
+            return Ok(taps);
+        }
+        a = parts[i];
+    }
+}
+
+/// The taps that type `text` on the password keyboard (lowercase letters
+/// only: the other modes are not modelled here).
+pub fn password_taps(text: &str) -> Result<Vec<u8>, String> {
+    let mut taps = Vec::new();
+    for c in text.chars() {
+        taps.extend(letter_taps(PASSWORD_LETTERS, c)?);
+    }
+    Ok(taps)
+}
+
+/// The taps that enter `word` from `wordlist` (sorted, lowercase), as the
+/// firmware offers it letter by letter and completes a unique prefix; the
+/// word is then on the screen, to be confirmed.
+pub fn word_taps(word: &str, wordlist: &[&str]) -> Result<Vec<u8>, String> {
+    if !wordlist.contains(&word) {
+        return Err(format!("{word:?} is not in the word list"));
+    }
+    let mut typed = String::new();
+    let mut taps = Vec::new();
+    while typed != word {
+        let n = typed.len();
+        let mut charset: Vec<u8> = wordlist
+            .iter()
+            .filter(|w| w.len() > n && w.starts_with(typed.as_str()))
+            .map(|w| w.as_bytes()[n])
+            .collect();
+        charset.dedup();
+        let charset = String::from_utf8(charset).map_err(|e| format!("{e}"))?;
+        let c = word[n..].chars().next().expect("longer than typed");
+        taps.extend(letter_taps(&charset, c)?);
+        typed.push(c);
+        let mut with = wordlist.iter().filter(|w| w.starts_with(typed.as_str()));
+        if let (Some(only), None) = (with.next(), with.next()) {
+            typed = only.to_string();
+        }
+    }
+    Ok(taps)
+}
+
+/// The words the device offers for the last word of a 12- or 18-word
+/// phrase after `entered`: those that complete a valid BIP-39 checksum
+/// (BitBox02 firmware `src/rust/bitbox02-rust/src/workflow/mnemonic.rs`,
+/// `lastword_choices`; it asks to confirm the word chosen again).
+pub fn last_word_choices(entered: &[&str]) -> Vec<&'static str> {
+    let english = outscript::bip39::Language::English;
+    let head = entered.join(" ");
+    english
+        .words()
+        .filter(|w| outscript::bip39::validate(english, &format!("{head} {w}")).is_ok())
+        .collect()
+}
+
+/// What entering `mnemonic` (12 or 18 words) on the device's recovery-word
+/// keyboard takes, word after word: the keyboard taps of each, the last one
+/// typed from [`last_word_choices`].
+pub fn mnemonic_taps(mnemonic: &str) -> Result<Vec<Vec<u8>>, String> {
+    let words: Vec<&str> = mnemonic.split_whitespace().collect();
+    if words.len() != 12 && words.len() != 18 {
+        return Err(format!(
+            "{} words: 12 or 18 are typed (24 ends in a menu, not modelled here)",
+            words.len()
+        ));
+    }
+    let all: Vec<&str> = outscript::bip39::Language::English.words().collect();
+    let (last, head) = words.split_last().expect("not empty");
+    let mut out = Vec::new();
+    for w in head {
+        out.push(word_taps(w, &all)?);
+    }
+    out.push(word_taps(last, &last_word_choices(head))?);
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_keyboard_splits_as_the_device_shows() {
+        // The first password screen: "abcd efgh | ijklm nopq | rstuv wxyz".
+        assert_eq!(
+            split3(PASSWORD_LETTERS),
+            ["abcdefgh", "ijklmnopq", "rstuvwxyz"]
+        );
+        // Then "abc | de | fgh", then "a | b | c" (observed on 9.29).
+        assert_eq!(split3("abcdefgh"), ["abc", "de", "fgh"]);
+        assert_eq!(letter_taps(PASSWORD_LETTERS, 'a').unwrap(), [0, 0, 0]);
+        assert_eq!(letter_taps(PASSWORD_LETTERS, 'z').unwrap(), [2, 2, 2]);
+        // The first recovery-word screen offers no x (no BIP-39 word starts
+        // with one): "abcd efgh | ijkl mnop | qrstu vwyz".
+        let words: Vec<&str> = outscript::bip39::Language::English.words().collect();
+        // "aba" is only "abandon": three letters, then it is completed.
+        let abandon = word_taps("abandon", &words).unwrap();
+        assert!(abandon.len() <= 9, "{abandon:?}");
+        // "abo" leaves "about" and "above": the fourth letter is typed.
+        let about = word_taps("about", &words).unwrap();
+        assert_ne!(about, abandon);
+        assert!(word_taps("bitbox", &words).is_err());
+        // The last word comes from the 128 that complete the checksum, on a
+        // keyboard of their own: "abandon" x11 offers "about" and "alpha"
+        // among them, and "about" takes other taps there.
+        let head = ["abandon"; 11];
+        let last = last_word_choices(&head);
+        assert_eq!(last.len(), 128);
+        assert!(last.contains(&"about") && last.contains(&"alpha"));
+        let taps = mnemonic_taps(&[&head[..], &["about"]].concat().join(" ")).unwrap();
+        assert_eq!(taps.len(), 12);
+        assert_ne!(taps[11], about);
+    }
+
+    #[test]
+    fn frames_and_reassembles() {
+        let payload: Vec<u8> = (0..150u8).collect();
+        let wire = frame(0x1122_3344, HWW_CMD, &payload);
+        // 57 + 59 + 59 >= 150: three reports.
+        assert_eq!(wire.len(), 3 * REPORT);
+        assert_eq!(&wire[..7], &[0x11, 0x22, 0x33, 0x44, 0xc1, 0x00, 150]);
+        assert_eq!(&wire[64..69], &[0x11, 0x22, 0x33, 0x44, 0x00]);
+        assert_eq!(&wire[128..133], &[0x11, 0x22, 0x33, 0x44, 0x01]);
+        let mut r = Reassembly::default();
+        assert!(r.feed(&wire[..70]).is_empty());
+        assert_eq!(
+            r.feed(&wire[70..]),
+            alloc::vec![(0x1122_3344, HWW_CMD, payload)]
+        );
+        assert!(r.is_idle());
+    }
+
+    #[test]
+    fn requests_encode_their_oneof() {
+        let f = request("device_name", &["name=Emu".into()]).unwrap();
+        let req = SCHEMA.message("Request").unwrap();
+        let b = proto::encode(&SCHEMA, req, &f).unwrap();
+        assert_eq!(b, [0x12, 0x05, 0x0a, 0x03, b'E', b'm', b'u']);
+        let f = request("device_info", &[]).unwrap();
+        assert_eq!(proto::encode(&SCHEMA, req, &f).unwrap(), [0x22, 0x00]);
+        assert!(request("nope", &[]).is_err());
+    }
+
+    #[test]
+    fn info_is_parsed() {
+        let mut s = Session::new();
+        s.stage = Stage::Info;
+        let mut p = alloc::vec![6];
+        p.extend_from_slice(b"v9.29.0");
+        p[0] = 7;
+        p.extend_from_slice(&[0, 1, 0, 0]);
+        s.info(&p);
+        let l = s.take().unwrap();
+        assert_eq!(l.name, "info");
+        assert_eq!(proto::get(&l.fields, "version").unwrap().text(), "v9.29.0");
+        assert_eq!(proto::get(&l.fields, "edition").unwrap().text(), "1");
+    }
+}

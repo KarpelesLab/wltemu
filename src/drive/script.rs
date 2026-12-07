@@ -107,6 +107,10 @@ pub enum Command {
     Release(String),
     /// `touch x y`: tap the touch panel.
     Touch(u16, u16),
+    /// `touch x y down` / `touch x y up`: put a finger down there and leave
+    /// it, or lift it: a contact held while other steps run (the BitBox02's
+    /// two sliders, held at once to confirm).
+    TouchContact(u16, u16, bool),
     /// `swipe x0 y0 x1 y1 [<time>]`: drag across the touch panel (default
     /// 300 ms).
     Swipe(u16, u16, u16, u16, u64),
@@ -164,6 +168,9 @@ pub enum Command {
     StateSave(String),
     /// `usb send <hex>`.
     UsbSend(Vec<u8>),
+    /// `usb line TEXT...`: TEXT, variables expanded, then CR LF (a text
+    /// protocol's command line, Specter's).
+    UsbLine(String),
     /// `usb expect <hex>`: the next bytes the device sends start with this.
     UsbExpect(Vec<u8>, u64),
     /// `card ...`: the microSD card (slot 0), see [`CardOp`].
@@ -288,6 +295,43 @@ pub enum Command {
     /// `ckcc ...`: Coinkite's ckcc protocol on the device's USB, spoken
     /// natively (`drive::ckcc`).
     Ckcc(CkccStep),
+    /// `bitbox ...`: the BitBox02's HWW protocol on its USB, spoken
+    /// natively (`drive::bitbox`).
+    Bitbox(BitboxStep),
+}
+
+/// A `bitbox` step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BitboxStep {
+    /// `bitbox start`: a host session (no channel yet).
+    Start,
+    /// `bitbox info`: the unencrypted device info (`info`).
+    Info,
+    /// `bitbox reset`: reset the device's HWW session (`reset`).
+    Reset,
+    /// `bitbox pair`: the Noise handshake; the device shows the pairing
+    /// code and waits for it to be confirmed on its sliders (`paired`, with
+    /// `code` and `confirmed`).
+    Pair,
+    /// `bitbox send NAME [field=value ...]`: one encrypted `Request`, its
+    /// oneof field `NAME` (`device_name name=Emu`).
+    Send(String, Vec<String>),
+    /// `bitbox type TEXT`: type TEXT (lowercase letters) on the device's
+    /// password keyboard, tapping the lower slider (`drive::bitbox`).
+    Type(String),
+    /// `bitbox word WORD`: enter a BIP-39 word on the device's recovery-word
+    /// keyboard, which offers only the letters that continue a word and
+    /// completes a unique prefix.
+    Word(String),
+    /// `bitbox words MNEMONIC`: the whole phrase (12 or 18 words), each word
+    /// typed and confirmed (upper right), the last from the words that
+    /// complete its checksum and confirmed twice, as the device asks.
+    Words(String),
+    /// `bitbox expect NAME [field=value ...] [within T]`: the next result
+    /// (`info`, `reset`, `paired`, a `Response` field such as `success`,
+    /// `device_info`, `pub`, or `failed`), with these fields. Its fields
+    /// are left in `$BITBOX_<FIELD>`.
+    Expect(String, Vec<String>, u64),
 }
 
 /// A `ckcc` step.
@@ -385,6 +429,10 @@ pub enum Source {
         /// How long to run for them (ns).
         within: u64,
     },
+    /// `usb [within T]`: the next line of text the device sends on USB (up
+    /// to CR or LF, trimmed), skipping empty lines and a text protocol's
+    /// `ACK` (Specter's "processing" answer); default limit 10 s.
+    Usb(u64),
 }
 
 /// What `break if` tests.
@@ -665,6 +713,12 @@ fn command(w: &[String]) -> Result<Command, String> {
                 x.parse().map_err(|_| "touch wants x y")?,
                 y.parse().map_err(|_| "touch wants x y")?,
             ),
+            // `touch x y down|up`: a contact left in place, or lifted.
+            [_, x, y, s] if s == "down" || s == "up" => Command::TouchContact(
+                x.parse().map_err(|_| "touch wants x y [down|up|<time>]")?,
+                y.parse().map_err(|_| "touch wants x y [down|up|<time>]")?,
+                s == "down",
+            ),
             // `touch x y <time>`: a long press (a finger that stays put).
             [_, x, y, t] => {
                 let (x, y) = (
@@ -766,6 +820,7 @@ fn command(w: &[String]) -> Result<Command, String> {
         "checkpoint" => Command::Checkpoint(one("name")?),
         "trezor" => trezor_command(w)?,
         "ckcc" => Command::Ckcc(ckcc_command(w)?),
+        "bitbox" => Command::Bitbox(bitbox_command(w)?),
         "nth" => match w {
             [_, n, list, text] if valid_name(n) => {
                 Command::Nth(n.clone(), list.clone(), text.clone())
@@ -884,11 +939,16 @@ fn command(w: &[String]) -> Result<Command, String> {
             [_, s, hex @ ..] if s == "send" => {
                 Command::UsbSend(hex_bytes(&hex.join("")).ok_or("usb send wants hex bytes")?)
             }
+            [_, s, rest @ ..] if s == "line" => Command::UsbLine(rest.join(" ")),
             [_, s, hex, rest @ ..] if s == "expect" => Command::UsbExpect(
                 hex_bytes(hex).ok_or("usb expect wants hex bytes")?,
                 within(rest)?.unwrap_or(super::ms(1000)),
             ),
-            _ => return Err("usb send <hex> | usb expect <hex> [within <time>]".into()),
+            _ => {
+                return Err(
+                    "usb send <hex> | usb line <text> | usb expect <hex> [within <time>]".into(),
+                );
+            }
         },
         "card" => Command::Card(match w {
             [_, op, a] if op == "insert" => CardOp::Insert(a.clone()),
@@ -974,6 +1034,7 @@ fn command(w: &[String]) -> Result<Command, String> {
                 Some("trezor") if rest.len() == 2 => Source::Trezor(rest[1].clone()),
                 Some("ckcc") if rest.len() == 2 => Source::Ckcc(rest[1].clone()),
                 Some("rpc") if rest.len() == 1 => Source::Rpc,
+                Some("usb") => Source::Usb(within(&rest[1..])?.unwrap_or(super::ms(10_000))),
                 Some("qr") => {
                     let parts = rest.get(1).is_some_and(|w| w == "parts");
                     let t = within(&rest[1 + usize::from(parts)..])?;
@@ -984,7 +1045,7 @@ fn command(w: &[String]) -> Result<Command, String> {
                 }
                 _ => {
                     return Err(
-                        "capture NAME screen|region x y w h|host [@name] output|trezor FIELD|ckcc FIELD|qr [parts] [within T]"
+                        "capture NAME screen|region x y w h|host [@name] output|trezor FIELD|ckcc FIELD|usb [within T]|qr [parts] [within T]"
                             .into(),
                     );
                 }
@@ -1923,6 +1984,7 @@ fn step(
                 }
                 Source::Rpc => st.rpc_last.clone(),
                 Source::Qr { parts, within } => read_qr(d, *parts, *within)?,
+                Source::Usb(t) => usb_line(d, *t)?,
                 Source::Trezor(path) => {
                     let (path, b64) = match path.strip_suffix(":base64") {
                         Some(p) => (p, true),
@@ -2046,6 +2108,7 @@ fn step(
         Command::Hold(k) => d.hold(k),
         Command::Release(k) => d.release(k),
         Command::Touch(x, y) => d.touch(*x, *y),
+        Command::TouchContact(x, y, down) => d.touch_contact(*x, *y, *down),
         Command::Swipe(x0, y0, x1, y1, t) => d.swipe(*x0, *y0, *x1, *y1, *t),
         Command::Type(t) => d.type_text(&st.expand(t)),
         Command::Wait(p, t) => d.wait_until(&st.expand_pred(p), *t).map(|_| ()),
@@ -2112,7 +2175,7 @@ fn step(
             .map_err(DriveError::Wallet),
         Command::Qr(text) => d
             .wallet_mut()
-            .show_code(text.as_bytes())
+            .show_code(st.expand(text).as_bytes())
             .map_err(DriveError::Wallet),
         Command::NfcTap(want) => {
             d.mark();
@@ -2186,6 +2249,12 @@ fn step(
         }
         Command::UsbSend(b) => {
             d.wallet_mut().usb_send(b);
+            Ok(())
+        }
+        Command::UsbLine(text) => {
+            let mut b = st.expand(text).into_bytes();
+            b.extend_from_slice(b"\r\n");
+            d.wallet_mut().usb_send(&b);
             Ok(())
         }
         Command::UsbExpect(want, t) => {
@@ -2384,6 +2453,7 @@ fn step(
         | Command::TrezorWords(_)
         | Command::TrezorSignTx(_) => trezor_step(d, cmd, st, host),
         Command::Ckcc(c) => ckcc_step(d, c, st, host),
+        Command::Bitbox(c) => bitbox_step(d, c, st),
     };
     if let Some(s) = d.attachment_mut::<super::trezor::Session>() {
         for l in core::mem::take(&mut s.log) {
@@ -2396,7 +2466,42 @@ fn step(
             host.log(&l);
         }
     }
+    #[cfg(feature = "btc")]
+    if let Some(s) = d.attachment_mut::<super::bitbox::Session>() {
+        for l in core::mem::take(&mut s.log) {
+            host.log(&l);
+        }
+    }
     r
+}
+
+/// The next line of text from the device's USB within `t`: skips empty
+/// lines and `ACK`; bytes after the line are dropped.
+fn usb_line(d: &mut Driver, t: u64) -> Result<String, DriveError> {
+    let start = d.now_ns();
+    let mut got: Vec<u8> = Vec::new();
+    loop {
+        got.extend_from_slice(&d.wallet_mut().usb_take());
+        let text = String::from_utf8_lossy(&got).into_owned();
+        let mut lines: Vec<&str> = text.split(['\r', '\n']).collect();
+        // The last piece is a line not finished yet.
+        lines.pop();
+        if let Some(l) = lines
+            .iter()
+            .map(|l| l.trim())
+            .find(|l| !l.is_empty() && *l != "ACK")
+        {
+            return Ok(l.to_string());
+        }
+        if d.now_ns() - start >= t {
+            return Err(DriveError::Timeout {
+                what: "a line of text on usb".into(),
+                waited_ns: d.now_ns() - start,
+                seen: format!("usb {:?}", text),
+            });
+        }
+        d.run(d.poll_ns)?;
+    }
 }
 
 #[cfg(feature = "btc")]
@@ -2841,6 +2946,153 @@ fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
         }
         _ => return Err(usage.into()),
     })
+}
+
+fn bitbox_command(w: &[String]) -> Result<BitboxStep, String> {
+    let usage = "bitbox start|info|reset|pair|send NAME [field=value ...]|expect NAME [field=value ...] [within T]|type TEXT|word WORD|words MNEMONIC";
+    Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
+        (Some("start"), []) => BitboxStep::Start,
+        (Some("info"), []) => BitboxStep::Info,
+        (Some("reset"), []) => BitboxStep::Reset,
+        (Some("pair"), []) => BitboxStep::Pair,
+        (Some("send"), [name, rest @ ..]) => BitboxStep::Send(name.clone(), rest.to_vec()),
+        (Some("type"), [text]) => BitboxStep::Type(text.clone()),
+        (Some("word"), [word]) => BitboxStep::Word(word.clone()),
+        (Some("words"), rest) if !rest.is_empty() => BitboxStep::Words(rest.join(" ")),
+        (Some("expect"), [name, rest @ ..]) => {
+            let mut args = rest.to_vec();
+            let t = match args.iter().position(|a| a == "within") {
+                Some(i) => {
+                    let t = within(&args[i..])?.ok_or(usage)?;
+                    args.truncate(i);
+                    t
+                }
+                None => 60_000_000_000,
+            };
+            BitboxStep::Expect(name.clone(), args, t)
+        }
+        _ => return Err(usage.into()),
+    })
+}
+
+#[cfg(not(feature = "btc"))]
+fn bitbox_step(_: &mut Driver, _: &BitboxStep, _: &mut State) -> Result<(), DriveError> {
+    Err(DriveError::Unsupported(
+        "bitbox steps: built without the `btc` feature".into(),
+    ))
+}
+
+/// Run a `bitbox` step.
+#[cfg(feature = "btc")]
+fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), DriveError> {
+    use super::bitbox::{Op, Session, request};
+    let bad = |what: &str, e: String| DriveError::Failed {
+        what: what.into(),
+        seen: e,
+    };
+    if let BitboxStep::Words(m) = c {
+        let m = st.expand(m);
+        let m = m.trim_matches('"');
+        let words = super::bitbox::mnemonic_taps(m).map_err(|e| bad("bitbox words", e))?;
+        let n = words.len();
+        for (i, taps) in words.into_iter().enumerate() {
+            for t in taps {
+                d.touch([15, 64, 113][usize::from(t)], 58)?;
+            }
+            // The word's check mark; the last word is shown again to confirm.
+            d.touch(122, 4)?;
+            if i + 1 == n {
+                d.touch(122, 4)?;
+            }
+        }
+        return Ok(());
+    }
+    if let BitboxStep::Type(t) | BitboxStep::Word(t) = c {
+        let t = st.expand(t);
+        let taps = match c {
+            BitboxStep::Type(_) => super::bitbox::password_taps(&t),
+            _ => super::bitbox::word_taps(
+                &t,
+                &outscript::bip39::Language::English
+                    .words()
+                    .collect::<Vec<_>>(),
+            ),
+        }
+        .map_err(|e| bad("bitbox type/word", e))?;
+        // The lower slider's thirds, on the picture's lower half.
+        for i in taps {
+            d.touch([15, 64, 113][usize::from(i)], 58)?;
+        }
+        return Ok(());
+    }
+    if *c == BitboxStep::Start {
+        d.detach::<Session>();
+        d.attach(alloc::boxed::Box::new(Session::new()));
+        return Ok(());
+    }
+    if let BitboxStep::Expect(name, args, t) = c {
+        let start = d.now_ns();
+        let got = loop {
+            let s = d
+                .attachment_mut::<Session>()
+                .ok_or_else(|| bad("a bitbox session (`bitbox start` first)", "none".into()))?;
+            if let Some(m) = s.take() {
+                break m;
+            }
+            if d.now_ns() - start >= *t {
+                return Err(DriveError::Timeout {
+                    what: format!("bitbox {name}"),
+                    waited_ns: d.now_ns() - start,
+                    seen: d.describe(),
+                });
+            }
+            d.run(d.poll_ns)?;
+        };
+        let shown = super::proto::Value::Msg(got.fields.clone()).text();
+        if got.name != *name {
+            return Err(bad(
+                &format!("bitbox {name}"),
+                format!("{} {shown}", got.name),
+            ));
+        }
+        for a in args {
+            let a = st.expand(a);
+            let (k, v) = a
+                .split_once('=')
+                .ok_or_else(|| bad("bitbox expect NAME field=value", a.clone()))?;
+            let ok = super::proto::all(&got.fields, k)
+                .iter()
+                .any(|x| x.text() == v);
+            if !ok {
+                return Err(bad(
+                    &format!("bitbox {name} {k}={v}"),
+                    format!("{} {shown}", got.name),
+                ));
+            }
+        }
+        for (k, v) in &got.fields {
+            st.set(&format!("BITBOX_{}", k.to_uppercase()), v.text());
+        }
+        return Ok(());
+    }
+    let op = match c {
+        BitboxStep::Info => Op::Info,
+        BitboxStep::Reset => Op::Reset,
+        BitboxStep::Pair => Op::Pair,
+        BitboxStep::Send(name, args) => {
+            let args: Vec<String> = args.iter().map(|a| st.expand(a)).collect();
+            Op::Request(request(name, &args).map_err(|e| bad("bitbox send", e))?)
+        }
+        BitboxStep::Start
+        | BitboxStep::Expect(..)
+        | BitboxStep::Type(_)
+        | BitboxStep::Word(_)
+        | BitboxStep::Words(_) => unreachable!(),
+    };
+    d.attachment_mut::<Session>()
+        .ok_or_else(|| bad("a bitbox session (`bitbox start` first)", "none".into()))?
+        .queue(op);
+    Ok(())
 }
 
 #[cfg(not(feature = "btc"))]

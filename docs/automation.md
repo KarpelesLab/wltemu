@@ -426,6 +426,7 @@ png     after-pin.png
 | `press <key>`, `hold <key>`, `release <key>` | keys by label |
 | `type <text>` | one key per character |
 | `touch <x> <y> [<time>]` | tap the touch panel (with a time: hold it that long, e.g. "hold to confirm") |
+| `touch <x> <y> down`, `touch <x> <y> up` | put a finger down and leave it while other steps run, or lift it: two contacts at once (the BitBox02's confirm gesture holds both sliders) |
 | `swipe <x0> <y0> <x1> <y1> [<time>]` | drag across it (default 300 ms, 16 steps), then lift |
 | `wait <cond> within <time>` (`boot until <cond> within <time>`) | run until the condition holds |
 | `expect <cond> [within <time>]` | check now (or wait) |
@@ -439,6 +440,8 @@ png     after-pin.png
 | `power usb off\|on` | pull or plug external power on a board that can run from its battery (`Wallet::external_power`; the Coldcard Q's NOT_BATTERY): the USB data link stays. The server's `externalPower` call (`{on: false}`) and wasm's `wltemu_external_power(on)` do the same |
 | `nfc tap [TEXT]` | a phone taps the NFC antenna (`Wallet::nfc_tap`: field on, Inventory, a read of the tag's first 256 bytes, field off, at one virtual instant; Coldcard Mk4/Mk5/Q); with TEXT, what it read must contain it ("NFC is working"). The bytes read go to the log |
 | `usb send <hex>`, `usb expect <hex> [within <time>]` | raw USB payloads via `Wallet::usb_send/usb_take` |
+| `usb line <text>` | a text protocol's command line: TEXT (variables expanded) and CR LF (Specter's `fingerprint`, `xpub m/84h/0h/0h`) |
+| `capture NAME usb [within <time>]` | the next line of text the device sends on USB, trimmed, skipping empty lines and `ACK` (default limit 10 s) |
 | `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |
 | `card eject` | take it out |
 | `card put <name> <file>` | card out (a blank one if the slot is empty), `file` written onto it as `name`, card back in ; `file` = `ckcc:FIELD` writes a bytes field of the last `ckcc expect` outcome instead (`ckcc:backup`, a backup the device made) |
@@ -447,7 +450,7 @@ png     after-pin.png
 | `card save <file>` | the whole card image |
 | `camera qr <text>` | hold a QR code of the text (byte mode, level M; `wltemu::drive::qr`) in front of the camera, black on white in a 640 x 480 picture; it stays until the next `camera` step (Passport, Krux) |
 | `camera <file.png>` / `camera none` | a picture from a file instead / nothing in front of the lens |
-| `qr <text>` | hold a code up to a QR *scanner module* (`Wallet::show_code`; Specter DIY's GM65): `text` is what the module decodes, verbatim, no picture is drawn. Codes shown faster than the firmware reads them queue, so the parts of an animated QR can follow one another. The web UI's way in is the server's `showCode` call (`{code: "text"}`, or `{upload: true}` for the binary message sent just before, a code that is not text; answers `null` or the board's refusal) and wasm's `wltemu_show_code(ptr, len)` (`null` or the error as a JSON string in the result buffer) |
+| `qr <text>` | (variables expanded) hold a code up to a QR *scanner module* (`Wallet::show_code`; Specter DIY's GM65): `text` is what the module decodes, verbatim, no picture is drawn. Codes shown faster than the firmware reads them queue, so the parts of an animated QR can follow one another. The web UI's way in is the server's `showCode` call (`{code: "text"}`, or `{upload: true}` for the binary message sent just before, a code that is not text; answers `null` or the board's refusal) and wasm's `wltemu_show_code(ptr, len)` (`null` or the error as a JSON string in the result buffer) |
 | `snapshot <name>` | keep the wallet's save state and the virtual clock under `name` (in memory) |
 | `state save <file>` | write the run state (the wallet, the clock, the variables, an idle Trezor session) for another scenario's `state` header; fails when it cannot be taken (a ckcc session or bridge attached, a busy session) |
 | `checkpoint <name>` | the end of a shared prefix: with a prefix cache (`--prefix-state`, the matrix), the run state here is kept, and runs of any scenario with the same steps so far resume from it ("Prefix states"); otherwise nothing. Not inside `repeat` |
@@ -508,6 +511,12 @@ png     after-pin.png
 | `ckcc save FIELD FILE` | a bytes field of the last outcome (`backup`, `psbt`, `tx`) written to FILE in `--out` |
 | `btc multisig-address FILE SUBPATH ADDRESS` | ADDRESS is the multisig setup file's at SUBPATH, derived from its xpubs alone (P2SH, P2WSH or P2SH-P2WSH; `drive::btc::multisig`) |
 | `capture NAME ckcc <field>[:base64]`, `break if ckcc received NAME` | a field of the last outcome `ckcc expect` took; an outcome waiting |
+| `bitbox start` | a native BitBox02 host session on the device's USB HID (`drive::bitbox`: U2F-HID framing, the HWW arbitration layer, Noise_XX_25519_ChaChaPoly_SHA256, protobuf `Request`/`Response`) |
+| `bitbox info`, `bitbox reset` | the unencrypted device info (outcome `info` {version, platform, edition, unlocked, initialized}); a session reset (`reset`) |
+| `bitbox pair` | the Noise handshake; the device shows the pairing code and waits for it to be confirmed on its sliders; outcome `paired` {code, confirmed, device_static}. The host's static key is fixed and its ephemeral keys come from a counter, so a run is deterministic |
+| `bitbox send NAME [field=value ...]` | one encrypted `Request` with its oneof field NAME (`device_info`, `device_name name=Emu`, `set_password entropy=hex:...`, `restore_from_mnemonic timestamp=... timezone_offset=0`, `fingerprint`, `btc_pub coin=BTC keypath=m/84h/0h/0h xpub_type=XPUB`, `show_mnemonic`, `reboot`, `reset`, `unlock`); outcome the `Response` field (`success`, `error`, `device_info`, `pub`, `fingerprint`, ...) |
+| `bitbox expect NAME [field=value ...] [within <time>]` | the next outcome is NAME, with those fields (a repeated field: any of its values); its fields are left in `$BITBOX_<FIELD>` (`$BITBOX_PUB`, `$BITBOX_FINGERPRINT`). Default limit 60 s |
+| `bitbox type TEXT`, `bitbox word WORD`, `bitbox words MNEMONIC` | type on the device's own trinary keyboard (the lower slider's thirds): a password (lowercase letters), one BIP-39 word (only the letters that continue a word are offered; a unique prefix is completed), or a whole 12- or 18-word phrase, each word confirmed, the last from the words that complete the checksum and confirmed twice, as the firmware asks |
 
 The `btc` steps are `wltemu::drive::btc`, a thin layer over the outscript
 crate (KarpelesLab, MIT, no_std): its BIP-39, BIP-32, addresses, BIP-137
