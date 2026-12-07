@@ -1,23 +1,17 @@
 //! Krux on Kendryte K210 boards (docs/wallets/krux.md).
 //!
 //! Krux (`selfcustody/krux`, MIT/Apache-2.0) is MicroPython on the K210: a
-//! MaixPy build with the wallet frozen in. A board here is rsemu's `k210`
-//! machine (both RV64 harts, the boot ROM, SPI3's 16 MiB NOR, the ST7789 on
-//! SPI0, the DVP) composed with the board's wiring from
-//! `machines/krux-<board>.board`.
+//! MaixPy build with the wallet frozen in. A board here is rsemu's machine
+//! for it (`m5stickv`: the K210's `k210-soc` base, both RV64 harts, the boot
+//! ROM, SPI3's 16 MiB NOR, plus the board's panel, PMU, camera and buttons
+//! from its schematic). wltemu adds nothing to the wiring.
 //!
-//! **Flash is the real one; boot is direct (lower fidelity).** The release's
-//! `kboot.kfpkg` for the board is programmed into the NOR as `ktool` would
-//! program it ([`crate::firmware::krux::flash`]): Kboot at address 0, its
-//! configuration, MaixPy at `0x80000`. On the device the K210 boot ROM loads
-//! Kboot, which starts MaixPy. Here that chain cannot run yet
-//! ([rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166): Kboot
-//! calls the mask ROM's `printf`, expects both harts released at once, and
-//! reads its second stage through SPI3's XIP window, none of which rsemu's
-//! behavioural ROM and SPI3 have). So, as a stop-gap, the boot ROM model
-//! loads the MaixPy application itself (its `firmware` slot), as Kboot would
-//! have, and MaixPy finds the NOR as `ktool` left it. Kboot's own screen (it
-//! shows none unless a key is held) and its checks are skipped.
+//! **The real boot chain.** The release's `kboot.kfpkg` for the board is
+//! programmed into the NOR as `ktool` would program it
+//! ([`crate::firmware::krux::flash`]): Kboot at address 0, its
+//! configuration, MaixPy at `0x80000`. rsemu's boot ROM checks and loads
+//! Kboot from the NOR, and Kboot reads its configuration and starts MaixPy,
+//! as on the device.
 //!
 //! Boards: the M5StickV (`krux-m5stickv`). The Maix Amigo and the others
 //! need their panels (ILI9486-class on the Amigo [?]) and touch.
@@ -40,19 +34,16 @@ use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
 use super::{CameraImage, EntropyCount, Frame, InputEvent, Wallet};
-use crate::board::Edit;
 use crate::catalog::{Input, Model};
 use crate::firmware::Image;
 use crate::firmware::krux::{self as fw, KruxImage};
 use crate::{Error, Result};
 
-/// rsemu's K210 machine.
-const MCU: &str = "k210";
 /// The NOR on SPI3.
 const FLASH_SIZE: usize = 16 << 20;
-/// The scene the board's camera looks at (the fragment's `scene`).
+/// The scene the board's camera looks at (rsemu's `camera.sensor` default).
 const CAMERA: &str = "camera";
-/// The AXP192's power key (the fragment's `key`).
+/// The AXP192's power key (rsemu's `xpowers.axp192` default port).
 const PEK: &str = "pek";
 /// Console output kept for [`Wallet::diag`], at most.
 const CONSOLE_KEEP: usize = 4096;
@@ -61,39 +52,20 @@ const CONSOLE_KEEP: usize = 4096;
 struct BoardSpec {
     /// The release zip's directory suffix (`maixpy_<dir>`).
     dir: &'static str,
-    /// Our wiring.
-    fragment: &'static str,
-    /// Changes inside the MCU file.
-    edits: &'static [Edit],
-    /// Parameters of the MCU file.
-    params: &'static [(&'static str, &'static str)],
+    /// rsemu's machine for the board: it carries the whole board (panel,
+    /// PMU, camera, buttons), from the board's schematic.
+    machine: &'static str,
+    /// The catalog's button labels and the names rsemu's keypad gives them.
+    keys: &'static [(&'static str, &'static str)],
 }
 
+/// rsemu's `m5stickv`: M5Stack's schematic (`k210_CAMv2.pdf`) for every pad,
+/// the OV7740 on I2C2 answering 0x7742, the AXP192's PEK on the host port
+/// `pek`. Buttons A (front, IO36) and B (side, IO37).
 const M5STICKV: BoardSpec = BoardSpec {
     dir: "m5stickv",
-    fragment: include_str!("../../machines/krux-m5stickv.board"),
-    // The M5StickV routes the panel's D/CX and RESX to IO20 and IO21
-    // (MaixPy's `py_lcd.c`, M5Stick case), not the Maix Dock's IO38/IO37.
-    edits: &[
-        Edit {
-            find: "wire fpioa.io38 -> lcd.dc",
-            replace: "wire fpioa.io20 -> lcd.dc",
-            why: "the M5StickV's panel D/CX pad",
-        },
-        Edit {
-            find: "wire fpioa.io37 -> lcd.res",
-            replace: "wire fpioa.io21 -> lcd.res",
-            why: "the M5StickV's panel RESX pad",
-        },
-    ],
-    // 135 x 240 glass in the ST7789's 240 x 320 RAM at column 52, row 40
-    // (the machine file's own note; MaixPy's M5Stick offsets).
-    params: &[
-        ("lcd-width", "135"),
-        ("lcd-height", "240"),
-        ("lcd-col", "52"),
-        ("lcd-row", "40"),
-    ],
+    machine: "m5stickv",
+    keys: &[("a", "A"), ("b", "B")],
 };
 
 fn spec(model: &Model) -> Result<&'static BoardSpec> {
@@ -120,6 +92,9 @@ pub fn open_board(id: &str, bytes: &[u8]) -> Result<Krux> {
     Krux::build(model, &img, bytes)
 }
 
+/// The save state's board section (`Wallet::save_board`).
+const STATE_TAG: &str = "krux/1";
+
 fn rs(e: rsemu::Error) -> Error {
     Error::Emulator(alloc::format!("{e}"))
 }
@@ -127,6 +102,7 @@ fn rs(e: rsemu::Error) -> Error {
 /// A running Krux board.
 pub struct Krux {
     model: &'static Model,
+    board: &'static BoardSpec,
     machine: Machine,
     harts: Vec<Arc<Hart>>,
     panel: PanelScanout,
@@ -156,10 +132,9 @@ impl Krux {
         let pkg = fw::kfpkg(img, bytes, board.dir)?;
         let flash = fw::flash(&pkg, FLASH_SIZE)?;
 
-        let entry = catalog::machine(MCU)
-            .ok_or(Error::Unimplemented("rsemu was built without the K210"))?;
-        let source =
-            crate::board::compose_with(entry.source, board.edits, model.id, board.fragment)?;
+        let entry = catalog::machine(board.machine).ok_or(Error::Unimplemented(
+            "rsemu was built without the K210 boards",
+        ))?;
 
         let cores: Arc<Captured<Hart>> = Arc::new(Captured::new());
         let kept = Arc::clone(&cores);
@@ -173,29 +148,23 @@ impl Krux {
         let mut options = BuildOptions::new()
             .with_classes(catalog::classes())
             .with_bindings(bindings);
-        // rsemu 0.0.28's k210 description includes the `k210-soc` base it
-        // extends, so the composed text declares two machines: build ours.
-        options.resolve.machine = Some(String::from(model.id));
-        for (k, v) in board.params {
-            options
-                .resolve
-                .params
-                .push((String::from(*k), String::from(*v)));
-        }
+        // The description includes the `k210-soc` base it extends, so the
+        // text declares two machines: build the board.
+        options.resolve.machine = Some(String::from(board.machine));
+        // The whole NOR as the flasher leaves it: the boot ROM model checks
+        // and loads Kboot from address 0, and Kboot starts MaixPy.
         options.realize.media.insert("flash", flash);
-        // STOP-GAP (direct boot, see the module docs): the boot ROM model
-        // loads MaixPy itself instead of Kboot from the NOR.
-        options
-            .realize
-            .media
-            .insert("firmware", fw::application(&pkg)?);
+        // The ROM's `firmware` slot (an application loaded directly) bound
+        // empty: "empty, the flash is read" (rsemu's `k210.boot`).
+        options.realize.media.insert("firmware", Vec::new());
         capture::install(&mut options).map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
         let pek = pek::open(&options.realize.hosts, PEK).map_err(rs)?;
         let scene = scene::open(&options.realize.hosts, CAMERA).map_err(rs)?;
         let console = ports::open(&options.realize.hosts, "console").map_err(rs)?;
 
-        let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
+        let machine =
+            rsemu::machine::build(model.id, entry.source, &registry, &options).map_err(rs)?;
         let harts = cores.all();
         let panel = capture::take(&options.realize.hosts)
             .ok_or(Error::Unimplemented("the board has no panel"))?;
@@ -206,6 +175,7 @@ impl Krux {
         let meters = model.entropy_sources().map(|_| None).collect();
         let mut k = Krux {
             model,
+            board,
             machine,
             harts,
             panel,
@@ -291,7 +261,9 @@ impl Wallet for Krux {
             // The AXP192's power key.
             Some("power") => self.pek.set_key(down),
             Some(name) => {
-                self.keys.press(name, down);
+                if let Some((_, key)) = self.board.keys.iter().find(|(l, _)| *l == name) {
+                    self.keys.press(key, down);
+                }
             }
             None => {}
         }
@@ -341,4 +313,18 @@ impl Wallet for Krux {
     }
 
     fn usb_send(&mut self, _data: &[u8]) {}
+
+    /// The machine: every device (the core, RAM, the flash with what the
+    /// firmware wrote, the panel, the camera, the keys). The console log is
+    /// what the front end has seen, not state.
+    fn save_board(&self) -> Result<Vec<u8>> {
+        crate::wallet::state::board_section(STATE_TAG, &self.machine, |_| Ok(()))
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        crate::wallet::state::load_board_section(STATE_TAG, bytes, &mut self.machine, |_| Ok(()))?;
+        self.seen = u64::MAX;
+        self.refresh();
+        Ok(())
+    }
 }

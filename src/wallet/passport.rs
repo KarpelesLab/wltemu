@@ -59,7 +59,7 @@ const UART_PORTS: &[&str] = &[
     "usart1", "usart2", "console", "uart5", "usart6", "uart7", "uart8", "lpuart1",
 ];
 /// UART output kept for [`Passport::uart_log`], at most.
-const LOG_KEEP: usize = 8192;
+const LOG_KEEP: usize = 64 << 10;
 
 /// What the board changes inside the MCU file.
 const EDITS: &[Edit] = &[
@@ -114,6 +114,9 @@ pub fn open_board(bytes: &[u8]) -> Result<Passport> {
     };
     Passport::build(model, &img, bytes)
 }
+
+/// The save state's board section (`Wallet::save_board`).
+const STATE_TAG: &str = "passport-founders/1";
 
 fn rs(e: rsemu::Error) -> Error {
     Error::Emulator(alloc::format!("{e}"))
@@ -341,4 +344,18 @@ impl Wallet for Passport {
     }
 
     fn usb_send(&mut self, _data: &[u8]) {}
+
+    /// The machine: every device (the core, RAM, the flash with what the
+    /// firmware wrote, the panel, the camera, the keys). The console log is
+    /// what the front end has seen, not state.
+    fn save_board(&self) -> Result<Vec<u8>> {
+        crate::wallet::state::board_section(STATE_TAG, &self.machine, |_| Ok(()))
+    }
+
+    fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
+        crate::wallet::state::load_board_section(STATE_TAG, bytes, &mut self.machine, |_| Ok(()))?;
+        self.seen = u64::MAX;
+        self.refresh();
+        Ok(())
+    }
 }

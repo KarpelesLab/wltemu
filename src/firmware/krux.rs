@@ -233,29 +233,6 @@ pub fn kfpkg(img: &KruxImage, bytes: &[u8], board: &str) -> Result<Vec<u8>> {
     }
 }
 
-/// The application a kfpkg installs: the file it programs at the highest
-/// address (`firmware.bin`, at `0x80000`, behind Kboot), unwrapped.
-pub fn application(kfpkg: &[u8]) -> Result<Vec<u8>> {
-    let zip = Zip::parse(kfpkg)?;
-    let list = zip
-        .find("flash-list.json")
-        .ok_or(Error::BadImage("kfpkg: no flash-list.json"))?;
-    let list = zip.read(kfpkg, list)?;
-    let list =
-        crate::json::parse(&list).map_err(|_| Error::BadImage("kfpkg: bad flash-list.json"))?;
-    let top = list
-        .get("files")
-        .arr()
-        .iter()
-        .filter_map(|f| Some((f.get("address").num()? as u64, f.get("bin").str()?)))
-        .max_by_key(|&(a, _)| a)
-        .ok_or(Error::BadImage("kfpkg: flash-list.json lists no files"))?;
-    let m = zip.find(top.1).ok_or(Error::BadImage(
-        "kfpkg: flash-list.json names a missing file",
-    ))?;
-    zip.read(kfpkg, m)
-}
-
 /// kflash.py's wrapper: AES flag 0, length, the bytes, SHA-256 of all that.
 pub fn wrap(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() + 37);
@@ -366,8 +343,6 @@ mod tests {
         assert_eq!(&f[39..41], &[0xFF, 0xFF]);
         // The config is not wrapped, and goes where it is told.
         assert_eq!(&f[48..50], b"ZZ");
-        // The application is the file at the highest address, unwrapped.
-        assert_eq!(application(&pkg).unwrap(), b"ZZ");
     }
 
     #[test]

@@ -1,7 +1,8 @@
 # Krux (Kendryte K210 boards)
 
-Catalog id `krux-m5stickv`; board `machines/krux-m5stickv.board` on rsemu's
-`k210`; glue `src/wallet/krux.rs`; release format `src/firmware/krux.rs`.
+Catalog id `krux-m5stickv`; the board is rsemu's own `m5stickv` machine
+(the `k210-soc` base and the StickV's parts, from M5Stack's schematic);
+glue `src/wallet/krux.rs`; release format `src/firmware/krux.rs`.
 
 ## Provenance
 
@@ -9,19 +10,22 @@ Krux (`selfcustody/krux`), its MaixPy fork (`selfcustody/MaixPy`) and Kboot
 (`selfcustody/Kboot`) are MIT / Apache-2.0: licence-safe to read. Hardware
 docs come first (M5Stack's M5StickV page, the Kendryte K210 datasheet, the
 parts' data sheets); MaixPy's board code was read for the pads the firmware
-routes, and Kboot's stage-1 source for why it does not boot here. Facts not
+routes, and Kboot's stage-1 source for what it needs of the ROM. Facts not
 confirmed against a schematic carry `[?]`.
 
 ## Hardware: M5StickV
 
+rsemu's `machines/m5stickv.machine` carries the whole board, from M5Stack's
+schematic (`k210_CAMv2.pdf`); wltemu adds nothing to it.
+
 | part | wiring | in the model |
 |---|---|---|
-| Kendryte K210 | 26 MHz crystal, 16 MiB NOR on SPI3 | rsemu `k210` |
-| ST7789, 1.14" 135 x 240 | SPI0 (SCLK IO19, D0 IO18, SS0 IO22 [?]), D/CX IO20, RESX IO21; glass at column 52, row 40 of the controller's RAM, inverted | the MCU file's `sitronix.st77xx`, its D/CX and RESX moved to IO20/IO21 and its size and offsets set (MaixPy `py_lcd.c`, M5Stick case) |
-| AXP192 | I2C0 at 0x34 (SCL IO28, SDA IO29); backlight on LDO2/LDO3; the power key | `xpowers.axp192`; its PEK is the `power` button |
-| OV7740 | the DVP and its SCCB master | `camera.sensor` (`ov7740`) on the `sccb` bus, scene `camera` |
-| buttons A and B | IO36, IO37, to ground [?] | a 1 x 2 `keypad.matrix`, the pads pulled up |
-| TF card | SPI on IO30-IO33 (CS a GPIOHS pad) | not modelled yet |
+| Kendryte K210 | 26 MHz crystal, 16 MiB NOR on SPI3 | rsemu `k210-soc` |
+| ST7789, 1.14" 135 x 240 | SPI0 (SCL IO19, SDA IO18, CS IO22), D/CX IO20, RST IO21; glass at column 52, row 40 of the controller's RAM | `sitronix.st77xx` |
+| AXP192 | I2C0 at 0x34 (IO28/IO29); backlight on LDO2/LDO3; the power key | `xpowers.axp192`; its PEK is the host port `pek`, the `power` button |
+| OV7740 | the DVP; SCCB on IO40/IO41, driven from I2C2; product ID 0x7742 | `camera.sensor` (`ov7740`), scene `camera` |
+| buttons A and B | IO36 (A, front) and IO37 (B, side), to ground | a 1 x 2 `keypad.matrix` (`A`, `B`) |
+| TF card | SPI on IO30-IO33 | not modelled (MaixPy prints `mount sdcard failed`) |
 | MPU6886, microphone, speaker, RGBW LED | | not modelled |
 
 Buttons: `a` (front) = enter, `b` (side) = next, `power` = previous, as Krux
@@ -39,24 +43,23 @@ v25.09.0 carry GitHub digests; older zips have none (their `.sha256.txt`
 and signature are not checked yet), so the fetcher does not offer them.
 `wltemu` accepts the release zip or a board's `kboot.kfpkg`.
 
-The board programs the NOR exactly as the flasher would. **Boot is direct
-(lower fidelity, a stop-gap):** Kboot cannot run on rsemu 0.0.27 — it calls
-the mask ROM's `printf` at `0x88001418`, expects both harts released at
-once, and reads its stage 2 through SPI3's XIP window
-([rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166)). So the boot
-ROM model loads MaixPy (`firmware.bin`) into SRAM itself, as Kboot would
-have.
+The board programs the NOR exactly as the flasher would, and boots the
+real chain: rsemu's boot ROM model checks and loads Kboot stage 1 from
+flash address 0, Kboot prints its banner (`K210 bootloader by LoBo
+v.1.4.1`) through the ROM's `printf`, reads its configuration, checks
+MaixPy at `0x80000` and starts it. (Until rsemu 0.0.28 this could not run
+— [rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166) — and the
+ROM model loaded MaixPy directly as a stop-gap; that is gone.)
 
 ## Status
 
-v26.11.0: MaixPy starts, prints `[MAIXPY]` on the
-UARTHS console, finds no filesystem on the fresh NOR and starts formatting
-SPIFFS, where a DMA read from SPI3 overflows the SSI's RX FIFO and never
-completes ([rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166)).
-Nothing is drawn yet. About x0.2 of real time on the interpreter.
+v26.11.0: Kboot starts MaixPy, which formats SPIFFS on the fresh NOR,
+finds the OV7740, and Krux draws its disclaimer screen at about 3 s of
+virtual time. About x0.04 of real time on the interpreter.
 
 Verified by `tests/krux.rs` (a synthetic kfpkg in CI; a release with
-`WLTEMU_KRUX_ZIP`, which prints the console and can dump registers).
+`WLTEMU_KRUX_ZIP`, which prints the console and can dump registers) and
+`tests/save_state.rs` (save states fork identically).
 
 ## Next
 

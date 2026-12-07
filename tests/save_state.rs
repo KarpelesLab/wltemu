@@ -571,3 +571,136 @@ mod bitbox {
         );
     }
 }
+
+#[cfg(feature = "passport")]
+mod passport {
+    use super::*;
+
+    /// tests/passport.rs's synthetic image: an `SSAP` header around a vector
+    /// table and a `b .`.
+    fn image() -> Vec<u8> {
+        let mut f = vec![0u8; 0x800];
+        f[..4].copy_from_slice(b"SSAP");
+        f[8..20].copy_from_slice(b"Dec 06, 2026");
+        f[0x16..0x1b].copy_from_slice(b"0.0.1");
+        let mut code = vec![0u8; 0x44];
+        code[0..4].copy_from_slice(&0x2408_0000u32.to_le_bytes());
+        code[4..8].copy_from_slice(&0x0802_0841u32.to_le_bytes());
+        code[0x40..0x42].copy_from_slice(&[0xfe, 0xe7]);
+        f[0x1e..0x22].copy_from_slice(&(code.len() as u32).to_le_bytes());
+        f.extend_from_slice(&code);
+        f
+    }
+
+    #[test]
+    fn a_synthetic_passport_forks_identically() {
+        let img = image();
+        let d = forks_identically(
+            &|| open("passport-founders", &img).unwrap(),
+            5_000_000,
+            5_000_000,
+            true,
+        );
+        assert!(d.contains("pc=0x08020840"), "{d}");
+    }
+
+    /// A published image (`WLTEMU_PASSPORT_BIN`), saved while it boots.
+    #[test]
+    fn a_stock_passport_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_PASSPORT_BIN") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        forks_identically(
+            &|| open("passport-founders", &img).unwrap(),
+            100_000_000,
+            50_000_000,
+            false,
+        );
+    }
+}
+
+#[cfg(feature = "krux")]
+mod krux {
+    use super::*;
+
+    /// A stored-only zip of `files` (as tests/krux.rs builds kfpkgs).
+    fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFFu32;
+            for &b in data {
+                crc ^= u32::from(b);
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+                }
+            }
+            !crc
+        }
+        let (mut out, mut dir) = (Vec::new(), Vec::new());
+        for (name, data) in files {
+            let at = out.len() as u32;
+            let crc = crc32(data);
+            let len = (data.len() as u32).to_le_bytes();
+            out.extend_from_slice(b"PK\x03\x04\x14\0\0\0\0\0\0\0\0\0");
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&len);
+            out.extend_from_slice(&len);
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            dir.extend_from_slice(b"PK\x01\x02\x14\0\x14\0\0\0\0\0\0\0\0\0");
+            dir.extend_from_slice(&crc.to_le_bytes());
+            dir.extend_from_slice(&len);
+            dir.extend_from_slice(&len);
+            dir.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            dir.extend_from_slice(&[0; 12]);
+            dir.extend_from_slice(&at.to_le_bytes());
+            dir.extend_from_slice(name.as_bytes());
+        }
+        let cd = out.len() as u32;
+        out.extend_from_slice(&dir);
+        out.extend_from_slice(b"PK\x05\x06\0\0\0\0");
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(files.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(dir.len() as u32).to_le_bytes());
+        out.extend_from_slice(&cd.to_le_bytes());
+        out.extend_from_slice(&[0, 0]);
+        out
+    }
+
+    /// A kfpkg whose image at flash address 0 is `j .`.
+    fn kfpkg() -> Vec<u8> {
+        let app = 0x0000_006fu32.to_le_bytes();
+        let list = br#"{"version":"0.1.1","files":[
+            {"address":0,"bin":"bootloader_lo.bin","sha256Prefix":true}]}"#;
+        zip(&[("flash-list.json", list), ("bootloader_lo.bin", &app)])
+    }
+
+    #[test]
+    fn a_synthetic_krux_forks_identically() {
+        let img = kfpkg();
+        let d = forks_identically(
+            &|| open("krux-m5stickv", &img).unwrap(),
+            5_000_000,
+            5_000_000,
+            true,
+        );
+        assert!(d.contains("hart0 pc=0x80000000 "), "{d}");
+    }
+
+    /// A published release (`WLTEMU_KRUX_ZIP`), saved while MaixPy starts.
+    #[test]
+    fn a_stock_krux_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_KRUX_ZIP") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        forks_identically(
+            &|| open("krux-m5stickv", &img).unwrap(),
+            500_000_000,
+            200_000_000,
+            false,
+        );
+    }
+}

@@ -125,7 +125,7 @@ driver.load_state(&bytes)?;
 
 | | |
 |---|---|
-| **Boards** | every family: Coldcard (Mk3, Mk4, Mk5, Q), Trezor (Model One, Model T, Safe 3, Safe 5), OneKey (Classic, Classic 1S, Pro, Touch), KeepKey, Specter DIY, BitBox02. A board that cannot save says so (`Error::Unimplemented`). |
+| **Boards** | every family: Coldcard (Mk3, Mk4, Mk5, Q), Trezor (Model One, Model T, Safe 3, Safe 5), OneKey (Classic, Classic 1S, Pro, Touch), KeepKey, Specter DIY, BitBox02, Passport, Krux. A board that cannot save says so (`Error::Unimplemented`). |
 | **Refused** | a state of another model, of another image (FNV-1a 128 of the image, of the bootloader it was given, and the machine seed), or written by another wltemu or rsemu version, with a message naming both sides; the wallet runs on as it was. A truncated or malformed file is refused the same way. |
 | **Not at every instant** | while the USB host is enumerating the device (a control transfer under way; tens of ms after the firmware connects USB) a save is refused, saying so: rsemu cannot snapshot its `ControlTransfer` yet (rsemu#167). Run on a few ms and save again. |
 | **Not in a state** | the entropy counters (they keep counting), the frame `generation` (it moves on, so front ends redraw), and what runs beside a driver: a Trezor host session is stopped by a load (its half of the conversation belongs to the run replaced; start another), a USB bridge stays attached. Scenario variables are not rewound by `restore`. |

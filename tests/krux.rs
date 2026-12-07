@@ -1,5 +1,5 @@
-//! Krux on the M5StickV: the board composes, realizes and starts the
-//! application a kfpkg installs.
+//! Krux on the M5StickV: the board realizes, and the boot ROM checks and
+//! starts the image a kfpkg puts at flash address 0 (Kboot, on a release).
 //!
 //! Firmware is never committed (CLAUDE.md), so the CI test boots a synthetic
 //! kfpkg whose application is one RISC-V instruction. A published release
@@ -59,8 +59,8 @@ fn zip(files: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn the_board_starts_the_kfpkg_application() {
-    // `j .` at 0x80000000.
+fn the_rom_starts_the_kfpkg_bootloader() {
+    // `j .` at 0x80000000: the ROM loads the image at flash address 0.
     let app = 0x0000_006fu32.to_le_bytes();
     let list = br#"{"version":"0.1.1","files":[
         {"address":0,"bin":"bootloader_lo.bin","sha256Prefix":true},

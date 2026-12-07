@@ -155,12 +155,13 @@ passport = [
 
 # Krux on Kendryte K210 boards (M5StickV, Maix Amigo): the dual RV64 K210
 # with its boot ROM, the ST7789 panel, the AXP192 power manager, the camera
-# on the DVP, the buttons. A Krux release is a zip of per-board kfpkg zips,
-# so this pulls in compcol's inflate (first-party, already in the tree
-# through rsurl and fstool) and purecrypto's SHA-256 (kflash's image digest).
+# on the DVP, the buttons: rsemu's board machines (`m5stickv`). A Krux
+# release is a zip of per-board kfpkg zips, so this pulls in compcol's
+# inflate (first-party, already in the tree through rsurl and fstool) and
+# purecrypto's SHA-256 (kflash's image digest).
 # docs/wallets/krux.md.
 krux = [
-    "rsemu/machine-k210",
+    "rsemu/machine-m5stickv",
     "rsemu/dev-axp192",
     "rsemu/dev-camera",
     "rsemu/dev-sd-card",
