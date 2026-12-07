@@ -35,6 +35,7 @@
 //! pure function of its inputs (CLAUDE.md).
 
 pub mod noise;
+pub mod sign;
 
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -165,6 +166,9 @@ pub static SCHEMA: Schema = Schema {
                 f!("create_backup", 6, Ty::Msg("CreateBackupRequest")),
                 f!("show_mnemonic", 7, Ty::Msg("Empty")),
                 f!("btc_pub", 8, Ty::Msg("BTCPubRequest")),
+                f!("btc_sign_init", 9, Ty::Msg("BTCSignInitRequest")),
+                f!("btc_sign_input", 10, Ty::Msg("BTCSignInputRequest")),
+                f!("btc_sign_output", 11, Ty::Msg("BTCSignOutputRequest")),
                 f!(
                     "insert_remove_sdcard",
                     12,
@@ -183,6 +187,7 @@ pub static SCHEMA: Schema = Schema {
                 f!("reset", 21, Ty::Msg("Empty")),
                 f!("restore_from_mnemonic", 22, Ty::Msg("CreateBackupRequest")),
                 f!("fingerprint", 24, Ty::Msg("Empty")),
+                f!("btc", 25, Ty::Msg("BTCRequest")),
                 f!("change_password", 30, Ty::Msg("Empty")),
                 f!("unlock", 32, Ty::Msg("Empty")),
                 f!("unlock_continue", 33, Ty::Msg("UnlockContinueRequest")),
@@ -195,10 +200,12 @@ pub static SCHEMA: Schema = Schema {
                 f!("error", 2, Ty::Msg("Error")),
                 f!("device_info", 4, Ty::Msg("DeviceInfoResponse")),
                 f!("pub", 5, Ty::Msg("PubResponse")),
+                f!("btc_sign_next", 6, Ty::Msg("BTCSignNextResponse")),
                 f!("list_backups", 7, Ty::Msg("ListBackupsResponse")),
                 f!("check_backup", 8, Ty::Msg("CheckBackupResponse")),
                 f!("check_sdcard", 10, Ty::Msg("CheckSDCardResponse")),
                 f!("fingerprint", 12, Ty::Msg("RootFingerprintResponse")),
+                f!("btc", 13, Ty::Msg("BTCResponse")),
                 f!("unlock", 19, Ty::Msg("UnlockResponse")),
             ]
         ),
@@ -232,6 +239,111 @@ pub static SCHEMA: Schema = Schema {
             "BTCScriptConfig",
             [f!("simple_type", 1, Ty::Enum("SimpleType"))]
         ),
+        // `messages/btc.proto` (and `antiklepto.proto`, whose fields are
+        // left out: no host nonce, so the device signs without anti-klepto).
+        m!(
+            "BTCScriptConfigWithKeypath",
+            [
+                f!("script_config", 2, Ty::Msg("BTCScriptConfig")),
+                f!("keypath", 3, Ty::Uint, repeated),
+            ]
+        ),
+        m!(
+            "BTCSignInitRequest",
+            [
+                f!("coin", 1, Ty::Enum("BTCCoin")),
+                f!(
+                    "script_configs",
+                    2,
+                    Ty::Msg("BTCScriptConfigWithKeypath"),
+                    repeated
+                ),
+                f!("version", 4, Ty::Uint),
+                f!("num_inputs", 5, Ty::Uint),
+                f!("num_outputs", 6, Ty::Uint),
+                f!("locktime", 7, Ty::Uint),
+            ]
+        ),
+        m!(
+            "BTCSignNextResponse",
+            [
+                f!("type", 1, Ty::Enum("BTCSignNextType")),
+                f!("index", 2, Ty::Uint),
+                f!("has_signature", 3, Ty::Bool),
+                f!("signature", 4, Ty::Bytes),
+                f!("prev_index", 5, Ty::Uint),
+            ]
+        ),
+        m!(
+            "BTCSignInputRequest",
+            [
+                f!("prevOutHash", 1, Ty::Bytes),
+                f!("prevOutIndex", 2, Ty::Uint),
+                f!("prevOutValue", 3, Ty::Uint),
+                f!("sequence", 4, Ty::Uint),
+                f!("keypath", 6, Ty::Uint, repeated),
+                f!("script_config_index", 7, Ty::Uint),
+            ]
+        ),
+        m!(
+            "BTCSignOutputRequest",
+            [
+                f!("ours", 1, Ty::Bool),
+                f!("type", 2, Ty::Enum("BTCOutputType")),
+                f!("value", 3, Ty::Uint),
+                f!("payload", 4, Ty::Bytes),
+                f!("keypath", 5, Ty::Uint, repeated),
+                f!("script_config_index", 6, Ty::Uint),
+            ]
+        ),
+        m!(
+            "BTCPrevTxInitRequest",
+            [
+                f!("version", 1, Ty::Uint),
+                f!("num_inputs", 2, Ty::Uint),
+                f!("num_outputs", 3, Ty::Uint),
+                f!("locktime", 4, Ty::Uint),
+            ]
+        ),
+        m!(
+            "BTCPrevTxInputRequest",
+            [
+                f!("prev_out_hash", 1, Ty::Bytes),
+                f!("prev_out_index", 2, Ty::Uint),
+                f!("signature_script", 3, Ty::Bytes),
+                f!("sequence", 4, Ty::Uint),
+            ]
+        ),
+        m!(
+            "BTCPrevTxOutputRequest",
+            [f!("value", 1, Ty::Uint), f!("pubkey_script", 2, Ty::Bytes)]
+        ),
+        m!(
+            "BTCSignMessageRequest",
+            [
+                f!("coin", 1, Ty::Enum("BTCCoin")),
+                f!("script_config", 2, Ty::Msg("BTCScriptConfigWithKeypath")),
+                f!("msg", 3, Ty::Bytes),
+            ]
+        ),
+        m!(
+            "BTCRequest",
+            [
+                f!("prevtx_init", 3, Ty::Msg("BTCPrevTxInitRequest")),
+                f!("prevtx_input", 4, Ty::Msg("BTCPrevTxInputRequest")),
+                f!("prevtx_output", 5, Ty::Msg("BTCPrevTxOutputRequest")),
+                f!("sign_message", 6, Ty::Msg("BTCSignMessageRequest")),
+            ]
+        ),
+        m!(
+            "BTCResponse",
+            [
+                f!("success", 1, Ty::Msg("Empty")),
+                f!("sign_next", 3, Ty::Msg("BTCSignNextResponse")),
+                f!("sign_message", 4, Ty::Msg("BTCSignMessageResponse")),
+            ]
+        ),
+        m!("BTCSignMessageResponse", [f!("signature", 1, Ty::Bytes)]),
         m!(
             "InsertRemoveSDCardRequest",
             [f!("action", 1, Ty::Enum("SDCardAction"))]
@@ -313,6 +425,31 @@ pub static SCHEMA: Schema = Schema {
             ],
         },
         proto::Enum {
+            name: "BTCSignNextType",
+            values: &[
+                ("INPUT", 0),
+                ("OUTPUT", 1),
+                ("DONE", 2),
+                ("PREVTX_INIT", 3),
+                ("PREVTX_INPUT", 4),
+                ("PREVTX_OUTPUT", 5),
+                ("HOST_NONCE", 6),
+                ("PAYMENT_REQUEST", 7),
+            ],
+        },
+        proto::Enum {
+            name: "BTCOutputType",
+            values: &[
+                ("UNKNOWN", 0),
+                ("P2PKH", 1),
+                ("P2SH", 2),
+                ("P2WPKH", 3),
+                ("P2WSH", 4),
+                ("P2TR", 5),
+                ("OP_RETURN", 6),
+            ],
+        },
+        proto::Enum {
             name: "SimpleType",
             values: &[("P2WPKH_P2SH", 0), ("P2WPKH", 1), ("P2TR", 2)],
         },
@@ -349,6 +486,10 @@ pub enum Op {
     /// One `Request`, its one field set (the oneof); ends in the
     /// `Response`'s field name with its fields.
     Request(Fields),
+    /// Sign a transaction: `btc_sign_init`, then every `BTCSignNext` the
+    /// device asks answered ([`sign`]); ends in `signed` with `tx` (hex),
+    /// or the first other response.
+    SignTx(alloc::boxed::Box<sign::Signer>),
 }
 
 /// Where the op in progress is.
@@ -393,6 +534,8 @@ pub struct Session {
     pub log: Vec<String>,
     now_ns: u64,
     reported: usize,
+    /// The transaction being signed, while `Op::SignTx` runs.
+    signer: Option<alloc::boxed::Box<sign::Signer>>,
 }
 
 impl core::fmt::Debug for Session {
@@ -431,6 +574,7 @@ impl Session {
             log: Vec::new(),
             now_ns: 0,
             reported: 0,
+            signer: None,
         }
     }
 
@@ -540,6 +684,11 @@ impl Session {
                 self.handshake = Some(noise::Handshake::new(Self::static_key(), e));
                 self.stage = Stage::Kick;
                 self.send_op(b'h', &[]);
+            }
+            Op::SignTx(signer) => {
+                let init = signer.init();
+                self.signer = Some(signer);
+                self.start(Op::Request(init));
             }
             Op::Request(fields) => {
                 let Some(ch) = self.channel.as_mut() else {
@@ -702,12 +851,46 @@ impl Session {
                             Some((n, v)) => (n.clone(), alloc::vec![(n, v)]),
                             None => ("empty".to_string(), Vec::new()),
                         };
+                        if self.signer.is_some() {
+                            return self.sign_next(&name, inner);
+                        }
                         self.done(&name, inner);
                     }
                     Err(e) => self.fail(format!("response: {e}: {}", hex(&plain))),
                 }
             }
             Stage::Idle | Stage::Info | Stage::Reset => {}
+        }
+    }
+
+    /// A response while signing: the next request the device asks for, or
+    /// the transaction once it is done; anything else ends the signing.
+    fn sign_next(&mut self, name: &str, inner: Fields) {
+        let next = match (name, inner.first()) {
+            ("btc_sign_next", _) => Some(inner.clone()),
+            ("btc", Some((n, Value::Msg(f)))) if n == "sign_next" => Some(f.clone()),
+            _ => None,
+        };
+        let Some(next) = next else {
+            self.signer = None;
+            return self.done(name, inner);
+        };
+        self.record(Dir::In, "btc_sign_next", next.clone());
+        let step = self.signer.as_mut().map(|s| s.next(&next));
+        match step {
+            Some(Ok(sign::Step::Send(req))) => {
+                self.stage = Stage::Idle;
+                self.start(Op::Request(req));
+            }
+            Some(Ok(sign::Step::Done(tx))) => {
+                self.signer = None;
+                self.done("signed", alloc::vec![("tx".to_string(), Value::Str(tx))]);
+            }
+            Some(Err(e)) => {
+                self.signer = None;
+                self.fail(e);
+            }
+            None => {}
         }
     }
 
@@ -719,7 +902,11 @@ impl Session {
     /// Why the session cannot be written into a run state: its channel
     /// keys are not kept, so only a session that never paired can be.
     pub fn busy(&self) -> Option<String> {
-        if self.channel.is_some() || self.stage != Stage::Idle || !self.ops.is_empty() {
+        if self.channel.is_some()
+            || self.stage != Stage::Idle
+            || !self.ops.is_empty()
+            || self.signer.is_some()
+        {
             return Some("a BitBox02 host session (its channel is not kept)".into());
         }
         None
@@ -880,6 +1067,80 @@ pub fn backup(
     bytes(&mut file, 1, &v1);
     let when = datetime(timestamp);
     Ok((id, move |n| format!("backup_{when}_{n}.bin"), file))
+}
+
+/// What a backup file holds, checked: its seed (the BIP-39 entropy), name
+/// and time. The checksum is recomputed and must match, and the file is
+/// re-encoded and must be byte for byte what [`backup`] writes (proto3's
+/// canonical form): a backup the device made is one the host can make.
+/// The directory it sits in must be the seed's id (`dir`).
+pub fn backup_read(file: &[u8], dir: &str) -> Result<(Vec<u8>, String, u32), String> {
+    /// A field: its tag, its varint value, its bytes.
+    type Field<'a> = (u32, u64, &'a [u8]);
+    fn fields(mut b: &[u8]) -> Result<Vec<Field<'_>>, String> {
+        fn varint(b: &mut &[u8]) -> Result<u64, String> {
+            let mut v = 0u64;
+            for shift in (0..64).step_by(7) {
+                let (&x, rest) = b.split_first().ok_or("truncated varint")?;
+                *b = rest;
+                v |= u64::from(x & 0x7f) << shift;
+                if x & 0x80 == 0 {
+                    return Ok(v);
+                }
+            }
+            Err("varint too long".into())
+        }
+        let mut out = Vec::new();
+        while !b.is_empty() {
+            let k = varint(&mut b)?;
+            match k & 7 {
+                0 => out.push(((k >> 3) as u32, varint(&mut b)?, &b[..0])),
+                2 => {
+                    let n = varint(&mut b)? as usize;
+                    let v = b.get(..n).ok_or("truncated field")?;
+                    out.push(((k >> 3) as u32, 0, v));
+                    b = &b[n..];
+                }
+                w => return Err(format!("wire type {w}")),
+            }
+        }
+        Ok(out)
+    }
+    let one = |b: &[u8], tag: u32| -> Result<Vec<u8>, String> {
+        fields(b)?
+            .into_iter()
+            .find(|f| f.0 == tag)
+            .map(|f| f.2.to_vec())
+            .ok_or_else(|| format!("no field {tag}"))
+    };
+    let num = |b: &[u8], tag: u32| -> Result<u64, String> {
+        Ok(fields(b)?
+            .into_iter()
+            .find(|f| f.0 == tag)
+            .map_or(0, |f| f.1))
+    };
+    let content = one(&one(file, 1)?, 1)?;
+    let meta = one(&content, 2)?;
+    let data = one(&content, 4)?;
+    let len = num(&data, 1)? as usize;
+    let seed = one(&data, 2)?;
+    let entropy = seed
+        .get(..len)
+        .ok_or("seed shorter than its length")?
+        .to_vec();
+    let name = String::from_utf8(one(&meta, 2).unwrap_or_default()).map_err(|_| "name")?;
+    let timestamp = num(&meta, 1)? as u32;
+    let birthdate = num(&data, 3)? as u32;
+    let generator =
+        String::from_utf8(one(&data, 4).unwrap_or_default()).map_err(|_| "generator")?;
+    let (id, _, again) = backup(&entropy, &name, timestamp, birthdate, &generator)?;
+    if again != file {
+        return Err("the file is not the backup its fields make (checksum or encoding)".into());
+    }
+    if id != dir {
+        return Err(format!("the backup is in {dir}, its seed's id is {id}"));
+    }
+    Ok((entropy, name, timestamp))
 }
 
 /// `Mon_2020-09-28T08-30-09Z` for a Unix time (UTC), as the device names
@@ -1077,6 +1338,17 @@ mod tests {
         // Backup { backup_v1 { content { checksum (32 bytes) ... } } }
         assert_eq!(bytes[0], 0x0a);
         assert!(backup(&[0u8; 15], "x", 0, 0, "").is_err());
+        // Read back: the seed, name and time, the checksum and the id.
+        let (e, n, t) = backup_read(&bytes, &id).unwrap();
+        assert_eq!(
+            (e, n.as_str(), t),
+            (vec![0u8; 16], "My BitBox", 1_601_281_809)
+        );
+        let mut bad = bytes.clone();
+        let last = bad.len() - 1;
+        bad[last] ^= 1;
+        assert!(backup_read(&bad, &id).is_err());
+        assert!(backup_read(&bytes, "elsewhere").is_err());
     }
 
     #[test]

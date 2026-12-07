@@ -10,9 +10,14 @@ this page says what was used.
 | model | board | reaches | blocked on |
 |---|---|---|---|
 | `bitbox02` | rsemu's `bitbox02` machine (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted reaches its UI and is driven on its sliders: the orientation screen, "See the BitBoxApp", pairing (the code shown and confirmed), a device name, `RestoreFromMnemonic` with the 12 words typed on the device and the password typed twice | the password stretch: the secure chip's `KDF` is not modelled ([rsemu#194](https://github.com/KarpelesLab/rsemu/issues/194)), so setting a password, restoring or creating a seed ends in "Error SecureChip(210)" |
-| `bitbox02-nova` | none yet (the BitBox02 board runs it, with the wrong secure chip and screen) | — | OPTIGA Trust M wiring, the SSD1312 glass, DA14531 BLE protocol model |
+| `bitbox02-optiga` | the same board with rsemu's OPTIGA Trust M V3 in the ATECC608's place (`machines/bitbox02-optiga.board`), the flash saying so | firmware 9.29.0 restores a seed through to the end (the password stretched on the OPTIGA), derives the BIP-84 vector's fingerprint, xpub and address; signs messages and transactions (*Signing*) | — |
+| `bitbox02-nova` | the OPTIGA board plus the Nova's SPI NOR (`machines/bitbox02-nova.board`), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, pairs over USB, answers `device_info` with its Bluetooth section | the DA14531 (not modelled: no Bluetooth), the SSD1312 glass ([rsemu#202](https://github.com/KarpelesLab/rsemu/issues/202); the SH1107 stands in) |
 
-Verified: `scenarios/bitbox02/pair.wlt` (passes), `bootloader.wlt` and
+Verified (model `bitbox02-optiga`, firmware 9.29.0, rsemu 0.0.28,
+2026-12-08, all pass): `restore-optiga.wlt` (273 s host, 168 s virtual),
+`sign-message-optiga.wlt` (292 s), `sign-btc-optiga.wlt` (283 s),
+`onboarding-optiga.wlt` (112 s); `nova.wlt` (14 s). Model `bitbox02`:
+`scenarios/bitbox02/pair.wlt` (passes), `bootloader.wlt` and
 `bootloader-refuses.wlt` (pass: the published bootloader 1.0.1 verifies
 and starts firmware 4.1.0, and refuses 9.29.0), `restore.wlt` (draft, to
 the KDF), `sdcard.wlt` (draft: the microSD card detected and mounted, a
@@ -154,6 +159,101 @@ docs/automation.md), from BitBox's Apache-2.0 sources: the Python library
   `device_info`, `device_name` (confirmed on the device),
   `restore_from_mnemonic` (to the KDF), `set_password` (to the KDF).
 
+## The OPTIGA Trust M (later BitBox02s, the Nova)
+
+The firmware drives one secure chip or the other by the shared chunk's
+`securechip_type` byte (`src/memory/memory_shared.h`: `0x01` OPTIGA, erased
+ATECC; `memory_get_securechip_type`), and reports it in `device_info`
+(`OPTIGA_TRUST_M_V3`). That BitBox02 units were built with the OPTIGA is
+taken from the firmware supporting it on the BitBox02 platform and the
+`securechip_model` field; which units, and from when, is not established
+[?]. `bitbox02-optiga` is that unit; the Nova has it too.
+
+The part: rsemu's `infineon.optiga` (V3) at **0x30** on SERCOM5's I2C
+(`src/optiga/pal/pal_ifx_i2c_config.c`; its VDD and reset pins are not
+driven), the ATECC608 taken out of rsemu's `bitbox02` body. Shipped as
+BitBox's factory set-up leaves it (`src/optiga/optiga.c`,
+`_factory_write_config`): the platform binding secret in `0xE140` is the
+MCU's I/O protection key (what `pal_os_datastore.c` reads from the flash:
+`0x00..0x1f` with these factory chunks), the counter `0xE120` at 0 with its
+threshold 590000, `0xF1D1` zeroed, and the metadata of every object the
+factory configures, life cycle operational. The keys (`0xE200`, `0xE0F1`,
+the password objects) and the write-protected HMAC objects of config v1
+the production firmware makes itself, as on a device. Production builds do
+not verify the metadata (`VERIFY_METADATA` is off with `NDEBUG`), so the
+factory's metadata bytes are copied from the source, not checked by a run.
+
+Seen on 9.29.0 (`restore-optiga.wlt`): the shielded connection comes up
+(pre-shared secret), `device_info` reports `OPTIGA_TRUST_M_V3` with 590000
+increments, `RestoreFromMnemonic` with the password typed twice ends in
+`success` (589999 left), and the fingerprint (`73c5da0a`), the BIP-84
+account xpub and `bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu` are the
+BIP-84 vector's, checked by outscript.
+
+## BitBox02 Nova
+
+Same MCU and pins (`bitbox02_pins.h` serves both platforms). On top of the
+OPTIGA board, `machines/bitbox02-nova.board` and the shared chunk:
+
+- `platform` = `0x01` ("BitBox02 Plus"): the firmware then also brings up
+  the SPI NOR, the UART to the DA14531 and the Bluetooth code paths;
+  `info` says platform 2.
+- the **SPI NOR** on SERCOM4 (PA12 SCK, PA13 MISO, PA15 MOSI, CS PA14), 2
+  MiB (`SPI_MEM_MEMORY_SIZE`): rsemu's `flash.spinor` (W25Q command set)
+  with a Macronix JEDEC id [?] (the part is MX25-class by the pin names).
+  Without it the firmware's first status poll (`spi_mem_protected_area_lock`,
+  WIP set on an empty bus) never ends and the screen stays black.
+- `ble_active_index` = 0 (the first BLE firmware slot) [?]: erased, every
+  request that reports the BLE firmware's version (`device_info`) fails
+  with "memory". The slot itself is erased, so the version reads as none.
+- Not modelled: the **DA14531** on SERCOM0's UART (PA04-PA07): no far end,
+  so no Bluetooth; the firmware writes to the UART and goes on. A
+  protocol-level model (its boot loader taking the BLE firmware over the
+  UART, then BitBox's framed protocol, `src/da14531/`) is the next step,
+  to be named as a shortcut where it stands in for the BLE firmware.
+- The **SSD1312** glass: rsemu has no SSD1312 ([rsemu#202](https://github.com/KarpelesLab/rsemu/issues/202));
+  the screen-type byte is left erased so the firmware drives the SH1107
+  that stands in.
+
+Seen (`nova.wlt`): the Nova firmware (9.29.0 btconly) starts, pairs over
+USB and answers `device_info` with `OPTIGA_TRUST_M_V3` and its Bluetooth
+section (enabled, no BLE firmware version).
+
+## Signing
+
+Native, from BitBox's Apache-2.0 sources (`messages/btc.proto`; the
+Python library's `btc_sign` and `btc_sign_msg`), on `bitbox02-optiga`
+after a restore (the ATECC unit cannot get that far, rsemu#194):
+
+- **Messages**: `Request.btc` with `sign_message` (coin, P2WPKH at
+  m/84'/0'/0'/0/0, the text), no anti-klepto host nonce, so the device
+  signs with its own nonce. It shows "Sign message / Coin: Bitcoin" (tap),
+  the address (tap), the message, confirmed by the **gesture** (both
+  sliders held at their right ends until the arrows meet,
+  `src/ui/components/confirm_gesture.c`); the answer is `r ‖ s ‖ recid`,
+  which the scenario turns into a Base64 signature (header 31 + recid) and
+  `btc message` verifies against `bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu`.
+- **Transactions** (`drive::bitbox::sign`, `bitbox sign-tx`): `btc_sign_init`
+  (one P2WPKH account), then whatever `BTCSignNextResponse` asks: each input
+  (twice), for each input its previous transaction (`prevtx_init`,
+  `prevtx_input`, `prevtx_output`: 9.29 asks for it on segwit v0 inputs too),
+  each output (external by type and hash, change by keypath); the last
+  input's second answer comes back as `DONE` with its signature. The device
+  shows "0.00090000 BTC / bc1q njg0 jd82 28a..." (tap) and "Total
+  0.00091000 BTC / Fee 0.00001000 BTC" (the gesture). The host assembles
+  the witnesses (DER + `SIGHASH_ALL`, the key derived from the account
+  xpub) and `btc tx` verifies the result under Core's script rules.
+
+**Onboarding** (`onboarding-optiga.wlt`): `SetPassword` with 32 bytes of
+host entropy, the password typed twice; `CreateBackup` onto a blank card:
+"Is today? / Tue 2023-11-14" (tap), "Create backup?" (the gesture). The
+host reads the card's backup back (`bitbox backup-read`: checksum, the
+directory's id, every copy alike, re-encoded byte for byte) and the
+fingerprint of its words is the device's.
+
+Not scripted yet: the passphrase (`set_mnemonic_passphrase_enabled`, then
+an unlock with the passphrase typed on the device), taproot and multisig.
+
 ## USB interfaces and U2F
 
 Seen on 9.29.0 (`scenarios/bitbox02/usb-interfaces.wlt`, `usb interfaces`):
@@ -214,8 +314,12 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
 
 ## Not modelled / open questions
 
-- The secure chip's `KDF` (rsemu#194): the password stretch needs it, so
-  setting a password, restoring and creating a seed stop there.
+- The ATECC608's `KDF` (rsemu#194, fixed on rsemu's master, not in a
+  release): the password stretch needs it, so on model `bitbox02` setting a
+  password, restoring and creating a seed stop there (the OPTIGA unit is
+  not affected).
+- Which BitBox02 units carry the OPTIGA [?].
+- The Nova's DA14531 (Bluetooth) and SSD1312 (rsemu#202).
 - The microSD card detect's pull-up (PA01) is assumed, not read off a
   schematic; `create_backup` waits for the KDF.
 - The bootloader path: where a bootloader expects the signing header and

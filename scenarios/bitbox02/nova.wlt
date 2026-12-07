@@ -1,0 +1,26 @@
+# BitBox02 Nova: first start, pairing over USB, and the device info, on
+# the Nova's board (docs/wallets/bitbox02.md, "BitBox02 Nova"): the OPTIGA
+# Trust M, the SPI NOR, the flash saying "BitBox02 Plus". Its DA14531 is
+# not modelled (the UART has no far end) and the SH1107 stands in for its
+# SSD1312 (rsemu#202). About 10 s of virtual time.
+
+model   bitbox02-nova
+image   fw:firmware-bitbox02nova-btconly.v9.29.0.signed.bin
+keytime 200ms 800ms
+
+run     3s
+png     orientation.png                             # "Tap this side"
+touch   64 60
+run     2s
+bitbox start
+bitbox info
+bitbox expect info version=v9.29.0 platform=2 edition=1 within 3s   # platform 2: the Nova
+bitbox reset
+bitbox expect reset within 2s
+bitbox pair
+run     2s
+png     pairing-code.png
+touch   122 4
+bitbox expect paired confirmed=true within 10s
+bitbox send device_info
+bitbox expect device_info securechip_model=OPTIGA_TRUST_M_V3 monotonic_increments_remaining=590000 within 5s

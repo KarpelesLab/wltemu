@@ -342,6 +342,19 @@ pub enum BitboxStep {
     /// directory `bitbox02/<id>`, three copies); `$BITBOX_BACKUP_ID` is the
     /// id.
     BackupPut(String, String, String),
+    /// `bitbox backup-read`: the one backup on the card (`bitbox02/<id>`),
+    /// read and checked as the device would read it
+    /// (`drive::bitbox::backup_read`: checksum, id, canonical encoding);
+    /// `$BITBOX_BACKUP_WORDS` is its seed as BIP-39 words,
+    /// `$BITBOX_BACKUP_ID` and `$BITBOX_BACKUP_NAME` the rest.
+    BackupRead,
+    /// `bitbox sign-tx ACCOUNT XPUB in PATH AMOUNT ... out ADDRESS AMOUNT
+    /// ... [change PATH AMOUNT ...]`: sign a P2WPKH transaction
+    /// (`drive::bitbox::sign`): each input spends a made-up transaction
+    /// paying AMOUNT to the key at PATH, which the host derives from the
+    /// account's XPUB (at ACCOUNT, `m/84h/0h/0h`); the session answers every
+    /// request of the device and ends in `signed` with `tx`.
+    SignTx(Vec<String>),
 }
 
 /// A `ckcc` step.
@@ -3004,7 +3017,7 @@ fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
 }
 
 fn bitbox_command(w: &[String]) -> Result<BitboxStep, String> {
-    let usage = "bitbox start|info|reset|pair|send NAME [field=value ...]|expect NAME [field=value ...] [within T]|type TEXT|word WORD|words MNEMONIC|backup-put NAME TIMESTAMP MNEMONIC";
+    let usage = "bitbox start|info|reset|pair|send NAME [field=value ...]|expect NAME [field=value ...] [within T]|type TEXT|word WORD|words MNEMONIC|backup-put NAME TIMESTAMP MNEMONIC|backup-read|sign-tx ACCOUNT XPUB in PATH AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]";
     Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
         (Some("start"), []) => BitboxStep::Start,
         (Some("info"), []) => BitboxStep::Info,
@@ -3014,6 +3027,8 @@ fn bitbox_command(w: &[String]) -> Result<BitboxStep, String> {
         (Some("type"), [text]) => BitboxStep::Type(text.clone()),
         (Some("word"), [word]) => BitboxStep::Word(word.clone()),
         (Some("words"), rest) if !rest.is_empty() => BitboxStep::Words(rest.join(" ")),
+        (Some("sign-tx"), rest) if rest.len() >= 7 => BitboxStep::SignTx(rest.to_vec()),
+        (Some("backup-read"), []) => BitboxStep::BackupRead,
         (Some("backup-put"), [name, ts, words @ ..]) if !words.is_empty() => {
             BitboxStep::BackupPut(name.clone(), ts.clone(), words.join(" "))
         }
@@ -3081,6 +3096,13 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
         for i in taps {
             d.touch([15, 64, 113][usize::from(i)], 58)?;
         }
+        return Ok(());
+    }
+    if *c == BitboxStep::BackupRead {
+        let (id, words, name) = card_backup_read(d).map_err(|e| bad("bitbox backup-read", e))?;
+        st.set("BITBOX_BACKUP_ID", id);
+        st.set("BITBOX_BACKUP_WORDS", words);
+        st.set("BITBOX_BACKUP_NAME", name);
         return Ok(());
     }
     if let BitboxStep::BackupPut(name, ts, m) = c {
@@ -3156,6 +3178,17 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
         for (k, v) in &got.fields {
             st.set(&format!("BITBOX_{}", k.to_uppercase()), v.text());
         }
+        // A signed message: `r ‖ s ‖ recid` (BitBox's `BTCSignMessageResponse`),
+        // as the Base64 signature `btc message` reads, its header that of a
+        // compressed key (27 + 4 + recid), as BitBox's own library makes it.
+        if let Some(super::proto::Value::Bytes(b)) =
+            super::proto::get(&got.fields, "sign_message.signature")
+            && b.len() == 65
+        {
+            let mut sig = alloc::vec![31 + b[64]];
+            sig.extend_from_slice(&b[..64]);
+            st.set("BITBOX_SIGNATURE", base64(&sig));
+        }
         return Ok(());
     }
     let op = match c {
@@ -3166,9 +3199,16 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
             let args: Vec<String> = args.iter().map(|a| st.expand(a)).collect();
             Op::Request(request(name, &args).map_err(|e| bad("bitbox send", e))?)
         }
+        BitboxStep::SignTx(args) => {
+            let a: Vec<String> = args.iter().map(|x| st.expand(x)).collect();
+            Op::SignTx(alloc::boxed::Box::new(
+                bitbox_signer(&a).map_err(|e| bad("bitbox sign-tx", e))?,
+            ))
+        }
         BitboxStep::Start
         | BitboxStep::Expect(..)
         | BitboxStep::BackupPut(..)
+        | BitboxStep::BackupRead
         | BitboxStep::Type(_)
         | BitboxStep::Word(_)
         | BitboxStep::Words(_) => unreachable!(),
@@ -3177,6 +3217,51 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
         .ok_or_else(|| bad("a bitbox session (`bitbox start` first)", "none".into()))?
         .queue(op);
     Ok(())
+}
+
+/// The transaction `bitbox sign-tx` signs.
+#[cfg(feature = "btc")]
+fn bitbox_signer(a: &[String]) -> Result<super::bitbox::sign::Signer, String> {
+    use super::bitbox::sign::{Input, Output, Signer, p2wpkh, pubkey_at};
+    use super::btc::{Network, address_to_script, tx::funding_tx};
+    let account = super::proto::path(&a[0])?;
+    let xpub = &a[1];
+    let amount = |x: &String| x.parse::<u64>().map_err(|_| format!("{x}: not satoshis"));
+    let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
+    let mut i = 2;
+    while i < a.len() {
+        match (a[i].as_str(), a.get(i + 1), a.get(i + 2)) {
+            ("in", Some(p), Some(v)) => {
+                let path = super::proto::path(p)?;
+                let pubkey = pubkey_at(xpub, &account, &path)?;
+                let prev = funding_tx(
+                    alloc::vec![super::btc::tx::txout(amount(v)?, p2wpkh(&pubkey))],
+                    inputs.len() as u32,
+                );
+                inputs.push(Input { path, pubkey, prev });
+            }
+            ("out", Some(addr), Some(v)) => outputs.push(Output {
+                path: None,
+                value: amount(v)?,
+                script: address_to_script(addr, Network::Main).map_err(|e| format!("{e}"))?,
+            }),
+            ("change", Some(p), Some(v)) => {
+                let path = super::proto::path(p)?;
+                let pubkey = pubkey_at(xpub, &account, &path)?;
+                outputs.push(Output {
+                    path: Some(path),
+                    value: amount(v)?,
+                    script: p2wpkh(&pubkey),
+                });
+            }
+            _ => return Err(format!("at {:?}", a[i..].join(" "))),
+        }
+        i += 3;
+    }
+    if inputs.is_empty() || outputs.is_empty() {
+        return Err("no inputs or no outputs".into());
+    }
+    Ok(Signer::new(account, inputs, outputs))
 }
 
 #[cfg(not(feature = "btc"))]
@@ -3873,6 +3958,43 @@ fn card_put(d: &mut Driver, name: &str, data: &[u8]) -> Result<(), DriveError> {
     d.wallet_mut()
         .insert_card(0, &img)
         .map_err(DriveError::Wallet)
+}
+
+/// `bitbox backup-read`: (id, words, name) of the one backup on the card.
+#[cfg(all(feature = "fat", feature = "btc"))]
+fn card_backup_read(d: &Driver) -> Result<(String, String, String), String> {
+    use crate::fat;
+    let img = d.wallet().card(0).ok_or("the slot is empty")?;
+    let dirs: Vec<String> = fat::list(&img, "bitbox02")
+        .map_err(|e| format!("{e:?}"))?
+        .into_iter()
+        .filter(|e| e.dir && !e.name.starts_with('.'))
+        .map(|e| e.name)
+        .collect();
+    let [id] = dirs.as_slice() else {
+        return Err(format!("want one backup on the card, found {dirs:?}"));
+    };
+    let files = fat::list(&img, &format!("bitbox02/{id}")).map_err(|e| format!("{e:?}"))?;
+    let mut read = None;
+    for f in files.iter().filter(|f| !f.dir && f.name.ends_with(".bin")) {
+        let bytes =
+            fat::read(&img, &format!("bitbox02/{id}/{}", f.name)).map_err(|e| format!("{e:?}"))?;
+        let got = super::bitbox::backup_read(&bytes, id).map_err(|e| format!("{}: {e}", f.name))?;
+        if read.as_ref().is_some_and(|r| *r != got) {
+            return Err("the copies differ".into());
+        }
+        read = Some(got);
+    }
+    let (entropy, name, _) = read.ok_or("no backup file")?;
+    let words =
+        outscript::bip39::entropy_to_mnemonic(outscript::bip39::Language::English, &entropy)
+            .map_err(|e| format!("{e:?}"))?;
+    Ok((id.clone(), words.as_str().into(), name))
+}
+
+#[cfg(all(not(feature = "fat"), feature = "btc"))]
+fn card_backup_read(_: &Driver) -> Result<(String, String, String), String> {
+    Err("files on a card need the `fat` feature (not in the browser build)".into())
 }
 
 /// Card out (a blank one if the slot is empty), the directories `dirs`
