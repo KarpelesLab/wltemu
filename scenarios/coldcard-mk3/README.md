@@ -35,16 +35,14 @@ broadcast.
 ## Prerequisites
 
 1. A release build: `cargo build --release`.
-2. **rsemu with three fixes not yet released** (as of 0.0.27): rsemu#160
-   (`stm32.sdio` latches `DBCKEND`/`DATAEND` before the FIFO is read, so the
-   firmware reads an all-zero SCR and never mounts a card); rsemu#165
-   (`st.firewall` treats the bootloader's SRAM2 routine as leaving the
-   protected code, so a shipped unit resets in a loop); rsemu#162 (EXTI
-   forgets line levels across a reset: wltemu works around it, a STOP-GAP in
-   `src/wallet/coldcard.rs`). Until #160 and #165 land, build against an
-   rsemu with them (`cargo build --release --config
-   'patch.crates-io.rsemu.path="..."'`). On 0.0.27 the self-test stops at
-   "MicroSD Card: Testing".
+2. rsemu 0.0.28 or later, which wltemu's `Cargo.toml` asks for. It has the
+   three fixes these runs needed: rsemu#160 (`stm32.sdio` latched
+   `DBCKEND`/`DATAEND` before the FIFO was read, so the firmware read an
+   all-zero SCR and never mounted a card), rsemu#165 (`st.firewall` judged
+   the bootloader's SRAM2 routine as leaving the protected code, so a
+   shipped unit reset in a loop) and rsemu#162 (EXTI forgot line levels
+   across a reset, which wltemu worked around until 0.0.28). On 0.0.27 the
+   self-test stops at "MicroSD Card: Testing".
 3. The firmware: `image fw:4.2.0`, fetched from Coinkite's signed list into
    wltemu's cache; `--image PATH` uses a local file. v4.1.9 should behave
    the same (not run yet). v3.0.6 senses its keypad with the TSC, which

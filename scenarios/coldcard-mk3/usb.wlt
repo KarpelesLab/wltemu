@@ -26,7 +26,7 @@
 # (`checkpoint mk3-abandon`, shared by every scenario here) and later runs
 # resume there (docs/automation.md, "Prefix states").
 #
-# Needs rsemu#160, #162 (stop-gap in wltemu) and #165: README.md.
+# Needs rsemu 0.0.28 or later (#160, #162, #165): README.md.
 
 model   coldcard-mk3
 image   fw:4.2.0

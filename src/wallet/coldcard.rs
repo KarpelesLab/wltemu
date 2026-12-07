@@ -744,16 +744,9 @@ impl Wallet for Coldcard {
         let mut left = ns;
         while left > 0 {
             let step = left.min(FRAME_NS);
-            let resets = self.machine.requested_resets();
             self.machine
                 .run_for(GlobalTime::from_nanos(step))
                 .map_err(rs)?;
-            // STOP-GAP (rsemu#162, as at a power cycle): a reset the
-            // firmware asks for (after a restore, a logout) loses the
-            // keypad's line levels the same way.
-            if self.machine.requested_resets() != resets {
-                self.resync_exti();
-            }
             self.usb.frame();
             self.since_replug_poll += step;
             if self.since_replug_poll >= REPLUG_POLL_NS {
@@ -1022,25 +1015,6 @@ impl Wallet for Coldcard {
         {
             data.extend_from_slice(&read[1..]);
         }
-        // STOP-GAP (rsemu#176): the tag model gives RF_ACTIVITY no width on
-        // GPO (a door command takes no time), so a firmware that has only
-        // RF_ACTIVITY_EN and RF_WRITE_EN on GPO (the Coldcard's) never sees
-        // the edge a phone's read makes. Write the first block back as it
-        // was read: the contents do not change, and RF_WRITE pulses GPO.
-        if data.len() >= 4 {
-            let mut block = [0u8; 4];
-            block.copy_from_slice(&data[..4]);
-            let again = Command::encode_all(&[
-                Command::Field(true),
-                Command::WriteBlocks {
-                    block: 0,
-                    data: &block,
-                },
-                Command::Field(false),
-            ]);
-            rf::sink(reader).deliver(&again);
-            reader.clear();
-        }
         Ok(data)
     }
 
@@ -1068,56 +1042,8 @@ impl Wallet for Coldcard {
         // value, RAM lost, and the non-volatile state of each part (the flash
         // array, the ATECC's zones, the DS28C36's pages) kept.
         self.machine.reset(rsemu::core::device::ResetKind::Cold);
-        self.resync_exti();
         self.refresh();
         Ok(())
-    }
-}
-
-impl Coldcard {
-    /// STOP-GAP (rsemu#162): an `l4` EXTI forgets its lines' levels on a
-    /// reset while SYSCFG keeps them and drives nothing new, so a GPIO line
-    /// held high across a power cycle is remembered low and its first falling
-    /// edge is lost (on every Coldcard: the keypad columns, so the first press
-    /// on each column after the replug did nothing). Before the first
-    /// instruction, point every `SYSCFG_EXTICRx` field at a port the package
-    /// does not have (the line then reads low) and back to the reset value:
-    /// SYSCFG drives each line's level again, and EXTI latches it while
-    /// `RTSR`/`FTSR` are still zero, so nothing is pended. SYSCFG's clock
-    /// (`RCC_APB2ENR.SYSCFGEN`, RM0351/RM0432 §6.4) is on for the writes and
-    /// off again, and each `EXTICRx` gets back the value it had: the reset
-    /// value at a power cycle, or what the firmware has chosen when this
-    /// runs within a millisecond after a reset it asked for (a restored
-    /// backup restarts the unit; the bootloader runs long before the
-    /// firmware programs EXTI). Remove when rsemu keeps the levels across a
-    /// reset.
-    fn resync_exti(&mut self) {
-        const RCC_APB2ENR: u64 = 0x4002_1060;
-        const SYSCFG_EXTICR1: u64 = 0x4001_0008;
-        let Some(mem) = self.machine.space("mem") else {
-            return;
-        };
-        let attrs = rsemu::core::space::MemAttrs::default();
-        let mut enr = [0u8; 4];
-        if mem.read_bytes(RCC_APB2ENR, &mut enr, attrs).is_err() {
-            return;
-        }
-        let on = u32::from_le_bytes(enr) | 1;
-        let _ = mem.write_bytes(RCC_APB2ENR, &on.to_le_bytes(), attrs);
-        // After a reset the firmware asked for, it may already have chosen
-        // its lines' ports: put back what is there (at a power cycle, the
-        // reset values).
-        let mut was = [[0u8; 4]; 4];
-        for (n, w) in was.iter_mut().enumerate() {
-            let _ = mem.read_bytes(SYSCFG_EXTICR1 + 4 * n as u64, w, attrs);
-        }
-        for n in 0..4u64 {
-            let _ = mem.write_bytes(SYSCFG_EXTICR1 + 4 * n, &0xffffu32.to_le_bytes(), attrs);
-        }
-        for (n, w) in was.iter().enumerate() {
-            let _ = mem.write_bytes(SYSCFG_EXTICR1 + 4 * n as u64, w, attrs);
-        }
-        let _ = mem.write_bytes(RCC_APB2ENR, &enr, attrs);
     }
 }
 

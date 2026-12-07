@@ -17,7 +17,7 @@
 #
 #   wltemu script scenarios/coldcard-mk3/sign-psbt.wlt --out /tmp/mk3-sign
 #
-# Needs rsemu#160, #162 (stop-gap in wltemu) and #165: README.md.
+# Needs rsemu 0.0.28 or later (#160, #162, #165): README.md.
 
 model   coldcard-mk3
 image   fw:4.2.0
