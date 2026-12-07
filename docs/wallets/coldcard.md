@@ -297,14 +297,14 @@ state on released 0.0.28 (2026-12-07) at the end:
      firewall (**rsemu#179**). The unit comes back on its PIN prompt with no
      seed, so restore, passphrase and signing stop at the same place.
 - **On released rsemu 0.0.28 (2026-12-07/08) the Mk4 scenarios pass** on
-  every published factory image (`scenarios/coldcard-mk4/`, README there),
-  `wltemu matrix --factory`, 37 of 42:
+  the seven factory images 5.4.5 to 5.6.3 (`scenarios/coldcard-mk4/`,
+  README there), `wltemu matrix --factory`, 44 of 49 (rerun 2026-12-08):
 
-  | release | onboarding | restore | passphrase | sign-psbt | usb (ckcc v3) | usb-v1 |
-  |---|---|---|---|---|---|---|
-  | 5.6.3 | pass | pass | pass | pass | pass | pass |
-  | 5.6.2 | pass | pass | pass | pass | pass | pass |
-  | 5.6.1, 5.6.0, 5.5.1, 5.5.0, 5.4.5 | pass | pass | pass | pass | `fram` "bad ncry version" | pass |
+  | release | onboarding | restore | passphrase | sign-psbt | usb (ckcc v3) | usb-v1 | usb-restore |
+  |---|---|---|---|---|---|---|---|
+  | 5.6.3 | pass | pass | pass | pass | pass | pass | pass |
+  | 5.6.2 | pass | pass | pass | pass | pass | pass | pass |
+  | 5.6.1, 5.6.0, 5.5.1, 5.5.0, 5.4.5 | pass | pass | pass | pass | `fram` "bad ncry version" | pass | pass |
 
   So the version 3 link arrived in 5.6.2 (older releases refuse it and
   speak version 1); the dice-roll entropy step of New Seed Words in 5.6.1;

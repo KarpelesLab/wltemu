@@ -32,22 +32,26 @@ once.
 
 **rsemu 0.0.28** (wltemu's `Cargo.toml`), 2026-12-07/08, stock factory
 images on the Mk4 board, `wltemu matrix --factory --versions
-5.6.3,5.6.2,5.6.1,5.6.0,5.5.1,5.5.0,5.4.5` (37 of 42 pass):
+5.6.3,5.6.2,5.6.1,5.6.0,5.5.1,5.5.0,5.4.5` (44 of 49 pass, rerun
+2026-12-08). `--versions all` lists 23 factory images; the 16 before 5.4.5
+have not been run:
 
-| release | onboarding | restore | passphrase | sign-psbt | usb (v3) | usb-v1 |
-|---|---|---|---|---|---|---|
-| 5.6.3 | pass | pass | pass | pass | pass | pass |
-| 5.6.2 | pass | pass | pass | pass | pass | pass |
-| 5.6.1 | pass | pass | pass | pass | refused: "bad ncry version" | pass |
-| 5.6.0 | pass | pass | pass | pass | refused | pass |
-| 5.5.1 | pass | pass | pass | pass | refused | pass |
-| 5.5.0 | pass | pass | pass | pass | refused | pass |
-| 5.4.5 | pass | pass | pass | pass | refused | pass |
+| release | onboarding | restore | passphrase | sign-psbt | usb (v3) | usb-v1 | usb-restore |
+|---|---|---|---|---|---|---|---|
+| 5.6.3 | pass | pass | pass | pass | pass | pass | pass |
+| 5.6.2 | pass | pass | pass | pass | pass | pass | pass |
+| 5.6.1 | pass | pass | pass | pass | refused: "bad ncry version" | pass | pass |
+| 5.6.0 | pass | pass | pass | pass | refused | pass | pass |
+| 5.5.1 | pass | pass | pass | pass | refused | pass | pass |
+| 5.5.0 | pass | pass | pass | pass | refused | pass | pass |
+| 5.4.5 | pass | pass | pass | pass | refused | pass | pass |
 
-`usb-restore.wlt` (version 1 link, same command, 2026-12-08) passes on
-5.6.3, 5.6.0, 5.5.1, 5.5.0 and 5.4.5. On 5.6.1 and 5.6.2 the unit takes the
-last password word, draws its busy bar and stalls: the frame stays the same
-for 240 s (docs/wallets/coldcard.md).
+`usb-restore.wlt` holds the backup password's keys 150 ms (`keytime`), as
+a person does: held 80 ms, 5.6.1 and 5.6.2 lost the last word's OK. The
+numpad wakes on an edge whose handler is a scheduled Python callback, and
+with the session's heap a garbage collection (about 44 ms, one every
+~50 ms while the key wait polls) can start its three-sample scan 30-45 ms
+into a press (docs/wallets/coldcard.md).
 
 So ckcc's version 3 link arrived in 5.6.2; older releases answer `ncry` 3
 with a `fram` "bad ncry version" and speak version 1 (`usb-v1.wlt`). The
