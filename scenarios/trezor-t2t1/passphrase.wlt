@@ -44,6 +44,13 @@ repeat  1                       # before 2.3: on the host
   trezor  expect "#77" within 30s
   trezor  send   "#78"
 end
+repeat  1                       # 2.1.5 and before ask it in other words
+  break if not screen ~ "Where to enter"
+  png     passphrase-where.png
+  touch   120 200               # Host
+  trezor  expect "#77" within 30s
+  trezor  send   "#78"
+end
 # Until the device shows the passphrase it was sent: CONTINUE on whatever
 # comes before it.
 repeat  4
