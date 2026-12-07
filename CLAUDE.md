@@ -20,6 +20,7 @@ source is not.
 | CatCard (`../coldcard/catcard`) | MIT, ours | readable; it is a firmware we run, not a source we copy from |
 | QEMU, Unicorn, any other emulator under a copyleft licence | GPL etc. | never read (rsemu's rule) |
 | Datasheets, reference manuals, application notes, SVD files, teardown photos, FCC filings | — | **the** sources. Cite them |
+| Published firmware *binaries* (release images, bootloaders) | the vendor's | **may be run, inspected and disassembled** (decided 2026-12-07): reading the machine code of a published image is black-box work, not reading source. Mark a fact learned that way "from the image's code" in the wallet's doc. Never commit the image or copied code from it |
 
 If something is missing from the hardware specs, write the question into the
 wallet's `docs/wallets/*.md` under *Open questions*. Do not go and look in
