@@ -14,7 +14,7 @@ and the scanner (`qr TEXT`), read off the LCD with `coldcard-q1.glyphs`.
 | `restore-qr.inc` | the QR key at the Empty Wallet menu ("Scan XPRV/Words/Codex32, or CANCEL"), "abandon ... about" held up to the scanner as text (`qr`), "Applying...", the first-seed story (USB, NFC, VirtDisk disabled), the main menu |
 | `identity.inc` | Advanced/Tools -> View Identity: "Master Key Fingerprint:" and the fingerprint, in `FP` |
 | `restore-qr.wlt` | the restore by scan; the fingerprint shown is 73C5DA0A, checked against the words (`btc fingerprint`) |
-| `passphrase.wlt` | on that wallet, TREZOR typed on the keyboard (SHIFT before each capital) in "Your BIP-39 Passphrase" and applied |
+| `passphrase.wlt` | on that wallet, TREZOR typed on the keyboard (SHIFT held, as the firmware reads it from the matrix with the letters) in "Your BIP-39 Passphrase" and applied: the story titled "[B4E3F5ED]" and the main menu headed by it, checked against the derivation |
 
 `checkpoint q1-blank` marks the end of the shipped, PIN-set unit and
 `checkpoint q1-abandon` the restored one.
@@ -22,7 +22,7 @@ and the scanner (`qr TEXT`), read off the LCD with `coldcard-q1.glyphs`.
 ## What runs, and on what
 
 rsemu 0.0.28, 2026-12-08, 1.5.3Q factory image: factory.inc and pin.inc
-pass, and `restore-qr.wlt` passes (the seed is saved, with wltemu's
+pass, and `restore-qr.wlt` and `passphrase.wlt` pass (the seed is saved, with wltemu's
 rsemu#190 STOP-GAP as on the Mk4; the Q also switches USB off after its
 first seed). The self-test cannot pass the GPU step yet: the
 C011 is on the board (rsemu#184), blank as from ST, and the firmware takes

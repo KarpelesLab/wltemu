@@ -490,9 +490,24 @@ the end:
   framed `S_CMD_03L0`, bare `SRDF0050` twice: qr.md §6-§7 exactly.
 - **A scan reaches the firmware.** `qr abandon abandon ... about` (the 12
   words as text) at that prompt is taken: "Applying...", and the status
-  bar shows **73C5DA0A**, the fingerprint of that seed. Saving it then
-  does not finish ("Applying..." stays, more than 20 s): the same seed
-  save that resets the Mk4 on master (the L4+ AES, rsemu#179) [?].
+  bar shows **73C5DA0A**, the fingerprint of that seed. On master the save
+  then never finished; on 0.0.28 it was the Mk4's USB interrupt storm
+  (rsemu#190, the Q also switches USB off after its first seed), and with
+  wltemu's STOP-GAP for it the seed is saved.
+- **On rsemu 0.0.28 (2026-12-08) the Q's scenarios run**
+  (`scenarios/coldcard-q1/`, read with a learned Q font, README there):
+  factory.inc (battery test, colours, the GPU step's failure, Ship W/O
+  Bag), pin.inc (the one-screen PIN entry, the anti-phishing words checked
+  on the confirm) and `restore-qr.wlt` pass on 1.5.3Q: the 12 words
+  scanned, "Applying...", "Welcome! Your COLDCARD has been configured for
+  best security" (USB, NFC, VirtDisk disabled), the main menu, and View
+  Identity shows 73C5DA0A, checked against the words. `passphrase.wlt`
+  passes too: TREZOR typed on the keyboard into "Your BIP-39 Passphrase"
+  (SHIFT is a matrix key the firmware reads with the letter, so it is held
+  while typing; pressed alone before a letter it does nothing), and the
+  story titled "[B4E3F5ED]" ("... adding passphrase to master seed
+  [73C5DA0A]"), checked against the derivation, then the main menu headed
+  by that fingerprint.
 - Not modelled: PWR_BTN and TURN_OFF, a battery that charges or drains,
   the second SD slot (SD_MUX), the backlight and the activity LEDs.
 - `tests/coldcard_q1.rs` builds and runs the board on a synthetic image in
