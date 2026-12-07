@@ -387,10 +387,10 @@ Two paths, chosen by the bootloader given (`WLTEMU_BOOTLOADER`, or
    checks and starts the firmware itself. The boardloader is not published,
    so sector 0 holds our stub, which leaves the state bootloaders 2.0.2–2.1.16
    were seen to need (`t2::boardloader_handoff`: clocks, FMC pins and NE1,
-   the panel awake, the FPU on) and enters the bootloader. Lower fidelity in
-   the boardloader only.
+   the panel awake, the FPU on, SysTick running) and enters the bootloader.
+   Lower fidelity in the boardloader only.
 2. **Direct boot** (no bootloader given): the stub enters the firmware with
-   `t2::HANDOFF`, which adds the RNG and SysTick. No signature check, no
+   `t2::HANDOFF`, the same table. No signature check, no
    bootloader screens, and 2.4+ do not survive it (below). `diag` names the
    path on every line.
 
@@ -411,7 +411,7 @@ does [?].
 | firmware | bootloader (manifest) | result |
 |---|---|---|
 | 2.0.5 | 2.1.0 (2.0.0 not published) | home screen |
-| 2.0.5 | 2.0.2, 2.0.3 | stays in the bootloader, black screen |
+| 2.0.5 | 2.0.2, 2.0.3 | stayed in the bootloader, black screen, until the stand-in left SysTick running (below); now the home screen, as 2.0.10 on 2.0.2 and 2.1.0 on 2.0.3 |
 | 2.1.8 | 2.1.0 | home screen |
 | 2.3.6, 2.4.3, 2.5.3, 2.6.4, 2.7.0 | 2.1.4 | home screen |
 | 2.8.10, 2.9.4 | 2.1.8 | home screen |
@@ -419,6 +419,21 @@ does [?].
 | 2.0.5 – 2.3.6 | direct | home screen |
 | 2.4 – 2.7 | direct | "drbg_initialized" fatal from the first SysTick tick |
 | 2.6 – 2.13 | direct | "Invalid bootloader header" (sector 5 is erased) |
+
+**Bootloaders 2.0.2 and 2.0.3: SysTick** (found 2026-12-08, rsemu 0.0.28).
+With the clock tree as the stand-in leaves it, a PC profile of 2.0.3 put
+all samples in two blocks (`0x0802afc0`, `0x0802b000`) touching no
+peripheral at all: from the image's code, a delay that reads a tick count
+in CCM RAM (`0x100009f4`) until it has moved on by the delay, and the one
+code that increments it is the handler in the vector table's SysTick slot.
+Neither 2.0.2 nor 2.0.3 holds a literal in `0xe000e010`–`0xe000e01f`, so
+neither programs SysTick: the boardloader must leave it running [?]
+(2.1.0 holds none either, but did not wait on the tick before starting
+the firmware), as the Safe 3 rev. A's bootloader 2.1.4 was found to need
+(`t2b1::handoff`). The stand-in now leaves it at 1 ms of the 168 MHz core
+(the last step, so no tick lands in the stub), and both bootloaders draw
+their screen, check the firmware and start it. Bootloaders that program
+SysTick themselves overwrite it.
 
 ### Board facts and how each was established
 
@@ -864,10 +879,9 @@ everything, above.
   they shipped with (1.2.x/1.3.x) are not published; 1.4.0 (carried by 1.6.1)
   is the oldest one available.
 - Model T: what its boardloader really hands over (the stand-in's table is
-  what bootloaders 2.0.2–2.1.16 were seen to need); why bootloaders 2.0.2 and
-  2.0.3 stay on a black screen (black-box so far: they sit in one loop
-  reading RCC, PWR and the flash registers, about 10 000 times a second,
-  with or without the stand-in's PLL, and with PWR's clock on); what a
+  what bootloaders 2.0.2–2.1.16 were seen to need; that it leaves SysTick
+  running, and at what rate, is inferred from bootloaders 2.0.2 and 2.0.3
+  waiting on a tick they never start, *Version matrix*); what a
   bootloader leaves in SysTick for direct boot of 2.4+; PD12 (TE), PC4
   (touch /INT) and PC5 against a schematic or teardown; the touch panel's
   mounting transform.

@@ -139,14 +139,16 @@ const RCC: u32 = 0x4002_3800;
 /// boot path with a bootloader. The boardloader is not published either, so
 /// our stub ([`direct`]) stands in for it. Black-box: with this, bootloaders
 /// 2.0.2 to 2.1.16 draw and start the firmware; 2.1.16 needs only the clock
-/// tree and NE1, the older ones also the panel awake and the FPU on. It is
-/// [`HANDOFF`] without SysTick, which a bootloader starts itself.
+/// tree and NE1, the older ones also the panel awake and the FPU on, and
+/// 2.0.2 and 2.0.3 SysTick running too: they wait on a tick count in CCM RAM
+/// (`0x100009f4`, which only their SysTick handler increments) and program
+/// no SysTick register (no `0xe000e01x` literal in either image), so without
+/// it they spin there for good on a black screen, as the Safe 3 rev. A's
+/// bootloader 2.1.4 does ([`super::t2b1`]). So the boardloader leaves SysTick
+/// running [?], and the stand-in is all of [`HANDOFF`]; later bootloaders
+/// program SysTick over it.
 pub fn boardloader_handoff() -> Vec<Step> {
-    HANDOFF
-        .iter()
-        .copied()
-        .filter(|s| !matches!(s, Step::Word(a, _) if (0xe000_e010..0xe000_e020).contains(a)))
-        .collect()
+    HANDOFF.to_vec()
 }
 
 /// Where a Model T bootloader goes (sector 5), and the most it may take.
