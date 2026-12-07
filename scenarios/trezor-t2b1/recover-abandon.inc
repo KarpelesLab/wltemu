@@ -22,11 +22,15 @@ trezor  expect Features initialized=false within 30s
 trezor  send   RecoveryDevice word_count=12 label=wltemu enforce_wordlist=true
 settle  500ms within 30s
 # "RECOVER WALLET" 1/2 (the terms), 2/2 (RECOVER WALLET), "Select the
-# number of words" (CONTINUE).
-repeat  3
+# number of words" (CONTINUE), until NUMBER OF WORDS. Pressed until the
+# title says so rather than three times: 2.6.x lets a press on 2/2 pass
+# unseen now and then.
+repeat  6
+  break if region 0 0 128 12 ~ "OF WORDS"
   press   right
   settle  500ms within 20s
 end
+expect  region 0 0 128 12 ~ "OF WORDS"
 # NUMBER OF WORDS: 12 is boxed first (in a face not learned); both buttons
 # select it.
 hold    left
@@ -35,8 +39,9 @@ run     200ms
 release left
 release right
 settle  500ms within 20s
-# "Enter your backup" 1/3, 2/3, 3/3 (CONTINUE).
-repeat  3
+# "Enter your backup" 1/3, 2/3, 3/3 (CONTINUE), until the first word.
+repeat  6
+  break if region 0 0 128 12 ~ "OF 12"
   press   right
   settle  500ms within 20s
 end
