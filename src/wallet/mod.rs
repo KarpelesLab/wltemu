@@ -247,6 +247,13 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn usb_ready(&self) -> bool {
         true
     }
+    /// The configuration descriptor set the host read when it enumerated
+    /// the device (USB 2.0 §9.4.3: the configuration, interface, class and
+    /// endpoint descriptors in order); empty before that, or on a board
+    /// whose host does not keep it.
+    fn usb_configuration(&self) -> alloc::vec::Vec<u8> {
+        alloc::vec::Vec::new()
+    }
     /// How many removable-media slots the board models (a microSD socket
     /// is one). Slots are numbered from 0 in the order the model's
     /// documentation lists them.
@@ -411,6 +418,9 @@ impl Wallet for Opened {
     }
     fn usb_ready(&self) -> bool {
         self.board.usb_ready()
+    }
+    fn usb_configuration(&self) -> alloc::vec::Vec<u8> {
+        self.board.usb_configuration()
     }
     fn card_slots(&self) -> usize {
         self.board.card_slots()

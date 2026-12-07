@@ -154,6 +154,18 @@ docs/automation.md), from BitBox's Apache-2.0 sources: the Python library
   `device_info`, `device_name` (confirmed on the device),
   `restore_from_mnemonic` (to the KDF), `set_password` (to the KDF).
 
+## USB interfaces and U2F
+
+Seen on 9.29.0 (`scenarios/bitbox02/usb-interfaces.wlt`, `usb interfaces`):
+the multi edition's configuration has two HID interfaces (`03/00/00`), the
+Bitcoin-only edition's one; the HWW protocol answers on interface #0 in
+both (the multi edition's info says `edition=0`). The second is U2F/FIDO
+(`src/usb/usb.c` builds it with `APP_U2F`, multi only). It is enumerated,
+not exercised: the host moves packets on one interface's endpoints, and a
+U2F exchange (`U2FHID_INIT` on #1, a register and an authenticate) is not
+written. Whose report descriptor says FIDO (usage page `0xF1D0`) is not
+read either (the host does not fetch HID report descriptors).
+
 ## The microSD card
 
 The socket is rsemu's SDHC0 (`samd51.sdhc`, an `sd.card` in slot `sdhc0`);
@@ -208,6 +220,7 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
   schematic; `create_backup` waits for the KDF.
 - The bootloader path: where a bootloader expects the signing header and
   the boot data it leaves the firmware.
+- U2F: speaking it on interface #1 (and reading the report descriptors).
 - What a factory leaves in the shared chunk's `auto_enter` and
   `upside_down` bytes (erased here, so a bootloader draws upside down).
 - The catalog lists the newest 100 releases of the repository and needs

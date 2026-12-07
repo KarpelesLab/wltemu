@@ -374,6 +374,12 @@ impl Board {
         )
     }
 
+    pub fn usb_configuration(&self) -> Vec<u8> {
+        self.usb
+            .as_ref()
+            .map_or_else(Vec::new, |u| u.configuration().to_vec())
+    }
+
     pub fn usb_ready(&self) -> bool {
         self.usb.as_ref().is_some_and(UsbHost::ready)
     }

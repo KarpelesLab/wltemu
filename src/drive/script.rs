@@ -171,6 +171,10 @@ pub enum Command {
     /// `usb line TEXT...`: TEXT, variables expanded, then CR LF (a text
     /// protocol's command line, Specter's).
     UsbLine(String),
+    /// `usb interfaces CLASS N`: the configuration the host enumerated
+    /// (`Wallet::usb_configuration`) has N interfaces of class CLASS (hex,
+    /// `03` HID); all of them are logged.
+    UsbInterfaces(u8, usize),
     /// `usb expect <hex>`: the next bytes the device sends start with this.
     UsbExpect(Vec<u8>, u64),
     /// `card ...`: the microSD card (slot 0), see [`CardOp`].
@@ -604,6 +608,26 @@ pub fn parse_duration(s: &str) -> Option<u64> {
     }
 }
 
+/// The interfaces of a configuration descriptor set: (bInterfaceNumber,
+/// class, subclass, protocol) of each interface descriptor (USB 2.0
+/// §9.6.5: type 4, the number at +2, the class triple at +5), alternate
+/// settings included.
+fn usb_interfaces(cfg: &[u8]) -> Vec<(u8, u8, u8, u8)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at + 2 <= cfg.len() {
+        let len = usize::from(cfg[at]);
+        if len < 2 {
+            break;
+        }
+        if cfg[at + 1] == 4 && len >= 9 && at + 9 <= cfg.len() {
+            out.push((cfg[at + 2], cfg[at + 5], cfg[at + 6], cfg[at + 7]));
+        }
+        at += len;
+    }
+    out
+}
+
 fn hex_bytes(s: &str) -> Option<Vec<u8>> {
     let s: String = s
         .chars()
@@ -946,13 +970,17 @@ fn command(w: &[String]) -> Result<Command, String> {
                 Command::UsbSend(hex_bytes(&hex.join("")).ok_or("usb send wants hex bytes")?)
             }
             [_, s, rest @ ..] if s == "line" => Command::UsbLine(rest.join(" ")),
+            [_, s, class, n] if s == "interfaces" => Command::UsbInterfaces(
+                u8::from_str_radix(class, 16).map_err(|_| "usb interfaces CLASS(hex) N")?,
+                n.parse().map_err(|_| "usb interfaces CLASS(hex) N")?,
+            ),
             [_, s, hex, rest @ ..] if s == "expect" => Command::UsbExpect(
                 hex_bytes(hex).ok_or("usb expect wants hex bytes")?,
                 within(rest)?.unwrap_or(super::ms(1000)),
             ),
             _ => {
                 return Err(
-                    "usb send <hex> | usb line <text> | usb expect <hex> [within <time>]".into(),
+                    "usb send <hex> | usb line <text> | usb expect <hex> [within <time>] | usb interfaces CLASS N".into(),
                 );
             }
         },
@@ -2256,6 +2284,26 @@ fn step(
         Command::UsbSend(b) => {
             d.wallet_mut().usb_send(b);
             Ok(())
+        }
+        Command::UsbInterfaces(class, n) => {
+            let cfg = d.wallet().usb_configuration();
+            let ifaces = usb_interfaces(&cfg);
+            let shown: Vec<String> = ifaces
+                .iter()
+                .map(|(num, c, sub, proto)| format!("#{num} {c:02x}/{sub:02x}/{proto:02x}"))
+                .collect();
+            let l = format!("usb interfaces: {}", shown.join(", "));
+            host.log(&l);
+            log.push(l);
+            let got = ifaces.iter().filter(|i| i.1 == *class).count();
+            if got == *n {
+                Ok(())
+            } else {
+                Err(DriveError::Failed {
+                    what: format!("usb interfaces {class:02x} {n}"),
+                    seen: format!("{got}: {}", shown.join(", ")),
+                })
+            }
         }
         Command::UsbLine(text) => {
             let mut b = st.expand(text).into_bytes();

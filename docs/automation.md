@@ -440,6 +440,7 @@ png     after-pin.png
 | `power usb off\|on` | pull or plug external power on a board that can run from its battery (`Wallet::external_power`; the Coldcard Q's NOT_BATTERY): the USB data link stays. The server's `externalPower` call (`{on: false}`) and wasm's `wltemu_external_power(on)` do the same |
 | `nfc tap [TEXT]` | a phone taps the NFC antenna (`Wallet::nfc_tap`: field on, Inventory, a read of the tag's first 256 bytes, field off, at one virtual instant; Coldcard Mk4/Mk5/Q); with TEXT, what it read must contain it ("NFC is working"). The bytes read go to the log |
 | `usb send <hex>`, `usb expect <hex> [within <time>]` | raw USB payloads via `Wallet::usb_send/usb_take` |
+| `usb interfaces CLASS N` | the configuration the host enumerated (`Wallet::usb_configuration`, the descriptor set as read) has N interfaces of class CLASS (hex: `03` HID); every interface is logged (`#0 03/00/00, #1 03/00/00`). Boards whose host keeps it: BitBox02 |
 | `usb line <text>` | a text protocol's command line: TEXT (variables expanded) and CR LF (Specter's `fingerprint`, `xpub m/84h/0h/0h`) |
 | `capture NAME usb [within <time>]` | the next line of text the device sends on USB, trimmed, skipping empty lines and `ACK` (default limit 10 s) |
 | `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |

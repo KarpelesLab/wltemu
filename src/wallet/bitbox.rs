@@ -379,6 +379,10 @@ impl Wallet for BitBox02 {
         self.board.usb_ready()
     }
 
+    fn usb_configuration(&self) -> Vec<u8> {
+        self.board.usb_configuration()
+    }
+
     /// One: the microSD socket on SDHC0, its detect switch on PA01.
     fn card_slots(&self) -> usize {
         self.board.card_slots()

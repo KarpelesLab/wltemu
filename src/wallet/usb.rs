@@ -129,6 +129,12 @@ impl UsbHost {
         self.phase == Phase::Ready
     }
 
+    /// The configuration descriptor set, once read.
+    #[cfg_attr(not(feature = "bitbox"), allow(dead_code))]
+    pub(crate) fn configuration(&self) -> &[u8] {
+        &self.config
+    }
+
     pub(crate) fn describe(&self) -> String {
         match self.phase {
             Phase::Detached => String::from(" usb=detached"),
