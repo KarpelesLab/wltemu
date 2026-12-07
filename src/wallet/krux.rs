@@ -155,7 +155,8 @@ impl Krux {
         // and loads Kboot from address 0, and Kboot starts MaixPy.
         options.realize.media.insert("flash", flash);
         // The ROM's `firmware` slot (an application loaded directly) bound
-        // empty: "empty, the flash is read" (rsemu's `k210.boot`).
+        // empty: "empty, the flash is read" (rsemu's `k210.boot`). Left unbound
+        // the build fails (rsemu#191).
         options.realize.media.insert("firmware", Vec::new());
         capture::install(&mut options).map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
