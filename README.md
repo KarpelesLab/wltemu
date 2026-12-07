@@ -12,6 +12,8 @@ compared across versions, and driven by scripts.
 - **Coldcard**: Mk3, Mk4, Mk5, Q, with stock firmware and [CatCard](../coldcard/catcard)
 - **Trezor**: Model One, Model T, Safe 3, Safe 5, Safe 7
 - **OneKey**: Classic, Classic 1S, Touch, Pro
+- **Ledger**: Nano S, on images the user loads: wltemu provides no Ledger
+  or ST image ([`docs/wallets/ledger.md`](docs/wallets/ledger.md))
 
 It runs natively (`wltemu` CLI, a local web UI served by `wltemu serve`) and in
 the browser at <https://rsemu.github.io/wltemu/>.

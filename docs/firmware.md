@@ -213,6 +213,11 @@ and no variant (both pinned at first download). Earlier releases have no
 and fetches the same, with the same digests (`web/src/firmware`,
 `keepkeyBootFiles`).
 
+## Ledger
+
+None. wltemu lists, fetches and caches no Ledger or ST image; the Nano S
+board runs the images its user loads (docs/wallets/ledger.md).
+
 ## CatCard
 
 `TibaneLabs/catcard` releases: `catcard-{mk3,mk4-mk5,q1}[-bitcoin][-games]-<version>.dfu`,

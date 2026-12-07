@@ -69,7 +69,8 @@ each needs from rsemu is filed there; the rest is board glue here.
 
 Deferred: Keystone 3 (MH1903S [?], DS28S60 under NDA [?], MAX32520), Passport
 Prime (SAMA5D2 [?]), Bitkey, Cypherock X1, Portal, Frostsnap. Out of scope:
-closed firmware (Ledger, Tangem, Ellipal). Open: the BitBox02 OLED
+closed firmware (Tangem, Ellipal). The Ledger Nano S board is in,
+on images the user loads: wltemu provides none (docs/wallets/ledger.md). Open: the BitBox02 OLED
 controller, the Passport Batch 2 display, the Jade v1 PMIC and camera.
 
 ## 3. Architecture
