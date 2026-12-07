@@ -219,8 +219,9 @@ pub enum Command {
     /// `expect host [@name] output ~ "text"` (`!~` negated).
     HostOutput(String, String, bool),
     /// `repeat <n>`: run the block up to `end` n times (`break if` leaves
-    /// it early).
-    Repeat(u32),
+    /// it early). The count is a number, or a variable (`$D`) holding one,
+    /// read when the loop starts.
+    Repeat(String),
     /// `settle <time> [within <time>]`: run until the screen has not changed
     /// for that long (an animation is over).
     Settle(u64, u64),
@@ -1187,7 +1188,14 @@ fn command(w: &[String]) -> Result<Command, String> {
                 }
             }
         }
-        "repeat" => Command::Repeat(one("count")?.parse().map_err(|_| "repeat wants a count")?),
+        "repeat" => {
+            let n = one("count")?;
+            let var = n.strip_prefix('$').is_some_and(valid_name);
+            if !var && n.parse::<u32>().is_err() {
+                return Err("repeat wants a count (a number or a $variable)".into());
+            }
+            Command::Repeat(n)
+        }
         "end" if w.len() == 1 => Command::End,
         "break" => match w.get(1).map(String::as_str) {
             Some("if") => Command::BreakIf(cond(&w[2..])?),
@@ -4416,10 +4424,21 @@ pub fn run_observed(
         let mut next = pc + 1;
         match &st.command {
             Command::Repeat(n) => {
-                if *n == 0 {
+                let n = match state.expand(n).parse::<u32>() {
+                    Ok(n) => n,
+                    Err(_) => {
+                        let got = state.expand(n);
+                        r = r.and(Err(DriveError::Failed {
+                            what: format!("repeat {n}: a count"),
+                            seen: format!("{got:?}"),
+                        }));
+                        0
+                    }
+                };
+                if n == 0 {
                     next = block_end(&s.steps, pc) + 1;
                 } else {
-                    loops.push((pc, *n, *n));
+                    loops.push((pc, n, n));
                     state.pass = Some(1);
                 }
             }
@@ -4793,6 +4812,45 @@ mod tests {
         assert!(f.error.as_ref().unwrap().contains("aba[]"), "{f:?}");
         assert!(parse("char C abc x\n").is_ok());
         assert!(parse("char C abc\n").is_err());
+    }
+
+    #[test]
+    fn repeat_takes_its_count_from_a_variable_when_it_starts() {
+        // Digit D of 312 gives D passes of the inner loop; $N there is the
+        // inner pass, and the outer one again after it.
+        let s = parse(
+            "env ROLLS 312\n\
+             env OUT \"\"\n\
+             repeat 3\n\
+             \x20 char D $ROLLS $N\n\
+             \x20 repeat $D\n\
+             \x20   env OUT \"$OUT$N\"\n\
+             \x20 end\n\
+             \x20 env OUT \"$OUT/$N \"\n\
+             end\n\
+             env Z 0\n\
+             repeat $Z\n\
+             \x20 env OUT never\n\
+             end\n\
+             fail $OUT\n",
+        )
+        .unwrap();
+        let mut d = Driver::new(Box::new(Fake::new()));
+        let mut host = MemoryHost::default();
+        let o = run(&s, &mut d, &mut host);
+        let f = o.failure().unwrap();
+        assert!(
+            f.error.as_ref().unwrap().contains("123/1 1/2 12/3"),
+            "{f:?}"
+        );
+
+        let s = parse("env D x\nrepeat $D\nend\n").unwrap();
+        let o = run(&s, &mut d, &mut host);
+        let f = o.failure().unwrap();
+        assert_eq!(f.line, 2);
+        assert!(f.error.as_ref().unwrap().contains("a count"), "{f:?}");
+        assert!(parse("repeat D\nend\n").is_err());
+        assert!(parse("repeat $1\nend\n").is_err());
     }
 
     /// A wallet with a card slot that "signs" a PSBT: two seconds after a
