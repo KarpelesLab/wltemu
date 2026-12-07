@@ -283,8 +283,9 @@ On 2.13.1 (2026-12-06, rsemu 0.0.26, `seed 1`):
 | `sign-btc.wlt` | **pass** | 84.6 s | "RECIPIENT #1" (the address), "AMOUNT #1: 0.0009 BTC", "SUMMARY: Total amount 0.00091 BTC, Including fee 0.00001 BTC" read; HOLD TO CONFIRM; the session answered every `TxRequest`; the input verifies against the spent output (Bitcoin Core's script rules, BIP-143), the outputs match |
 
 Across releases (`wltemu matrix --versions all --jobs 4`, every scenario
-on each release with its own bootloader; rsemu 0.0.28, 2026-12-07, all 50
-releases in the manifest, the prefix cache on):
+on each release with its own bootloader; rsemu 0.0.28, all 50 releases in
+the manifest, the prefix cache on; last run in full 2026-12-08, after the
+boardloader stand-in started leaving SysTick running):
 
 | firmware | bootloader | onboarding | restore | passphrase | sign-message | sign-btc |
 |---|---|---|---|---|---|---|
@@ -296,10 +297,12 @@ releases in the manifest, the prefix cache on):
 | 2.0.10, 2.1.0 | 2.0.2, 2.0.3 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.0.5 – 2.0.9, 2.8.1 | 2.0.0, 2.1.6: not published (404) | not runnable | | | | |
 
-205 of the 205 runs on the 41 runnable releases pass (3932 s of wall time
-for the first pass of all 250, then the re-runs below); with 2.0.10, 2.1.0
-and 2.1.1 since (below), 44 releases and 220 runs. Before passing,
-some needed the scenarios or the font, not the emulation:
+**220 of the 220 runs on the 44 runnable releases pass** in one run of
+all 250 (2026-12-08, 2997 s of wall time on a shared host, `--jobs 4`;
+the 30 others are the six releases whose bootloader is not published):
+the SysTick change moved nothing. The first full run (2026-12-07, before
+2.0.10, 2.1.0 and 2.1.1 ran) passed 205 of 205 on 41 releases. Before
+passing, some needed the scenarios or the font, not the emulation:
 
 - **2.1.4, 2.1.5** (never run before): the backup is "Recovery seed", four
   words a page over three pages with Hold To Confirm on the third, and the
