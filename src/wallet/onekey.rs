@@ -395,10 +395,41 @@ const TOUCH: Board = Board {
 /// on the device. Each item, and how it was found, is in
 /// docs/wallets/onekey.md (*Boardloader stand-in*); the values only the
 /// boardloader knows (the SDRAM's geometry, the panel's timings) are ours
-/// [?]. Not done: the clock tree (the core stays on the 64 MHz HSI, and the
-/// firmware derives its clocks from what it reads in RCC), and the panel's
-/// own set-up over DSI (the bootloaders do that).
+/// [?], and so is the core's rate.
 const H7_BOARDLOADER: &[direct::Step] = &[
+    // The clock tree, first. Neither bootloader programs PLL1, and both time
+    // their short delays with DWT_CYCCNT, counting SystemCoreClock /
+    // 100 000 000 cycles a unit (from the image's code: the Touch
+    // bootloader's routine at 0x0803CA80): on the 64 MHz HSI that is zero,
+    // every delay vanishes, and the Touch's bit-banged single wire is too
+    // fast for its ATECC. So the boardloader leaves the core on PLL1, at
+    // 400 MHz here [?] (the H747's VOS1 rating; the real rate is not known):
+    // the LDO supply [?] (PWR_CR3.LDOEN, wait CSR1.ACTVOSRDY), VOS1
+    // (D3CR.VOS, wait VOSRDY), the 25 MHz HSE (CR.HSEON, wait HSERDY),
+    // PLL1 from it (M 5, N 160, P 2, Q 4, R 2; 4-8 MHz input range), two
+    // flash wait states (ACR), AXI/AHB /2, every APB /2, then SYSCLK on PLL1
+    // (CFGR.SW, wait SWS). RM0399 §7.4, §8.5, §9.
+    direct::Step::Word(0x5802_480C, 1 << 1),
+    direct::Step::Wait(0x5802_4804, 1 << 13),
+    direct::Step::Word(0x5802_4818, 0b11 << 14),
+    direct::Step::Wait(0x5802_4818, 1 << 13),
+    direct::Step::Word(0x5802_4400, 1 | (1 << 16)),
+    direct::Step::Wait(0x5802_4400, 1 << 17),
+    direct::Step::Word(0x5802_4428, 0x0202_0000 | (5 << 4) | 2),
+    direct::Step::Word(0x5802_442C, 0x01FF_0000 | (0b10 << 2)),
+    direct::Step::Word(0x5802_4430, 159 | (1 << 9) | (3 << 16) | (1 << 24)),
+    direct::Step::Word(0x5802_4400, 1 | (1 << 16) | (1 << 24)),
+    direct::Step::Wait(0x5802_4400, 1 << 25),
+    direct::Step::Word(0x5200_2000, 0x22),
+    direct::Step::Word(0x5802_4418, 0x48),
+    direct::Step::Word(0x5802_441C, 0x440),
+    direct::Step::Word(0x5802_4420, 0x40),
+    direct::Step::Word(0x5802_4410, 0b011),
+    direct::Step::Wait(0x5802_4410, 0b011 << 3),
+    // The FPU (CPACR CP10, CP11 full access): with SYSCLK on PLL1 the Touch
+    // bootloader works its clock out in floating point and takes a NOCP
+    // UsageFault without it; it never enables the FPU itself.
+    direct::Step::Word(0xE000_ED88, 0xF << 20),
     // The RNG, its clock and the block (RM0433 §8.7.41 RCC_AHB2ENR.RNGEN,
     // §34.7.1 RNG_CR.RNGEN): both stages read it without enabling it.
     direct::Step::Word(0x5802_44DC, 1 << 6),
@@ -443,7 +474,7 @@ const H7_BOARDLOADER: &[direct::Step] = &[
     // bootloader stops it and starts it again (DSI_CR.EN 1, 0, 1), so it
     // finds it running; the Touch bootloader never touches it and still
     // shows a picture. The regulator (WRPCR.REGEN, then WISR.RRS), the
-    // D-PHY PLL (NDIV 125, IDF 2, ODF 1: 500 Mbit/s a lane off 8 MHz [?])
+    // D-PHY PLL (NDIV 125, IDF 2, ODF 1 [?]; rsemu stores, not runs, them)
     // and its lock (WISR.PLLLS), the PHY's clock and data-lane enables
     // (PCTLR.CKE, DEN), two lanes (PCONFR.NL) [?], then the host and its
     // wrapper on (DSI_CR.EN, DSI_WCR.DSIEN).
@@ -469,8 +500,8 @@ const H7_BOARDLOADER: &[direct::Step] = &[
     direct::Step::Word(0x5802_44E8, 1 << 21),
     // SysTick, last: the Touch bootloader's millisecond delay counts SysTick
     // interrupts and it never programs SysTick (without this it waits for
-    // ever in its first delay). 1 ms of the 64 MHz core clock.
-    direct::Step::Word(0xE000_E014, 63_999),
+    // ever in its first delay). 1 ms of the 400 MHz core clock.
+    direct::Step::Word(0xE000_E014, 399_999),
     direct::Step::Word(0xE000_E018, 0),
     direct::Step::Word(0xE000_E010, 0b111),
 ];

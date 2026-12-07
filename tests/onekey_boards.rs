@@ -278,8 +278,8 @@ fn a_stock_pro_bootloader_reaches_its_update_mode() {
     };
     let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
     let mut w = OneKey::open_with_bootloader("onekey-pro", &app, &boot).unwrap();
-    // The screen comes up 5.6 s in.
-    w.run_for(7_000_000_000).unwrap();
+    // The screen comes up 2 s in.
+    w.run_for(3_000_000_000).unwrap();
     assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
     assert_eq!(w.cpu().with_sys(|s| s.cfsr), 0, "no fault");
     assert_eq!(w.peek32(0x5000_0004), Some(1), "DSI_CR.EN");
@@ -293,8 +293,8 @@ fn a_stock_pro_bootloader_reaches_its_update_mode() {
 /// application's tail in the QUADSPI NOR, records its first boot in the
 /// flash sector past the image and draws its colour bars (red, green and
 /// blue thirds); a tap on its CST3xx moves it to a checkerboard, a factory
-/// touch test, whose red squares it waits to be tapped. Then it wakes its
-/// ATECC on PD13 and fails to read its configuration (open:
+/// touch test, whose red squares it waits to be tapped. Then it provisions
+/// its ATECC on PD13 and stops when locking slot 0 fails (open:
 /// docs/wallets/onekey.md, *Touch*).
 #[test]
 fn a_stock_touch_bootloader_runs_its_touch_test() {

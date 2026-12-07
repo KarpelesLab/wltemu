@@ -21,7 +21,7 @@ code* below; no source).
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
 | Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo, walks the SE handshake (state, version, two `F5` reads), then asks the BLE co-processor for its version, which the model answers; the answer reaches the application's receive ring by DMA | a character of each answer is lost to an overrun (**rsemu#189**: the F4 USART's receive DMA is served once per scheduler round, so a burst from the link overruns), so the application asks six times, 1 s apart, and then draws "Power off..." |
 | Pro | **bootloader reaches its UI** | the published **bootloader 2.8.4** on the *boardloader stand-in* (below), on rsemu's **`stm32h747`**, with 4.21.0's tail as `data/fw_p2.bin` on the FAT-formatted eMMC: it restarts the DSI host, configures its GT911, mounts the eMMC, asks its four SEs for their state and draws its **"Update Mode"** screen ("SE 1st 2nd 3rd 4th in boot, please install se firmware", "SafeOS 4.21.0") | its SEs are rsemu's `tmc.thd89` stand-ins, which answer only `GET DATA`, with "in boot" (`00`). Told `55` (wltemu's THD89 model), it goes on to `00 F5 00 05 01 01` and refuses a 64-byte answer ("se 0x10 receive buffer too small"): the Pro's SE protocol (an ECDH session with each SE's key pinned in the MCU's OTP) is not modelled, so neither the application nor a scenario runs |
-| Touch | **bootloader reaches its UI** | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A) and runs a **factory touch test** (a 6 x 10 checkerboard whose 30 red squares it waits to be tapped) | after the test it wakes its **ATECC** on PD13 (bit-banged single wire; the part wakes) but sends no transmit flag: it listens ~21.5 ms, wakes it again twice, and stops on "FATAL ERROR: atca_read_config_zone… get config" (*Touch*, below; cause open) |
+| Touch | **bootloader reaches its UI** | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A) and runs a **factory touch test** (a 6 x 10 checkerboard whose 30 red squares it waits to be tapped), then reads its **ATECC** on PD13 (bit-banged single wire) and starts provisioning it: writes and locks its configuration | it stops on "FATAL ERROR: atca_lock_data_slot(SLOT_PRIMARY_PRIVATE_KEY) / lock slot0": the part's configuration is locked, its data zone not, slot 0 still blank (*Touch*, below; whether the model or the order of the bootloader's commands is at odds is open) |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
 classic.3.12.0…, classic-boot.2.0.0…)`, 16 s; 128 x 64, two pixel rows per
@@ -215,6 +215,8 @@ is something a published stage was seen to use without setting it up:
 
 | what | why (observed) | value |
 |---|---|---|
+| clock tree | neither bootloader programs PLL1, and both time their short delays with `DWT_CYCCNT`, SystemCoreClock / 100 000 000 cycles a unit (*from the image's code*: the Touch bootloader's routine at 0x0803CA80): on the 64 MHz HSI every such delay is zero, and the Touch's bit-banged single wire was too fast for its ATECC to wake and read | the LDO supply [?] (`PWR_CR3.LDOEN`, wait `ACTVOSRDY`), VOS1, the 25 MHz HSE, PLL1 (M 5, N 160, P 2: **400 MHz** [?]), two flash wait states, AXI/AHB and every APB /2, SYSCLK on PLL1 (RM0399 §7.4, §8.5, §9) |
+| FPU | on PLL1 the Touch bootloader works its clock out in floating point, and it never enables the FPU: a NOCP UsageFault without it | `CPACR` CP10 and CP11 full access |
 | RNG clock and block | both stages read `RNG_DR` without enabling it and spin | `RCC_AHB2ENR.RNGEN`, `RNG_CR.RNGEN` |
 | FMC SDRAM on SDNE1 | both bootloaders draw into 0xD0000000 and never touch the FMC | `FMCEN`; 9 column / 13 row bits, 16-bit, 4 banks, CAS 3 = 32 MiB [?]; RM0433 §22.9.3's sequence |
 | DMA2D clock | the Touch bootloader programs DMA2D (its colour bars are a DMA2D fill) without enabling it | `RCC_AHB3ENR.DMA2DEN` |
@@ -222,13 +224,11 @@ is something a published stage was seen to use without setting it up:
 | DSI host | the Pro bootloader stops it and starts it again (`DSI_CR.EN` 1, 0, 1) and never sets up its regulator or PLL; the Touch bootloader never touches it and still shows a picture | `RCC_APB3ENR.DSIEN`; `WRPCR.REGEN`, wait `WISR.RRS`; the D-PHY PLL (NDIV 125, IDF 2, ODF 1) [?], wait `WISR.PLLLS`; `PCTLR` CKE + DEN, two lanes [?]; `DSI_CR.EN`, `DSI_WCR.DSIEN` (RM0399 §34) |
 | panel on | neither bootloader sends the panel anything (a few `DSI` writes, no `GHCR`), and a panel left asleep shows nothing (the Pro's screen stayed black) | DCS `SLPOUT` (11h) and `DISPON` (29h) as short writes through `DSI_GHCR`, each after `GPSR.CMDFE` |
 | I2C1 clock | the Touch bootloader programs I2C1 and addresses its touch controller without enabling it | `RCC_APB1LENR.I2C1EN` |
-| SysTick | the Touch bootloader's delay waits on a millisecond counter in RAM (*from the image's code*: the routine at 0x0802CFFC re-reads the word at 0x20000FD8 until it has moved on by the delay) that advances only once SysTick runs, and it never programs SysTick: without this it waits for ever in its first delay; with SysTick running it goes on | 1 kHz from the core clock, interrupt on; last in the table |
+| SysTick | the Touch bootloader's delay waits on a millisecond counter in RAM (*from the image's code*: the routine at 0x0802CFFC re-reads the word at 0x20000FD8 until it has moved on by the delay) that advances only once SysTick runs, and it never programs SysTick: without this it waits for ever in its first delay; with SysTick running it goes on | 1 kHz from the 400 MHz core clock, interrupt on; last in the table |
 
-Not done, deliberately: the clock tree (the core stays on the 64 MHz HSI;
-the firmware reads RCC and derives its clocks from what it finds, so its
-timing is right for that clock), and anything the bootloaders do
-themselves. The SDRAM geometry, the panel timings, the DSI PLL and lane
-count are ours [?]; which controller the glass has is open (rsemu's
+Not done, deliberately: anything the bootloaders do themselves. The core's
+rate (400 MHz) and supply, the SDRAM geometry, the panel timings, the DSI
+PLL and lane count are ours [?]; which controller the glass has is open (rsemu's
 `stm32h747` fits an OTM8009A). A real boardloader also checks and installs
 the bootloader; the stand-in does neither.
 
@@ -268,7 +268,7 @@ QUADSPI NOR is fitted [?]. Over a blank eMMC the bootloader stops on
 **Pro bootloader 2.8.4**, on the stand-in, on `stm32h747` (2026-12-07):
 it stops and restarts the DSI host, reads and writes its GT911's
 configuration (I2C1, 0x5D), identifies the eMMC and mounts its FAT volume,
-asks its four SEs (I2C4, 0x10-0x13) for their state, and at 5.6 s draws
+asks its four SEs (I2C4, 0x10-0x13) for their state, and at 2.0 s draws
 its "Update Mode" screen: "SE 1st 2nd 3rd 4th in boot / please install se
 firmware", "SafeOS 4.21.0", and a "..." menu, with no fault. The SEs are
 rsemu's `tmc.thd89` stand-ins, which answer `GET DATA` with `00` (boot
@@ -295,16 +295,23 @@ on the stand-in, on `stm32h747`, with application 4.12.0 (2026-12-07):
 4. on a tap, draws a **6 x 10 checkerboard** of 80-pixel squares, red
    where row + column is even: a factory touch test. Each red square
    tapped goes; when all 30 are, it goes on;
-5. wakes its **secure element on PD13**: a ~100 µs low pulse (the ATECC
-   wake, tWLO >= 60 µs) with the pin push-pull, then the pin an input with
-   its pull-up. rsemu's ATECC now reads a bit-banged single wire
-   (rsemu#180) and the part does wake; but no transmit flag follows: the
-   bootloader listens ~21.5 ms, wakes it again (twice), and stops on
-   "FATAL ERROR: atca_read_config_zone((uint8_t *)&atca_configuration) /
-   get config / embed/trezorhal/atca/atca_api.c:126". Why it sends nothing
-   after the wake is open: a step the boardloader leaves (a timer, the
-   clock tree: the core is on the 64 MHz HSI) [?], or the wake answer it
-   listens for. To look at next.
+5. wakes its **secure element on PD13** (an ~100 µs low pulse, the ATECC
+   wake, then the single-wire tokens, bit-banged: rsemu#180's GPIO face of
+   the ATECC decodes them), reads its configuration zone and, the part
+   being blank, **provisions it**: writes the configuration and locks it
+   (`LockConfig` = 00; slot 0 `SlotConfig` 0x008F, `KeyConfig` 0x01B3: a
+   lockable P-256 private key). Then it stops on "FATAL ERROR:
+   atca_lock_data_slot(SLOT_PRIMARY_PRIVATE_KEY) / lock slot0 /
+   embed/trezorhal/atca/atca_api.c:202": the data zone is unlocked
+   (`LockValue` 55) and slot 0 still all `FF`. Whether the model refuses a
+   lock the part would take, or the bootloader's commands before it go
+   wrong here, is open: the next thing to look at, with a log of the
+   commands it sends.
+
+   With the core on the 64 MHz HSI (the stand-in before 2026-12-07) its
+   delays were zero (*Boardloader stand-in*): the part woke, but no command
+   followed, and the bootloader stopped on "atca_read_config_zone … get
+   config".
 
 The earlier Touch bootloaders do the same with their own releases' images
 up to the touch controller (2.5.1 with 4.9.1, 2.4.8 with 4.3.0, 2.3.6 with
@@ -528,8 +535,10 @@ the boardloader stand-in.
   ECDH session with keys pinned in OTP; its board-identity voltage (2000 mV
   here, in the band the bootloader needs); whether it has a QUADSPI NOR;
   the eMMC's size and factory layout.
-- Why the Touch bootloader sends its ATECC nothing after waking it; what
-  its factory touch test's pass records.
+- Why slot 0's lock fails in the Touch bootloader's provisioning of its
+  ATECC, and how a factory-provisioned part is configured (a device out of
+  the box would not provision it); what its factory touch test's pass
+  records; the Touch's real core clock.
 - The exact MCU part numbers (H747 vs H757); the H7 boards' displays and
   touch controllers (the Touch's: CST3xx-class at 0x1A [?]); the QUADSPI
   NOR's make and size; the Touch's secure element (ATECC608-class on a
