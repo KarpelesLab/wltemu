@@ -12,7 +12,9 @@ this page says what was used.
 | `bitbox02` | rsemu's `bitbox02` machine (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted reaches its UI and is driven on its sliders: the orientation screen, "See the BitBoxApp", pairing (the code shown and confirmed), a device name, `RestoreFromMnemonic` with the 12 words typed on the device and the password typed twice | the password stretch: the secure chip's `KDF` is not modelled ([rsemu#194](https://github.com/KarpelesLab/rsemu/issues/194)), so setting a password, restoring or creating a seed ends in "Error SecureChip(210)" |
 | `bitbox02-nova` | none yet (the BitBox02 board runs it, with the wrong secure chip and screen) | — | OPTIGA Trust M wiring, the SSD1312 glass, DA14531 BLE protocol model |
 
-Verified: `scenarios/bitbox02/pair.wlt` (passes), `restore.wlt` (draft, to
+Verified: `scenarios/bitbox02/pair.wlt` (passes), `bootloader.wlt` and
+`bootloader-refuses.wlt` (pass: the published bootloader 1.0.1 verifies
+and starts firmware 4.1.0, and refuses 9.29.0), `restore.wlt` (draft, to
 the KDF), `sdcard.wlt` (draft: the microSD card detected and mounted, a
 host-written backup listed and restored as far as the KDF); `tests/bitbox.rs` (a synthetic application; with
 `WLTEMU_BITBOX02_BIN` the published image reaches the lit orientation
@@ -65,11 +67,38 @@ bootloader region.
   (`0x60..`). Without it the firmware finds the unit not set up. The keys are
   fixed and public, minted by the emulator for every unit alike; an emulated
   BitBox02 is not a wallet.
-- **With a bootloader** (`bootloader` argument / `WLTEMU_BOOTLOADER`): the
-  bootloader at `0x0`, the application at `0x10000`, the factory chunks as
-  above. The signing header is not placed: where the bootloader expects it
-  is open, and the published bootloaders (1.0.0, 1.0.1) predate the
-  firmware's.
+- **With a bootloader** (`bootloader` argument / `WLTEMU_BOOTLOADER`, the
+  scenario's `bootloader` header): the bootloader at `0x0`, the
+  application at `0x10000`, the factory chunks as above, and the signed
+  header in the bootloader's **boot data**: the 8 KiB chunk at `0xf8000`
+  (`FLASH_BOOTDATA_START` in `src/flags.h`, the same in 1.0.1), laid out as
+  `boot_data_t` (`src/memory/memory_shared.h`; inside
+  `src/bootloader/bootloader.c` in 1.0.1, the same fields): hardware
+  version (2 bytes), `is_initialized` (`55 55`), then the header's 584
+  bytes after its 4-byte magic, which are exactly the signing keys'
+  version, the three signing keys (P-256, 64 bytes each), the root keys'
+  three signatures over them, the firmware version and the signing keys'
+  three signatures over the firmware (4 + 192 + 192 + 4 + 192), then
+  `show_firmware_hash` (0). That is what the bootloader's USB upgrade
+  (`OP_WRITE_SIG_DATA`) leaves. An unsigned image leaves the boot data
+  erased, and the bootloader waits for an upgrade.
+
+  **Seen working** (`scenarios/bitbox02/bootloader.wlt`): the published
+  bootloader 1.0.1 (Bitcoin-only, 2019-09-11) verifies the published
+  firmware-btc 4.1.0 (2019-09-25) on rsemu's PUKCC (ECDSA P-256) and SHA
+  engines, two of three signatures at each level, and starts it (VTOR
+  `0x10000`, the firmware's "Tap this side" in under 2 s). One flipped bit
+  in the application keeps it in its own upgrade mode ("BitBox02 / Bitcoin
+  only edition / BOOTLOADER", USB `03eb:2403`), as does firmware 9.29.0
+  (`bootloader-refuses.wlt`): 9.29's bootloader hashes a sighash version
+  and the product id with the firmware (`_firmware_hash`), 1.0.1 the
+  version and the firmware alone, so newer images need a newer bootloader,
+  and none after 1.0.1 is published as a binary. The 9.29 sources' own
+  bootloader (`src/bootloader/`, with a `stage0`) is not built here.
+
+  The bootloader draws upside down: the shared chunk's `upside_down` byte
+  is erased (`0xFF`, which it takes for "upside down"); what a factory
+  leaves there is open.
 
 ## The sliders
 
@@ -179,6 +208,11 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
   schematic; `create_backup` waits for the KDF.
 - The bootloader path: where a bootloader expects the signing header and
   the boot data it leaves the firmware.
+- What a factory leaves in the shared chunk's `auto_enter` and
+  `upside_down` bytes (erased here, so a bootloader draws upside down).
+- The catalog lists the newest 100 releases of the repository and needs
+  GitHub's asset digests, which 2019 assets lack: firmware before ~9.x and
+  the bootloaders are fetched by hand (`scenarios/bitbox02/README.md`).
 - The keys a factory writes are fixed for every emulated unit (rsemu's
   board carries them in its ATECC configuration); minting them per machine
   seed would need the ATECC's slots set from the board too.

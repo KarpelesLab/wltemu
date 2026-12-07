@@ -23,7 +23,10 @@
 //! # Boot
 //!
 //! With a bootloader (`bootloader_*.bin`, published for 1.0.0 and 1.0.1), it
-//! goes at `0x0` and runs. Without one, **direct boot (lower fidelity)**: the
+//! goes at `0x0` and runs, and a `.signed.bin`'s header goes into its boot
+//! data ([`bootdata`]), where its own USB upgrade would have put it: it
+//! verifies the signatures and starts the application, as a device does
+//! (bootloader 1.0.1 and firmware 4.1.0 seen so). Without one, **direct boot (lower fidelity)**: the
 //! application's own vector table is copied to `0x0`, so the core starts in
 //! the application with every handler where the application put it. What
 //! the bootloader would have done first (verify the signatures, set up the
@@ -189,6 +192,45 @@ fn app_vectors(bytes: &[u8]) -> bool {
         && (APP_BASE as u32..FLASH_SIZE as u32).contains(&(reset & !1))
 }
 
+/// The signing header of a `.signed.bin`, if `bytes` is one.
+pub fn signing_header(bytes: &[u8]) -> Option<&[u8]> {
+    match bytes.get(SIGNED_HEADER..) {
+        Some(app) if !app_vectors(bytes) && app_vectors(app) => Some(&bytes[..SIGNED_HEADER]),
+        _ => None,
+    }
+}
+
+/// The bootloader's boot data: an 8 KiB chunk at `0xf8000` (BitBox02
+/// firmware `src/flags.h` `FLASH_BOOTDATA_START`, the same in bootloader
+/// 1.0.1's), `boot_data_t` in `src/memory/memory_shared.h` (in
+/// `src/bootloader/bootloader.c` for 1.0.1, the same layout): the
+/// hardware version (2 bytes), `is_initialized` (`0x55 0x55`), the
+/// signing keys' version, the three signing keys, the root keys'
+/// signatures over them, the firmware version, the signing keys'
+/// signatures over the firmware, `show_firmware_hash`.
+///
+/// A `.signed.bin`'s 588-byte header is a 4-byte magic (the product) and
+/// then those fields from the signing keys' version to the firmware's
+/// signatures, byte for byte (black-box: 4 + 4 + 3 x 64 + 3 x 64 + 4 + 3 x
+/// 64 = 588; the bootloader's USB upgrade copies them so,
+/// `OP_WRITE_SIG_DATA`).
+pub mod bootdata {
+    /// Where the chunk is.
+    pub const START: usize = 0xf8000;
+    /// Its length.
+    pub const LEN: usize = 0x2000;
+
+    /// The chunk as a bootloader leaves it with `header`'s keys and
+    /// signatures.
+    pub fn write(flash: &mut [u8], header: &[u8]) {
+        let chunk = &mut flash[START..START + LEN];
+        chunk.fill(0);
+        chunk[2] = 0x55;
+        chunk[3] = 0x55;
+        chunk[4..4 + header.len() - 4].copy_from_slice(&header[4..]);
+    }
+}
+
 /// The application in `bytes`: the whole file if it starts with a vector
 /// table, or what follows the signing header of a `.signed.bin`.
 pub fn application(bytes: &[u8]) -> Result<&[u8]> {
@@ -216,7 +258,19 @@ pub fn flash_image(bytes: &[u8], bootloader: Option<&[u8]>) -> Result<(Vec<u8>, 
             if bl.len() > APP_BASE {
                 return Err(Error::BadImage("the bootloader is larger than 64 KiB"));
             }
+            if bl.len() > factory::SHARED {
+                return Err(Error::BadImage(
+                    "the bootloader runs into the shared chunk at 0xe000",
+                ));
+            }
             flash[..bl.len()].copy_from_slice(bl);
+            // What the bootloader leaves after it has written a signed
+            // image over USB: the header's signing keys and signatures in
+            // its boot data. An unsigned image leaves the boot data erased,
+            // and the bootloader waits for an upgrade.
+            if let Some(header) = signing_header(bytes) {
+                bootdata::write(&mut flash, header);
+            }
             Boot::Bootloader
         }
         _ => {
@@ -379,6 +433,28 @@ mod tests {
         assert_eq!(&a[APP_BASE..APP_BASE + 8], &plain[..8]);
         // Direct boot: the application's table at 0.
         assert_eq!(&a[..8], &plain[..8]);
+    }
+
+    #[test]
+    fn a_bootloader_finds_the_headers_signatures_in_its_boot_data() {
+        let mut signed = vec![0u8; SIGNED_HEADER];
+        signed[..4].copy_from_slice(&[0x11, 0x23, 0x3b, 0x0b]);
+        signed[4] = 7; // signing keys' version
+        signed[SIGNED_HEADER - 1] = 0xAB; // the last signature's last byte
+        signed.extend_from_slice(&app());
+        let (f, how) = flash_image(&signed, Some(&[0x20u8; 0x100])).unwrap();
+        assert_eq!(how, Boot::Bootloader);
+        let b = &f[bootdata::START..];
+        assert_eq!(&b[..5], &[0, 0, 0x55, 0x55, 7]);
+        assert_eq!(b[SIGNED_HEADER - 1], 0xAB);
+        assert_eq!(b[SIGNED_HEADER], 0, "show_firmware_hash off");
+        // Unsigned: the boot data stays erased.
+        let (f, _) = flash_image(&app(), Some(&[0x20u8; 0x100])).unwrap();
+        assert!(
+            f[bootdata::START..bootdata::START + bootdata::LEN]
+                .iter()
+                .all(|&x| x == 0xFF)
+        );
     }
 
     #[test]

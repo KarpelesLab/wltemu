@@ -16,12 +16,28 @@ protobuf requests over the encrypted channel. No BitBoxApp, no Python.
 | `pair.wlt` | first start (the orientation screen, a tap on the lower slider), the unencrypted device info, a session reset, the Noise handshake, the pairing code confirmed on the upper slider, a device name set over the channel and confirmed on the device | the device info before and after (`name=Emu`), the outcomes of each request |
 | `restore.wlt` (draft) | as `pair.wlt` to the pairing, then `RestoreFromMnemonic`: "12 words" chosen, "abandon x11 about" typed on the device's trinary keyboard (each word confirmed, the last from the 128 that complete the checksum and confirmed twice), the device password typed twice and each confirmed with both sliders held | **stops** at the secure chip's `KDF`, which rsemu's ATECC608 does not model ([rsemu#194](https://github.com/KarpelesLab/rsemu/issues/194)): the device shows "Error SecureChip(210)" and answers a generic error, which is checked; the fingerprint and xpub checks against outscript wait for the fix |
 | `sdcard.wlt` (draft) | as `pair.wlt` to the pairing, then the microSD card: the socket empty, a blank card pushed in and detected, the device's (empty) backup list; a backup of "abandon x11 about" written onto the card as the device writes one (`bitbox backup-put`), listed by the device with its id, time and name (the device checks the copy's checksum and that its directory is the seed's id), then `RestoreBackup`: "Restore backup?", "Name: Emu backup", the password typed twice | the device's answers (`check_sdcard`, `list_backups` with the id the host derived); **stops** at the same `KDF` as `restore.wlt` ("Could not restore backup / SecureChip(210)", a generic error) |
+| `bootloader.wlt` | a real boot: the published bootloader 1.0.1 (Bitcoin-only) verifies the published firmware-btc 4.1.0 (its signing keys against the root keys, the firmware against the signing keys) and starts it | the firmware's own screens ("Tap this side", then "See the BitBox App"), by hash |
+| `bootloader-refuses.wlt` | bootloader 1.0.1 with firmware 9.29.0: the signatures do not verify under it, so it stays in its upgrade mode | the bootloader's screen, by hash |
+
+The bootloader scenarios need two 2019 files the catalog cannot list (its
+GitHub listing is the newest 100 releases, and GitHub gives no digest for
+assets that old). Fetch them into the gitignored `fw/` and check them:
+
+```sh
+mkdir -p fw/bitbox02 && cd fw/bitbox02
+gh release download firmware-btc-only/v4.1.0 -R BitBoxSwiss/bitbox02-firmware -p 'firmware-btc.v4.1.0.signed.bin'
+gh release download bootloader/v1.0.1 -R BitBoxSwiss/bitbox02-firmware
+shasum -a 256 *
+# 8ffb1a055d10e9ade4940ef7c22d5f9513d4bee9f751eb953f1f24f6ae53807c  bootloader_1.0.1_btconly.bin
+# 6c32bff2f86953896f7257f86d962d44928a6bac89e3f6589fd2fbeac2c17bad  firmware-btc.v4.1.0.signed.bin
+```
 
 ```sh
 cd scenarios/bitbox02
 wltemu script pair.wlt --out /tmp/bitbox-pair          # ~10 s virtual, ~20 s
 wltemu script restore.wlt --out /tmp/bitbox-restore    # ~165 s virtual, ~7 min
 wltemu script sdcard.wlt --out /tmp/bitbox-sdcard      # ~62 s virtual, ~100 s
+wltemu script bootloader.wlt --out /tmp/bitbox-boot     # ~2 s virtual, ~9 s
 ```
 
 No glyph font: the device's screens are checked through the host protocol
