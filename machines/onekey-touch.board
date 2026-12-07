@@ -8,7 +8,9 @@
   # reading seven bytes: that part's report), on the wires the machine file
   # gives its touch controller; no THD89s on I2C4. The DSI host and its
   # panel, DMA2D, the LTDC and the SDRAM (32 MiB on SDNE1 [?], initialised by
-  # the boardloader stand-in) are the machine's. Observed so far, black-box:
+  # the boardloader stand-in) are the machine's, and so is the eMMC on
+  # SDMMC1, which src/wallet/onekey.rs fills with a FAT volume as for the
+  # Pro (the bootloader mounts one). Observed so far, black-box:
   # the images use GPIOK (so a 176-pin or larger package [?]); the
   # bootloader drives UART4 (PA0/PA1, AF8) and TIM1 CH1 as a PWM (the
   # backlight [?]) (docs/wallets/onekey.md).

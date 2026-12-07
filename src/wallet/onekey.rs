@@ -385,7 +385,11 @@ const TOUCH: Board = Board {
     entropy: &[Some("rng"), None, None],
     // Which of the two OTG controllers reaches the connector is open [?].
     usb_bus: "usb1",
-    emmc: 0,
+    // The Touch has an eMMC too: its bootloader runs an "EMMC test" in the
+    // factory and, on a normal start, mounts its FAT volume and stops on
+    // "emmc_fs_mount(true, false)" over a blank one (docs/wallets/onekey.md,
+    // *Touch*). The Pro's size and format [?]; the tail stays in the NOR.
+    emmc: 16 << 20,
     touch: Some(TouchCtl::Cst3xx),
 };
 

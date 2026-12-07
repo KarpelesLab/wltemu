@@ -294,8 +294,8 @@ fn a_stock_pro_bootloader_reaches_its_update_mode() {
 /// flash sector past the image and draws its colour bars (red, green and
 /// blue thirds); a tap on its CST3xx moves it to a checkerboard, a factory
 /// touch test, whose red squares it waits to be tapped. Then it provisions
-/// its ATECC on PD13 and stops when locking slot 0 fails (open:
-/// docs/wallets/onekey.md, *Touch*).
+/// its ATECC on PD13 and stops when rsemu's model refuses its lock of slot
+/// 0 (rsemu#195; docs/wallets/onekey.md, *Touch*).
 #[test]
 fn a_stock_touch_bootloader_runs_its_touch_test() {
     let (Some(app), Some(boot)) = (
