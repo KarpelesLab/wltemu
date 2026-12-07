@@ -139,18 +139,6 @@ const CLASSIC1S: Board = Board {
             replace: "  object usart2 \"st.usart\" {\n    clock   = uartclk / 160\n    link    = \"ble\"\n",
             why: "USART2 runs to the co-processor (onekey.ble), not a host port",
         },
-        // STOP-GAP (rsemu#153): the bootloader bounds its wait for `ADDR` to
-        // ~1000 `SR1` reads. On the part (core 120 MHz, APB1 30 MHz, 100 kHz
-        // bus, an APB read costing at least 8 core cycles) that outlasts the
-        // address phase; here the core runs at 168 MHz whatever RCC says and
-        // an APB read costs one cycle, so it does not, and the SE is never
-        // reached. Clocking I2C1 at twice the machine's APB1 rate restores
-        // the margin. Remove when rsemu#153 is fixed.
-        Edit {
-            find: "  object i2c1 \"st.i2c\" {\n    clock = hse * 21 / 4",
-            replace: "  object i2c1 \"st.i2c\" {\n    clock = hse * 21 / 2",
-            why: "rsemu#153 stop-gap: the bootloader's bounded ADDR poll",
-        },
         Edit {
             find: "  object lcd \"sitronix.st77xx\" {\n    variant   = \"st7789v\"\n    interface = lcd-interface\n    dcx-bit   = lcd-dcx-bit\n    width     = 240\n    height    = 240\n  }\n  map fmcbus 0 size 64M = mirror(lcd.i8080)   # NE1\n",
             replace: "  # (no TFT on the FMC: the Classic 1S has an OLED, see the board file)\n",
@@ -403,9 +391,6 @@ pub struct OneKey {
     labels: &'static [&'static str],
     /// The host end of the board's USB connector.
     usb: UsbHost,
-    /// The SysTick reload this board last scaled (rsemu#163 stop-gap,
-    /// [`OneKey::systick_ref`]).
-    systick_scaled: Option<u32>,
 }
 
 impl core::fmt::Debug for OneKey {
@@ -611,7 +596,6 @@ impl OneKey {
             bles,
             ports,
             labels,
-            systick_scaled: None,
             usb: UsbHost::new(bus),
         };
         ok.refresh();
@@ -712,11 +696,6 @@ impl OneKey {
     /// Restore what [`OneKey::save_state`] wrote.
     pub fn load_state(&mut self, bytes: &[u8]) -> Result<()> {
         self.machine.load(bytes).map_err(rs)?;
-        // A checkpoint is taken between slices, after the stop-gap scaled
-        // whatever reload was live.
-        self.systick_scaled = self.cpu.with_sys(|s| {
-            (s.syst_csr & (SYST_ENABLE | SYST_CLKSOURCE) == SYST_ENABLE).then_some(s.syst_rvr)
-        });
         self.seen = u64::MAX;
         self.refresh();
         Ok(())
@@ -788,13 +767,12 @@ impl Wallet for OneKey {
             if now >= end {
                 break Ok(());
             }
-            let next = (now / SYSTICK_CHECK_NS + 1) * SYSTICK_CHECK_NS;
+            let next = (now / USB_SLICE_NS + 1) * USB_SLICE_NS;
             let to = next.min(end);
             if let Err(e) = self.machine.run_for(GlobalTime::from_nanos(to - now)) {
                 break Err(rs(e));
             }
             if self.machine.now().as_nanos() >= next {
-                self.systick_ref();
                 self.usb.frame();
             }
         };
@@ -864,27 +842,17 @@ impl Wallet for OneKey {
     }
 
     /// The machine (the secure elements and the co-processor are machine
-    /// devices and save with it), the USB host and the rsemu#163 stop-gap's
-    /// scaled reload (`wallet::state`). The bring-up logs
+    /// devices and save with it) and the USB host (`wallet::state`). The bring-up logs
     /// ([`OneKey::se_log`], [`OneKey::ble_log`]) and the free USARTs' host
     /// buffers are not state.
     fn save_board(&self) -> Result<Vec<u8>> {
-        crate::wallet::state::board_section("onekey/2", &self.machine, |w| {
-            self.usb.save(w)?;
-            w.bool(self.systick_scaled.is_some());
-            w.u32(self.systick_scaled.unwrap_or(0));
-            Ok(())
-        })
+        crate::wallet::state::board_section("onekey/3", &self.machine, |w| self.usb.save(w))
     }
 
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
-        let (usb, scaled) = (&mut self.usb, &mut self.systick_scaled);
-        crate::wallet::state::load_board_section("onekey/2", bytes, &mut self.machine, |r| {
-            usb.load(r)?;
-            let some = r.bool()?;
-            let v = r.u32()?;
-            *scaled = some.then_some(v);
-            Ok(())
+        let usb = &mut self.usb;
+        crate::wallet::state::load_board_section("onekey/3", bytes, &mut self.machine, |r| {
+            usb.load(r)
         })?;
         self.seen = u64::MAX;
         self.refresh();
@@ -892,41 +860,8 @@ impl Wallet for OneKey {
     }
 }
 
-/// `SYST_CSR.ENABLE` and `SYST_CSR.CLKSOURCE` (ARMv7-M ARM B3.3.3).
-const SYST_ENABLE: u32 = 1 << 0;
-const SYST_CLKSOURCE: u32 = 1 << 2;
-/// How often (virtual time) the SysTick stop-gap looks at the reload.
-const SYSTICK_CHECK_NS: u64 = FRAME_NS;
-/// The STM32's SysTick reference: HCLK / 8 (RM0033 §5.2, RM0090 §6.2,
-/// RM0433 §8.5.6).
-const SYSTICK_REF_DIV: u32 = 8;
-
-impl OneKey {
-    /// STOP-GAP (rsemu#163, fixed after 0.0.27, not released): rsemu's
-    /// SysTick counts the core clock whatever `CLKSOURCE` says, so a reload
-    /// programmed for the STM32's HCLK/8 reference (CLKSOURCE = 0, as every
-    /// OneKey firmware seen does: `RVR` = 14999 for 1 ms at 120 MHz) runs 8x
-    /// fast. Every timer of the firmware then does too: the Classic's
-    /// long-press timer swallows an `up`/`down` press before it is
-    /// released. While the reference is selected, the reload the firmware
-    /// wrote is scaled by 8 (checked every millisecond of virtual time,
-    /// again after the firmware reprograms it). A read of `SYST_RVR` sees
-    /// the scaled value, and `SYST_CVR` counts the 8x range. Remove with
-    /// rsemu's `systick-ref-div` once released.
-    fn systick_ref(&mut self) {
-        let scaled = self.systick_scaled;
-        self.systick_scaled = self.cpu.with_sys(|s| {
-            if s.syst_csr & (SYST_ENABLE | SYST_CLKSOURCE) != SYST_ENABLE {
-                return None;
-            }
-            if scaled != Some(s.syst_rvr) {
-                let v = (s.syst_rvr & 0x00FF_FFFF) + 1;
-                s.syst_rvr = (v * SYSTICK_REF_DIV - 1).min(0x00FF_FFFF);
-            }
-            Some(s.syst_rvr)
-        });
-    }
-}
+/// How often (virtual time) the USB host is serviced between run slices.
+const USB_SLICE_NS: u64 = FRAME_NS;
 
 /// The bootloader an application image carries to install over the one in
 /// flash: a vector table for code linked at 0x08000000 (initial SP in SRAM,

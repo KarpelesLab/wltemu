@@ -186,11 +186,3 @@
   object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
   wire card.cd -> gpiod.in3 { pull = "up" }
 
-  # -- STOP-GAP (rsemu#158): the option bytes where RM0432's memory map
-  # (Figures 2 and 3) puts them, 0x1FFF7800 and 0x1FFFF800. rsemu's
-  # stm32l4s5 maps them only at 0x1FF00000/0x1FF01000 (RM0432 Table 7), so
-  # these read as a bus fault, and the bootloader hashes 0x28 bytes at each
-  # into its world digest on every boot (coldcard-emu BOOT-SEQUENCE.md §6).
-  # Aliased to the same option-byte arrays until the MCU file maps them.
-  map mem 0x1fff7800 size 0x28 = eflash.options
-  map mem 0x1ffff800 size 0x28 = eflash.options2

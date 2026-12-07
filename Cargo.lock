@@ -159,9 +159,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "rsemu"
-version = "0.0.27"
+version = "0.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f13063d6a0ba7484690ab21c2e80893c7722cbfb23875f7d8c5edb464fc041d"
+checksum = "83b85b876d38d31acadb0bb7536c344bba73a6a74f071068b3013edaffbf7365"
 dependencies = [
  "purecrypto",
 ]

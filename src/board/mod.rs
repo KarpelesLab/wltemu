@@ -68,13 +68,23 @@ pub fn compose(mcu_source: &str, board: &str, fragment: &str) -> Result<String> 
         .rfind('}')
         .filter(|&c| c > open)
         .ok_or(Error::BadImage("MCU machine block is not closed"))?;
-    let mcu_name = mcu_source[start..open]
+    let header = &mcu_source[start..open];
+    let mcu_name = header
         .split('"')
         .nth(1)
         .ok_or(Error::BadImage("MCU machine block has no name"))?;
+    // What follows the name before the body, such as `extends "k210-soc"`
+    // (rsemu 0.0.28's K210 boards extend a shared base): kept.
+    let extends = header
+        .splitn(3, '"')
+        .nth(2)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("{t} "))
+        .unwrap_or_default();
     Ok(format!(
         "# {board}: rsemu's `{mcu_name}` with the board wiring from wltemu (src/board).\n\
-         {head}machine \"{board}\" {body}\n\
+         {head}machine \"{board}\" {extends}{body}\n\
          # ---- board: {board} -------------------------------------------------\n\
          {fragment}\n\
          }}\n",

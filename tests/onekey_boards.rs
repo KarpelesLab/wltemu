@@ -87,9 +87,10 @@ fn classic_direct_boots_its_application() {
     assert_eq!(w.peek32(0x4002_3834).map(|v| v & (1 << 6)), Some(1 << 6));
 }
 
-/// The rsemu#163 stop-gap: a SysTick reload programmed for the HCLK/8
-/// reference (CLKSOURCE = 0) is scaled to the core clock it counts here; one
-/// programmed for the core clock is left alone.
+/// A SysTick reload the firmware programs is left as written, for the HCLK/8
+/// reference (CLKSOURCE = 0) as for the core clock: since rsemu 0.0.28 the
+/// machine applies the reference divider itself (rsemu#163), and the board
+/// no longer rescales it.
 #[test]
 fn a_systick_on_the_reference_clock_counts_milliseconds() {
     // ldr r0, =0xE000E010; ldr r1, =14999; str r1, [r0, #4] (RVR);
@@ -102,7 +103,7 @@ fn a_systick_on_the_reference_clock_counts_milliseconds() {
         p.extend_from_slice(&14_999u32.to_le_bytes());
         p
     };
-    for (csr, rvr) in [(0x01, 119_999), (0x05, 14_999)] {
+    for (csr, rvr) in [(0x01, 14_999), (0x05, 14_999)] {
         let mut code = vectors(0x2002_0000, 0x0801_0600, 16);
         code.resize(0x200, 0);
         code.extend_from_slice(&program(csr));
@@ -110,7 +111,7 @@ fn a_systick_on_the_reference_clock_counts_milliseconds() {
         let mut w = OneKey::open("onekey-classic", &img).expect("board builds");
         w.run_for(3_000_000).expect("runs");
         assert_eq!(w.cpu().with_sys(|s| s.syst_rvr), rvr, "CSR = {csr:#x}");
-        // It stays put: scaled once, not again.
+        // It stays put.
         w.run_for(3_000_000).expect("runs");
         assert_eq!(w.cpu().with_sys(|s| s.syst_rvr), rvr, "CSR = {csr:#x}");
     }
