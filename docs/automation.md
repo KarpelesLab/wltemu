@@ -495,7 +495,7 @@ png     after-pin.png
 | `press-match TEXT KEY region X Y W H [KEY region X Y W H ...]` | press the key of the region whose text (spaces ignored) is TEXT (a quiz on a keypad: Coldcard's "Word N is?") |
 | `nest-pick WORD [DOWN OK] [region X Y W H]` | pick WORD in a nested word menu (Coldcard's Seed Word Nest Menu): sorted entries, a prefix ending in `-` opens the next level, the selection a lit bar. The bar is found by its rows and the lines around it read band by band; the selection moves down (key `8`) while the entry below sorts at or before WORD, then OK (`ok`). The region leaves out a line the panel cuts off |
 | `capture NAME trezor <field>[:base64]` | a field of the last message `trezor expect` took (`address`, `node.depth`, `path[2]`) |
-| `ckcc start [v1\|v2\|clear]` | a native ckcc host session on a Coldcard's USB (below): the encrypted link first (`ncry`, version 1 unless named), or none with `clear` |
+| `ckcc start [v1\|v2\|v3\|clear]` | a native ckcc host session on a Coldcard's USB (below): the encrypted link first (`ncry`, version 1 unless named; v3 is the authenticated link of firmware after the Mk3's), or none with `clear` |
 | `ckcc send OPCODE [hex:BYTES \| TEXT]` | one request as is (`vers`, `blkc`, `ping hex:0102`); its reply is the next outcome |
 | `ckcc expect NAME [name=value ...] [within <time>]` | the next outcome is NAME (a reply code: `okay`, `asci`, `biny`, `int1`, `mypb`, `smrx`, `strx`, `refu`, `err_`, `fram`; or a helper's: `xpub`, `addr`, `msg`, `psbt`, `tx`, `mitm`), with those field values (default limit 60 s) |
 | `ckcc xpub PATH`, `ckcc addr PATH FORMAT` | `xpub`; `show` (the address on the screen too). FORMAT `p2pkh`, `p2wpkh`, `p2sh-p2wpkh`, `p2tr` or a number. Outcomes `xpub` {xpub}, `addr` {address} |

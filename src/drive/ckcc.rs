@@ -19,9 +19,15 @@
 //!   its master fingerprint and master xpub. Both take SHA-256 of the shared
 //!   point's X‖Y as an AES-256-CTR key, one keystream each way, both from a
 //!   zero counter and running on across messages. Versions 1 and 2 (2 binds
-//!   the link: every later request must be encrypted, §2.3). Version 3's
-//!   authenticated link (§2.4-§2.6) is not spoken yet: stock Mk3 firmware
-//!   predates it.
+//!   the link: every later request must be encrypted, §2.3).
+//! * **Version 3** (§2.4-§2.6), firmware after the Mk3's: the link is bound
+//!   as in version 2, and four keys come from the session key by HKDF over
+//!   HMAC-SHA256 (salt: SHA-256 of the label `ccncry3`, the version and both
+//!   public keys; info: the label): one AES-256-CTR key and one HMAC key
+//!   each way. Every message carries a 16-byte HMAC-SHA256 tag over its
+//!   direction (`C2D\0`, `D2C\0`), its sequence number in that direction and
+//!   its ciphertext's length and bytes (encrypt-then-MAC); a reply whose tag
+//!   does not check is refused.
 //! * **`mitm`** (§2.8): the device signs the session key with its master
 //!   key; [`Session`] checks the signature against the xpub `mypb` gave.
 //!
@@ -47,7 +53,7 @@ use core::fmt;
 
 use purecrypto::cipher::{Aes256, Ctr};
 use purecrypto::ec::secp256k1::{AffinePoint, ProjectivePoint, Scalar};
-use purecrypto::hash::sha256;
+use purecrypto::hash::{HmacSha256, sha256};
 
 use super::Attachment;
 use super::proto::{Fields, Value, hex};
@@ -231,8 +237,8 @@ fn req(op: &[u8; 4], args: &[&[u8]]) -> Vec<u8> {
 /// What a scenario asks the session to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
-    /// `ncry` with this link version (1 or 2): set up the encrypted link
-    /// (§2.1). Ends in `mypb`.
+    /// `ncry` with this link version (1, 2 or 3): set up the encrypted link
+    /// (§2.1, §2.4). Ends in `mypb`.
     Encrypt(u32),
     /// One request as is (opcode and arguments): ends in its reply.
     Raw(Vec<u8>),
@@ -319,9 +325,82 @@ pub type Outcome = Logged;
 
 /// The encrypted link's state.
 struct Link {
+    /// The session key (§2.2), which `mitm` signs.
     key: [u8; 32],
     enc: Ctr<Aes256>,
     dec: Ctr<Aes256>,
+    /// Version 3's message authentication.
+    auth: Option<Auth>,
+}
+
+/// Version 3's per-direction HMAC keys and sequence numbers (§2.4, §2.6).
+struct Auth {
+    /// Host to device: the key and the next message's number.
+    h2d_mac: [u8; 32],
+    tx_seq: u32,
+    /// Device to host.
+    d2h_mac: [u8; 32],
+    rx_seq: u32,
+}
+
+/// Version 3's label (§2.4 table: `USB_V3_KDF_LABEL`).
+const V3_LABEL: &[u8] = b"ccncry3";
+/// The bytes of a version 3 tag (`USB_V3_TAG_LEN`).
+pub const V3_TAG: usize = 16;
+
+/// A version 3 tag (§2.6): the first 16 bytes of HMAC-SHA256 under `key`
+/// of the direction, the sequence number and the ciphertext's length (both
+/// 32-bit little-endian), then the ciphertext.
+pub fn v3_tag(key: &[u8; 32], direction: &[u8; 4], seq: u32, ct: &[u8]) -> [u8; V3_TAG] {
+    let mac = HmacSha256::new(key)
+        .chain(direction)
+        .chain(&seq.to_le_bytes())
+        .chain(&(ct.len() as u32).to_le_bytes())
+        .chain(ct)
+        .finalize();
+    let mut tag = [0u8; V3_TAG];
+    tag.copy_from_slice(&mac.as_ref()[..V3_TAG]);
+    tag
+}
+
+/// HKDF-Expand over HMAC-SHA256 (RFC 5869 §2.3): `T(i) = HMAC(prk, T(i-1)
+/// || info || i)` from `i = 1`, concatenated and cut to `len` bytes (at most
+/// 255 blocks).
+pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> Vec<u8> {
+    let mut okm = Vec::with_capacity(len + 32);
+    let mut prev: Vec<u8> = Vec::new();
+    let mut i = 1u8;
+    while okm.len() < len {
+        let block = HmacSha256::new(prk)
+            .chain(&prev)
+            .chain(info)
+            .chain(&[i])
+            .finalize();
+        prev = block.as_ref().to_vec();
+        okm.extend_from_slice(&prev);
+        i = i.wrapping_add(1);
+    }
+    okm.truncate(len);
+    okm
+}
+
+/// Version 3's four keys (§2.5), in the order h2d_enc, h2d_mac, d2h_enc,
+/// d2h_mac: HKDF-Extract with the transcript hash as salt and the session
+/// key as input, then HKDF-Expand (RFC 5869) to 128 bytes with the label as
+/// info.
+pub fn v3_keys(session: &[u8; 32], host_pk: &[u8], dev_pk: &[u8]) -> [[u8; 32]; 4] {
+    let mut t = V3_LABEL.to_vec();
+    t.extend_from_slice(&3u32.to_le_bytes());
+    t.extend_from_slice(host_pk);
+    t.extend_from_slice(dev_pk);
+    let transcript = sha256(&t);
+    let prk = HmacSha256::mac(&transcript, session);
+    let okm = hkdf_expand(prk.as_ref(), V3_LABEL, 128);
+    let mut keys = [[0u8; 32]; 4];
+    for (k, chunk) in keys.iter_mut().zip(okm.chunks(32)) {
+        k.copy_from_slice(chunk);
+    }
+    keys
 }
 
 impl fmt::Debug for Link {
@@ -331,12 +410,61 @@ impl fmt::Debug for Link {
 }
 
 impl Link {
+    /// Versions 1 and 2: one key, a keystream each way from a zero counter.
     fn new(key: [u8; 32]) -> Link {
         Link {
             key,
             enc: Ctr::new(Aes256::new(&key), &[0; 16]),
             dec: Ctr::new(Aes256::new(&key), &[0; 16]),
+            auth: None,
         }
+    }
+
+    /// Version 3: a key and a MAC key each way.
+    fn v3(key: [u8; 32], host_pk: &[u8], dev_pk: &[u8]) -> Link {
+        let [h2d_enc, h2d_mac, d2h_enc, d2h_mac] = v3_keys(&key, host_pk, dev_pk);
+        Link {
+            key,
+            enc: Ctr::new(Aes256::new(&h2d_enc), &[0; 16]),
+            dec: Ctr::new(Aes256::new(&d2h_enc), &[0; 16]),
+            auth: Some(Auth {
+                h2d_mac,
+                tx_seq: 0,
+                d2h_mac,
+                rx_seq: 0,
+            }),
+        }
+    }
+
+    /// Encrypt a request in place, and tag it under version 3.
+    fn seal(&mut self, msg: &mut Vec<u8>) {
+        self.enc.apply_keystream(msg);
+        if let Some(a) = self.auth.as_mut() {
+            let tag = v3_tag(&a.h2d_mac, b"C2D\0", a.tx_seq, msg);
+            a.tx_seq = a.tx_seq.wrapping_add(1);
+            msg.extend_from_slice(&tag);
+        }
+    }
+
+    /// Check a reply's version 3 tag and take it off, then decrypt.
+    fn open(&mut self, msg: &mut Vec<u8>) -> Result<(), String> {
+        if let Some(a) = self.auth.as_mut() {
+            if msg.len() <= V3_TAG {
+                return Err(format!(
+                    "a v3 reply of {} bytes has no room for its tag",
+                    msg.len()
+                ));
+            }
+            let at = msg.len() - V3_TAG;
+            let want = v3_tag(&a.d2h_mac, b"D2C\0", a.rx_seq, &msg[..at]);
+            if msg[at..] != want {
+                return Err(format!("the v3 reply number {} fails its tag", a.rx_seq));
+            }
+            a.rx_seq = a.rx_seq.wrapping_add(1);
+            msg.truncate(at);
+        }
+        self.dec.apply_keystream(msg);
+        Ok(())
     }
 }
 
@@ -658,6 +786,7 @@ impl Session {
         match (op, stage) {
             (Op::Encrypt(v), Stage::Once) if name == "mypb" => {
                 let pk = bytes("pubkey");
+                let host_pk = self.secret.and_then(|s| public_key(&s).ok());
                 let key = self
                     .secret
                     .take()
@@ -665,7 +794,10 @@ impl Session {
                     .and_then(|s| session_key(&s, &pk));
                 match key {
                     Ok(k) => {
-                        self.link = Some(Link::new(k));
+                        self.link = Some(match (v, host_pk) {
+                            (3, Some(hpk)) => Link::v3(k, &hpk, &pk),
+                            _ => Link::new(k),
+                        });
                         self.version = v;
                         let text = |k: &str| get(k).map(|v| v.text()).unwrap_or_default();
                         self.identity = Some(Identity {
@@ -824,7 +956,13 @@ impl Session {
     fn received(&mut self, mut msg: Vec<u8>, encrypted: bool) {
         if encrypted {
             match self.link.as_mut() {
-                Some(l) => l.dec.apply_keystream(&mut msg),
+                Some(l) => {
+                    if let Err(e) = l.open(&mut msg) {
+                        self.log.push(format!("ckcc: {e}"));
+                        self.awaiting = false;
+                        return self.done("error", alloc::vec![("text".into(), Value::Str(e))]);
+                    }
+                }
                 None => {
                     self.log
                         .push("ckcc: an encrypted reply with no link set up".into());
@@ -859,7 +997,7 @@ impl Session {
         let mut m = msg.to_vec();
         let encrypt = self.link.is_some();
         if let Some(l) = self.link.as_mut() {
-            l.enc.apply_keystream(&mut m);
+            l.seal(&mut m);
         }
         self.record(Dir::Out, name, fields, auto);
         frame(&m, encrypt).concat()

@@ -18,6 +18,8 @@ struct Device {
     rx: Reassembly,
     out: Vec<u8>,
     link: Option<Link>,
+    /// Version 3, the device's side: its keys and sequence numbers.
+    v3: Option<DevV3>,
     staged: Vec<u8>,
     result: Vec<u8>,
     /// Polls answered `okay` before the person "approves".
@@ -35,6 +37,23 @@ struct Device {
     p2sh: Vec<u8>,
 }
 
+/// The device's half of a version 3 link (§2.4-§2.6): it decrypts with the
+/// host-to-device key and checks `C2D` tags, and the other way round.
+struct DevV3 {
+    dec: Ctr<Aes256>,
+    enc: Ctr<Aes256>,
+    h2d_mac: [u8; 32],
+    d2h_mac: [u8; 32],
+    rx_seq: u32,
+    tx_seq: u32,
+}
+
+impl fmt::Debug for DevV3 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DevV3 { .. }")
+    }
+}
+
 impl Device {
     fn master() -> ExtendedPrivKey {
         ExtendedPrivKey::from_seed(&btc::seed(WORDS, "").unwrap()).unwrap()
@@ -49,6 +68,18 @@ impl Device {
                 let secret = sha256(b"device ephemeral");
                 let key = session_key(&secret, &args[4..68]).unwrap();
                 self.link = Some(Link::new(key));
+                if u32le(args, 0) == Some(3) {
+                    let dev_pk = public_key(&secret).unwrap();
+                    let [h2d_enc, h2d_mac, d2h_enc, d2h_mac] = v3_keys(&key, &args[4..68], &dev_pk);
+                    self.v3 = Some(DevV3 {
+                        dec: Ctr::new(Aes256::new(&h2d_enc), &[0; 16]),
+                        enc: Ctr::new(Aes256::new(&d2h_enc), &[0; 16]),
+                        h2d_mac,
+                        d2h_mac,
+                        rx_seq: 0,
+                        tx_seq: 0,
+                    });
+                }
                 let m = Self::master();
                 let xpub = m.neuter().encode(XPUB);
                 let mut r = b"mypb".to_vec();
@@ -200,11 +231,27 @@ impl Wallet for Device {
         for r in data.chunks(REPORT) {
             if let Some((mut msg, enc)) = self.rx.push(r).unwrap() {
                 if enc {
-                    self.link.as_mut().unwrap().dec.apply_keystream(&mut msg);
+                    if let Some(v3) = self.v3.as_mut() {
+                        let at = msg.len() - V3_TAG;
+                        let want = v3_tag(&v3.h2d_mac, b"C2D\0", v3.rx_seq, &msg[..at]);
+                        assert_eq!(msg[at..], want, "the host's v3 tag");
+                        v3.rx_seq += 1;
+                        msg.truncate(at);
+                        v3.dec.apply_keystream(&mut msg);
+                    } else {
+                        self.link.as_mut().unwrap().dec.apply_keystream(&mut msg);
+                    }
                 }
                 let mut reply = self.handle(&msg);
                 if enc {
-                    self.link.as_mut().unwrap().enc.apply_keystream(&mut reply);
+                    if let Some(v3) = self.v3.as_mut() {
+                        v3.enc.apply_keystream(&mut reply);
+                        let tag = v3_tag(&v3.d2h_mac, b"D2C\0", v3.tx_seq, &reply);
+                        v3.tx_seq += 1;
+                        reply.extend_from_slice(&tag);
+                    } else {
+                        self.link.as_mut().unwrap().enc.apply_keystream(&mut reply);
+                    }
                 }
                 for f in frame(&reply, enc) {
                     self.out.extend_from_slice(&f);
@@ -270,6 +317,48 @@ fn replies_decode() {
     assert_eq!(addr_format("p2wpkh"), Some(7));
     assert_eq!(addr_format("0x13"), Some(0x13));
     assert_eq!(device_path("m/84h/0h/0h/0/1"), "m/84'/0'/0'/0/1");
+}
+
+#[test]
+fn hkdf_expand_is_rfc_5869s() {
+    // RFC 5869 Appendix A.1 (SHA-256): the PRK and the 42-byte OKM.
+    let prk = HmacSha256::mac(&(0..=12u8).collect::<Vec<u8>>(), &[0x0b; 22]);
+    assert_eq!(
+        hex(prk.as_ref()),
+        "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+    );
+    let info: Vec<u8> = (0xf0..=0xf9u8).collect();
+    assert_eq!(
+        hex(&hkdf_expand(prk.as_ref(), &info, 42)),
+        "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+    );
+}
+
+#[test]
+fn the_v3_link_tags_both_ways() {
+    let (mut s, mut d) = (Session::new(), Device::default());
+    s.queue(Op::Encrypt(3));
+    let o = run(&mut s, &mut d, 10);
+    assert_eq!(o.name, "mypb");
+    assert!(d.v3.is_some());
+    // Requests and replies cross with their tags checked at both ends (the
+    // device asserts the host's), sequence numbers counting up.
+    for _ in 0..2 {
+        s.queue(Op::Xpub("m/84h/0h/0h".into()));
+        let o = run(&mut s, &mut d, 10);
+        assert_eq!(o.name, "xpub", "{:#?}", s.log);
+        btc::check_xpub(WORDS, "", "m/84h/0h/0h", &field(&o, "xpub").text()).unwrap();
+    }
+    s.queue(Op::Mitm);
+    assert_eq!(run(&mut s, &mut d, 10).name, "mitm");
+    let v3 = d.v3.as_ref().unwrap();
+    assert_eq!((v3.rx_seq, v3.tx_seq), (3, 3));
+    // A reply whose tag does not check is refused.
+    d.v3.as_mut().unwrap().d2h_mac[0] ^= 1;
+    s.queue(Op::Xpub("m/84h/0h/0h".into()));
+    let o = run(&mut s, &mut d, 10);
+    assert_eq!(o.name, "error");
+    assert!(field(&o, "text").text().contains("tag"));
 }
 
 #[test]

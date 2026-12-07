@@ -2892,12 +2892,13 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
 
 /// Parse a `ckcc` step.
 fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
-    let usage = "ckcc start [v1|v2|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm|passphrase TEXT|backup|enroll FILE|restore [FILE] [flag N]|multisig-addr FILE SUBPATH|msck FILE|save FIELD FILE|backup-check WORDS [contains TEXT]";
+    let usage = "ckcc start [v1|v2|v3|clear]|send OPCODE [hex:BYTES|TEXT]|expect NAME [f=v ...] [within T]|xpub PATH|addr PATH FORMAT|msg PATH FORMAT TEXT|sign-psbt FILE [finalize]|mitm|passphrase TEXT|backup|enroll FILE|restore [FILE] [flag N]|multisig-addr FILE SUBPATH|msck FILE|save FIELD FILE|backup-check WORDS [contains TEXT]";
     Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
         (Some("start"), []) => CkccStep::Start(Some(1)),
         (Some("start"), [v]) => CkccStep::Start(match v.as_str() {
             "v1" => Some(1),
             "v2" => Some(2),
+            "v3" => Some(3),
             "clear" => None,
             _ => return Err(usage.into()),
         }),
