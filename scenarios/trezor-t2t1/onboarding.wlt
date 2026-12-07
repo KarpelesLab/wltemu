@@ -41,11 +41,16 @@ png     wallet-created.png
 touch   172 207                 # BACK UP
 # "Never make a digital copy ..." (before 2.8: OK, I UNDERSTAND; before
 # 2.6: "Caution", I understand), or 2.8's "contains 12 words" (CONTINUE).
-settle  500ms within 30s
-touch   172 207
-# Before 2.6 the words come next, under an animated hint that never
-# settles: a fixed time instead.
+# Before 2.1.4 there is no such screen: the words come straight away.
 run     1500ms
+repeat  1
+  break if region 0 50 200 30 ~ "1."
+  settle  500ms within 30s
+  touch   172 207
+  # Before 2.6 the words come next, under an animated hint that never
+  # settles: a fixed time instead.
+  run     1500ms
+end
 
 env     WORDS ""
 repeat  1                       # 2.6 and later
@@ -80,7 +85,37 @@ repeat  1                       # 2.6 and later
     settle  500ms within 30s
   end
 end
-repeat  1                       # before 2.6
+repeat  1                       # 2.1.5 and before
+  break if not region 0 50 200 30 ~ "1."
+  # "Recovery seed": four words a page, three pages, the third with Hold
+  # To Confirm; then the check, as before 2.6.
+  run     500ms
+  append  WORDS region 0 50 200 110 words
+  png     words-1.png
+  swipe   120 180 120 40
+  wait    region 0 50 200 30 ~ "5." within 10s
+  run     500ms
+  append  WORDS region 0 50 200 110 words
+  png     words-2.png
+  swipe   120 180 120 40
+  wait    region 0 50 200 30 ~ "9." within 10s
+  run     500ms
+  append  WORDS region 0 50 200 110 words
+  png     words-3.png
+  btc     mnemonic "$WORDS" count 12
+  touch   120 208 2500ms        # Hold To Confirm
+  settle  500ms within 30s
+  png     check-intro.png
+  repeat  3
+    wait    region 0 55 240 25 ~ "of 12" within 30s
+    capture Q region 0 55 240 25 nospace
+    nth     W "$WORDS" $Q
+    png     check.png
+    tap-match $W region 0 99 240 40 region 0 142 240 42 region 0 186 240 40
+    settle  500ms within 30s
+  end
+end
+repeat  1                       # 2.1.8 – 2.5
   break if not screen ~ "Swipe"
   # Page 1: the title, "Write down these 12 words:", words 1 and 2.
   wait    region 0 120 200 50 ~ "2" within 10s
