@@ -2,11 +2,10 @@
 # as a QR code of its words, and check the fingerprint and the first
 # native-segwit receive address it shows against the words.
 #
-# The real boot chain (boot ROM, Kboot, MaixPy) from a freshly flashed NOR;
-# Krux v26.11.0. Buttons: A (front) = enter, B (side) = next, power =
-# previous. The font is learned from this board's screens
-# (`krux-m5stickv.glyphs`, kept out of the repository: docs/automation.md,
-# "Reading text"); docs/wallets/krux.md has how.
+# The real boot chain (boot ROM, Kboot, MaixPy) from a freshly flashed NOR
+# to the loaded wallet is `load-abandon.inc`. The font is learned from this
+# board's screens (`krux-m5stickv.glyphs`, kept out of the repository:
+# docs/automation.md, "Reading text"); docs/wallets/krux.md has how.
 #
 # The words are BIP-39's test mnemonic "abandon x11 about" (BIP-39 test
 # vectors, all-zero entropy): master fingerprint 73c5da0a, first BIP-84
@@ -15,57 +14,15 @@
 #
 #   wltemu script scenarios/krux/restore-camera.wlt
 #
-# About 25 s of virtual time, 10 minutes on the interpreter.
+# About 15 s of virtual time, 6 minutes on the interpreter.
 
 model   krux-m5stickv
 image   fw:26.11.0
 font    krux-m5stickv.glyphs
 
-env WORDS abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about
-
-# The words are what the device must show; check them offline first.
-btc     mnemonic $WORDS count 12
-
-# Kboot, MaixPy, Krux's splash, then its disclaimer.
-wait    screen ~ "research and"           within 30s
-settle  700ms                             within 10s
-png     krux-disclaimer.png
-press   a
-wait    screen ~ "I understand"           within 10s
-settle  700ms                             within 10s
-press   a
-
-# The login menu: "Load Mnemonic" is the first entry, "QR Code" the first
-# of its sources.
-wait    screen ~ "Load Mnemonic"          within 10s
-settle  700ms                             within 10s
-press   a
-wait    screen ~ "QR Code"                within 10s
-settle  700ms                             within 10s
-
-# The scanner: hold the mnemonic as a plain-text QR code in front of the
-# lens; Krux decodes it and lists the words with the fingerprint.
-camera  qr $WORDS
-press   a
-wait    screen ~ "BIP39 Mnemonic"         within 30s
-settle  700ms                             within 10s
-camera  none
-png     krux-words.png
-expect  screen ~ "11. abandon"
-# "@ 73c5da0a", the '@' left out.
-capture FP region 40 19 70 15 nospace
-btc     fingerprint $WORDS $FP
-
-# Go: the wallet loads (its card: fingerprint, network, policy, path).
-press   a
-wait    screen ~ "Load Wallet"            within 30s
-settle  700ms                             within 10s
-expect  region 6 38 123 13 ~ "Single-sig"
-press   a
-wait    screen ~ "Backup Mnemonic"        within 30s
-settle  700ms                             within 10s
-checkpoint krux-abandon
+include load-abandon.inc
 png     krux-loaded.png
+# The status bar's fingerprint, the '@' left out.
 capture FP2 region 38 0 68 15 nospace
 btc     fingerprint $WORDS $FP2
 

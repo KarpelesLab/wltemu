@@ -95,12 +95,18 @@ fn the_rom_starts_the_kfpkg_bootloader() {
 }
 
 #[test]
-fn the_draft_scenarios_parse() {
+fn the_scenarios_parse() {
     for text in [
         include_str!("../scenarios/krux/restore-camera.wlt"),
+        include_str!("../scenarios/krux/sign-psbt.wlt"),
+        include_str!("../scenarios/krux/load-abandon.inc"),
         include_str!("../scenarios/passport/restore.wlt"),
     ] {
-        wltemu::drive::script::parse(text).expect("parses");
+        wltemu::drive::script::parse_with(text, &mut |name| match name {
+            "load-abandon.inc" => Ok(include_str!("../scenarios/krux/load-abandon.inc").into()),
+            _ => Err(format!("no {name}")),
+        })
+        .expect("parses");
     }
 }
 

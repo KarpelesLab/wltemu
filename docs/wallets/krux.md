@@ -65,8 +65,19 @@ Mnemonic -> QR Code, the words as a QR code, the fingerprint checked on the
 words screen and in the status bar, Load Wallet, Address -> List Addresses
 -> Receive -> the first address, read as text and from its QR code
 (`capture QA qr`, wltemu's screen QR reader), both checked against the
-words by `btc address`. `checkpoint krux-abandon` marks the loaded wallet
-for `--prefix-state`.
+words by `btc address`.
+
+`scenarios/krux/sign-psbt.wlt` **runs**: Sign -> PSBT -> Load from camera,
+`unsigned.psbt` (the Coldcard scenarios' one) as three pMofN codes held in
+turn in front of the lens until Krux has them all, the summary's amounts
+(inputs, spend, change, fee) and the spend address checked on the screen,
+Sign to QR code, and the signed PSBT read off Krux's animated codes as they
+cycle (`capture SIGNED qr parts`): `btc psbt` finalizes it, the input's
+signature verifies under Bitcoin Core's script rules and the outputs are
+the ones asked for.
+
+Both start with `load-abandon.inc` (boot to the loaded wallet), which ends
+at `checkpoint krux-abandon` for `--prefix-state`.
 
 Verified by `tests/krux.rs` (a synthetic kfpkg in CI; a release with
 `WLTEMU_KRUX_ZIP`, which prints the console and can dump registers,
@@ -88,10 +99,13 @@ for the text, then `settle 700ms`, before each press.
 
 ## Next
 
-- Signing: the PSBT as pMofN parts (`camera qr "p1of3 ..."` in turn: a
-  single code of a 488-character PSBT is too dense for the camera's frame),
-  the review screens, the signed PSBT read off the screen with `capture
-  NAME qr parts` and checked with `btc psbt`.
+- A single camera code of a 488-character PSBT (version 14 at level M)
+  is not decoded: the scanner's preview shows it cropped at the sides.
+  Whether a real StickV reads it from a phone is not known; the scenario
+  uses pMofN parts, as Krux itself does for output.
+- More scenarios: a new mnemonic from dice or camera entropy, the
+  passphrase, BBQr and BC-UR (the screen reader does not assemble those
+  yet).
 
 - The Maix Amigo (ILI9486-class 480 x 320 panel [?], FT6x36 touch, GC0328
   camera) and the other boards in the release.
