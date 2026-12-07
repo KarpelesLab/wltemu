@@ -44,19 +44,6 @@
   # (CR2.SADD = 0x60), the part's default.
   object optiga "infineon.optiga" { bus = "i2c1", seed = seed }
 
-  # -- STOP-GAP (rsemu#156, fixed upstream after 0.0.27): the clock recovery
-  # system. rsemu 0.0.27 has `st.crs` but does not place it on the U5; the
-  # firmware trims HSI48 for USB through it (it pulses APB1RSTR1.CRSRST,
-  # writes CRS_CFGR at 0x50006004, then sets CEN and AUTOTRIMEN) and
-  # bus-faults there without it. Placed here as RM0456 has it: 0x40006000
-  # and its Secure alias, APB1ENR1/APB1RSTR1 bit 24. Its interrupt is not
-  # wired (the firmware enables none). Remove with the bump to the release
-  # that places it.
-  object crs "st.crs" { }
-  map mem 0x40006000 size 0x10 = crs
-  map mem 0x50006000 size 0x10 = crs
-  wire rcc.apb1en24  -> crs.enable
-  wire rcc.apb1rst24 -> crs.reset
 
   # -- buttons: two switches to ground [?], on PC11 and PD10, read with the
   # MCU's own pull-ups (PUPDR = 01 on both). With the two pins left
