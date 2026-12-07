@@ -7,7 +7,7 @@ edition      = "2024"
 rust-version = "1.95"
 authors      = ["Karpelès Lab Inc."]
 license      = "MIT"
-description  = "Hardware-level emulator for cryptocurrency hardware wallets (Coldcard, Trezor, OneKey), built on rsemu."
+description  = "Hardware-level emulator for cryptocurrency hardware wallets (Coldcard, Trezor, OneKey, Ledger Nano S), built on rsemu."
 repository   = "https://github.com/rsemu/wltemu"
 readme       = "README.md"
 keywords     = ["emulator", "hardware-wallet", "coldcard", "trezor", "onekey"]
@@ -30,7 +30,7 @@ required-features = ["cli"]
 [features]
 # The binary's set: the CLI and every wallet family. An embedder turns the
 # defaults off and names the wallets it wants.
-default = ["cli", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter", "keepkey"]
+default = ["cli", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter", "keepkey", "ledger"]
 
 # The standard library. Everything under `src/` except the CLI and the host
 # glue is meant to stay `no_std + alloc`, like rsemu's emulation core.
@@ -211,6 +211,19 @@ keepkey = [
     "rsemu/dev-keypad-matrix",
 ]
 
+# Ledger Nano S: the STM32F042K6 (Cortex-M0) with its USB FS device, the
+# ST31H320 secure element (SC000) on an ISO 7816 link, the 128x32 SSD1306
+# and two buttons; rsemu's chip templates, wired in machines/ledger-nanos.machine.
+# It runs the images its user loads (wltemu provides none); the ST31's
+# unreadable ROM and system area are rsemu's stand-ins.
+# docs/wallets/ledger.md.
+ledger = [
+    "rsemu/machine-stm32f042",
+    "rsemu/machine-st31h320",
+    "rsemu/dev-ssd1306",
+    "rsemu/dev-keypad-matrix",
+]
+
 # FAT card images (`wltemu::fat`): put files on an SD card image and take
 # them off, for the scenario `card` steps and `wltemu run --card`. Native
 # only (see the fstool comment below).
@@ -221,7 +234,7 @@ fat = ["dep:fstool"]
 wasm = ["std"]
 
 # What the GitHub Pages site is built with: the boundary plus every wallet.
-web = ["wasm", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter", "keepkey", "btc"]
+web = ["wasm", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "specter", "keepkey", "ledger", "btc"]
 
 [dependencies]
 # The emulation framework: CPU cores, buses, the machine-description language,

@@ -25,6 +25,8 @@ pub mod coldcard;
 pub mod keepkey;
 #[cfg(feature = "krux")]
 pub mod krux;
+#[cfg(feature = "ledger")]
+pub mod ledger;
 #[cfg(feature = "onekey")]
 pub mod onekey;
 #[cfg(feature = "passport")]
@@ -43,7 +45,8 @@ pub mod trezor;
     feature = "specter",
     feature = "bitbox",
     feature = "keepkey",
-    feature = "onekey"
+    feature = "onekey",
+    feature = "ledger"
 ))]
 pub(crate) mod usb;
 
@@ -525,11 +528,14 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
     if seed.is_some()
         && !matches!(
             model.vendor,
-            catalog::Vendor::SatoshiLabs | catalog::Vendor::OneKey | catalog::Vendor::KeepKey
+            catalog::Vendor::SatoshiLabs
+                | catalog::Vendor::OneKey
+                | catalog::Vendor::KeepKey
+                | catalog::Vendor::Ledger
         )
     {
         return Err(Error::Unimplemented(
-            "a machine seed on this board (only the Trezor, OneKey and KeepKey boards take one yet)",
+            "a machine seed on this board (only the Trezor, OneKey, KeepKey and Ledger boards take one yet)",
         ));
     }
     // Boards whose images have no container `firmware::identify` knows:
@@ -544,6 +550,14 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
     if model.vendor == catalog::Vendor::BitBox {
         let identity = state::Identity::new(model.id, image, boot, None);
         let board = bitbox::open(model, image, boot)?;
+        return Ok(Box::new(Opened { board, identity }));
+    }
+    // A Ledger Nano S runs images the user loads, which have no container:
+    // the board recognises each by its shape (`ledger::Parts`).
+    #[cfg(feature = "ledger")]
+    if model.vendor == catalog::Vendor::Ledger {
+        let identity = state::Identity::new(model.id, image, boot, seed);
+        let board = ledger::open(model, image, boot, seed)?;
         return Ok(Box::new(Opened { board, identity }));
     }
     #[cfg(feature = "onekey")]

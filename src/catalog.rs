@@ -29,6 +29,8 @@ pub enum Vendor {
     CryptoAdvance,
     /// KeepKey (ShapeShift, now KeepKey LLC).
     KeepKey,
+    /// Ledger (Nano S).
+    Ledger,
 }
 
 impl Vendor {
@@ -43,6 +45,7 @@ impl Vendor {
             Vendor::BitBox => "BitBox Swiss",
             Vendor::CryptoAdvance => "Crypto Advance",
             Vendor::KeepKey => "KeepKey",
+            Vendor::Ledger => "Ledger",
         }
     }
 
@@ -57,6 +60,7 @@ impl Vendor {
             Vendor::BitBox => "bitbox",
             Vendor::CryptoAdvance => "cryptoadvance",
             Vendor::KeepKey => "keepkey",
+            Vendor::Ledger => "ledger",
         }
     }
 }
@@ -1172,6 +1176,42 @@ pub static MODELS: &[Model] = &[
         }],
         status: Status::Runs,
     },
+    // ---- Ledger -------------------------------------------------------------
+    // wltemu provides no Ledger or ST image: the board runs the images its
+    // user loads (the MCU flash and SE user flash, optionally the ST31's
+    // readable ROM and system area), so `firmware` is empty. Hardware from
+    // the board as traced in the ledger_nano_s_re project (its KiCad
+    // reconstruction) and the chips' datasheets (docs/wallets/ledger.md).
+    Model {
+        id: "ledger-nanos",
+        vendor: Vendor::Ledger,
+        name: "Ledger Nano S",
+        internal: "nanos",
+        year: 2016,
+        // The MCU owns USB, the screen and the buttons; it holds no secret
+        // and has no TRNG (RM0091: the F042 has none).
+        mcu: Chip {
+            part: "STM32F042K6",
+            role: "Cortex-M0 @ 48 MHz, 32 KiB flash: USB, screen, buttons (the \"MCU\")",
+            trng: false,
+        },
+        secure: &[Chip {
+            part: "ST31H320",
+            role: "secure element (SC000 secure MCU), ISO 7816 to the MCU",
+            trng: true,
+        }],
+        other: &[],
+        display: Display {
+            controller: "SSD1306",
+            width: 128,
+            height: 32,
+            format: PixelFormat::Mono,
+        },
+        // S1 (PB7) and S2 (PA15), both closing to ground.
+        input: &[Input::Buttons(&["left", "right"])],
+        firmware: &[],
+        status: Status::Runs,
+    },
 ];
 
 impl Model {
@@ -1207,6 +1247,7 @@ mod tests {
                 Vendor::BitBox => "bitbox02",
                 Vendor::CryptoAdvance => "specter-",
                 Vendor::KeepKey => "keepkey-",
+                Vendor::Ledger => "ledger-",
             };
             assert!(m.id.starts_with(family), "{}", m.id);
             assert!(

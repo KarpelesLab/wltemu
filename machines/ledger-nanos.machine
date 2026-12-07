@@ -1,0 +1,54 @@
+# ledger-nanos — the Ledger Nano S: an STM32F042K6 "MCU" and an ST31H320
+# secure element, a 128x32 OLED and two buttons (docs/wallets/ledger.md).
+#
+# A whole machine rather than a `.board` fragment: the board carries two
+# chips, so it instantiates rsemu's two chip templates (resolved through
+# rsemu's ShippedIncludes) and wires them, in src/wallet/ledger.rs.
+#
+# Media slots (src/wallet/ledger.rs fills them from what the user loads;
+# wltemu provides none of them):
+#   mcu-flash   the MCU's flash, 32 KiB from 0x0800_0000
+#   st31-flash  the SE's user flash, from 0x0010_0000
+#   st31-rom    the ST31's readable boot ROM; empty: rsemu's stand-in
+#   st31-sys    the ST31's system area; empty: rsemu's stand-in
+#
+# The board as traced in the ledger_nano_s_re project (a KiCad
+# reconstruction of the PCB): the MCU owns USB, the screen and the buttons
+# and talks to the SE over ISO 7816 on USART1 in Smartcard mode -- PA9 the
+# I/O line, PA8 the SE clock (USART1_CK), PA10 the SE's RST. The panel is
+# on PA0/PA1/PA2/PA5/PA7; S1 is on PB7 and S2 on PA15, both closing to
+# ground (docs/wallets/ledger.md).
+#
+# The SE's CLK is the MCU's USART clock output; a logic capture of a
+# working device measures 11.96-12.05 MHz, so the SE is given 12 MHz.
+
+include "stm32f042-chip.machine"
+include "st31h320-chip.machine"
+
+machine "ledger-nanos" {
+  param seed = 1
+
+  instance mcu = stm32f042(firmware = "mcu-flash", usart1-link = "iso7816", seed = seed)
+  instance se  = st31h320(link = "iso7816", side = "b", ext-hz = 12000000, seed = seed)
+
+  # The SE's RST, from PA10.
+  wire mcu.gpioa.p10 -> se.sec.rst-pin { pull = "down" }
+
+  # The panel: 128x32, bit-banged by the MCU on GPIOA: PA5 clock (sampled
+  # rising), PA7 data, PA0 D/C, PA1 CS (active low), PA2 RES (active low).
+  # The module is the common 128x32 one, whose glass is bonded rotated
+  # (rsemu's SSD1306 notes).
+  object oled "solomon.ssd1306" { variant = "ssd1306", interface = "spi4", width = 128, height = 32, mount = "rotated" }
+  wire mcu.gpioa.p5 -> oled.sck  { pull = "down" }
+  wire mcu.gpioa.p7 -> oled.mosi { pull = "down" }
+  wire mcu.gpioa.p0 -> oled.dc
+  wire mcu.gpioa.p1 -> oled.cs  { pull = "up" }
+  wire mcu.gpioa.p2 -> oled.res { pull = "up" }
+
+  # S1 (PB7) and S2 (PA15) close to ground; the firmware enables the pins'
+  # pull-ups.
+  object buttons "keypad.matrix" { rows = 1, cols = 2, layout = "left,right" }
+  wire gnd -> buttons.row0
+  wire buttons.col0 -> mcu.gpiob.in7  { pull = "up" }
+  wire buttons.col1 -> mcu.gpioa.in15 { pull = "up" }
+}

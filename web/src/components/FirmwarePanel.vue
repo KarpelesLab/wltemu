@@ -110,7 +110,7 @@ async function fetchVersion(s, v) {
 const direct = ref(false);
 
 // Several files at once are one image, concatenated in the order given: a
-// Ledger Nano S takes a unit's dumps that way (its MCU flash, its SE user
+// Ledger Nano S takes its images that way (its MCU flash, its SE user
 // flash, optionally the ST31 ROM and system area) and the board tells them
 // apart by their shape (src/wallet/ledger.rs).
 async function onFiles(list) {
@@ -140,7 +140,7 @@ function hex(n) {
     >
       <input type="file" hidden multiple @change="onFiles($event.target.files); $event.target.value = ''" />
       Drop an image here, or <u>choose a file</u>
-      <span v-if="model.vendor === 'ledger'" class="dim">your unit's dumps, all at once: MCU flash and SE user flash (+ ST31 ROM, system area) — stays in your browser</span>
+      <span v-if="model.vendor === 'ledger'" class="dim">drop all images at once: MCU flash and SE user flash (+ ST31 ROM, system area) — stays in your browser</span>
       <span v-else class="dim">.dfu · .bin — stays in your browser</span>
     </label>
     <p v-if="!sources.length" class="dim">Nothing is published to fetch for this model: its firmware is closed, so it runs only images you supply.</p>
@@ -154,7 +154,7 @@ function hex(n) {
         <div v-for="(e, i) in report.elements" :key="i" class="dim">{{ hex(e.address) }} · {{ e.size.toLocaleString() }} B</div>
       </template>
       <template v-else-if="report.format === 'ledger-nanos'">
-        Ledger Nano S dumps
+        Ledger Nano S images
         <div class="dim">MCU flash {{ report.mcuFlash ? report.mcuFlash.toLocaleString() + " B" : "missing" }} · SE user flash {{ report.seFlash ? report.seFlash.toLocaleString() + " B" : "missing" }}</div>
         <div class="dim">ST31 ROM {{ report.st31Rom ? "given" : "stand-in" }} · system area {{ report.st31Sys ? "given" : "stand-in" }}</div>
       </template>

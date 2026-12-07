@@ -186,6 +186,23 @@ pub fn image_report(bytes: &[u8]) -> String {
         );
         return out;
     }
+    // Images of a Ledger Nano S's memories (`wallet::ledger::Parts`): the
+    // parts recognised, each with its size.
+    #[cfg(feature = "ledger")]
+    if crate::firmware::identify(bytes).is_err()
+        && let Some(p) = crate::wallet::ledger::recognise(bytes)
+    {
+        let len = |b: Option<&[u8]>| b.map_or(0, <[u8]>::len);
+        let _ = write!(
+            out,
+            "{{\"format\":\"ledger-nanos\",\"mcuFlash\":{},\"seFlash\":{},\"st31Rom\":{},\"st31Sys\":{}}}",
+            len(p.mcu),
+            len(p.se_flash),
+            len(p.rom),
+            len(p.sys)
+        );
+        return out;
+    }
     #[cfg(feature = "bitbox")]
     if crate::firmware::identify(bytes).is_err()
         && let Ok(app) = crate::wallet::bitbox::application(bytes)
