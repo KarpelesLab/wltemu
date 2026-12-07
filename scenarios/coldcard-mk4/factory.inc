@@ -12,16 +12,13 @@
 # the operator's "yes" is taken on trust, as on the bench), then the
 # microSD slot (card out, card in, tested, out again).
 #
-# Then the unit leaves factory mode. A unit that passed is bagged over USB
-# by the jig, one `bagi` report, as on the Mk3 (hw-reference
-# usb-ckcc-protocol.md §3.1). The firmware refuses to bag a unit that has
-# not passed (its answer is "err_Assertion usb.py:..."), and today the
-# microSD test does not pass: rsemu's L4+ SDMMC hands the SCR over before
-# the HAL reads it, so the card never goes to 4 bits and the test fails
-# (rsemu#177). Such a unit takes the Factory Menu's "Ship W/O Bag" instead,
-# which a factory operator can choose too: a blank bag number, the part
-# locked all the same. Either way `power cycle` is the unplug, and the next
-# boot is a shipped unit's: the terms of sale.
+# Then the unit leaves factory mode: the jig bags it over USB, one `bagi`
+# report, as on the Mk3 (hw-reference usb-ckcc-protocol.md §3.1). (The
+# firmware refuses to bag a unit that has not passed: its answer is
+# "err_Assertion usb.py:...". Until rsemu 0.0.28 fixed the L4+ SDMMC's SCR
+# read, rsemu#177, the microSD step failed and the unit left by "Ship W/O
+# Bag".) `power cycle` is the unplug, and the next boot is a shipped unit's:
+# the terms of sale.
 #
 # Text is read with the font's `pitch 13` (docs/automation.md): story lines
 # touch.
@@ -53,7 +50,7 @@ repeat  10
   wait    screen changed                        within 30s
 end
 # The card test: it asks for the card out, then in, tests it, and asks for
-# it out once more (or fails).
+# it out once more.
 wait    screen ~ "Remove"                       within 15s
 repeat  4
   card    eject
@@ -67,33 +64,16 @@ repeat  4
   end
   break if region 0 0 122 64 ~ "Test failed"
 end
-# Passed: the Factory Menu, and the jig's bag number over USB.
-repeat  1
-  break if not region 0 0 122 64 ~ "Selftest complete"
-  press   ok
-  wait    region 0 0 122 64 ~ "DFU Upgrade"     within 30s
-  usb     send 8e626167693132333435363738393000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
-  usb     expect 8e61736369 within 20s           # "asci", then the number
-  wait    screen ~ "1234567890"                 within 20s
-  run     1s
-end
-# Failed (the microSD step, rsemu#177): the Factory Menu's Ship W/O Bag,
-# the fourth item, and its "Are you SURE" story.
-repeat  1
-  break if not region 0 0 122 64 ~ "Test failed"
-  settle  500ms within 10s
-  png     factory-selftest.png
-  press   ok
-  wait    region 0 0 122 64 ~ "Ship W"          within 20s
-  settle  500ms within 10s
-  press   8
-  press   8
-  press   8
-  press   ok
-  wait    region 0 0 122 64 ~ "Not recommended" within 20s
-  settle  500ms within 10s
-  press   ok
-  wait    screen ~ "No Bag. DONE"               within 20s
-end
+# The self-test passed: the Factory Menu ("Bag Me Now", the version, "DFU
+# Upgrade", "Ship W/O Bag", ...; read as bands, the lines touch), and the
+# jig's bag number over USB.
+wait    region 0 0 122 64 ~ "Selftest complete"  within 30s
+png     factory-selftest.png
+press   ok
+wait    region 0 30 122 13 ~ "DFU Upgrade"     within 30s
+usb     send 8e626167693132333435363738393000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+usb     expect 8e61736369 within 20s             # "asci", then the number
+wait    screen ~ "1234567890"                   within 20s
+run     1s
 power   cycle
 wait    region 0 1 122 13 ~ "By using this"     within 60s

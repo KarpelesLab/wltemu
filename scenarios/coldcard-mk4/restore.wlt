@@ -3,9 +3,7 @@
 # key fingerprint it shows: 73C5DA0A, the published one, derived again by
 # wltemu (outscript).
 #
-# Needs rsemu master (README.md). Saving the restored seed needs the L4+
-# AES (rsemu#179), so the steps after restore-abandon.inc's last word have
-# not run yet; they follow the Mk3's, which run (scenarios/coldcard-mk3/).
+# Runs on rsemu 0.0.28 (README.md), with wltemu's rsemu#190 STOP-GAP.
 #
 #   wltemu script scenarios/coldcard-mk4/restore.wlt --out /tmp/mk4-restore
 
@@ -15,6 +13,7 @@ font    coldcard-mk4.glyphs
 
 include factory.inc
 include pin.inc
+checkpoint mk4-blank
 include restore-abandon.inc
 png     restore-main-menu.png
 

@@ -3,10 +3,8 @@
 # editor and apply it. The fingerprint the unit then shows must be the one
 # wltemu derives for it (B4E3F5ED), not 73C5DA0A.
 #
-# DRAFT past restore-abandon.inc: the seed cannot be saved yet (rsemu#179;
-# README.md). The editor steps are the Mk3's (scenarios/coldcard-mk3/
-# passphrase.wlt, which runs): letters picked with 8/5, 9 moves on; to be
-# checked against v5.6.3 once the seed is saved.
+# The editor steps are the Mk3's (scenarios/coldcard-mk3/passphrase.wlt):
+# letters picked with 8/5, 9 moves on. Runs on rsemu 0.0.28 (README.md).
 #
 #   wltemu script scenarios/coldcard-mk4/passphrase.wlt --out /tmp/mk4-passphrase
 
@@ -16,6 +14,7 @@ font    coldcard-mk4.glyphs
 
 include factory.inc
 include pin.inc
+checkpoint mk4-blank
 include restore-abandon.inc
 
 # Passphrase, the second item of the main menu.
@@ -66,6 +65,15 @@ press   ok
 wait    region 0 0 122 64 ~ "To Sign"           within 30s
 
 include identity.inc
+# With a passphrase in effect the story opens with "BIP-39 passphrase is in
+# effect." and the fingerprint is further down: scroll it up to where it is
+# without one.
+repeat  6
+  break if region 0 14 122 13 ~ "Fingerprint"
+  press   8
+  settle  300ms within 5s
+end
+png     passphrase-identity.png
 expect  region 0 40 122 13 !~ "73C5DA0A"
 capture FP region 0 40 122 13 nospace
 btc     fingerprint "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" "$FP" passphrase TREZOR

@@ -8,10 +8,7 @@
 # wltemu (Bitcoin Core's standard script rules, BIP-174 finalizing),
 # offline.
 #
-# DRAFT past restore-abandon.inc: the seed cannot be saved yet (rsemu#179),
-# and the card needs rsemu#177 (the L4+ SDMMC hands the SCR over before the
-# HAL reads it, so the firmware cannot use the card). README.md. The review
-# steps are the Mk3's (scenarios/coldcard-mk3/sign-psbt.wlt, which runs).
+# Runs on rsemu 0.0.28 (README.md).
 #
 #   wltemu script scenarios/coldcard-mk4/sign-psbt.wlt --out /tmp/mk4-sign
 
@@ -21,23 +18,27 @@ font    coldcard-mk4.glyphs
 
 include factory.inc
 include pin.inc
+checkpoint mk4-blank
 include restore-abandon.inc
 
 card    put unsigned.psbt unsigned.psbt
 run     1s
 press   ok
+# v5.6.3's review: "OK TO SEND?", "Sending" over the amount, the network
+# fee, the inputs and outputs, each output's amount and address, moved a
+# line at a time with 8.
 wait    region 0 0 122 17 ~ "TO SEND?"          within 60s
 settle  500ms within 10s
-expect  region 0 20 122 13 ~ "0.00060000 BTC"
+expect  region 0 34 122 13 ~ "0.00060000 BTC"
 png     sign-review.png
 repeat  20
   press   8
   settle  300ms within 10s
-  break if region 0 14 122 13 ~ "0.00039000 BTC"
+  break if region 0 0 122 64 ~ "0.00039000 BTC"
 end
 png     sign-review-change.png
 press   ok
-wait    region 0 0 122 17 ~ "PSBT Signed"       within 60s
+wait    region 0 0 122 64 ~ "PSBT Signed"       within 60s
 png     sign-done.png
 
 card    expect unsigned-signed.psbt             within 10s

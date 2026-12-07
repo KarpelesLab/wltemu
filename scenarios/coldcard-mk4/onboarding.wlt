@@ -17,9 +17,7 @@
 #
 #   wltemu script scenarios/coldcard-mk4/onboarding.wlt --out /tmp/mk4-onboarding
 #
-# Needs rsemu master (README.md). Runs to the end of the quiz there; the
-# seed is then saved by the bootloader with the L4+ AES, which rsemu does
-# not have yet (rsemu#179), and the unit resets to its PIN prompt.
+# Runs on rsemu 0.0.28 (README.md), with wltemu's rsemu#190 STOP-GAP.
 # The Mk5 runs the same image: `model coldcard-mk5`.
 
 model   coldcard-mk4
@@ -28,6 +26,7 @@ font    coldcard-mk4.glyphs
 
 include factory.inc
 include pin.inc
+checkpoint mk4-blank
 
 # Empty Wallet -> New Seed Words -> 12 Words: "Generating...", then the
 # entropy the user must add (hw-reference firmware-features.md §2): Dice
@@ -86,8 +85,8 @@ repeat  20
   break if not region 0 0 122 17 ~ "is?"
 end
 
-# "Applying...", then the main menu of a unit with a seed.
-wait    region 0 0 122 64 ~ "To Sign"           within 90s
+# "Applying...", the first-seed story, then the main menu.
+include welcome.inc
 png     onboarding-main-menu.png
 
 # Advanced/Tools -> View Identity: the master key fingerprint, which must

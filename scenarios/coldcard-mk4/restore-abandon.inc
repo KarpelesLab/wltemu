@@ -36,5 +36,5 @@ wait    region 0 0 80 17 ~ ">about"             within 10s
 settle  200ms within 5s
 png     restore-last-word.png
 press   ok
-# "Applying...", then the main menu.
-wait    region 0 0 122 64 ~ "Passphrase"        within 60s
+# "Applying...", the first-seed story, then the main menu.
+include welcome.inc
