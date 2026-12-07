@@ -5,7 +5,9 @@
 //! kfpkg whose application is one RISC-V instruction. A published release
 //! (`krux-v<version>.zip` from github.com/selfcustody/krux) can be pointed at
 //! with `WLTEMU_KRUX_ZIP`; `WLTEMU_KRUX_MS` sets how long it runs (default
-//! 30 s of virtual time) and `WLTEMU_KRUX_PNG` where its last screen goes.
+//! 30 s of virtual time) and `WLTEMU_KRUX_PNG` where its last screen goes;
+//! `WLTEMU_KRUX_STATE`, `WLTEMU_KRUX_KEYS` and `WLTEMU_KRUX_FRAMES` (see
+//! [`a_release_boots`]) are bring-up aids.
 
 #![cfg(feature = "krux")]
 

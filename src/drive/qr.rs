@@ -276,6 +276,17 @@ fn add_ecc(data: &[u8], version: usize, ecc: Ecc) -> Vec<u8> {
     out
 }
 
+/// The 15 format-information bits of `ecc` and `mask` (§7.9): BCH(15,5),
+/// XOR 0x5412.
+fn format_word(ecc: Ecc, mask: u32) -> u32 {
+    let data = (ecc.format_bits() << 3) | mask;
+    let mut rem = data;
+    for _ in 0..10 {
+        rem = (rem << 1) ^ ((rem >> 9) * 0x537);
+    }
+    ((data << 10) | rem) ^ 0x5412
+}
+
 struct Grid {
     size: usize,
     version: usize,
@@ -373,12 +384,7 @@ impl Grid {
 
     /// Format information (§7.9): level and mask, BCH(15,5), XOR 0x5412.
     fn format_bits(&mut self, ecc: Ecc, mask: u32) {
-        let data = (ecc.format_bits() << 3) | mask;
-        let mut rem = data;
-        for _ in 0..10 {
-            rem = (rem << 1) ^ ((rem >> 9) * 0x537);
-        }
-        let bits = ((data << 10) | rem) ^ 0x5412;
+        let bits = format_word(ecc, mask);
         let bit = |i: usize| (bits >> i) & 1 != 0;
         let s = self.size;
         for i in 0..6 {
@@ -531,9 +537,577 @@ pub fn render(symbol: &Symbol, width: u32, height: u32) -> Vec<u8> {
     out
 }
 
+// ---- Reading a symbol off a screen ----------------------------------------
+//
+// A wallet that shows its result as a QR code (a signed PSBT, an address,
+// an xpub) draws it on its own display, so a scenario reads it from the
+// frame. Screen renders are exact: axis-aligned, every module the same
+// whole number of pixels or nearly, no blur, no noise. So the reader is the
+// standard's decoding steps without the parts a camera image needs: no
+// perspective, no error correction (the Reed-Solomon check must pass as
+// read, or the read fails rather than guessing). Same sources as the
+// encoder: finder patterns §6.3.3 and the 1:1:3:1:1 ratio of §12 (the
+// reference decode algorithm, step c-e), format information §7.9, data
+// placement §7.7.3, block structure §7.6, the modes of §7.4.
+
+/// A QR code read off a picture.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decoded {
+    /// The version, 1 to 40.
+    pub version: usize,
+    /// The error-correction level.
+    pub ecc: Ecc,
+    /// The payload: the concatenated segments (numeric and alphanumeric as
+    /// their ASCII text, bytes as they are).
+    pub data: Vec<u8>,
+}
+
+/// The QR code in a `width` × `height` RGBA picture (a [`Frame`]'s
+/// pixels), dark modules on light or light on dark. `None` when there is
+/// none, or it does not read cleanly.
+///
+/// [`Frame`]: crate::wallet::Frame
+pub fn read_rgba(width: usize, height: usize, rgba: &[u8]) -> Option<Decoded> {
+    let grey: Vec<u8> = rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|p| {
+            ((u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114) / 1000) as u8
+        })
+        .collect();
+    read_grey(width, height, &grey)
+}
+
+/// [`read_rgba`] for a grey picture, one byte a pixel (as [`render`]
+/// draws).
+pub fn read_grey(width: usize, height: usize, grey: &[u8]) -> Option<Decoded> {
+    if width == 0 || grey.len() < width * height {
+        return None;
+    }
+    let grey = &grey[..width * height];
+    let lo = *grey.iter().min()?;
+    let hi = *grey.iter().max()?;
+    if hi - lo < 32 {
+        return None;
+    }
+    // A screen has a few grey levels, and the symbol's light modules need
+    // not be the lightest (a grey panel on a black screen with white text):
+    // try the middle of the range, then between each two levels that cover
+    // a fair part of the picture.
+    let mut hist = [0usize; 256];
+    for &g in grey {
+        hist[usize::from(g)] += 1;
+    }
+    let major: Vec<u16> = (0..256u16)
+        .filter(|&g| hist[usize::from(g)] * 200 >= grey.len())
+        .collect();
+    let mut cuts = vec![(u16::from(lo) + u16::from(hi)).div_ceil(2)];
+    cuts.extend(major.windows(2).map(|w| (w[0] + w[1]).div_ceil(2)));
+    cuts.dedup();
+    for t in cuts {
+        for invert in [false, true] {
+            let dark: Vec<bool> = grey.iter().map(|&g| (u16::from(g) < t) != invert).collect();
+            let pic = Bitmap {
+                width,
+                height,
+                dark,
+            };
+            if let Some(d) = pic.decode() {
+                return Some(d);
+            }
+        }
+    }
+    None
+}
+
+struct Bitmap {
+    width: usize,
+    height: usize,
+    dark: Vec<bool>,
+}
+
+/// A finder pattern's centre and module size, merged over the rows that
+/// cross it.
+#[derive(Debug, Clone, Copy)]
+struct Finder {
+    x: f32,
+    y: f32,
+    m: f32,
+    hits: u32,
+}
+
+/// A square root without `std` (Newton's method; distances of a few
+/// hundred pixels).
+fn sqrt(v: f32) -> f32 {
+    if v <= 0.0 {
+        return 0.0;
+    }
+    let mut r = if v > 1.0 { v / 2.0 } else { 1.0 };
+    for _ in 0..30 {
+        r = (r + v / r) / 2.0;
+    }
+    r
+}
+
+/// Runs of one colour along a line: `(dark, start, length)`.
+fn runs(line: impl Iterator<Item = bool>) -> Vec<(bool, usize, usize)> {
+    let mut out: Vec<(bool, usize, usize)> = Vec::new();
+    for (i, d) in line.enumerate() {
+        match out.last_mut() {
+            Some(r) if r.0 == d => r.2 += 1,
+            _ => out.push((d, i, 1)),
+        }
+    }
+    out
+}
+
+/// Whether five runs, dark first, are 1:1:3:1:1 (§12 c); their module size.
+fn finder_ratio(r: &[(bool, usize, usize)]) -> Option<f32> {
+    if r.len() != 5 || !r[0].0 {
+        return None;
+    }
+    let total: usize = r.iter().map(|x| x.2).sum();
+    let unit = total as f32 / 7.0;
+    let tol = unit * 0.5 + 0.5;
+    let ok = r
+        .iter()
+        .zip([1.0, 1.0, 3.0, 1.0, 1.0])
+        .all(|(x, k)| (x.2 as f32 - k * unit).abs() <= tol * if k > 1.0 { 1.5 } else { 1.0 });
+    ok.then_some(unit)
+}
+
+impl Bitmap {
+    fn at(&self, x: usize, y: usize) -> bool {
+        x < self.width && y < self.height && self.dark[y * self.width + x]
+    }
+
+    /// Sample the pixel at a module centre.
+    fn sample(&self, x: f32, y: f32) -> bool {
+        if x < 0.0 || y < 0.0 {
+            return false;
+        }
+        self.at(x as usize, y as usize)
+    }
+
+    fn finders(&self) -> Vec<Finder> {
+        let mut found: Vec<Finder> = Vec::new();
+        for y in 0..self.height {
+            let row = runs((0..self.width).map(|x| self.at(x, y)));
+            for k in 0..row.len().saturating_sub(4) {
+                let Some(unit) = finder_ratio(&row[k..k + 5]) else {
+                    continue;
+                };
+                let (_, start, len) = row[k + 2];
+                let cx = start + len / 2;
+                // The column through the centre must cross it the same way.
+                let col = runs((0..self.height).map(|yy| self.at(cx, yy)));
+                let Some(c) = col.iter().position(|r| r.1 <= y && y < r.1 + r.2) else {
+                    continue;
+                };
+                if c < 2 || c + 3 > col.len() {
+                    continue;
+                }
+                let Some(vunit) = finder_ratio(&col[c - 2..c + 3]) else {
+                    continue;
+                };
+                if (vunit - unit).abs() > unit * 0.5 + 0.5 {
+                    continue;
+                }
+                let x = start as f32 + len as f32 / 2.0;
+                let yy = col[c].1 as f32 + col[c].2 as f32 / 2.0;
+                let m = (unit + vunit) / 2.0;
+                match found
+                    .iter_mut()
+                    .find(|f| (f.x - x).abs() < f.m * 2.0 && (f.y - yy).abs() < f.m * 2.0)
+                {
+                    Some(f) => {
+                        let n = f.hits as f32;
+                        f.x = (f.x * n + x) / (n + 1.0);
+                        f.y = (f.y * n + yy) / (n + 1.0);
+                        f.m = (f.m * n + m) / (n + 1.0);
+                        f.hits += 1;
+                    }
+                    None => found.push(Finder {
+                        x,
+                        y: yy,
+                        m,
+                        hits: 1,
+                    }),
+                }
+            }
+        }
+        found.sort_by_key(|f| core::cmp::Reverse(f.hits));
+        found
+    }
+
+    /// Whether the 7 × 7 modules around `f` are a finder pattern: the dark
+    /// ring, the light ring, the dark 3 × 3 core (§6.3.3).
+    fn is_finder(&self, f: &Finder) -> bool {
+        (-3i32..=3).all(|dy| {
+            (-3i32..=3).all(|dx| {
+                let ring = dx.abs().max(dy.abs());
+                let dark = ring != 2;
+                self.sample(f.x + dx as f32 * f.m, f.y + dy as f32 * f.m) == dark
+            })
+        })
+    }
+
+    fn decode(&self) -> Option<Decoded> {
+        let mut f = self.finders();
+        f.retain(|c| self.is_finder(c));
+        f.truncate(8);
+        // Data can look like a finder pattern too: try the triples, the
+        // right-angled ones with even legs first; the block check decides.
+        let mut triples = Vec::new();
+        for a in 0..f.len() {
+            for b in a + 1..f.len() {
+                for c in b + 1..f.len() {
+                    let t = [f[a], f[b], f[c]];
+                    let m = (t[0].m + t[1].m + t[2].m) / 3.0;
+                    if t.iter().any(|x| (x.m - m).abs() > m * 0.3 + 0.5) {
+                        continue;
+                    }
+                    let d = |p: Finder, q: Finder| {
+                        sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y))
+                    };
+                    let mut s = [d(t[0], t[1]), d(t[1], t[2]), d(t[0], t[2])];
+                    s.sort_by(f32::total_cmp);
+                    // Legs equal, hypotenuse √2 longer.
+                    let bad = (s[0] - s[1]).abs() / s[1]
+                        + (s[2] / s[1] - core::f32::consts::SQRT_2).abs();
+                    if bad < 0.2 {
+                        triples.push((bad, t));
+                    }
+                }
+            }
+        }
+        triples.sort_by(|a, b| a.0.total_cmp(&b.0));
+        triples.into_iter().find_map(|(_, t)| self.decode_from(t))
+    }
+
+    fn decode_from(&self, f: [Finder; 3]) -> Option<Decoded> {
+        // The corner finder is the one opposite the longest side.
+        let d2 = |a: Finder, b: Finder| (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y);
+        let sides = [d2(f[1], f[2]), d2(f[0], f[2]), d2(f[0], f[1])];
+        let corner = (0..3).max_by(|&a, &b| sides[a].total_cmp(&sides[b]))?;
+        let tl = f[corner];
+        let (mut a, mut b) = (f[(corner + 1) % 3], f[(corner + 2) % 3]);
+        // With y down, top-right × bottom-left is positive.
+        if (a.x - tl.x) * (b.y - tl.y) - (a.y - tl.y) * (b.x - tl.x) < 0.0 {
+            core::mem::swap(&mut a, &mut b);
+        }
+        let (tr, bl) = (a, b);
+        let m = (tl.m + tr.m + bl.m) / 3.0;
+        let span = (sqrt(d2(tl, tr)) + sqrt(d2(tl, bl))) / 2.0 / m + 7.0;
+        let guess = ((span - 17.0) / 4.0 + 0.5).max(0.0) as i32;
+        for version in [guess, guess - 1, guess + 1] {
+            if !(1..=40).contains(&version) {
+                continue;
+            }
+            if let Some(d) = self.read_symbol(version as usize, tl, tr, bl) {
+                return Some(d);
+            }
+        }
+        None
+    }
+
+    fn read_symbol(&self, version: usize, tl: Finder, tr: Finder, bl: Finder) -> Option<Decoded> {
+        let size = version * 4 + 17;
+        let n = (size - 7) as f32;
+        let (ux, uy) = ((tr.x - tl.x) / n, (tr.y - tl.y) / n);
+        let (vx, vy) = ((bl.x - tl.x) / n, (bl.y - tl.y) / n);
+        // Module (i, j)'s centre: the top-left finder's centre is module 3.
+        let module = |i: usize, j: usize| {
+            let (di, dj) = (i as f32 - 3.0, j as f32 - 3.0);
+            self.sample(tl.x + di * ux + dj * vx, tl.y + di * uy + dj * vy)
+        };
+        // Format information, either copy, the nearest valid word (§7.9).
+        let word = |cells: &[(usize, usize)]| -> u32 {
+            cells
+                .iter()
+                .enumerate()
+                .map(|(i, &(x, y))| u32::from(module(x, y)) << i)
+                .sum()
+        };
+        let mut first = Vec::with_capacity(15);
+        first.extend((0..6).map(|i| (8, i)));
+        first.extend([(8, 7), (8, 8), (7, 8)]);
+        first.extend((9..15).map(|i| (14 - i, 8)));
+        let mut second = Vec::with_capacity(15);
+        second.extend((0..8).map(|i| (size - 1 - i, 8)));
+        second.extend((8..15).map(|i| (8, size - 15 + i)));
+        let read = [word(&first), word(&second)];
+        let mut best = (u32::MAX, Ecc::M, 0);
+        for ecc in [Ecc::L, Ecc::M, Ecc::Q, Ecc::H] {
+            for mask in 0..8 {
+                let w = format_word(ecc, mask);
+                let d = read
+                    .iter()
+                    .map(|r| (r ^ w).count_ones())
+                    .min()
+                    .unwrap_or(15);
+                if d < best.0 {
+                    best = (d, ecc, mask);
+                }
+            }
+        }
+        let (dist, ecc, mask) = best;
+        if dist > 3 {
+            return None;
+        }
+
+        let mut g = Grid::new(version);
+        g.function_patterns(ecc);
+        for y in 0..size {
+            for x in 0..size {
+                let k = y * size + x;
+                if !g.function[k] {
+                    g.modules[k] = module(x, y);
+                }
+            }
+        }
+        g.apply_mask(mask);
+        let raw = raw_modules(version) / 8;
+        let codewords = g.take(raw);
+
+        // Undo the interleaving (§7.6) and check each block.
+        let blocks = usize::from(BLOCKS[ecc.index()][version]);
+        let ecc_len = usize::from(ECC_PER_BLOCK[ecc.index()][version]);
+        let short = blocks - raw % blocks;
+        let short_len = raw / blocks;
+        let data_len = |j: usize| short_len - ecc_len + usize::from(j >= short);
+        let mut data: Vec<Vec<u8>> = (0..blocks)
+            .map(|j| Vec::with_capacity(data_len(j)))
+            .collect();
+        let mut ecw: Vec<Vec<u8>> = (0..blocks).map(|_| Vec::with_capacity(ecc_len)).collect();
+        let mut it = codewords.into_iter();
+        for i in 0..=short_len - ecc_len {
+            for (j, d) in data.iter_mut().enumerate() {
+                if i < data_len(j) {
+                    d.push(it.next()?);
+                }
+            }
+        }
+        for _ in 0..ecc_len {
+            for e in ecw.iter_mut() {
+                e.push(it.next()?);
+            }
+        }
+        let divisor = rs_divisor(ecc_len);
+        for (d, e) in data.iter().zip(&ecw) {
+            if rs_remainder(d, &divisor) != *e {
+                return None;
+            }
+        }
+        let stream: Vec<u8> = data.concat();
+        let payload = parse_segments(&stream, version)?;
+        Some(Decoded {
+            version,
+            ecc,
+            data: payload,
+        })
+    }
+}
+
+impl Grid {
+    /// The codewords in the zigzag ([`Grid::place`]'s inverse): `n` bytes.
+    fn take(&self, n: usize) -> Vec<u8> {
+        let s = self.size;
+        let mut out = vec![0u8; n];
+        let mut i = 0usize;
+        let mut right = s as i32 - 1;
+        while right >= 1 {
+            if right == 6 {
+                right = 5;
+            }
+            for vert in 0..s {
+                for j in 0..2 {
+                    let x = (right - j) as usize;
+                    let upward = (right + 1) & 2 == 0;
+                    let y = if upward { s - 1 - vert } else { vert };
+                    let k = y * s + x;
+                    if !self.function[k] && i < n * 8 {
+                        if self.modules[k] {
+                            out[i >> 3] |= 0x80 >> (i & 7);
+                        }
+                        i += 1;
+                    }
+                }
+            }
+            right -= 2;
+        }
+        out
+    }
+}
+
+/// The segments of a data bit stream (§7.4): numeric, alphanumeric, byte,
+/// ECI designators skipped. `None` on a mode this reader does not know
+/// (Kanji, structured append, FNC1) or a stream that runs out.
+fn parse_segments(stream: &[u8], version: usize) -> Option<Vec<u8>> {
+    let total = stream.len() * 8;
+    let mut pos = 0usize;
+    let mut read = |n: usize| -> Option<u32> {
+        if pos + n > total {
+            return None;
+        }
+        let mut v = 0u32;
+        for _ in 0..n {
+            v = (v << 1) | u32::from((stream[pos >> 3] >> (7 - (pos & 7))) & 1);
+            pos += 1;
+        }
+        Some(v)
+    };
+    let group = if version < 10 {
+        0
+    } else if version < 27 {
+        1
+    } else {
+        2
+    };
+    const ALNUM: &[u8; 45] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+    let mut out = Vec::new();
+    while let Some(mode) = read(4) {
+        match mode {
+            0 => break,
+            1 => {
+                let mut count = read([10, 12, 14][group])? as usize;
+                while count > 0 {
+                    let (digits, bits) = match count {
+                        1 => (1, 4),
+                        2 => (2, 7),
+                        _ => (3, 10),
+                    };
+                    let v = read(bits)?;
+                    let text = alloc::format!("{v:0digits$}");
+                    out.extend_from_slice(text.as_bytes());
+                    count -= digits;
+                }
+            }
+            2 => {
+                let mut count = read([9, 11, 13][group])? as usize;
+                while count >= 2 {
+                    let v = read(11)? as usize;
+                    out.push(*ALNUM.get(v / 45)?);
+                    out.push(*ALNUM.get(v % 45)?);
+                    count -= 2;
+                }
+                if count == 1 {
+                    out.push(*ALNUM.get(read(6)? as usize)?);
+                }
+            }
+            4 => {
+                let count = read([8, 16, 16][group])?;
+                for _ in 0..count {
+                    out.push(read(8)? as u8);
+                }
+            }
+            7 => {
+                // ECI: an 8, 16 or 24-bit designator; the bytes stay as read.
+                let first = read(8)?;
+                if first & 0x80 != 0 {
+                    read(if first & 0x40 == 0 { 8 } else { 16 })?;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// The parts of a payload a wallet shows as a sequence of QR codes, put
+/// back together. Formats known: Krux's "pMofN" (`p1of3 ` before each part
+/// of the text); anything else is a single code. (BBQr and BC-UR, which
+/// also animate, are not assembled yet.)
+#[derive(Debug, Default, Clone)]
+pub struct Parts {
+    /// `Some(n)` once a part said there are `n`.
+    total: Option<usize>,
+    parts: Vec<Option<Vec<u8>>>,
+    single: Option<Vec<u8>>,
+}
+
+impl Parts {
+    /// Take one code's payload. An error when it contradicts what came
+    /// before (another total).
+    pub fn add(&mut self, data: &[u8]) -> Result<(), &'static str> {
+        let Some((index, total, body)) = pmofn(data) else {
+            if self.total.is_some() {
+                return Err("a single code among pMofN parts");
+            }
+            self.single = Some(data.to_vec());
+            return Ok(());
+        };
+        if *self.total.get_or_insert(total) != total {
+            return Err("pMofN parts with different totals");
+        }
+        self.parts.resize(total, None);
+        self.parts[index - 1] = Some(body.to_vec());
+        Ok(())
+    }
+
+    /// Whether every part is in.
+    pub fn complete(&self) -> bool {
+        self.single.is_some() || (self.total.is_some() && self.parts.iter().all(Option::is_some))
+    }
+
+    /// Parts in and expected, for a progress line.
+    pub fn count(&self) -> (usize, usize) {
+        match self.total {
+            Some(n) => (self.parts.iter().filter(|p| p.is_some()).count(), n),
+            None => (usize::from(self.single.is_some()), 1),
+        }
+    }
+
+    /// The payload, once [`Parts::complete`].
+    pub fn result(&self) -> Option<Vec<u8>> {
+        if let Some(s) = &self.single {
+            return Some(s.clone());
+        }
+        let mut out = Vec::new();
+        for p in &self.parts {
+            out.extend_from_slice(p.as_ref()?);
+        }
+        self.total.map(|_| out)
+    }
+}
+
+/// `pM ofN body` (Krux's `krux.qr`): the part index from 1, the total
+/// (1 to 99), the body.
+fn pmofn(data: &[u8]) -> Option<(usize, usize, &[u8])> {
+    let rest = data.strip_prefix(b"p")?;
+    let space = rest.iter().position(|&b| b == b' ')?;
+    let head = core::str::from_utf8(&rest[..space]).ok()?;
+    let (m, n) = head.split_once("of")?;
+    let (m, n): (usize, usize) = (m.parse().ok()?, n.parse().ok()?);
+    ((1..=99).contains(&n) && (1..=n).contains(&m)).then_some((m, n, &rest[space + 1..]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_assemble() {
+        let mut p = Parts::default();
+        p.add(b"p2of3 def").unwrap();
+        assert!(!p.complete());
+        p.add(b"p2of3 def").unwrap();
+        p.add(b"p3of3 gh").unwrap();
+        assert_eq!(p.count(), (2, 3));
+        p.add(b"p1of3 abc").unwrap();
+        assert!(p.complete());
+        assert_eq!(p.result().unwrap(), b"abcdefgh");
+        assert!(p.add(b"p1of2 x").is_err());
+        assert!(p.add(b"plain").is_err());
+        let mut s = Parts::default();
+        s.add(b"cHNidP8B").unwrap();
+        assert!(s.complete());
+        assert_eq!(s.result().unwrap(), b"cHNidP8B");
+        // Not a part header: a payload that starts with "p".
+        assert_eq!(pmofn(b"p0of3 x"), None);
+        assert_eq!(pmofn(b"psbt"), None);
+    }
 
     #[test]
     fn capacities_match_the_standard() {
@@ -583,5 +1157,120 @@ mod tests {
         let pic = render(&s, 64, 48);
         assert_eq!(pic.len(), 64 * 48);
         assert_eq!(pic[0], 255);
+    }
+
+    /// `symbol` as a screen would draw it: `px` pixels a module, at
+    /// (`x0`, `y0`) on a `w` × `h` RGBA frame, `dark`/`light` colours, the
+    /// rest of the frame `bg`.
+    fn frame(
+        s: &Symbol,
+        px: usize,
+        (x0, y0): (usize, usize),
+        (w, h): (usize, usize),
+        [dark, light, bg]: [[u8; 3]; 3],
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(w * h * 4);
+        let quiet = 2 * px;
+        for y in 0..h {
+            for x in 0..w {
+                let inside = |v: usize, o: usize| v + quiet >= o && v < o + s.size * px + quiet;
+                let c = if inside(x, x0) && inside(y, y0) {
+                    if x >= x0 && y >= y0 && s.dark((x - x0) / px, (y - y0) / px) {
+                        dark
+                    } else {
+                        light
+                    }
+                } else {
+                    bg
+                };
+                out.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_rendered_symbol_reads_back() {
+        let text: Vec<u8> = (0..1200u32).map(|i| b'a' + (i * 7 % 26) as u8).collect();
+        for (len, ecc) in [
+            (5, Ecc::L),
+            (23, Ecc::M),
+            (60, Ecc::Q),
+            (150, Ecc::H),
+            (300, Ecc::M),
+            (700, Ecc::L),
+            (1200, Ecc::L),
+        ] {
+            let s = encode(&text[..len], ecc).unwrap();
+            for px in [1, 2, 3] {
+                let (w, h) = (s.size * px + 40, s.size * px + 60);
+                // Black on light grey, on a black screen: the address screen
+                // of a Krux.
+                let rgba = frame(
+                    &s,
+                    px,
+                    (17, 23),
+                    (w, h),
+                    [[0, 0, 0], [190, 190, 190], [0, 0, 0]],
+                );
+                let d = read_rgba(w, h, &rgba)
+                    .unwrap_or_else(|| panic!("v{} {ecc:?} at {px} px", s.version));
+                assert_eq!((d.version, d.ecc), (s.version, ecc));
+                assert_eq!(d.data, &text[..len]);
+            }
+        }
+        // Light modules on dark: the same symbol inverted.
+        let s = encode(b"inverted", Ecc::M).unwrap();
+        let rgba = frame(
+            &s,
+            2,
+            (10, 10),
+            (80, 80),
+            [[255, 255, 255], [0, 0, 0], [255, 255, 255]],
+        );
+        assert_eq!(read_rgba(80, 80, &rgba).unwrap().data, b"inverted");
+        // The camera picture `render` draws.
+        let g = render(&s, 640, 480);
+        assert_eq!(read_grey(640, 480, &g).unwrap().data, b"inverted");
+        // A damaged symbol does not read.
+        let mut g = render(&encode(b"abandon about", Ecc::L).unwrap(), 210, 210);
+        let px = 210 / (21 + 8);
+        for y in 0..px * 3 {
+            for x in 0..px * 3 {
+                let (x, y) = (4 * px + 10 * px + x, 4 * px + 12 * px + y);
+                g[y * 210 + x] ^= 0xff;
+            }
+        }
+        assert!(read_grey(210, 210, &g).is_none());
+        // Nothing to read.
+        assert!(read_grey(8, 8, &[128; 64]).is_none());
+    }
+
+    #[test]
+    fn numeric_and_alphanumeric_segments() {
+        // §7.4.3's example: "01234567" in numeric mode, version 1:
+        // 0001 0000001000 0000001100 0101011001 1000011, then a terminator.
+        let mut b = Bits::default();
+        for (v, n) in [(1, 4), (8, 10), (12, 10), (345, 10), (67, 7), (0, 4)] {
+            b.push(v, n);
+        }
+        assert_eq!(parse_segments(&b.bytes, 1).unwrap(), b"01234567");
+        // §7.4.4's example: "AC-42" in alphanumeric mode, version 1:
+        // 0010 000000101 00111001110 11100111001 000010, after an ECI
+        // designator (000003, 8 bits) that is skipped.
+        let mut b = Bits::default();
+        for (v, n) in [
+            (7, 4),
+            (3, 8),
+            (2, 4),
+            (5, 9),
+            (462, 11),
+            (1849, 11),
+            (2, 6),
+            (0, 4),
+        ] {
+            b.push(v, n);
+        }
+        assert_eq!(parse_segments(&b.bytes, 1).unwrap(), b"AC-42");
     }
 }

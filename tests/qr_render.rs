@@ -57,3 +57,34 @@ fn symbols_match_another_encoder() {
     }
     eprintln!("{checked} symbols match");
 }
+
+/// With `WLTEMU_QR_PNG=<dir>` holding PNG pictures of QR codes and, beside
+/// each `X.png`, `X.txt` with its payload, the reader must read each. Make
+/// them with another encoder, which picks numeric, alphanumeric and byte
+/// modes and mixes them (2026-12-07: `qrencode` 4.1.1, all read), and take
+/// screens from wallets:
+///
+/// ```sh
+/// qrencode -s 3 -o refs/n.png 0123456789012345678; printf 0123456789012345678 > refs/n.txt
+/// qrencode -s 1 -l H -o refs/a.png 'HELLO WORLD $%*+-./:'; printf 'HELLO WORLD $%%*+-./:' > refs/a.txt
+/// ```
+#[test]
+fn the_reader_reads_other_renders() {
+    let Some(dir) = std::env::var_os("WLTEMU_QR_PNG") else {
+        return;
+    };
+    let mut checked = 0;
+    for entry in std::fs::read_dir(dir).expect("WLTEMU_QR_PNG") {
+        let path = entry.expect("entry").path();
+        if path.extension().is_none_or(|e| e != "png") {
+            continue;
+        }
+        let want = std::fs::read(path.with_extension("txt")).expect("its .txt");
+        let pic = wltemu::drive::png::decode(&std::fs::read(&path).unwrap()).expect("a PNG");
+        let got = wltemu::drive::qr::read_rgba(pic.width as usize, pic.height as usize, &pic.rgba)
+            .unwrap_or_else(|| panic!("{}: no QR code read", path.display()));
+        assert_eq!(got.data, want, "{}", path.display());
+        checked += 1;
+    }
+    eprintln!("{checked} pictures read");
+}

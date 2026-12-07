@@ -54,14 +54,44 @@ ROM model loaded MaixPy directly as a stop-gap; that is gone.)
 ## Status
 
 v26.11.0: Kboot starts MaixPy, which formats SPIFFS on the fresh NOR,
-finds the OV7740, and Krux draws its disclaimer screen at about 3 s of
-virtual time. About x0.04 of real time on the interpreter.
+finds the OV7740, and Krux draws its splash at about 2.4 s of virtual time.
+The login menu, the camera scanner (it decodes a `camera qr` code of the
+12 words within a second), the loaded wallet's home menu and the address
+list and address screens all work. About x0.04 of real time on the
+interpreter.
+
+`scenarios/krux/restore-camera.wlt` **runs**: through the disclaimer, Load
+Mnemonic -> QR Code, the words as a QR code, the fingerprint checked on the
+words screen and in the status bar, Load Wallet, Address -> List Addresses
+-> Receive -> the first address, read as text and from its QR code
+(`capture QA qr`, wltemu's screen QR reader), both checked against the
+words by `btc address`. `checkpoint krux-abandon` marks the loaded wallet
+for `--prefix-state`.
 
 Verified by `tests/krux.rs` (a synthetic kfpkg in CI; a release with
-`WLTEMU_KRUX_ZIP`, which prints the console and can dump registers) and
+`WLTEMU_KRUX_ZIP`, which prints the console and can dump registers,
+continue from a save state with `WLTEMU_KRUX_STATE`, press buttons with
+`WLTEMU_KRUX_KEYS` and save every new frame with `WLTEMU_KRUX_FRAMES`) and
 `tests/save_state.rs` (save states fork identically).
 
+### The font
+
+`krux-m5stickv.glyphs` (in `~/.local/share/wltemu/glyphs/`, never
+committed) is learned from this board's screens: `png` the disclaimer, the
+login menu, the Load Mnemonic menu, the words screen, the wallet card, the
+home menu, the address list and an address, then `wltemu glyphs learn`
+each with its text. Text in a grey panel (the status bar, the wallet card)
+is read with a `--region` inside the panel, so that its edges are the
+panel's colour; the scenario reads those with `capture ... region`.
+Krux takes a button press only once a page has settled: the scenario waits
+for the text, then `settle 700ms`, before each press.
+
 ## Next
+
+- Signing: the PSBT as pMofN parts (`camera qr "p1of3 ..."` in turn: a
+  single code of a 488-character PSBT is too dense for the camera's frame),
+  the review screens, the signed PSBT read off the screen with `capture
+  NAME qr parts` and checked with `btc psbt`.
 
 - The Maix Amigo (ILI9486-class 480 x 320 panel [?], FT6x36 touch, GC0328
   camera) and the other boards in the release.

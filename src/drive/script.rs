@@ -376,6 +376,15 @@ pub enum Source {
     /// A field of the last outcome `ckcc expect` took (`xpub`, `address`,
     /// `signature`, `psbt`; `:base64` for bytes in Base64).
     Ckcc(String),
+    /// The QR code on the screen (`drive::qr`'s reader), as text; with
+    /// `parts`, the wallet runs (up to the time given) until every part of
+    /// an animated code has been seen, and the parts are joined.
+    Qr {
+        /// Collect an animated code's parts.
+        parts: bool,
+        /// How long to run for them (ns).
+        within: u64,
+    },
 }
 
 /// What `break if` tests.
@@ -965,9 +974,17 @@ fn command(w: &[String]) -> Result<Command, String> {
                 Some("trezor") if rest.len() == 2 => Source::Trezor(rest[1].clone()),
                 Some("ckcc") if rest.len() == 2 => Source::Ckcc(rest[1].clone()),
                 Some("rpc") if rest.len() == 1 => Source::Rpc,
+                Some("qr") => {
+                    let parts = rest.get(1).is_some_and(|w| w == "parts");
+                    let t = within(&rest[1 + usize::from(parts)..])?;
+                    Source::Qr {
+                        parts,
+                        within: t.unwrap_or(if parts { 30_000_000_000 } else { 0 }),
+                    }
+                }
                 _ => {
                     return Err(
-                        "capture NAME screen|region x y w h|host [@name] output|trezor FIELD|ckcc FIELD"
+                        "capture NAME screen|region x y w h|host [@name] output|trezor FIELD|ckcc FIELD|qr [parts] [within T]"
                             .into(),
                     );
                 }
@@ -1799,6 +1816,46 @@ fn check_cond(d: &Driver, st: &State, host: &mut dyn Host, c: &Cond) -> Result<b
     })
 }
 
+/// `capture NAME qr [parts]`: the screen's QR code, or every part of an
+/// animated one, read as the wallet runs (every 20 ms of virtual time,
+/// within `within`), as text.
+fn read_qr(d: &mut Driver, parts: bool, within: u64) -> Result<String, DriveError> {
+    const POLL: u64 = 20_000_000;
+    let mut all = super::qr::Parts::default();
+    let mut seen = u64::MAX;
+    let mut waited = 0;
+    loop {
+        let f = d.frame();
+        if f.generation != seen {
+            seen = f.generation;
+            if let Some(code) = super::qr::read_rgba(f.width.into(), f.height.into(), f.rgba) {
+                all.add(&code.data).map_err(|e| DriveError::Failed {
+                    what: format!("a QR code's parts: {e}"),
+                    seen: d.describe(),
+                })?;
+                if !parts || all.complete() {
+                    break;
+                }
+            }
+        }
+        if waited >= within {
+            let (got, of) = all.count();
+            return Err(DriveError::Failed {
+                what: if parts {
+                    format!("all parts of the QR code on the screen ({got} of {of} read)")
+                } else {
+                    "a QR code on the screen".into()
+                },
+                seen: d.describe(),
+            });
+        }
+        d.run(POLL)?;
+        waited += POLL;
+    }
+    let data = all.result().unwrap_or_default();
+    Ok(String::from_utf8_lossy(&data).into_owned())
+}
+
 fn step(
     d: &mut Driver,
     cmd: &Command,
@@ -1865,6 +1922,7 @@ fn step(
                     }
                 }
                 Source::Rpc => st.rpc_last.clone(),
+                Source::Qr { parts, within } => read_qr(d, *parts, *within)?,
                 Source::Trezor(path) => {
                     let (path, b64) = match path.strip_suffix(":base64") {
                         Some(p) => (p, true),
