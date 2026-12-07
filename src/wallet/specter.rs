@@ -17,8 +17,6 @@ use crate::catalog::Model;
 use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 use crate::{Error, Result};
 
-pub mod lanes;
-
 use super::specter_board::{Board, Spec};
 
 /// The MCU.
@@ -44,18 +42,18 @@ const EDITS: &[crate::board::Edit] = &[
         replace: "object usart6 \"st.usart\" { clock = uartclk / 160, variant = \"f4\", link = \"qr\" }",
         why: "USART6 wired to the QR scanner",
     },
-    // STOP-GAP ([`lanes`], rsemu#171): the flash interface's registers move to an
-    // unused address, and the fragment's byte-lane adapter answers at their
-    // own, so the firmware's byte stores to `ACR` and `OPTCR` work.
+    // STOP-GAP (rsemu#188): a reset cause on the RCC resets the machine, so
+    // the fragment's `cpu.sysresetreq -> rcc.sftrst` is a software reset,
+    // as `stm32f205` has it. Goes with the fragment's wire.
     crate::board::Edit {
-        find: "  map mem ahb1-base + flash-off size 0x1c = eflash\n",
-        replace: "  map mem 0x5ff00000 size 0x1c = eflash\n",
-        why: "the flash registers behind the byte-lane stop-gap",
+        find: "    rtcclk  = \"rtcclk\"\n  }",
+        replace: "    rtcclk  = \"rtcclk\"\n    system-reset = true\n  }",
+        why: "the RCC's system reset behind the SYSRESETREQ stop-gap",
     },
 ];
 
 /// The layout of the board's save-state section.
-const STATE_TAG: &str = "specter-diy/1";
+const STATE_TAG: &str = "specter-diy/3";
 
 /// The flash array.
 pub const FLASH_BASE: u32 = 0x0800_0000;
@@ -105,9 +103,10 @@ pub(crate) fn open(model: &'static Model, bytes: &[u8]) -> Result<Box<dyn Wallet
         entropy: ENTROPY,
         touch: Some(TOUCH),
         scanner: Some(SCANNER),
+        ptc: None,
         usb: Some(("usb", Some(CDC_DATA))),
         sd_slot: Some("sd0"),
-        install: Some(lanes::install),
+        install: None,
         panel: true,
     })?;
     Ok(Box::new(Specter { model, board }))

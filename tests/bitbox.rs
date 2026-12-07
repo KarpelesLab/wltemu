@@ -8,7 +8,7 @@
 
 #![cfg(feature = "bitbox")]
 
-use wltemu::wallet::{open, open_with};
+use wltemu::wallet::{InputEvent, open, open_with};
 
 /// An application linked at `0x10000`: stack in SRAM, every vector a `b .`
 /// at `0x10040`, behind a 588-byte signing header of filler.
@@ -66,6 +66,29 @@ fn a_published_image_runs() {
     w.run_for(2_000_000_000).expect("runs");
     let d = w.diag();
     assert!(d.contains("bus-faults=0"), "{d}");
+    if bl.is_some() {
+        return;
+    }
+    // Direct boot on a factory-installed unit reaches the UI: the first
+    // start's orientation screen is lit, and a tap on the lower slider
+    // moves it on (9.29: "See the BitBoxApp").
+    let lit =
+        |w: &dyn wltemu::wallet::Wallet| w.frame().rgba.chunks(4).filter(|p| p[0] > 128).count();
+    assert!(lit(&*w) > 100, "the orientation screen: {}", w.diag());
+    let before = w.frame().rgba.to_vec();
+    w.input(InputEvent::Touch {
+        x: 64,
+        y: 60,
+        down: true,
+    });
+    w.run_for(300_000_000).unwrap();
+    w.input(InputEvent::Touch {
+        x: 64,
+        y: 60,
+        down: false,
+    });
+    w.run_for(1_500_000_000).unwrap();
+    assert_ne!(w.frame().rgba, &before[..], "the tap moved the UI on");
 }
 
 /// The front ends' `inspect` (the web UI asks it before opening an image)

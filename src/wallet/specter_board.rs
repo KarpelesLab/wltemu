@@ -16,11 +16,16 @@ use rsemu::dev::ft6x06::{Panel, touch};
 use rsemu::dev::gm65::{Scanner, codes};
 #[cfg(feature = "specter")]
 use rsemu::dev::medium::{self, MediaPort};
+#[cfg(feature = "bitbox")]
+use rsemu::dev::samd51::adc::{Electrodes, ptc};
 #[cfg(feature = "specter")]
 use rsemu::dev::sd::slots::{self, Slot};
 use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
+
+use rsemu::bus::usb::host::{ControlTransfer, Progress, get_descriptor};
+use rsemu::bus::usb::{DeviceAddress, SetupPacket, UsbBus};
 
 use crate::board::Edit;
 use crate::wallet::usb::{FRAME_NS, UsbHost};
@@ -30,6 +35,97 @@ use crate::{Error, Result};
 /// The bay of rsemu's `sd.card` socket.
 #[cfg(feature = "specter")]
 const SD_BAY: &str = "card";
+
+/// USB CDC data class (USB CDC 1.2 §4.5).
+const CDC_DATA: u8 = 0x0a;
+/// The address the shared host gives the device (`wallet::usb`).
+const USB_ADDRESS: DeviceAddress = DeviceAddress(1);
+
+/// What a PC's serial driver does when a program opens a CDC ACM port: the
+/// host asserts DTR and RTS with `SET_CONTROL_LINE_STATE` (USB PSTN 1.2
+/// §6.3.12: `bmRequestType` 21h, `bRequest` 22h, `wValue` bit 0 DTR, bit 1
+/// RTS, `wIndex` the communication interface). A device that sends only to
+/// an open port (MicroPython's VCP with CTS flow control, which Specter's
+/// firmware asks for) answers nothing until then. Done once per
+/// enumeration, after the shared host has configured the device: the
+/// configuration descriptor read again for the interface number, then the
+/// request.
+#[derive(Debug, Default)]
+struct LineState {
+    /// 0: waiting for the device to be configured; 1: reading the
+    /// configuration; 2: setting the line state; 3: done; 4: refused.
+    phase: u8,
+    xfer: Option<ControlTransfer>,
+}
+
+impl LineState {
+    fn frame(&mut self, bus: &UsbBus, configured: bool) {
+        if !configured {
+            *self = LineState::default();
+            return;
+        }
+        if self.phase == 0 {
+            self.phase = 1;
+            self.xfer = Some(ControlTransfer::device_to_host(get_descriptor(2, 0, 255)));
+        }
+        let Some(x) = self.xfer.as_mut() else {
+            return;
+        };
+        let mut progress = Progress::Nak;
+        for _ in 0..16 {
+            progress = x.step(bus, USB_ADDRESS, 64);
+            if progress != Progress::Moved {
+                break;
+            }
+        }
+        match progress {
+            Progress::Done if self.phase == 1 => {
+                let cfg = x.take_data();
+                // The communication interface: the first of class 02h.
+                let iface = descriptors(&cfg)
+                    .find(|d| d.len() >= 6 && d[1] == 4 && d[5] == 0x02)
+                    .map(|d| d[2]);
+                self.xfer = iface.map(|i| {
+                    ControlTransfer::host_to_device(
+                        SetupPacket {
+                            request_type: 0x21,
+                            request: 0x22,
+                            value: 0x0003,
+                            index: u16::from(i),
+                            length: 0,
+                        },
+                        &[],
+                    )
+                });
+                self.phase = if iface.is_some() { 2 } else { 4 };
+            }
+            Progress::Done => {
+                self.xfer = None;
+                self.phase = 3;
+            }
+            Progress::Failed(_) => {
+                self.xfer = None;
+                self.phase = 4;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The descriptors of a configuration descriptor set, each with its
+/// length and type bytes.
+fn descriptors(cfg: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut at = 0;
+    core::iter::from_fn(move || {
+        let len = usize::from(*cfg.get(at)?);
+        if len < 2 || at + len > cfg.len() {
+            return None;
+        }
+        let d = &cfg[at..at + len];
+        at += len;
+        Some(d)
+    })
+}
 
 /// How to build one board.
 pub(crate) struct Spec<'a> {
@@ -49,6 +145,8 @@ pub(crate) struct Spec<'a> {
     pub touch: Option<&'a str>,
     /// The GM65 code port, if any.
     pub scanner: Option<&'a str>,
+    /// The SAMD51 PTC's touch port (ADC0's `ptc`), if any.
+    pub ptc: Option<&'a str>,
     /// The USB bus, and the interface class the host talks to on it.
     pub usb: Option<(&'a str, Option<u8>)>,
     /// The microSD socket's slot name (the MCU file's `sd-slot`), if the
@@ -79,7 +177,12 @@ pub(crate) struct Board {
     meters: Vec<Option<Arc<EntropyMeter>>>,
     touch: Option<Arc<Panel>>,
     scanner: Option<Arc<Scanner>>,
+    #[cfg(feature = "bitbox")]
+    ptc: Option<Arc<Electrodes>>,
     usb: Option<UsbHost>,
+    /// The USB bus, and the serial port's line state when the host talks to
+    /// a CDC data interface.
+    cdc: Option<(Arc<UsbBus>, LineState)>,
     /// The microSD socket (what rsemu's `sd.card` holds), and its door.
     #[cfg(feature = "specter")]
     sd: Option<(Arc<Slot>, MediaPort)>,
@@ -125,10 +228,14 @@ impl Board {
             options.realize.media.insert(name, bytes);
         }
         capture::install(&mut options).map_err(rs)?;
+        let mut cdc = None;
         let usb = match spec.usb {
             Some((name, class)) => {
                 let bus =
                     rsemu::bus::usb::buses::open(&options.realize.hosts, name, 1).map_err(rs)?;
+                if class == Some(CDC_DATA) {
+                    cdc = Some((Arc::clone(&bus), LineState::default()));
+                }
                 Some(match class {
                     Some(c) => UsbHost::with_class(bus, c),
                     None => UsbHost::new(bus),
@@ -142,6 +249,15 @@ impl Board {
         };
         let scanner = match spec.scanner {
             Some(port) => Some(codes::open(&options.realize.hosts, port).map_err(rs)?),
+            None => None,
+        };
+        #[cfg(not(feature = "bitbox"))]
+        if spec.ptc.is_some() {
+            return Err(Error::Unimplemented("a SAMD51 PTC (the bitbox feature)"));
+        }
+        #[cfg(feature = "bitbox")]
+        let ptc = match spec.ptc {
+            Some(port) => Some(ptc::open(&options.realize.hosts, port).map_err(rs)?),
             None => None,
         };
         #[cfg(not(feature = "specter"))]
@@ -203,7 +319,10 @@ impl Board {
             meters,
             touch,
             scanner,
+            #[cfg(feature = "bitbox")]
+            ptc,
             usb,
+            cdc,
             #[cfg(feature = "specter")]
             sd,
         };
@@ -238,6 +357,9 @@ impl Board {
                 .map_err(rs);
             if let Some(u) = self.usb.as_mut() {
                 u.frame();
+                if let Some((bus, line)) = self.cdc.as_mut() {
+                    line.frame(bus, u.ready());
+                }
             }
             left -= step;
         }
@@ -273,6 +395,14 @@ impl Board {
             if let Some(u) = &self.usb {
                 u.save(w)?;
             }
+            if let Some((_, line)) = &self.cdc {
+                if line.xfer.is_some() {
+                    return Err(Error::State(
+                        "the USB host is opening the serial port; a state can be saved a few milliseconds on".into(),
+                    ));
+                }
+                w.u8(line.phase);
+            }
             Ok(())
         })
     }
@@ -280,6 +410,7 @@ impl Board {
     /// Load what [`Board::save`] wrote.
     pub fn load(&mut self, tag: &str, bytes: &[u8]) -> Result<()> {
         let usb = &mut self.usb;
+        let cdc = &mut self.cdc;
         crate::wallet::state::load_board_section(tag, bytes, &mut self.machine, |r| {
             if r.bool()? != usb.is_some() {
                 return Err(Error::State(
@@ -288,6 +419,12 @@ impl Board {
             }
             if let Some(u) = usb.as_mut() {
                 u.load(r)?;
+            }
+            if let Some((_, line)) = cdc.as_mut() {
+                *line = LineState {
+                    phase: r.u8()?,
+                    xfer: None,
+                };
             }
             Ok(())
         })?;
@@ -308,6 +445,14 @@ impl Board {
     pub fn touch(&self, x: u16, y: u16, down: bool) {
         if let Some(p) = &self.touch {
             p.set(0, down, x, y);
+        }
+    }
+
+    /// Put `femtofarads` of finger on the PTC's Y line `line` (0 lifts it).
+    #[cfg(feature = "bitbox")]
+    pub fn ptc_set(&self, line: usize, femtofarads: u32) {
+        if let Some(p) = &self.ptc {
+            p.set(line, femtofarads);
         }
     }
 
@@ -411,6 +556,13 @@ impl Board {
         }
         if let Some(u) = &self.usb {
             s += &u.describe();
+        }
+        if let Some((_, line)) = &self.cdc {
+            s += match line.phase {
+                3 => " cdc=open",
+                4 => " cdc=refused",
+                _ => "",
+            };
         }
         s
     }

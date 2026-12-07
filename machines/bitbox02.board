@@ -1,46 +1,19 @@
   # BitBox02: the board around the ATSAMD51J20A.
   #
-  # Spliced into rsemu's `samd51j20a` machine by src/board. Names not
-  # declared here are the MCU file's.
+  # Spliced into rsemu's `bitbox02` machine by src/board. That machine is
+  # the SAMD51J20A with the parts the firmware needs to start, all upstream
+  # since rsemu 0.0.28 (its machines/bitbox02.machine has the sources):
   #
-  # Sources: black-box observation of published firmware (9.23.0) running
-  # here: which SERCOMs it enables, in which mode (DS60001507 §34-§36, the
-  # CTRLA.MODE field), and what it polls. Facts inferred so carry [?].
+  #   - the ATECC608A on SERCOM5's I2C at 0x60, configured and locked as
+  #     BitBox's factory leaves it, its slots 0-2 holding the keys whose
+  #     halves src/wallet/bitbox.rs writes into the flash; the wake pulse on
+  #     SDA (PA23);
+  #   - the 128x64 OLED on an SH1107 on SERCOM3's SPI (chip select PA19, D/C
+  #     PB17, reset PB16), the glass bonded with its top row on COM96;
+  #   - the two touch sliders on ADC0's PTC, Y20, Y21 and Y26-Y31, touched
+  #     through the port `ptc` (src/wallet/bitbox.rs maps a touch on the
+  #     picture to them).
   #
-  # Open (docs/wallets/bitbox02.md): the OLED controller on SERCOM3's SPI,
-  # the microSD (SDHC0 is a placeholder in rsemu 0.0.27), the touch sliders
-  # (the PTC, not in rsemu: rsemu#173).
-
-  # -- the OLED on SERCOM3 as SPI master ------------------------------------
-  #
-  # SCK/MOSI/MISO on PA16-PA18 (PMUX function D), chip select PA19 and D/C
-  # PB17 (low for a command): the bootloader's send-command routine clears
-  # PB17 and PA19 around each byte. The controller's commands (DCh start
-  # line, ADh DC-DC, D3h 60h on a 64-row glass) are the SH1107's [?]; rsemu
-  # has no SH1107 (rsemu#172), so this SH1106 is a STAND-IN that does not
-  # show what the firmware draws.
-  object oled "solomon.ssd1306" {
-    variant   = "sh1106"
-    interface = "spi4"
-    width     = 128
-    height    = 64
-    bus       = "sercom3-spi"
-    cs        = 0
-  }
-  wire port.pa19 -> sercom3.ss { pull = "up" }
-  wire port.pb17 -> oled.dc
-
-  # -- the secure chip: an ATECC608B on SERCOM5 as I2C master [?] -----------
-  #
-  # The firmware runs SERCOM5 in I2C master mode (CTRLA.MODE = 5) and polls it
-  # steadily from the start; the part answers at its default 7-bit address
-  # 0x60 (ATECC608B datasheet DS40002239 §5.1 [?]: the address the firmware
-  # sends is still to be checked). Unprovisioned: the zones unlocked, as a
-  # part arrives before BitBox's factory set-up.
-  osc seclk = 1000000 Hz
-  object se "atmel.atecc" {
-    clock = seclk
-    part  = "atecc608b"
-    bus   = "sercom5-i2c"
-    seed  = seed
-  }
+  # Nothing is added here yet. Open (docs/wallets/bitbox02.md): the microSD
+  # socket (rsemu's SDHC0 drives `sdhc0`; the card detect pin is not known),
+  # the BitBox02 Nova's OPTIGA Trust M and Bluetooth co-processor.

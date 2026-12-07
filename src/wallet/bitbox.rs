@@ -1,11 +1,6 @@
-//! BitBox02 and BitBox02 Nova (docs/wallets/bitbox02.md): rsemu's ATSAMD51J20A
-//! with the wiring in `machines/bitbox02.board`.
-//!
-//! **Bring-up stage.** The board builds and runs the firmware; the display,
-//! the secure chip and the touch sliders are not wired yet (their buses and
-//! controllers are open questions in docs/wallets/bitbox02.md, and the
-//! sliders need the SAMD51's PTC, which rsemu does not model: rsemu#173;
-//! the OLED is an SH1107 [?], which it has no model of: rsemu#172).
+//! BitBox02 and BitBox02 Nova (docs/wallets/bitbox02.md): rsemu's `bitbox02`
+//! machine (the ATSAMD51J20A with the board's ATECC608A, SH1107 OLED and the
+//! touch sliders on the PTC) with the wiring in `machines/bitbox02.board`.
 //!
 //! # Images
 //!
@@ -16,6 +11,15 @@
 //! above `0x10000`, so the application is programmed at `0x10000`
 //! ([`APP_BASE`]), behind the 64 KiB the bootloader occupies.
 //!
+//! The flash also carries what BitBox's factory set-up leaves (rsemu's
+//! `machines/bitbox02.machine`, "The image"; offsets from BitBox's
+//! Apache-2.0 `src/flags.h` and `src/memory/`): the MCU's halves of the
+//! secure chip's three keys, chunk 0 marked factory-installed with the other
+//! halves, and chunk 1's noise static key and salt root ([`factory`]). The
+//! keys are the ones rsemu's board puts in the ATECC's slots 0-2, fixed and
+//! public: an emulated BitBox02 is not a wallet. Without them the firmware
+//! finds the unit not set up and stops.
+//!
 //! # Boot
 //!
 //! With a bootloader (`bootloader_*.bin`, published for 1.0.0 and 1.0.1), it
@@ -24,6 +28,16 @@
 //! the application with every handler where the application put it. What
 //! the bootloader would have done first (verify the signatures, set up the
 //! clocks and the MPU, hand over state) is not done.
+//!
+//! # The sliders
+//!
+//! [`InputEvent::Touch`] on the 128 x 64 picture stands for a finger on a
+//! slider: the upper half of the picture for the slider above the glass, the
+//! lower half for the one below, `x` the place along it ([`slider_lines`]).
+//! The finger is 2 pF on the PTC's Y lines either side of that place,
+//! shared between them as the place lies between their electrodes. Each
+//! slider has its own finger, so both can be held at once (the firmware's
+//! confirm gesture); lifting one leaves the other.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -35,15 +49,74 @@ use crate::{Error, Result};
 
 use super::specter_board::{Board, Spec};
 
-/// The MCU.
-const MCU: &str = "samd51j20a";
+/// rsemu's board: the MCU with the secure chip, the OLED and the sliders.
+const MCU: &str = "bitbox02";
 /// The wiring.
 const FRAGMENT: &str = include_str!("../../machines/bitbox02.board");
-/// The TRNG's device path.
-const ENTROPY: &[&str] = &["trng"];
+/// The TRNG's and the secure chip's device paths, in the catalog's order.
+const ENTROPY: &[&str] = &["trng", "atecc"];
+/// ADC0's PTC touch port (rsemu's `samd51j20a.machine`).
+const PTC: &str = "ptc";
+
+/// A firm touch, in femtofarads (rsemu's `samd51.adc`, "The PTC": about
+/// 2 pF on a line).
+pub const FINGER_FF: u32 = 2_000;
+
+/// The two sliders' PTC Y lines, left to right as the glass is bonded. The
+/// firmware's scroller 1 is nodes 0-3 (Y26-Y29) and scroller 0 nodes 4-7
+/// (Y30, Y31, Y20, Y21), each position counted from its first node
+/// (BitBox02 firmware `src/qtouch/qtouch.h`, Apache-2.0).
+///
+/// Which one is above the glass, and which way each runs, is observed:
+/// rsemu's board has Y26 at the glass's top, and on firmware 9.29 a finger
+/// at the right of the upper slider takes the top-right action, one at the
+/// left of the lower slider the bottom-left (docs/wallets/bitbox02.md).
+pub const UPPER: [u8; 4] = [26, 27, 28, 29];
+/// The slider below the glass, left to right.
+pub const LOWER: [u8; 4] = [21, 20, 31, 30];
+
+/// The PTC lines and femtofarads a finger at `x` (0..=127, the picture's
+/// width) on a slider puts there: the electrodes sit at 0, 1/3, 2/3 and 1 of
+/// the length, and a finger between two is shared between them.
+pub fn slider_lines(lines: [u8; 4], x: u16) -> [(u8, u32); 2] {
+    // Place along the slider, in thousandths, 0..=3000 over three gaps.
+    let at = u32::from(x.min(127)) * 3000 / 127;
+    let i = (at / 1000).min(2) as usize;
+    let frac = at - 1000 * i as u32;
+    [
+        (lines[i], FINGER_FF * (1000 - frac) / 1000),
+        (lines[i + 1], FINGER_FF * frac / 1000),
+    ]
+}
+
+/// The factory's flash (rsemu's `machines/bitbox02.machine`, "The image"):
+/// the shared chunk at `0xe000`, chunk 0 at `0xe8000`, chunk 1 at `0xea000`.
+pub mod factory {
+    /// The shared chunk: four flag bytes, then the MCU's three key halves.
+    pub const SHARED: usize = 0xe000;
+    /// Chunk 0: `factory_setup_done` (0x55), then the other halves.
+    pub const CHUNK_0: usize = 0xe8000;
+    /// Chunk 1: the noise static key at +4, the salt root at +196.
+    pub const CHUNK_1: usize = 0xea000;
+
+    /// Write them into `flash`. The secure chip's keys are rsemu's
+    /// (0x00..0x5f, its ATECC slots 0-2), the MCU's halves zero; the noise
+    /// key and salt root are the ones rsemu's board uses (0x80.., 0x60..).
+    pub fn write(flash: &mut [u8]) {
+        flash[SHARED + 4..SHARED + 100].fill(0);
+        flash[CHUNK_0] = 0x55;
+        for (i, b) in flash[CHUNK_0 + 4..CHUNK_0 + 100].iter_mut().enumerate() {
+            *b = i as u8;
+        }
+        for i in 0..32 {
+            flash[CHUNK_1 + 4 + i] = 0x80 + i as u8;
+            flash[CHUNK_1 + 196 + i] = 0x60 + i as u8;
+        }
+    }
+}
 
 /// The layout of the board's save-state section.
-const STATE_TAG: &str = "bitbox02/1";
+const STATE_TAG: &str = "bitbox02/2";
 
 /// The flash array: 1 MiB at `0x0`.
 pub const FLASH_SIZE: usize = 1 << 20;
@@ -95,7 +168,7 @@ pub fn application(bytes: &[u8]) -> Result<&[u8]> {
 /// The flash contents.
 pub fn flash_image(bytes: &[u8], bootloader: Option<&[u8]>) -> Result<(Vec<u8>, Boot)> {
     let app = application(bytes)?;
-    if app.len() > FLASH_SIZE - APP_BASE {
+    if app.len() > factory::CHUNK_0 - APP_BASE {
         return Err(Error::BadImage("the application does not fit in flash"));
     }
     let mut flash = vec![0xFFu8; FLASH_SIZE];
@@ -109,14 +182,14 @@ pub fn flash_image(bytes: &[u8], bootloader: Option<&[u8]>) -> Result<(Vec<u8>, 
             Boot::Bootloader
         }
         _ => {
-            // The table runs to the first word that is neither a handler
-            // address nor zero; 0x200 bytes cover the SAMD51's 137 vectors
-            // (DS60001507 Table 10-1).
-            let n = 0x250.min(app.len());
+            // The vector table: the SAMD51's 137 vectors (DS60001507
+            // Table 10-1) fit in the 0x400 bytes rsemu's board copies.
+            let n = 0x400.min(app.len());
             flash[..n].copy_from_slice(&app[..n]);
             Boot::Direct
         }
     };
+    factory::write(&mut flash);
     Ok((flash, how))
 }
 
@@ -135,6 +208,7 @@ pub(crate) fn open(
         entropy: ENTROPY,
         touch: None,
         scanner: None,
+        ptc: Some(PTC),
         usb: Some(("usb", None)),
         sd_slot: None,
         install: None,
@@ -165,8 +239,22 @@ impl Wallet for BitBox02 {
     }
 
     fn input(&mut self, ev: InputEvent) {
-        // The sliders need the PTC (rsemu#173).
-        let _ = ev;
+        let InputEvent::Touch { x, y, down } = ev else {
+            return;
+        };
+        // A finger per slider (the confirm gesture holds both at once): the
+        // slider's own lines lifted, then the finger put down where it is.
+        let slider = if y < 32 { UPPER } else { LOWER };
+        for line in slider {
+            self.board.ptc_set(usize::from(line), 0);
+        }
+        if down {
+            for (line, ff) in slider_lines(slider, x) {
+                if ff > 0 {
+                    self.board.ptc_set(usize::from(line), ff);
+                }
+            }
+        }
     }
 
     fn entropy(&self) -> Vec<EntropyCount> {
@@ -240,5 +328,33 @@ mod tests {
     #[test]
     fn rejects_what_is_not_an_application() {
         assert!(flash_image(&[0u8; 2048], None).is_err());
+    }
+
+    #[test]
+    fn the_unit_comes_factory_installed() {
+        let (f, _) = flash_image(&app(), None).unwrap();
+        assert_eq!(f[factory::CHUNK_0], 0x55);
+        assert_eq!(
+            &f[factory::CHUNK_0 + 4..factory::CHUNK_0 + 8],
+            &[0, 1, 2, 3]
+        );
+        assert!(
+            f[factory::SHARED + 4..factory::SHARED + 100]
+                .iter()
+                .all(|&b| b == 0)
+        );
+        assert_eq!(f[factory::CHUNK_1 + 4], 0x80);
+        assert_eq!(f[factory::CHUNK_1 + 196], 0x60);
+    }
+
+    #[test]
+    fn a_finger_is_shared_between_the_electrodes_either_side() {
+        // At an end: all on the end line.
+        assert_eq!(slider_lines(UPPER, 0), [(26, FINGER_FF), (27, 0)]);
+        assert_eq!(slider_lines(LOWER, 127), [(31, 0), (30, FINGER_FF)]);
+        // Half-way: the two middle lines, about evenly.
+        let [(a, fa), (b, fb)] = slider_lines(UPPER, 64);
+        assert_eq!((a, b), (27, 28));
+        assert!(fa.abs_diff(fb) < FINGER_FF / 20, "{fa} {fb}");
     }
 }

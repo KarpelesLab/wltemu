@@ -19,14 +19,6 @@
   # so the firmware runs it in command or continuous mode.
   object qr "grow.gm65" { clock = hse / 8, link = "qr", codes = "scanner" }
 
-  # -- STOP-GAP: byte and half-word access to the flash interface ------------
-  #
-  # rsemu's `st.flash` takes only word accesses to its registers; ST's
-  # drivers store bytes to ACR and OPTCR (src/wallet/specter/lanes.rs). The
-  # registers themselves are moved to 0x5FF00000 by src/wallet/specter.rs.
-  object flashlanes "wltemu.byte-lanes" { space = mem, target = 0x5ff00000, size = 0x1c }
-  map mem 0x40023c00 size 0x1c = flashlanes
-
   # -- microSD (UM1932: the SDIO socket, D0-D3 PC8-PC11, CK PC12, CMD PD2):
   # a 32 MiB card the host puts in and takes out (`Wallet::insert_card`;
   # src/wallet/specter_board.rs empties the socket before the first
@@ -35,3 +27,19 @@
   # it), pulled up, low while a card is in: the socket's active-low `cd`.
   object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
   wire card.cd -> gpiog.in2 { pull = "up" }
+
+  # -- STOP-GAP (rsemu#188): the core's software reset ------------------------
+  #
+  # rsemu 0.0.28's stm32f469 does not wire SYSRESETREQ to the RCC, so
+  # NVIC_SystemReset spins forever (the firmware's "Reboot required" after a
+  # communication setting). The wire its stm32f205 has; goes when the MCU
+  # file has it.
+  wire cpu.sysresetreq -> rcc.sftrst
+
+  # -- USB VBUS sense: PA9 (OTG_FS_VBUS) --------------------------------------
+  #
+  # The micro-USB socket's VBUS reaches PA9 (UM1932's OTG FS circuit; the
+  # pin MicroPython's STM32F469DISC board calls USB_VBUS). Specter's firmware
+  # reads it to know a host is there before it serves its USB protocol. The
+  # host end of `usb` is always plugged in here, so the pin is high.
+  wire vcc -> gpioa.in9

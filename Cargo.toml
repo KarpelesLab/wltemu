@@ -171,12 +171,11 @@ krux = [
     "purecrypto/hash",
 ]
 
-# BitBox02 and BitBox02 Nova: the ATSAMD51J20A (Cortex-M4F), the ATECC608
-# (BitBox02) or OPTIGA Trust M (Nova) secure chip, and the 128x64 OLED.
-# The touch sliders need the SAMD51's PTC, which rsemu does not model yet
-# (rsemu#140). docs/wallets/bitbox02.md.
+# BitBox02 and BitBox02 Nova: rsemu's `bitbox02` board (the ATSAMD51J20A,
+# the ATECC608A, the SH1107 OLED and the touch sliders on the PTC); the
+# Nova's OPTIGA Trust M. docs/wallets/bitbox02.md.
 bitbox = [
-    "rsemu/machine-samd51j20a",
+    "rsemu/machine-bitbox02",
     "rsemu/dev-atecc",
     "rsemu/dev-optiga",
     "rsemu/dev-ssd1306",
