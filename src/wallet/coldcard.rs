@@ -747,6 +747,7 @@ impl Wallet for Coldcard {
             self.machine
                 .run_for(GlobalTime::from_nanos(step))
                 .map_err(rs)?;
+            self.drop_early_epdisd();
             self.usb.frame();
             self.since_replug_poll += step;
             if self.since_replug_poll >= REPLUG_POLL_NS {
@@ -1044,6 +1045,45 @@ impl Wallet for Coldcard {
         self.machine.reset(rsemu::core::device::ResetKind::Cold);
         self.refresh();
         Ok(())
+    }
+}
+
+impl Coldcard {
+    /// STOP-GAP (rsemu#190): rsemu's `usb.dwc2` completes an OUT endpoint
+    /// disable inside the `DOEPCTLn` store that sets `EPDIS`, raising
+    /// `DOEPINTn.EPDISD` at once. RM0432 ("Disabling an OUT endpoint")
+    /// completes it only once Global OUT NAK is in effect, which the Coldcard
+    /// firmware never asks for (`DCTL.SGONAK`): it sets `EPDIS` and masks the
+    /// endpoint a few instructions later, and its interrupt handler does not
+    /// acknowledge `EPDISD`. On rsemu the interrupt is taken before the mask
+    /// and re-taken forever (seen on Mk4 v5.6.3 saving a seed: "Applying..."
+    /// for good). So, between two USB frames, an `EPDISD` the core would not
+    /// have raised (no Global OUT NAK, `DCTL.GONSTS` clear) is acknowledged
+    /// here, as the firmware's own write-one-to-clear would. Remove when
+    /// rsemu models the disable.
+    fn drop_early_epdisd(&mut self) {
+        // OTG_FS at 0x50000000 on every Coldcard MCU (RM0351, RM0432):
+        // DCTL at 0x804, DOEPINTn at 0xB08 + 0x20 n.
+        const OTG: u64 = 0x5000_0000;
+        const GONSTS: u32 = 1 << 3;
+        const EPDISD: u32 = 1 << 1;
+        let Some(mem) = self.machine.space("mem") else {
+            return;
+        };
+        let debug = rsemu::core::space::MemAttrs::DEFAULT.with_debug(true);
+        let mut w = [0u8; 4];
+        if mem.read_bytes(OTG + 0x804, &mut w, debug).is_err()
+            || u32::from_le_bytes(w) & GONSTS != 0
+        {
+            return;
+        }
+        for n in 1..6u64 {
+            let at = OTG + 0xb08 + 0x20 * n;
+            if mem.read_bytes(at, &mut w, debug).is_ok() && u32::from_le_bytes(w) & EPDISD != 0 {
+                let attrs = rsemu::core::space::MemAttrs::default();
+                let _ = mem.write_bytes(at, &EPDISD.to_le_bytes(), attrs);
+            }
+        }
     }
 }
 
