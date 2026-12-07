@@ -37,6 +37,11 @@
 
   # -- OLED: SSD1306 128x64 on SPI1 (SCK PA5, MOSI PA7), software CS PA4,
   # D/C PA8, RESET PA6 (gpio.md, unchanged from the Mk3).
+  # The Mk5's controller looks like an SSD1309 [?]: it runs on the external
+  # +12 V rail, and its bootloader sends a seven-parameter 29h (SSD1309
+  # Rev 1.1 Table 9-2), which an "ssd1306" parse leaves as start line 63.
+  # The variant becomes a param ("ssd1309" on the Mk5) once rsemu#200 gives
+  # that variant its own scroll parameter counts (docs/wallets/coldcard.md).
   object oled "solomon.ssd1306" {
     variant   = "ssd1306"
     interface = "spi4"

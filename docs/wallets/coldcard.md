@@ -117,8 +117,19 @@ rsemu 0.0.25, as of 2026-12-05:
   v4.2.0 sends its frames to the SSD1306 with **DMA1 channel 3 → SPI1**.
   20 s of virtual time after reset it shows "Coldcard Wallet" with its
   version and build date. v3.0.6 is the one Mk3 build that senses its keypad
-  with the TSC (coldcard-emu `OPEN-ITEMS.md`), which rsemu does not model,
-  so **use v4.1.9 or v4.2.0** as the Mk3 reference image.
+  with the STM32L4's own **touch sensing controller** (TSC, RM0351 Rev 11
+  §26; coldcard-emu `OPEN-ITEMS.md`, "mk3: the TSC address"), which rsemu
+  does not model (**rsemu#197**), so **use v4.1.9 or v4.2.0** as the Mk3
+  reference image. It is not a separate touch chip: on 0.0.28 v3.0.6
+  passes the bootloader (provisioning, replug, verify, handover) and about
+  8.25 s after reset its first TSC access bus-faults (`bus-faults=1 (last
+  at 0x40024000)`: the TSC's slot in RM0351 Table 2), the fault resets the
+  board, and it loops on "Verifying" (2026-12-08, black-box). coldcard-emu
+  records what the image needs from the block: `EOAIE` and IRQ 77 (RM0351
+  §13.3), the rows on AF9, seven channel I/Os (`G1_IO1..3` and `G4_IO1`
+  for the rows, `G2_IO1..3` for the columns), a press being a row and a
+  column electrode reading low together. Once rsemu has `st.tsc` with a
+  per-electrode input, wltemu maps each key to its two electrodes.
 - **From the factory to a wallet, on stock 4.2.0 and 4.1.9, on released
   rsemu 0.0.28** (2026-12-07; first run 2026-12-06 on 0.0.27 with local
   fixes for rsemu#160 and #165, both in 0.0.28 now). The eight scenarios in
@@ -130,7 +141,7 @@ rsemu 0.0.25, as of 2026-12-05:
   |---|---|---|---|---|---|---|---|---|
   | 4.2.0 | pass | pass | pass | pass | pass | pass | pass | pass |
   | 4.1.9 | pass | pass | pass | pass | pass | pass | pass | pass |
-  | 3.0.6 | stops at "Verifying" (the factory flow's first `wait` for "All on?" times out; keypad on the TSC, below) | — | — | — | — | — | — | — |
+  | 3.0.6 | stops at "Verifying" (its first TSC access bus-faults and resets the board, rsemu#197) | — | — | — | — | — | — | — |
 
   (passphrase.wlt first failed on both for a glyph: the fingerprint is
   shown in brackets, `[B4E3F5ED]`, and the font had no `[`/`]`; learned,
@@ -194,7 +205,7 @@ rsemu 0.0.25, as of 2026-12-05:
   scenarios press again after 2.5 s, as a person would. Whether a real unit
   drops the same presses is not established.
 - **v4.1.9** behaves as 4.2.0 throughout (the matrix above); v3.0.6 needs
-  the TSC (above).
+  the TSC (above, rsemu#197).
 - Entropy meters (rsemu#73): the first boot reads ~1 MB from the STM32 RNG
   (256,192 draws by the end of the verify); SE1 delivers 64 B (two random
   Nonces on the second boot).
@@ -345,10 +356,30 @@ state on released 0.0.28 (2026-12-07) at the end:
   the need for a local rsemu#163 fix (SysTick at HCLK/8: before it, every
   firmware timeout was an eighth of its length and SE1's `Nonce` timed out,
   `fatal_mitm`).
-- The Mk5 board (same 5.6.3 image) passes factory.inc (bagged over USB)
-  and pin.inc on 0.0.28; the scenarios then stop on lines the Mk4 font
-  does not read (the Mk5's selected menu line and a few story glyphs are
-  drawn differently). Not run yet: a restore over USB (`rest`).
+- **The Mk5 board** (same 5.6.3 image) passes factory.inc (bagged over USB)
+  and pin.inc on 0.0.28, then every scenario stops on a line it cannot
+  read (`wltemu matrix --model coldcard-mk5`, 0 of 6, 2026-12-08). **It is
+  not a font**: the glyphs are the Mk4's, pixel for pixel. Every frame after
+  the PIN prefix is the Mk4's frame **rotated down one row**, with RAM row
+  63 wrapped onto the top row, and that stray row merges with the glyphs
+  under it. The SSD1306 registers, read out of saved states along pin.inc,
+  have `start_line` going 0 → 63 between "Enter PIN Prefix" and the
+  anti-phishing words. That is where the firmware calls into the
+  bootloader. The 5.6.3 image's bootloader carries the command list `2E,
+  29 01 07 05 07 01 00 7F, A3 00 00, 2F` (read from the image; the
+  Mk4-only 5.4.5 image has only a `26h` list). That is a `29h` in the
+  **SSD1309** layout, seven parameters A to G (SSD1309 Rev 1.1 Table 9-2,
+  §10.24: A[0]=1, pages 7..7, offset 1, columns `00`..`7F`). rsemu parses
+  `29h` with the SSD1306's five (SSD1306 Rev 1.1 Table 9-2), so `00` and
+  `7F` run as commands, and `7F` is "start line 63". Filed as **rsemu#200**,
+  which also covers rsemu's `ssd1309` variant using the SSD1306 counts. So
+  the Mk5's panel controller is taken to be an SSD1309 `[?]`: no charge
+  pump and an external +12 V VCC (`V12EN`, display.md; SSD1309 VCC 7-16 V),
+  10 MHz SPI (both parts' `tcycle` is 100 ns), and this command list. The
+  board switches to `variant = "ssd1309"` when #200 lands. Until then the
+  Mk5 runs the Mk4 scenarios no further than pin.inc. Learning a font or
+  shifting the regions for the shifted picture would only fit the scripts
+  to the model's error.
 - `wltemu run` prints `secrets=blank|pending|no-se1-serial|ok|zero|corrupt`
   in its diagnostics. These are the bootloader's own acceptance rules
   (platform.md), read black-box from the flash array.
@@ -806,10 +837,21 @@ Open:
   `DOEPCTL` store (STOP-GAP: `drop_early_epdisd`).
 - **#192**: `st.sysboot`'s Get lists 17 commands where the Q firmware reads
   N = 0x12 worth before the ACK, so it takes the C011's bootloader for
-  dead ("FAIL") and never programs it.
+  dead ("FAIL") and never programs it. **Fixed on rsemu master**
+  (`a53ec903`, 2026-12-07: one AN4221 §2 frame per read transaction, so the
+  closing ACK is no longer swallowed by the 20-byte read). It is not in a
+  release yet (0.0.28 is the latest as of 2026-12-08), so it does not count
+  here until wltemu moves to the release that has it. #193 is still open.
 - **#193**: `bus::i2c::wires` asks a target transmitter for its byte before
   honouring its clock stretch, so every byte the GPU firmware sends reads
   `FF`.
+- **#197**: the STM32L4 touch sensing controller (TSC, RM0351 §26) is not
+  modelled. Coldcard Mk3 v3.0.6 senses its numpad with it and bus-faults at
+  `0x40024000`.
+- **#200**: `solomon.ssd1306`'s SSD1309 takes seven parameters for
+  `26h/27h` and `29h/2Ah` (SSD1309 Rev 1.1 Table 9-2). The Mk5 bootloader's
+  `29h` leaves `7Fh` behind as "start line 63", and every Mk5 frame after
+  the PIN prefix sits one row low.
 - ST25DV: check the -64K variant's memory size.
 - USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
   I/O above); not filed until the cause is traced to the model or the
@@ -872,5 +914,10 @@ the local #91 fix (both in 0.0.25 since):
   flash tables put them at `0x1FF00000`. The boards alias the option-byte
   arrays there (rsemu#158). Only the world digest, and so the genuine light,
   depends on it.
+- The Mk5 OLED's controller: an SSD1309 by its +12 V VCC, its 10 MHz SPI
+  and the seven-parameter `29h` its bootloader sends (rsemu#200), but no
+  BOM or datasheet ties the part to the board yet `[?]`. A real Mk5 would
+  show whether the top row ever carries a stray line (on an SSD1306 the
+  `7Fh` would set start line 63 there too).
 - Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
 - The Q's two microSD slots share SDMMC1 through SD_MUX (PC13); the board models slot A only.
