@@ -990,6 +990,22 @@ impl Wallet for Coldcard {
                 "app"
             };
             s += &alloc::format!(" gpu={state} gpu-pc={pc:#010x}");
+            // WLTEMU_GPU_PEEK=<hex>,...: words of the C011's address space.
+            #[cfg(feature = "std")]
+            if let (Ok(list), Some(mem)) = (
+                std::env::var("WLTEMU_GPU_PEEK"),
+                self.machine.space("gpu.mem"),
+            ) {
+                let attrs = rsemu::core::space::MemAttrs::DEFAULT.with_debug(true);
+                for a in list.split(',') {
+                    let Ok(addr) = u64::from_str_radix(a.trim_start_matches("0x"), 16) else {
+                        continue;
+                    };
+                    let mut b = [0u8; 4];
+                    let _ = mem.read_bytes(addr, &mut b, attrs);
+                    s += &alloc::format!(" gpu[{addr:x}]={:08x}", u32::from_le_bytes(b));
+                }
+            }
         }
         if self.replugs > 0 {
             s += &alloc::format!(" replugs={}", self.replugs);
