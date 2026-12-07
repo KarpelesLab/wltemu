@@ -864,10 +864,13 @@ Open:
   (`a53ec903`, 2026-12-07: one AN4221 §2 frame per read transaction, so the
   closing ACK is no longer swallowed by the 20-byte read). It is not in a
   release yet (0.0.28 is the latest as of 2026-12-08), so it does not count
-  here until wltemu moves to the release that has it. #193 is still open.
+  here until wltemu moves to the release that has it.
 - **#193**: `bus::i2c::wires` asks a target transmitter for its byte before
   honouring its clock stretch, so every byte the GPU firmware sends reads
-  `FF`.
+  `FF`. **Fixed on rsemu master** (`db4ff7e2`, 2026-12-07: the byte is loaded
+  when the stretch is released), also unreleased. With both in a release
+  the Q's self-test GPU step should be re-run. No wltemu stop-gap depends
+  on them: the N = 0x12 go-between above was tried and not kept.
 - **#197**: the STM32L4 touch sensing controller (TSC, RM0351 §26) is not
   modelled. Coldcard Mk3 v3.0.6 senses its numpad with it and bus-faults at
   `0x40024000`.
