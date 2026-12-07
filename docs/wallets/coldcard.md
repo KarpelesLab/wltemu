@@ -352,14 +352,46 @@ state on released 0.0.28 (2026-12-07) at the end:
   We must now reboot", the reboot, the PIN, and View Identity shows
   73C5DA0A, checked against the words. A blank unit has USB on until its
   first seed is saved, so nothing is enabled first. It runs on the version
-  1 link so that every release takes it. `wltemu matrix --factory`,
-  2026-12-08: **5.6.3, 5.6.0, 5.5.1, 5.5.0 and 5.4.5 pass**. **5.6.1 and
-  5.6.2 stall** after the last password word: the OK is taken (the busy
-  bar is drawn along the bottom row) and the frame does not change again
-  in 240 s of virtual time. Both releases fail identically, with the same
-  password words (the emulator's RNG is deterministic). Not yet traced:
-  whether the firmware waits on a part the model does not answer, or those
-  two releases differ here.
+  1 link so that every release takes it. It passes on all seven factory
+  releases (table above), with the password's keys held 150 ms.
+- **The 5.6.1/5.6.2 "stall" after the last password word was a dropped
+  key, not the emulator** (traced 2026-12-08, black-box and from the
+  image's code). Held 80 ms (the driver's default), the last word's OK was
+  never seen: the unit sat on the word list, waiting for a key, for
+  38 minutes of virtual time. The busy bar of earlier notes was the list's
+  own bottom line. What the trace showed:
+  1. it was neither the release nor the password: 5.6.3 stalls the same way
+     with 5.6.1's archive and words, and restores 5.6.3's archive with
+     5.6.1's words (to "Unable to decrypt", as it should). 5.6.1 and 5.6.2
+     drew the same backup password from the emulator's deterministic RNG,
+     and so pressed keys at the same instants; with 5.6.1's archive and
+     5.6.3's own words the 11th word's OK went missing instead;
+  2. the CPU is busy but not looping on a part: no MMIO but the USB host's
+     polls, 99.7% of PC samples in MicroPython's collector (`gc_collect`,
+     then `gc_alloc`'s table scan). The heap is a quarter full (27912 of
+     38956 blocks free, the allocation threshold 256 blocks); the VM runs
+     uasyncio's `run_until_complete` around a task chain that ends in
+     `ux_mk4.py:wait`, the key wait: `while numpad.empty(): ... await
+     sleep_ms(1)` (decoded from the frozen bytecode: code states and
+     generators walked from a RAM dump, names from the qstr pool). So the
+     unit is idle, polling for a key every millisecond, and each poll
+     allocates: a collection about every 50 ms, each about 44 ms long;
+  3. the numpad idles on a column edge interrupt (EXTI0-2 on PB0-2) whose
+     handler is a scheduled Python callback, which starts TIM7's 60 Hz scan
+     (hw-reference input.md: three samples to debounce). On the lost OK the
+     column fell, and TIM7 started 32 ms later, behind a collection; the
+     key, released at 80 ms, was down for two samples and dropped. Over the
+     password entry the wake took 1-45 ms; 17 of 254 presses took over
+     30 ms. Nothing was wrong in the EXTI, TIM7 or GPIO model, and rsemu's
+     ARMv7-M timing (one cycle an instruction, one a data access, two a
+     branch) is no slower than the part, so a person's quick tap can be
+     lost the same way on the device.
+  `usb-restore.wlt` holds the password's keys 150 ms (`keytime 150ms
+  120ms`), and goes back to 80 ms after the fingerprint: held 150 ms,
+  5.6.1's PIN OK after the reboot landed as the scan went idle (TIM7
+  stopped, rows driven low) and was missed until its release, the other
+  way this numpad loses a key. No rsemu issue: nothing here is the
+  emulator's.
 - **STOP-GAP for rsemu#190** (`Coldcard::drop_early_epdisd`): switching USB
   off after the first seed closes the HID endpoints. The firmware's
   deactivate routine (from the image's code) sets `SNAK` and `EPDIS` on the
@@ -752,8 +784,8 @@ host:
   later firmware (it is not in ckcc's host packer either). wltemu speaks it
   (`ckcc restore [FILE] [flag N]`, `drive::ckcc::Op::Restore`), and the
   Mk4 takes it on every factory release from 5.4.5 to 5.6.3
-  (`scenarios/coldcard-mk4/usb-restore.wlt`, Mk4 above; 5.6.1 and 5.6.2
-  then stall while decrypting). What the Mk3 can
+  (`scenarios/coldcard-mk4/usb-restore.wlt`, Mk4 above, restored on all
+  seven). What the Mk3 can
   do is restore the same archive from microSD, and that runs:
 - **The USB backup restored on a blank unit**
   (`scenarios/coldcard-mk3/restore-backup.wlt`, 2026-12-06; on released

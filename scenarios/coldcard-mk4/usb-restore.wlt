@@ -27,8 +27,8 @@
 #   wltemu script scenarios/coldcard-mk4/usb-restore.wlt --out /tmp/mk4-ur \
 #       [--prefix-state ~/.cache/wltemu/prefix]
 #
-# Runs on rsemu 0.0.28 (README.md), with wltemu's rsemu#190 STOP-GAP:
-# 5.6.3, 5.6.0, 5.5.1, 5.5.0, 5.4.5 (5.6.1 and 5.6.2 stall decrypting).
+# Runs on rsemu 0.0.28 (README.md), with wltemu's rsemu#190 STOP-GAP, on
+# all seven factory releases (5.4.5 to 5.6.3).
 
 model   coldcard-mk4
 image   fw:5.6.3:factory
@@ -93,6 +93,20 @@ ckcc    restore
 ckcc    expect mypb xfp=00000000 within 30s
 
 # 4. The device asks, then wants the password.
+#
+# The password's keys are held 150 ms, as a person holds them, not 80 ms.
+# The numpad idles on a column edge interrupt whose handler is a scheduled
+# Python callback, which then starts the 60 Hz scan that wants three
+# samples of the key down (hw-reference input.md). Here the heap holds the
+# whole session, a garbage collection takes about 44 ms and the key wait
+# (`sleep_ms(1)` polls, from the image's code) runs one about every 50 ms,
+# so the scan can start 30-45 ms into a press: an 80 ms press then gets two
+# samples and is dropped, and the unit sits on the word list for good,
+# waiting for an OK it never saw. 5.6.1 and 5.6.2 lost the last word's OK
+# that way (docs/wallets/coldcard.md); any release can, by timing alone.
+# The other way the numpad drops a key: pressed just as the scan goes idle
+# (rows driven low, edges re-armed), it is missed until its release.
+keytime 150ms 120ms
 wait    screen ~ "Restore uploaded"            within 30s
 settle  500ms within 10s
 png     usb-restore-sure.png
@@ -105,13 +119,16 @@ repeat  12
   nth       W "$BKWORDS" "$N"
   nest-pick "$W" region 0 0 90 58
 end
-# "Decrypting..." (the busy bar along the bottom, over the list). 5.6.1
-# and 5.6.2 stall here (README.md).
+# "Decrypting..." (the busy bar along the bottom, over the list).
 wait    screen ~ "master"                      within 120s
 settle  500ms within 10s
 png     usb-restore-fingerprint.png
 expect  region 0 0 122 16 ~ "73C5DA0A"
 press   ok
+# Back to the default hold for the rest: the reboot empties the heap, and
+# the PIN prompt's keys are the ones every other scenario presses at 80 ms
+# (held 150 ms, 5.6.1 lost the PIN's OK the second way above).
+keytime 80ms 120ms
 
 # 5. The first-seed story (welcome.inc's, opened on its second line
 # here), then "Success! Everything has been successfully restored. We must
