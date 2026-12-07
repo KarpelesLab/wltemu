@@ -351,11 +351,15 @@ impl Board {
         if faults > 0 {
             s += &alloc::format!(" (last at {addr:#010x})");
         }
-        let (cfsr, hfsr, bfar, vtor) = self
+        let (cfsr, hfsr, bfar, mmfar, vtor) = self
             .cpu
-            .with_sys(|sys| (sys.cfsr, sys.hfsr, sys.bfar, sys.vtor));
+            .with_sys(|sys| (sys.cfsr, sys.hfsr, sys.bfar, sys.mmfar, sys.vtor));
         if cfsr | hfsr != 0 {
             s += &alloc::format!(" cfsr={cfsr:#010x} hfsr={hfsr:#010x} bfar={bfar:#010x}");
+            // CFSR.MMARVALID: MMFAR holds the address a MemManage fault hit.
+            if cfsr & 0x80 != 0 {
+                s += &alloc::format!(" mmfar={mmfar:#010x}");
+            }
         }
         s += &alloc::format!(" vtor={vtor:#010x}");
         if let Some(u) = &self.usb {
