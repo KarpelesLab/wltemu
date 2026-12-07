@@ -101,6 +101,22 @@ mnemonic and against the fingerprint above them and on the wallet card
 ("No Passphrase"), the wallet loaded, and its first receive address read
 as text and from its QR code, checked against the words.
 
+`scenarios/krux/new-mnemonic-dice.wlt` **runs** (2026-12-08): New
+Mnemonic -> Via D6 -> 12 words, 50 rolls typed on Krux's keypad with the
+buttons (a `repeat 50` over the roll string: power wraps the cursor from
+"1" to Go, `repeat $D` presses of B land on the digit, A enters it; each
+roll checked in the title, "Rolls: N"), Go, the rolls read back off
+Krux's panel, its Shannon figure (126 bits), the SHA-256 of the roll
+string on its screen, then the words: read off the editor, a valid
+mnemonic, and the fingerprint on the editor and the wallet card is both
+theirs and that of the mnemonic computed outside the emulator from the
+SHA-256 of the rolls (Krux's `dice_rolls.py`: the words are BIP-39 of the
+hash's first 16 bytes), as is the first receive address, text and QR.
+The rolls were chosen for 126 bits by Krux's measure (its floor, 128
+less 2) and no arithmetic pattern, so no "Proceed anyway?". 190 s of
+virtual time, about 40 minutes on a busy host (the rolls are about 175
+presses); `checkpoint krux-dice-rolled` keeps the state after the rolls.
+
 `scenarios/krux/passphrase.wlt` **runs**: the abandon words, then on the wallet
 card Passphrase -> Type BIP39 Passphrase, and TREZOR typed on Krux's
 keypad with B, power and A (lower case, "ABC" to upper case, each letter by
@@ -168,9 +184,6 @@ for the text, then `settle 700ms`, before each press.
 
 ## Next
 
-- New mnemonic from dice (D6: 50 rolls on the keypad, about 175 presses;
-  the words then follow from the SHA-256 of the rolls, which a `btc` check
-  could recompute).
 - The Maix Amigo (`krux-amigo`): MaixPy's board config (`amigo.config.json`,
   `builtin_py/board.py`, Krux's fork) has an ILI9486 480 x 320 panel
   (`lcd_type: 1`) on SPI0 in octal mode (RST IO37, D/CX IO38, CS IO36,
