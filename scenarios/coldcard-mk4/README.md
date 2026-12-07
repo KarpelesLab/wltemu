@@ -20,6 +20,7 @@ with its panel and strap set: `model coldcard-mk5`.
 | `sign-psbt.wlt` | `unsigned.psbt` (the Mk3's fixture) signed from the card ("OK TO SEND?", then "PSBT Signed"), the signed PSBT and the final transaction verified offline |
 | `usb-enable.inc`, `usb-checks.inc` | the two halves `usb.wlt` and `usb-v1.wlt` share |
 | `usb-v1.wlt` | the same over the version 1 link (every release here) |
+| `usb-restore.wlt` | a blank unit kept as a snapshot; the wallet restored, USB switched back on, and a backup made over USB (version 1 link: `back`, the 12-word password read off the OLED, its quiz, "use these same words next time?" declined, the file downloaded and opened by wltemu's own 7-Zip reader); the snapshot put back (`mypb` fingerprint 00000000), and **the archive restored over USB**: `upld`, then `rest` (length, SHA-256, flag 0), "Restore uploaded backup as a master seed?", the password in the Seed Word Nest Menu (`nest-pick`), the fingerprint the backup holds ("[73C5DA0A] Above is the master fingerprint"), the first-seed story, "Success!", the reboot and the PIN; View Identity's fingerprint checked against the words |
 | `usb.wlt` | USB switched back on (Settings -> Hardware On/Off -> USB Port -> Default On), then a desktop wallet's work over **ckcc's version 3 link** (`ckcc start v3`: HKDF keys, HMAC-tagged both ways): `mypb` and `mitm` checked against the words, `vers`, `blkc`, the BIP-84 account xpub, an address shown on the OLED, `unsigned.psbt` reviewed and signed, the download finalized and verified |
 
 Every scenario marks the end of the blank unit with `checkpoint mk4-blank`
@@ -43,6 +44,11 @@ images on the Mk4 board, `wltemu matrix --factory --versions
 | 5.5.0 | pass | pass | pass | pass | refused | pass |
 | 5.4.5 | pass | pass | pass | pass | refused | pass |
 
+`usb-restore.wlt` (version 1 link, same command, 2026-12-08) passes on
+5.6.3, 5.6.0, 5.5.1, 5.5.0 and 5.4.5. On 5.6.1 and 5.6.2 the unit takes the
+last password word, draws its busy bar and stalls: the frame stays the same
+for 240 s (docs/wallets/coldcard.md).
+
 So ckcc's version 3 link arrived in 5.6.2; older releases answer `ncry` 3
 with a `fram` "bad ncry version" and speak version 1 (`usb-v1.wlt`). The
 dice-roll entropy step arrived in 5.6.1 (5.6.0 and older show the words at
@@ -65,10 +71,15 @@ does not acknowledge it, so the OTG interrupt was re-taken forever
 an `EPDISD` between USB frames.
 
 The Mk5 board (`model coldcard-mk5`, same 5.6.3 image) passes factory.inc
-(bagged) and pin.inc on 0.0.28; the scenarios then stop on menu lines the
-font cannot read: the Mk5's selected line and a few story glyphs are drawn
-differently from the Mk4's (its panel is driven the other way round), and
-`coldcard-mk4.glyphs` has not learned them yet.
+(bagged) and pin.inc on 0.0.28, and every scenario then stops on a line it
+cannot read (`wltemu matrix --model coldcard-mk5`, 0 of 6, 2026-12-08).
+It is not the font, because the glyphs are the Mk4's. From the PIN prefix
+on, every frame is the Mk4's frame rotated down one row: the bootloader
+sends the Mk5 panel an SSD1309-style `29h` with seven parameters, rsemu
+parses five, and the leftover `7Fh` sets the display start line to 63
+(**rsemu#200**; docs/wallets/coldcard.md has the details). The Mk5 runs
+these scenarios unchanged once the board's panel is an `ssd1309` with
+that fixed.
 
 ## The font
 

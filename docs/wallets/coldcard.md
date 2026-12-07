@@ -339,6 +339,27 @@ state on released 0.0.28 (2026-12-07) at the end:
      words', `show` puts BIP-84's first address on the OLED, and
      `unsigned.psbt` is reviewed and signed; the download finalizes to a
      transaction whose input verifies.
+- **A restore over USB (`rest`) runs** (`usb-restore.wlt`, 2026-12-08,
+  0.0.28). The wallet's backup is made over USB as on the Mk3, the unit
+  is put back to its blank snapshot, and the archive goes up (`upld`).
+  `rest` (length, SHA-256, flag byte 0; usb-ckcc-protocol.md §3.5) is
+  answered `okay` and the unit asks "Are you SURE ??? Restore uploaded
+  backup as a master seed?". The 12-word password goes in through the Seed
+  Word Nest Menu, then "Decrypting..." (the busy bar along the bottom). It
+  shows "[73C5DA0A] Above is the
+  master fingerprint of the seed stored in the backup", then OK, the
+  first-seed story, "Success! Everything has been successfully restored.
+  We must now reboot", the reboot, the PIN, and View Identity shows
+  73C5DA0A, checked against the words. A blank unit has USB on until its
+  first seed is saved, so nothing is enabled first. It runs on the version
+  1 link so that every release takes it. `wltemu matrix --factory`,
+  2026-12-08: **5.6.3, 5.6.0, 5.5.1, 5.5.0 and 5.4.5 pass**. **5.6.1 and
+  5.6.2 stall** after the last password word: the OK is taken (the busy
+  bar is drawn along the bottom row) and the frame does not change again
+  in 240 s of virtual time. Both releases fail identically, with the same
+  password words (the emulator's RNG is deterministic). Not yet traced:
+  whether the firmware waits on a part the model does not answer, or those
+  two releases differ here.
 - **STOP-GAP for rsemu#190** (`Coldcard::drop_early_epdisd`): switching USB
   off after the first seed closes the HID endpoints. The firmware's
   deactivate routine (from the image's code) sets `SNAK` and `EPDIS` on the
@@ -729,9 +750,11 @@ host:
   archive) and `rest` (length, SHA-256, flag 0) answers **`err_Unknown
   cmd`** (2026-12-06, black-box). usb-ckcc-protocol.md has `rest` from
   later firmware (it is not in ckcc's host packer either). wltemu speaks it
-  (`ckcc restore [FILE] [flag N]`, `drive::ckcc::Op::Restore`), for the
-  Mk4/Q when they can save a seed (rsemu#179). What the Mk3 can do is
-  restore the same archive from microSD, and that runs:
+  (`ckcc restore [FILE] [flag N]`, `drive::ckcc::Op::Restore`), and the
+  Mk4 takes it on every factory release from 5.4.5 to 5.6.3
+  (`scenarios/coldcard-mk4/usb-restore.wlt`, Mk4 above; 5.6.1 and 5.6.2
+  then stall while decrypting). What the Mk3 can
+  do is restore the same archive from microSD, and that runs:
 - **The USB backup restored on a blank unit**
   (`scenarios/coldcard-mk3/restore-backup.wlt`, 2026-12-06; on released
   0.0.28 with 4.2.0 and 4.1.9, 2026-12-07): the blank unit (factory, PIN) is kept as a snapshot; the
