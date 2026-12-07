@@ -285,13 +285,19 @@ state on released 0.0.28 (2026-12-07) at the end:
      not place, and the HardFault vector is then a fetch out of the open
      firewall (**rsemu#179**). The unit comes back on its PIN prompt with no
      seed, so restore, passphrase and signing stop at the same place.
-- **On released rsemu 0.0.28 (2026-12-07) the five Mk4 scenarios pass**
-  on the stock v5.6.3 factory image (`scenarios/coldcard-mk4/`, README
-  there), `wltemu matrix --factory --versions 5.6.3`:
+- **On released rsemu 0.0.28 (2026-12-07/08) the Mk4 scenarios pass** on
+  every published factory image (`scenarios/coldcard-mk4/`, README there),
+  `wltemu matrix --factory`, 37 of 42:
 
-  | release | onboarding | restore | passphrase | sign-psbt | usb (ckcc v3) |
-  |---|---|---|---|---|---|
-  | 5.6.3 (Mk4) | pass | pass | pass | pass | pass |
+  | release | onboarding | restore | passphrase | sign-psbt | usb (ckcc v3) | usb-v1 |
+  |---|---|---|---|---|---|---|
+  | 5.6.3 | pass | pass | pass | pass | pass | pass |
+  | 5.6.2 | pass | pass | pass | pass | pass | pass |
+  | 5.6.1, 5.6.0, 5.5.1, 5.5.0, 5.4.5 | pass | pass | pass | pass | `fram` "bad ncry version" | pass |
+
+  So the version 3 link arrived in 5.6.2 (older releases refuse it and
+  speak version 1); the dice-roll entropy step of New Seed Words in 5.6.1;
+  Codex32 on the Empty Wallet menu in 5.6.3.
 
   1. the self-test passes every step, the microSD card included (rsemu#177
      in 0.0.28), so the jig bags the unit over USB (`bagi`, as on the Mk3)
@@ -339,9 +345,10 @@ state on released 0.0.28 (2026-12-07) at the end:
   the need for a local rsemu#163 fix (SysTick at HCLK/8: before it, every
   firmware timeout was an eighth of its length and SE1's `Nonce` timed out,
   `fatal_mitm`).
-- Not run yet on 0.0.28: the Mk5 board through these scenarios (it ran
-  factory.inc and pin.inc on rsemu master before), the other factory
-  releases (5.4.5 to 5.6.2), and a restore over USB (`rest`).
+- The Mk5 board (same 5.6.3 image) passes factory.inc (bagged over USB)
+  and pin.inc on 0.0.28; the scenarios then stop on lines the Mk4 font
+  does not read (the Mk5's selected menu line and a few story glyphs are
+  drawn differently). Not run yet: a restore over USB (`rest`).
 - `wltemu run` prints `secrets=blank|pending|no-se1-serial|ok|zero|corrupt`
   in its diagnostics. These are the bootloader's own acceptance rules
   (platform.md), read black-box from the flash array.
