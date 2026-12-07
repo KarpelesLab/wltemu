@@ -183,6 +183,8 @@ bitbox = [
     "rsemu/dev-atecc",
     "rsemu/dev-optiga",
     "rsemu/dev-ssd1306",
+    # The Nova's SPI NOR.
+    "rsemu/dev-flash-spinor",
     # The board builder it shares with Specter (src/wallet/specter_board.rs)
     # names the touch and scanner host ports.
     "rsemu/dev-ft6x06",

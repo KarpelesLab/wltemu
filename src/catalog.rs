@@ -991,6 +991,60 @@ pub static MODELS: &[Model] = &[
         ],
         status: Status::Runs,
     },
+    // The BitBox02 with the OPTIGA Trust M V3 in the ATECC608's place: the
+    // same firmware, which picks its secure chip from the flash's shared
+    // chunk (`securechip_type`), and reports `OPTIGA_TRUST_M_V3`. Which
+    // production units carry it is not established here [?]
+    // (docs/wallets/bitbox02.md).
+    Model {
+        id: "bitbox02-optiga",
+        vendor: Vendor::BitBox,
+        name: "BitBox02 (OPTIGA Trust M)",
+        internal: "bitbox02",
+        year: 2019,
+        mcu: Chip {
+            part: "ATSAMD51J20A",
+            role: "Cortex-M4F @ 120 MHz",
+            trng: true,
+        },
+        secure: &[Chip {
+            part: "OPTIGA Trust M V3",
+            role: "secure chip of later BitBox02 units [?]: KDF keys, attestation, monotonic counter (at 0x30 on the ATECC's bus)",
+            trng: true,
+        }],
+        other: &[Chip {
+            part: "microSD",
+            role: "backups",
+            trng: false,
+        }],
+        display: Display {
+            controller: "SH1107 (128x64 OLED, SPI)",
+            width: 128,
+            height: 64,
+            format: PixelFormat::Mono,
+        },
+        input: &[Input::Touch(
+            "two capacitive sliders on the SAMD51 PTC (the picture's upper/lower half)",
+        )],
+        firmware: &[
+            FirmwareSource::GithubReleases {
+                label: "BitBox02",
+                repo: "BitBoxSwiss/bitbox02-firmware",
+                prefix: "firmware-bitbox02-",
+            },
+            FirmwareSource::GithubReleases {
+                label: "BitBox02 multi (before 9.23)",
+                repo: "BitBoxSwiss/bitbox02-firmware",
+                prefix: "firmware.",
+            },
+            FirmwareSource::GithubReleases {
+                label: "BitBox02 Bitcoin-only (before 9.23)",
+                repo: "BitBoxSwiss/bitbox02-firmware",
+                prefix: "firmware-btc.",
+            },
+        ],
+        status: Status::Runs,
+    },
     Model {
         id: "bitbox02-nova",
         vendor: Vendor::BitBox,
@@ -1010,7 +1064,7 @@ pub static MODELS: &[Model] = &[
         other: &[
             Chip {
                 part: "DA14531 [?]",
-                role: "Bluetooth LE co-processor (to be modelled at its protocol)",
+                role: "Bluetooth LE co-processor on a SERCOM UART (not modelled yet)",
                 trng: false,
             },
             Chip {
@@ -1020,7 +1074,7 @@ pub static MODELS: &[Model] = &[
             },
         ],
         display: Display {
-            controller: "OLED, controller unknown [?]",
+            controller: "SSD1312 (128x64 OLED, SPI; the SH1107 stands in, rsemu#202)",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,
@@ -1031,7 +1085,7 @@ pub static MODELS: &[Model] = &[
             repo: "BitBoxSwiss/bitbox02-firmware",
             prefix: "firmware-bitbox02nova-",
         }],
-        status: Status::Planned,
+        status: Status::Runs,
     },
     // ---- Crypto Advance Specter DIY ------------------------------------------
     // MIT. An STM32F469I-DISCO (ST UM1932) with a GM65-class QR scanner on

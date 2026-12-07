@@ -58,8 +58,18 @@ const BOARD: &str = "bitbox02";
 const MCU: &str = "samd51j20a";
 /// The wiring.
 const FRAGMENT: &str = include_str!("../../machines/bitbox02.board");
+/// The OPTIGA Trust M in the ATECC608's place (the Nova, a later BitBox02).
+const OPTIGA_FRAGMENT: &str = include_str!("../../machines/bitbox02-optiga.board");
+/// The Nova's own parts (the SPI NOR; the DA14531 is not modelled yet).
+const NOVA_FRAGMENT: &str = include_str!("../../machines/bitbox02-nova.board");
 /// The TRNG's and the secure chip's device paths, in the catalog's order.
 const ENTROPY: &[&str] = &["trng", "atecc"];
+/// The same with the OPTIGA.
+const NOVA_ENTROPY: &[&str] = &["trng", "optiga"];
+/// rsemu's `bitbox02` body from its ATECC608 to the wire that wakes it,
+/// which the Nova does not have ([`board_source`]).
+const ATECC_FROM: &str = "  object atecc \"atmel.atecc\" {";
+const ATECC_TO: &str = "  wire port.pa23 -> atecc.sda\n";
 /// ADC0's PTC touch port (rsemu's `samd51j20a.machine`).
 const PTC: &str = "ptc";
 /// SDHC0's card socket (rsemu's `samd51j20a.machine`).
@@ -78,8 +88,10 @@ const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
 }];
 
 /// rsemu's `bitbox02` machine body (what it adds to the MCU), then our
-/// wiring: the fragment spliced into the MCU file ([`EDITS`]).
-fn board_source() -> Result<alloc::string::String> {
+/// wiring: the fragment spliced into the MCU file ([`EDITS`]). With the
+/// OPTIGA (the Nova, a later BitBox02), the body without its ATECC608 and
+/// the OPTIGA's fragment after ours.
+fn board_source(optiga: bool, nova: bool) -> Result<alloc::string::String> {
     let board = rsemu::machine::catalog::machine(BOARD)
         .ok_or(Error::Unimplemented(
             "rsemu's bitbox02 machine is not compiled in",
@@ -94,8 +106,21 @@ fn board_source() -> Result<alloc::string::String> {
         .ok_or(Error::Emulator(alloc::format!(
             "rsemu's {BOARD} machine is no longer `{head} ... }}`"
         )))?;
+    if !optiga {
+        return Ok(alloc::format!(
+            "  # ---- rsemu's machines/{BOARD}.machine ----\n{body}\n{FRAGMENT}"
+        ));
+    }
+    let (Some(from), Some(to)) = (body.find(ATECC_FROM), body.find(ATECC_TO)) else {
+        return Err(Error::Emulator(alloc::format!(
+            "rsemu's {BOARD} machine no longer has its ATECC608 as the Nova board expects"
+        )));
+    };
     Ok(alloc::format!(
-        "  # ---- rsemu's machines/{BOARD}.machine ----\n{body}\n{FRAGMENT}"
+        "  # ---- rsemu's machines/{BOARD}.machine, less its ATECC608 ----\n{}{}\n{FRAGMENT}\n{OPTIGA_FRAGMENT}\n{}",
+        &body[..from],
+        &body[to + ATECC_TO.len()..],
+        if nova { NOVA_FRAGMENT } else { "" }
     ))
 }
 
@@ -154,6 +179,25 @@ pub mod factory {
             flash[CHUNK_1 + 196 + i] = 0x60 + i as u8;
         }
     }
+
+    /// The shared chunk's `securechip_type` byte (BitBox02 firmware
+    /// `src/memory/memory_shared.h`: `0x01` OPTIGA, erased ATECC).
+    pub const SECURECHIP_TYPE: usize = SHARED + 3;
+    /// Its `platform` byte, after the flags and the three key halves
+    /// (`0x01` BitBox02 Plus, the Nova; erased BitBox02).
+    pub const PLATFORM: usize = SHARED + 100;
+    /// Its `ble_active_index` byte: after `platform`, `ble_enabled`, the
+    /// bond database's length (2) and the database (1024), the identity
+    /// resolving key (16), the identity address (6), two reserved bytes and
+    /// the allowed BLE firmware's hash (32). `0`: the first of the two BLE
+    /// firmware slots in the SPI NOR; erased, none, and the firmware then
+    /// fails every request that reports the BLE firmware's version
+    /// (`device_info`: "memory").
+    pub const BLE_ACTIVE_INDEX: usize = PLATFORM + 2 + 2 + 1024 + 16 + 6 + 2 + 32;
+
+    // A Nova's screen type would be `0x01` (SSD1312); it stays erased
+    // (SH1107) while the SH1107 stands in for that glass
+    // (docs/wallets/bitbox02.md).
 }
 
 /// The layout of the board's save-state section.
@@ -290,15 +334,27 @@ pub(crate) fn open(
     image: &[u8],
     bootloader: Option<&[u8]>,
 ) -> Result<Box<dyn Wallet>> {
-    let (flash, how) = flash_image(image, bootloader)?;
-    let fragment = board_source()?;
+    let nova = model.id == "bitbox02-nova";
+    let optiga = nova || model.id == "bitbox02-optiga";
+    let (mut flash, how) = flash_image(image, bootloader)?;
+    if optiga {
+        flash[factory::SECURECHIP_TYPE] = 0x01;
+    }
+    if nova {
+        flash[factory::PLATFORM] = 0x01;
+        // The first BLE firmware slot, as a factory that loaded one leaves
+        // it [?]; the slot itself stays erased (no DA14531 model to run it),
+        // so its version reads as none.
+        flash[factory::BLE_ACTIVE_INDEX] = 0x00;
+    }
+    let fragment = board_source(optiga, nova)?;
     let board = Board::build(Spec {
         name: model.id,
         mcu: MCU,
         edits: EDITS,
         fragment: &fragment,
         media: vec![("firmware", flash)],
-        entropy: ENTROPY,
+        entropy: if optiga { NOVA_ENTROPY } else { ENTROPY },
         touch: None,
         scanner: None,
         ptc: Some(PTC),

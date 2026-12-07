@@ -1,0 +1,47 @@
+  # The OPTIGA Trust M in the ATECC608's place: the BitBox02 Nova, and the
+  # BitBox02 units built with it (model bitbox02-optiga [?]). Spliced in
+  # after machines/bitbox02.board; same MCU, same pins (BitBox02 firmware
+  # `src/platform/bitbox02_pins.h` serves both platforms, Apache-2.0). The
+  # flash's shared chunk says which chip it is (src/wallet/bitbox.rs), and
+  # src/wallet/bitbox.rs takes the ATECC608 out of rsemu's bitbox02 body.
+  #
+  # Not here yet for the Nova (docs/wallets/bitbox02.md, "BitBox02 Nova"):
+  # the SSD1312 glass (rsemu has no SSD1312; the SH1107 stands in, the
+  # shared chunk's screen type left at "SH1107"), the DA14531 Bluetooth
+  # co-processor on a SERCOM UART (PA04-PA07) and the SPI NOR its firmware
+  # is kept in (PA12-PA15).
+
+  # -- the secure chip: an OPTIGA Trust M V3 at 0x30 on SERCOM5's I2C
+  # (`src/optiga/pal/pal_ifx_i2c_config.c`: slave address 0x30, its VDD and
+  # reset pins not driven), shipped as BitBox's factory set-up leaves it
+  # (`src/optiga/optiga.c`, `_factory_write_config`, Apache-2.0): the
+  # platform binding secret in 0xE140 is the MCU's I/O protection key
+  # (`pal_os_datastore.c` reads it from the flash: 0x00..0x1f, as the
+  # ATECC's slot 0 on the BitBox02), the monotonic counter 0xE120 at 0 with
+  # its threshold 590000 (`MONOTONIC_COUNTER_MAX_USE`), the arbitrary data
+  # object 0xF1D1 zeroed (140 bytes), and every object's metadata the
+  # factory writes, life cycle operational (0x07). Keys the firmware makes
+  # itself (0xE200, 0xE0F1, the password objects) are left to it, as are the
+  # write-protected HMAC objects of its config v1 (`_maybe_update_config_v1`).
+  object optiga "infineon.optiga" {
+    version  = "v3"
+    seed     = seed
+    bus      = "sercom5-i2c"
+    address  = 0x30
+    pbs      = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    objects  = {
+      e120 = "0000000000090070",
+      f1d1 = "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    }
+    metadata = {
+      e140 = "2011c00107d003e1fc07d101ffd30100e80122",
+      e200 = "2015c00107e10102d00100d101ffd30740e120fd20e140",
+      f1d0 = "2013c00107e80121d00320e140d101ffd30320e140",
+      f1d1 = "2013c00107e80100d00320e140d10320e140d301ff",
+      e0f1 = "2011c00107e10110d00100d101ffd30320e140",
+      e120 = "2010c00107d003e1fc07d10320e140d30100",
+      f1d2 = "2019c00107d00320e140d10723f1d3fd20e140d30320e140e80131",
+      f1d3 = "201bc00107d00723f1d2fd20e140d101ffd30740e121fd20e140e80131",
+      e121 = "2014c00107d00723f1d2fd20e140d10320e140d30100"
+    }
+  }

@@ -1,0 +1,26 @@
+  # BitBox02 Nova: what it adds to machines/bitbox02.board and
+  # machines/bitbox02-optiga.board (spliced in after both). The flash's
+  # shared chunk says "BitBox02 Plus" (src/wallet/bitbox.rs), and the
+  # firmware then also drives (BitBox02 firmware, Apache-2.0,
+  # `src/platform/driver_init.c`, `src/platform/bitbox02_pins.h`):
+  #
+  #   - an external SPI NOR on SERCOM4's SPI (PA12 SCK on PAD1, PA13 MISO
+  #     on PAD0, PA15 MOSI on PAD3), chip select PA14, HOLD PA20 and WP PB07
+  #     driven high: 2 MiB (`SPI_MEM_MEMORY_SIZE` in `src/memory/spi_mem.h`),
+  #     a Macronix MX25-class part [?] (the pin names say MX25; the exact
+  #     part is not read off a board). rsemu's `flash.spinor` stands in with
+  #     the W25Q command set and a Macronix JEDEC id [?];
+  #   - the DA14531 Bluetooth co-processor on SERCOM0's UART (PA04 TX, PA05
+  #     RX, PA06 RTS, PA07 CTS): NOT modelled yet, so the UART has no far end
+  #     (docs/wallets/bitbox02.md, "BitBox02 Nova").
+  object spimem "flash.spinor" {
+    family       = "w25q"
+    size         = 2M
+    manufacturer = 0xc2
+    type         = 0x28
+    capacity     = 0x15
+    bus          = "sercom4-spi"
+    cs           = 0
+  }
+  wire vcc -> port.in_pa14
+  wire port.pa14 -> sercom4.ss
