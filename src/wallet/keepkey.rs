@@ -169,23 +169,6 @@ pub struct Boot {
     pub variant: bool,
 }
 
-/// What rsemu's SSD1322 shows is the KeepKey's picture upside down: the
-/// stock bootloader and firmware program `A0h 14h 11h` (nibble re-map, COM
-/// scan reversed, dual COM line mode) and every screen they draw (text,
-/// the logo) reads upright only once the rows are flipped. Whether that is
-/// the module's mounting or the dual-COM mapping rsemu records but does not
-/// apply (its SSD1322 notes: "the glass is assumed to match") is open
-/// [?] (docs/wallets/keepkey.md, *Open questions*; rsemu#178). Rows of `width` RGBA
-/// pixels.
-fn flip_rows(rgba: &mut [u8], width: usize) {
-    let row = width * 4;
-    let rows = rgba.len() / row;
-    for y in 0..rows / 2 {
-        let (top, bottom) = rgba.split_at_mut((rows - 1 - y) * row);
-        top[y * row..(y + 1) * row].swap_with_slice(&mut bottom[..row]);
-    }
-}
-
 /// The STM32F205's OTP area (RM0033 §2.3.3, Table 2: "0x1FFF 7800 -
 /// 0x1FFF 7A0F", sixteen 32-byte blocks, then one lock byte a block).
 const OTP_BASE: u32 = 0x1FFF_7800;
@@ -427,8 +410,6 @@ impl KeepKey {
         if now != self.seen {
             self.seen = now;
             self.panel.capture(&mut self.surface);
-            let width = self.surface.width() as usize;
-            flip_rows(self.surface.pixels_mut(), width);
             self.generation += 1;
         }
     }

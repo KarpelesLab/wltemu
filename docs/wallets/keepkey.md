@@ -22,11 +22,11 @@ observation of the published images running on rsemu.
 | USB OTG FS (PA11/PA12, AF10), enumerates as `2B24:0002` | `GPIOA_MODER` / observed enumeration | high |
 | Flash map: bootstrap `0x0800_0000`, variant `0x0801_0000`, bootloader `0x0802_0000` (256 KiB), firmware `0x0806_0000` (its 256-byte header first) | DIY guide, *Debug Build and Flash*; confirmed by every published image's reset vector (`0x0806_0xxx`) and the bootloader's (`0x0802_xxxx`) | high |
 | Storage in flash sectors 1-3 (`0x0800_4000`-`0x0800_FFFF`) | the firmware writes its first record at `0x0800_8000` on first boot | medium (observed) |
-| The display shows rsemu's SSD1322 frame upside down | every screen reads upright only with the rows flipped (`src/wallet/keepkey.rs`, `flip_rows`) | **[?]** see *Open questions* |
+| The SSD1322 module is the usual one, die and tail along the lower edge (`COM0`'s row at the bottom, dual COM pads, rsemu's `com0-at`/`com-layout` defaults) | the firmware programs `A0h 14h 11h` (COM scan `COM[N-1]`→`COM0`, dual COM line mode), which on that module puts RAM row 0 at the top (SSD1322 Rev 1.2 Figures 10-5 and 10-7); every stock screen then reads upright with no board-side correction (rsemu 0.0.28, rsemu#178) | high (observed) |
 | OTP (RM0033 §2.3.3, `0x1FFF7800`): block 0 holds `0x08012015`, block 1 the model name (`K1-14AM`, zero-padded to 32 bytes), both locked | the firmware (6.x, 7.x) compares block 0 with that word and, when it differs, takes the board for one on the production line: it fills the panel white inside a one-pixel border (a display test; `main` at `0x0806040e` in 7.14.2) and its `Ping` handler (`0x08068924`) writes the word and the model it is sent (one of `K1-14AM`, `K1-14WL-S`/`-FOX`/`-KA`/`-BP`/`-DA`) to blocks 0 and 1 and locks them; the `bl_v1.1.0` and `bl_v2.0.0` updaters carry the same word beside `0x1FFF7800`. So a device as sold has them; the board programs both through the debug port before the core runs (`provision_otp`), and `Features.model` reads `K1-14AM` | high (observed); the model name of a retail unit [?] |
 | Bootloader 2.x sets RDP level 2 and write-protects sectors 0, 5, 6 | `FLASH_OPTCR = 0xFF9E_CCFC` after it ran | high (observed) |
 
-Save states: the machine and the USB host model (`save_board`; tests/save_state.rs forks a synthetic board and, with `WLTEMU_KK_FW`/`WLTEMU_KK_BOOT`, 7.14.2 up on USB).
+Save states: the machine and the USB host model, a control transfer in flight included (`save_board`; tests/save_state.rs forks a synthetic board and, with `WLTEMU_KK_FW`/`WLTEMU_KK_BOOT`, 7.14.2 up on USB and at every millisecond of its enumeration).
 
 Not modelled: VBUS sensing (the OTG core takes the session as valid: a
 cable always in), the display's supply rails.
@@ -209,13 +209,6 @@ What is left: the releases before 5.6.
 
 ## Open questions
 
-- **Display orientation.** rsemu's SSD1322 renders the stock screens upside
-  down; the board flips rows. The firmware programs `A0h 14h 11h` (nibble
-  re-map, COM scan `COM[N-1]`→`COM0`, dual COM line mode) and the 256-pixel
-  window at column addresses `1Ch`-`5Bh`. Either the module is mounted that
-  way, or dual COM line mode (which rsemu records and does not apply) maps
-  the rows so. A photo of the module's flex orientation, or the module's
-  datasheet, settles it. Filed upstream as [rsemu#178](https://github.com/KarpelesLab/rsemu/issues/178).
 - The retail model name "K1-14AM" is from the white-label release tag
   (`wl_k114wlfox_v2`) and the strings in the image (`K1-14WL-*`), not a
   board photo; it is the name the board now writes to OTP block 1.
