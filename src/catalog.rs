@@ -954,8 +954,8 @@ pub static MODELS: &[Model] = &[
             trng: true,
         },
         secure: &[Chip {
-            part: "ATECC608B [?]",
-            role: "secure chip: KDF keys, attestation, monotonic counter",
+            part: "ATECC608A/B",
+            role: "secure chip: KDF keys, attestation, monotonic counter (the emulated unit an ATECC608A)",
             trng: true,
         }],
         other: &[Chip {
@@ -964,12 +964,14 @@ pub static MODELS: &[Model] = &[
             trng: false,
         }],
         display: Display {
-            controller: "OLED, controller unknown [?]",
+            controller: "SH1107 (128x64 OLED, SPI)",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,
         },
-        input: &[Input::Touch("two capacitive sliders on the SAMD51 PTC [?]")],
+        input: &[Input::Touch(
+            "two capacitive sliders on the SAMD51 PTC (the picture's upper/lower half)",
+        )],
         firmware: &[
             FirmwareSource::GithubReleases {
                 label: "BitBox02",
@@ -987,7 +989,7 @@ pub static MODELS: &[Model] = &[
                 prefix: "firmware-btc.",
             },
         ],
-        status: Status::Planned,
+        status: Status::Runs,
     },
     Model {
         id: "bitbox02-nova",

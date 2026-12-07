@@ -9,17 +9,22 @@ this page says what was used.
 
 | model | board | reaches | blocked on |
 |---|---|---|---|
-| `bitbox02` | `machines/bitbox02.board` on rsemu's `samd51j20a` | bootloader 1.0.1 runs its OLED initialisation and idles (waiting for input); firmware 9.23.0 direct-booted runs, talks to the secure chip's I2C, and requests a system reset | the OLED controller ([rsemu#172](https://github.com/KarpelesLab/rsemu/issues/172), SH1107), the touch sliders ([rsemu#173](https://github.com/KarpelesLab/rsemu/issues/173), PTC), the boot data the bootloader leaves the firmware (open) |
-| `bitbox02-nova` | none yet (the BitBox02 board runs it, with the wrong secure chip) | — | OPTIGA Trust M wiring, DA14531 BLE protocol model, the PTC |
+| `bitbox02` | rsemu's `bitbox02` machine (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted reaches its UI and is driven on its sliders: the orientation screen, "See the BitBoxApp", pairing (the code shown and confirmed), a device name, `RestoreFromMnemonic` with the 12 words typed on the device and the password typed twice | the password stretch: the secure chip's `KDF` is not modelled ([rsemu#194](https://github.com/KarpelesLab/rsemu/issues/194)), so setting a password, restoring or creating a seed ends in "Error SecureChip(210)" |
+| `bitbox02-nova` | none yet (the BitBox02 board runs it, with the wrong secure chip and screen) | — | OPTIGA Trust M wiring, the SSD1312 glass, DA14531 BLE protocol model |
 
-Verified: `wltemu run bitbox02 firmware-btc.v9.23.0.signed.bin` (direct
-boot) and with `WLTEMU_BOOTLOADER=bootloader_1.0.1_btconly.bin`; unit tests
-in `src/wallet/bitbox.rs` for image placement.
+Verified: `scenarios/bitbox02/pair.wlt` (passes), `restore.wlt` (draft, to
+the KDF); `tests/bitbox.rs` (a synthetic application; with
+`WLTEMU_BITBOX02_BIN` the published image reaches the lit orientation
+screen and a tap moves it on); unit tests in `src/wallet/bitbox.rs` (image
+placement, factory chunks, the slider mapping) and `src/drive/bitbox.rs`
+(framing, Noise both ways, the keyboard).
 
-Save states (`Wallet::save_state`; the machine and the USB host): a
-synthetic application and firmware 9.29.0 (btconly, direct boot) saved,
-loaded into a fresh board and run on match a straight run bit for bit
-(`tests/save_state.rs`, `WLTEMU_BITBOX02_BIN`).
+Save states (`Wallet::save_state`; the machine with the PTC's fingers and
+the USB host): a synthetic application and firmware 9.29.0 (btconly,
+direct boot) saved, loaded into a fresh board and run on match a straight
+run bit for bit (`tests/save_state.rs`, `WLTEMU_BITBOX02_BIN`). A run with a
+`bitbox` host session cannot be saved once it has paired: the channel's
+keys are not kept.
 
 ## Firmware
 
@@ -46,48 +51,105 @@ bootloader region.
 
 ## Boot
 
+- **Direct boot (lower fidelity)**, the default: the application at
+  `0x10000` (the `.signed.bin` less its 588-byte header) and its first
+  `0x400` bytes again at `0x0`, so the core starts in the application. The
+  bootloader's work (verify the signatures, hand over) is not done.
+- **The factory's flash**: what rsemu's `machines/bitbox02.machine` ("The
+  image") lays out from BitBox's `src/flags.h` and `src/memory/`
+  (Apache-2.0): the shared chunk at `0xe000` with the MCU's three key halves
+  (zero), chunk 0 at `0xe8000` marked `factory_setup_done` with the other
+  halves (the keys rsemu's board puts in the ATECC's slots 0-2, `0x00..0x5f`),
+  chunk 1 at `0xea000` with the noise static key (`0x80..`) and salt root
+  (`0x60..`). Without it the firmware finds the unit not set up. The keys are
+  fixed and public, minted by the emulator for every unit alike; an emulated
+  BitBox02 is not a wallet.
 - **With a bootloader** (`bootloader` argument / `WLTEMU_BOOTLOADER`): the
-  bootloader at `0x0`, the application at `0x10000`. The signing header is
-  not placed anywhere yet: where the bootloader expects it (and the rest of
-  its boot data) is open.
-- **Direct boot (lower fidelity)**, the default: the application's own
-  vector table copied to `0x0`. Firmware 9.23.0 then runs, configures its
-  peripherals and soon writes `AIRCR.SYSRESETREQ` (it wants the bootloader
-  for something; not established which).
+  bootloader at `0x0`, the application at `0x10000`, the factory chunks as
+  above. The signing header is not placed: where the bootloader expects it
+  is open, and the published bootloaders (1.0.0, 1.0.1) predate the
+  firmware's.
 
-## Board wiring (observed)
+## The sliders
 
-From what firmware 9.23.0 and bootloader 1.0.1 configure (`CTRLA.MODE`,
-`PMUX`/`PINCFG`, PORT `DIR`/`OUT`; DS60001507 §32-§36) and the bootloader's
-display routine:
+Two capacitive sliders, above and below the glass, on eight PTC Y lines
+measured by ADC0 (rsemu's `samd51.adc`, "The PTC"; a 2 pF finger is a firm
+touch). The firmware's scroller 1 is nodes 0-3 (Y26-Y29) and scroller 0
+nodes 4-7 (Y30, Y31, Y20, Y21) (BitBox02 firmware `src/qtouch/qtouch.h`).
+Which is above the glass and which way each runs is observed on 9.29: Y26
+is the slider at the glass's top as rsemu's board bonds it, a finger at the
+right of the upper slider takes the top-right action (the check mark), one
+at the left of the lower slider the left group of the keyboard.
 
-| what | where | confidence |
-|---|---|---|
-| OLED, 4-wire SPI | SERCOM3 SPI master on PA16/PA17/PA18 (PMUX function D); chip select PA19 (`OUTCLR` around each command), D/C PB17 (low for a command) | from the bootloader's send-command routine; controller [?] |
-| OLED controller | the init sequence `AE 00 10 B0 DC 00 81 80 20 A0 C0 A6 A8 3F D3 60 D5 51 D9 22 DB 35 AD 8A A4 ...` is the SH1107 command set (`DCh` start line, `ADh` DC-DC, offset `60h` for a 64-row glass on a 128-row part) | [?] inferred from commands; rsemu has no SH1107 (#172), the board uses its `sh1106` as a stand-in and shows nothing |
-| secure chip | SERCOM5 I2C master (`CTRLA = 0x01200016`), polled from the start | wired to an unprovisioned ATECC608B at 0x60 [?] |
-| USB | PA24/PA25 function H | rsemu's `samd51.usb` on bus `usb` |
-| other outputs | PA0, PA2 high; PB16 high | function unknown [?] |
+`InputEvent::Touch` on the 128 x 64 picture is a finger on a slider: `y <
+32` the upper one, else the lower one; `x` the place along it. The finger is
+shared between the two electrodes either side of the place (`slider_lines`).
+Each slider has its own finger, so two contacts can be held at once (the
+scenario's `touch X Y down` ... `touch X Y up`): the firmware's confirm
+gesture for a password is both sliders held until the arrows meet.
+
+The keyboard (`src/ui/components/trinary_input_char.c`): the letters on
+offer split in three groups on the lower slider's thirds, a tap opens a
+group, a group of one letter types it; for a recovery word only the letters
+that continue some BIP-39 word are offered, a unique prefix is completed,
+and the last word of a 12- or 18-word phrase is typed from the 128 (32)
+that complete the checksum, then confirmed again
+(`src/rust/bitbox02-rust/src/workflow/mnemonic.rs`). `drive::bitbox` follows
+those rules (`bitbox type`, `bitbox word`, `bitbox words`).
+
+## The host protocol
+
+`drive::bitbox` speaks it natively (`bitbox` scenario steps,
+docs/automation.md), from BitBox's Apache-2.0 sources: the Python library
+(`py/bitbox02/bitbox02/communication/u2fhid/`, `bitbox_api_protocol.py`),
+`src/hww.c`, `src/usb/usb_frame.h` and `messages/*.proto`.
+
+- **Framing**: U2F-HID style 64-byte reports on the HWW interface: channel
+  id, command `0xC1`, length, 57 bytes; continuation reports with a
+  sequence number and 59 bytes.
+- **Arbitration** (7.0 on): requests `00` new, `01` retry, `02` cancel, `03`
+  reset; replies `00` ack + payload, `01` not ready (poll with retry), `02`
+  busy, `03` nack. `i` alone is the device info, answered bare (version,
+  platform, edition, unlocked, initialized).
+- **Pairing**: `h`, then `H` with each handshake message of
+  Noise_XX_25519_ChaChaPoly_SHA256 (prologue the protocol name), then `v`,
+  polled while the device shows the pairing code (the handshake hash in base
+  32, its first 20 characters) until it is confirmed on the device. Noise
+  is written from the Noise Protocol Framework rev. 34 on purecrypto. The
+  host's static key is fixed and its ephemeral keys and channel ids come
+  from a counter, so a run is a pure function of its inputs.
+- **Requests**: `n` + a protobuf `Request` (its oneof), encrypted; the
+  `Response` decrypted and decoded (`SCHEMA` in `src/drive/bitbox.rs`).
+- **Seen working on 9.29.0**: info, reset, pairing with confirmation,
+  `device_info`, `device_name` (confirmed on the device),
+  `restore_from_mnemonic` (to the KDF), `set_password` (to the KDF).
+
+## Board wiring
+
+rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
+`src/platform/bitbox02_pins.h`, `driver_init.c`, `src/atecc/atecc.c`):
+
+| what | where |
+|---|---|
+| OLED | SH1107, 128 x 64, on SERCOM3's SPI (PA16 SCK, PA17 MOSI), chip select PA19, D/C PB17, reset PB16; the glass's top row on COM96 |
+| secure chip | ATECC608A at `0x60` on SERCOM5's I2C, its configuration zone the firmware's `_configuration`, both zones and slots 0-2 locked; the wake pulse bit-banged on SDA (PA23) |
+| sliders | ADC0's PTC, Y20, Y21, Y26-Y31 |
+| USB | the device port on bus `usb` (HWW HID interface; the host here uses the first interface's endpoints) |
 
 ## Not modelled / open questions
 
-- The touch sliders: the PTC is absent in rsemu (#173). No input reaches the
-  firmware, so `Wallet::input` is ignored.
-- The OLED controller (SH1107 [?], #172).
-- The microSD: SDHC0 is a placeholder in rsemu 0.0.27.
-- The secure chip's provisioning: BitBox's factory set-up configures and
-  locks the ATECC608B (Nova: the OPTIGA Trust M) and keeps keys in MCU flash.
-  Minting that state (CLAUDE.md: per-device secrets minted by the emulator)
-  needs the slot configuration the firmware expects. Open.
-- The boot data a bootloader leaves for the firmware and where the signing
-  header is stored. Open.
-- The host protocol [?] (from BitBox's public descriptions, not yet checked
-  against the device): protobuf over a Noise_XX channel (Curve25519,
-  ChaChaPoly, SHA-256) inside a U2F-style HID framing (64-byte reports); the
-  firmware's strings name the protobuf messages (`BtcSignInitRequest`,
-  `RestoreFromMnemonicRequest`, ...). A native host here needs: the HID framing, the Noise
-  handshake with a static key the emulator keeps per device, the pairing
-  code confirmation on the device (which needs the sliders), then the
-  protobuf API. Not started.
+- The secure chip's `KDF` (rsemu#194): the password stretch needs it, so
+  setting a password, restoring and creating a seed stop there.
+- The microSD: rsemu's SDHC0 is there (`sdhc0`), the card detect pin and
+  the firmware's use of it are not established; backups to card
+  (`create_backup`, `restore_backup`) not tried.
+- The bootloader path: where a bootloader expects the signing header and
+  the boot data it leaves the firmware.
+- The keys a factory writes are fixed for every emulated unit (rsemu's
+  board carries them in its ATECC configuration); minting them per machine
+  seed would need the ATECC's slots set from the board too.
+- Attestation (`a`): not exercised; the factory never wrote an attestation
+  key or certificate here, so a host checking it would refuse the unit.
+- The U2F interface (multi edition) is not spoken.
 - Nova: the DA14531 BLE co-processor at its UART protocol (as OneKey's BLE
-  model), the OPTIGA Trust M on I2C.
+  model), the OPTIGA Trust M on I2C, the SSD1312 glass.

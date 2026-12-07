@@ -108,3 +108,48 @@ fn inspect_reports_an_initial_firmware() {
     let r = wltemu::json::image_report(&image());
     assert_eq!(r, "{\"format\":\"specter-initial\",\"size\":68}");
 }
+
+/// `scenarios/specter-diy/unsigned.psbt`, the PSBT `restore.wlt` shows the
+/// scanner (its `env PSBT` line carries the same text), is what
+/// `wltemu::drive::btc::psbt::unsigned` makes from BIP-39's "abandon ...
+/// about" wallet: one P2WPKH input of 100,000 sat at m/84'/0'/0'/0/0,
+/// 60,000 sat to the BIP-173 example address, 39,000 sat of change to
+/// m/84'/0'/0'/1/0, 1,000 sat of fee. `WLTEMU_WRITE_FIXTURES=1` rewrites
+/// the file (the scenario's line then by hand).
+#[cfg(feature = "btc")]
+#[test]
+fn the_sign_psbt_fixture_is_the_generated_psbt() {
+    use wltemu::drive::btc::{Network, outscript::psbt::Psbt, psbt};
+    let abandon = "abandon abandon abandon abandon abandon abandon \
+                   abandon abandon abandon abandon abandon about";
+    let u = psbt::unsigned(
+        abandon,
+        "",
+        &[psbt::Owned {
+            path: "m/84h/0h/0h/0/0".into(),
+            amount: 100_000,
+        }],
+        &[("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4".into(), 60_000)],
+        &[psbt::Owned {
+            path: "m/84h/0h/0h/1/0".into(),
+            amount: 39_000,
+        }],
+        Network::Main,
+    )
+    .unwrap();
+    let p = Psbt::parse(&u.psbt).unwrap();
+    let mut b64 = vec![0u8; u.psbt.len() * 2 + 8];
+    let n = p.encode_base64_to_slice(&mut b64).unwrap();
+    let text = std::str::from_utf8(&b64[..n]).unwrap();
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/scenarios/specter-diy");
+    let file = format!("{dir}/unsigned.psbt");
+    if std::env::var_os("WLTEMU_WRITE_FIXTURES").is_some() {
+        std::fs::write(&file, format!("{text}\n")).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{text}\n"));
+    let scenario = std::fs::read_to_string(format!("{dir}/restore.wlt")).unwrap();
+    assert!(
+        scenario.contains(&format!("env     PSBT {text}\n")),
+        "restore.wlt shows the scanner another PSBT"
+    );
+}

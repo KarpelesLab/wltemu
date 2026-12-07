@@ -9,8 +9,8 @@
 # on every run of the same machine seed). Screens are checked by hash: no
 # glyph font for the Specter's anti-aliased fonts yet.
 #
-# Slow: about 145 s of virtual time, most of it the first-start flash writes
-# (docs/wallets/specter.md, *Boot timeline*).
+# About 16 s of virtual time, most of it the bootloader's check and the
+# first start's file systems (docs/wallets/specter.md, *Boot timeline*).
 
 model   specter-diy
 image   fw:1.10.5
