@@ -281,18 +281,44 @@ On 2.13.1 (2026-12-06, rsemu 0.0.26, `seed 1`):
 | `sign-message.wlt` | **pass** | 77.9 s | "SIGNING ADDRESS" with `1LqBGSKu…` and "CONFIRM MESSAGE" with the message read; HOLD TO CONFIRM; the signature recovers to the address |
 | `sign-btc.wlt` | **pass** | 84.6 s | "RECIPIENT #1" (the address), "AMOUNT #1: 0.0009 BTC", "SUMMARY: Total amount 0.00091 BTC, Including fee 0.00001 BTC" read; HOLD TO CONFIRM; the session answered every `TxRequest`; the input verifies against the spent output (Bitcoin Core's script rules, BIP-143), the outputs match |
 
-Across releases (`wltemu matrix`, every scenario on each release with its
-own bootloader; re-run on rsemu 0.0.27, 2026-12-06, with the glyph font
-rebuilt, as the Model One's: the earlier one was lost with a worktree):
+Across releases (`wltemu matrix --versions all --jobs 4`, every scenario
+on each release with its own bootloader; rsemu 0.0.28, 2026-12-07, all 50
+releases in the manifest, the prefix cache on):
 
 | firmware | bootloader | onboarding | restore | passphrase | sign-message | sign-btc |
 |---|---|---|---|---|---|---|
-| 2.8.10, 2.9.4, 2.10.0, 2.11.1, 2.12.5, 2.13.1 | 2.1.8 / 2.1.16 | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.6.4, 2.7.2 | 2.1.4 | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.3.6, 2.4.3, 2.5.3 | 2.1.0 | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.1.8 | 2.1.0 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.8.7 – 2.13.1 (17 releases) | 2.1.8 / 2.1.16 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.6.3 – 2.7.2 (4) | 2.1.4 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.6.0 | 2.1.0 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.1.4 – 2.5.3 (19) | 2.1.0 (2.6.0's) | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.1.1 | 2.1.0 (2.6.0's) | not driven: its backup check is typed, its recovery starts otherwise | | | | |
+| 2.0.10, 2.1.0 | 2.0.2, 2.0.3 | stay in the bootloader, black screen (*Version matrix*) | | | | |
+| 2.0.5 – 2.0.9, 2.8.1 | 2.0.0, 2.1.6: not published (404) | not runnable | | | | |
 
-Re-run 2026-12-06 (later the same day) on 2.1.8, 2.3.6, 2.4.3, 2.5.3, 2.6.4,
+205 of the 205 runs on the 41 runnable releases pass (3932 s of wall time
+for the first pass of all 250, then the re-runs below). Before passing,
+some needed the scenarios or the font, not the emulation:
+
+- **2.1.4, 2.1.5** (never run before): the backup is "Recovery seed", four
+  words a page over three pages with Hold To Confirm on the third, and the
+  passphrase question reads "Where to enter your passphrase?"; both now
+  followed. 2.1.1 shows the words straight after BACK UP (followed too)
+  but checks the backup by typing a word, which the scenario does not do.
+- **2.3.0, 2.3.1, 2.6.0**: digits and bold-face titles ("Type word N of
+  12", whose `Ty` touch) the font lacked; learned.
+- **2.9.4's sign-btc** stopped on "INTERNAL ERROR / UF @ 0x081A9C2C": a
+  UsageFault (`CFSR.UNDEFINSTR`) on a `udf #254`, the trap of a function
+  that checks an angle in [0, 45] (from the image's code: `vcmp` against
+  0 and 45.0, both failing branches to the `udf`; a NaN fails it too), called
+  per octant by the firmware's arc drawing. It happens when the CONFIRM on
+  the amount lands 300 ms after that screen settles, and not 50, 150, 300,
+  500 or 700 ms later: a narrow window at one instant, taken for a race in
+  the firmware's animation rather than the emulator's arithmetic (not
+  proven: open question below). It passed on rsemu 0.0.27, whose F427 core
+  ran at 168 MHz (rsemu#153), so the tap fell at another instant. The scenario
+  now waits 100 ms before that tap; all 22 releases from 2.6.0 pass it.
+
+Earlier, on rsemu 0.0.27: re-run 2026-12-06 (later the same day) on 2.1.8, 2.3.6, 2.4.3, 2.5.3, 2.6.4,
 2.8.10 and 2.13.1: all five scenarios pass on all seven, onboarding before
 2.6 included. The glyph font had stopped reading most 2.6+ screens (the
 TFT's text is anti-aliased, so a letter is a slightly different bitmap from
@@ -822,6 +848,11 @@ everything, above.
 ## Open questions
 
 - Every `[?]` above, and the Model One's MCU marking from a board photo.
+- Model T 2.9.4: whether its arc drawing's angle trap (*Model T
+  scenarios*) can be hit on the device by a tap at the same instant, or the
+  angle it gets there is the emulator's (a NaN from the FPU or a time read
+  that goes backwards would do it). Not established; the scenario steps
+  around it.
 - Model One 1.3.6–1.4.2 leave `GCCFG = 0` (`PWRDWN` clear: "Power down
   active", RM0033) after their USB init, yet work on the device: whether
   they write `GCCFG` before their core reset and it survives one on the
