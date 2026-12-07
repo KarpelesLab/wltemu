@@ -400,6 +400,20 @@ impl UsbHost {
         Ok(())
     }
 
+    /// Move packets on the endpoints of interface `n` from now on (until the
+    /// device is enumerated again): false if the configuration has no such
+    /// interface with an IN and an OUT endpoint.
+    #[cfg_attr(not(feature = "bitbox"), allow(dead_code))]
+    pub(crate) fn select_interface(&mut self, n: u8) -> bool {
+        match interface_endpoints(&self.config, n) {
+            (Some(i), Some(o)) => {
+                (self.ep_in, self.ep_out) = (Some(i), Some(o));
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The endpoints to move packets on: see [`endpoints`].
     fn find_endpoints(&mut self, cfg: &[u8]) {
         (self.ep_in, self.ep_out) = endpoints(cfg, self.class);
@@ -498,6 +512,35 @@ pub(crate) fn endpoints(cfg: &[u8], class: Option<u8>) -> (Option<u8>, Option<u8
         ifaces.iter().find_map(|f| f.1),
         ifaces.iter().find_map(|f| f.2),
     )
+}
+
+/// The first IN and OUT endpoint numbers of interface `n` (its
+/// `bInterfaceNumber`, at +2 of the interface descriptor, USB 2.0 §9.6.5;
+/// alternate settings other than 0 are skipped).
+#[cfg_attr(not(feature = "bitbox"), allow(dead_code))]
+pub(crate) fn interface_endpoints(cfg: &[u8], n: u8) -> (Option<u8>, Option<u8>) {
+    let (mut inside, mut ep_in, mut ep_out) = (false, None, None);
+    let mut at = 0;
+    while at + 2 <= cfg.len() {
+        let len = usize::from(cfg[at]);
+        if len < 2 {
+            break;
+        }
+        match cfg[at + 1] {
+            4 if at + 3 < cfg.len() => inside = cfg[at + 2] == n && cfg[at + 3] == 0,
+            5 if inside && at + 2 < cfg.len() => {
+                let ep = cfg[at + 2];
+                if ep & 0x80 != 0 {
+                    ep_in.get_or_insert(ep & 0x0F);
+                } else {
+                    ep_out.get_or_insert(ep & 0x0F);
+                }
+            }
+            _ => {}
+        }
+        at += len;
+    }
+    (ep_in, ep_out)
 }
 
 #[cfg(test)]
@@ -623,5 +666,12 @@ mod tests {
         // No interface of that class: the first endpoints, as by default.
         assert_eq!(endpoints(MSC_THEN_HID, Some(0xFF)), (Some(1), Some(2)));
         assert_eq!(endpoints(&[], Some(0x03)), (None, None));
+    }
+
+    #[test]
+    fn an_interface_by_number() {
+        assert_eq!(interface_endpoints(MSC_THEN_HID, 1), (Some(3), Some(4)));
+        assert_eq!(interface_endpoints(MSC_THEN_HID, 0), (Some(1), Some(2)));
+        assert_eq!(interface_endpoints(MSC_THEN_HID, 2), (None, None));
     }
 }

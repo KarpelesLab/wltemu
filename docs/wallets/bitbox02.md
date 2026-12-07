@@ -10,13 +10,17 @@ this page says what was used.
 | model | board | reaches | blocked on |
 |---|---|---|---|
 | `bitbox02` | rsemu's `bitbox02` machine (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted reaches its UI and is driven on its sliders: the orientation screen, "See the BitBoxApp", pairing (the code shown and confirmed), a device name, `RestoreFromMnemonic` with the 12 words typed on the device and the password typed twice | the password stretch: the secure chip's `KDF` is not modelled ([rsemu#194](https://github.com/rsemu/rsemu/issues/194)), so setting a password, restoring or creating a seed ends in "Error SecureChip(210)" |
-| `bitbox02-optiga` | the same board with rsemu's OPTIGA Trust M V3 in the ATECC608's place (`machines/bitbox02-optiga.board`), the flash saying so | firmware 9.29.0 restores a seed through to the end (the password stretched on the OPTIGA), derives the BIP-84 vector's fingerprint, xpub and address; signs messages and transactions (*Signing*) | — |
-| `bitbox02-nova` | the OPTIGA board plus the Nova's SPI NOR (`machines/bitbox02-nova.board`), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, pairs over USB, answers `device_info` with its Bluetooth section | the DA14531 (not modelled: no Bluetooth), the SSD1312 glass ([rsemu#202](https://github.com/rsemu/rsemu/issues/202); the SH1107 stands in) |
+| `bitbox02-optiga` | the same board with rsemu's OPTIGA Trust M V3 in the ATECC608's place (`machines/bitbox02-optiga.board`), the flash saying so | firmware 9.29.0 restores a seed through to the end (the password stretched on the OPTIGA), derives the BIP-84 vector's fingerprint, xpub and address; signs messages and transactions (*Signing*); the optional passphrase, typed on the device at unlock (*The passphrase*); the multi edition speaks U2F on its second interface (*U2F*) | — |
+| `bitbox02-nova` | the OPTIGA board plus the Nova's SPI NOR, with the BLE image in its first slot, and the DA14531 at its UART (`machines/bitbox02-nova.board`; a protocol-level stand-in, *BitBox02 Nova*), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, loads its image into the DA14531 and answers its requests, pairs over USB (the DA14531 powered down then), restores a seed and derives the BIP-84 vector's keys | the SSD1312 glass ([rsemu#202](https://github.com/rsemu/rsemu/issues/202), fixed on rsemu's master, not in a release; the SH1107 stands in); no radio, so no Bluetooth host |
 
 Verified (model `bitbox02-optiga`, firmware 9.29.0, rsemu 0.0.28,
 2026-12-08, all pass): `restore-optiga.wlt` (273 s host, 168 s virtual),
 `sign-message-optiga.wlt` (292 s), `sign-btc-optiga.wlt` (283 s),
-`onboarding-optiga.wlt` (112 s); `nova.wlt` (14 s). Model `bitbox02`:
+`onboarding-optiga.wlt` (112 s), `passphrase-optiga.wlt` (366 s host,
+213 s virtual), `u2f-optiga.wlt` (multi edition, 303 s, 167 s virtual); `nova.wlt` (15
+s), `nova-restore.wlt` (257 s, 162 s virtual). The OPTIGA scenarios type the device
+password `123456` on the digits keyboard the OPTIGA unit opens on (`bitbox
+pin`). Model `bitbox02`:
 `scenarios/bitbox02/pair.wlt` (passes), `bootloader.wlt` and
 `bootloader-refuses.wlt` (pass: the published bootloader 1.0.1 verifies
 and starts firmware 4.1.0, and refuses 9.29.0), `restore.wlt` (draft, to
@@ -24,8 +28,11 @@ the KDF), `sdcard.wlt` (draft: the microSD card detected and mounted, a
 host-written backup listed and restored as far as the KDF); `tests/bitbox.rs` (a synthetic application; with
 `WLTEMU_BITBOX02_BIN` the published image reaches the lit orientation
 screen and a tap moves it on); unit tests in `src/wallet/bitbox.rs` (image
-placement, factory chunks, the slider mapping) and `src/drive/bitbox.rs`
-(framing, Noise both ways, the keyboard).
+placement, factory chunks, the slider mapping), `src/wallet/bitbox/da14531.rs`
+(the framing against BitBox's vector, the boot ROM's exchange),
+`src/drive/bitbox.rs` (framing, Noise both ways, the keyboard and its
+modes) and `src/drive/bitbox/u2f.rs` (APDUs, attestation and assertion
+checks).
 
 Save states (`Wallet::save_state`; the machine with the PTC's fingers and
 the USB host): a synthetic application and firmware 9.29.0 (btconly,
@@ -130,7 +137,27 @@ that continue some BIP-39 word are offered, a unique prefix is completed,
 and the last word of a 12- or 18-word phrase is typed from the 128 (32)
 that complete the checksum, then confirmed again
 (`src/rust/bitbox02-rust/src/workflow/mnemonic.rs`). `drive::bitbox` follows
-those rules (`bitbox type`, `bitbox word`, `bitbox words`).
+those rules (`bitbox type`, `bitbox pin`, `bitbox word`, `bitbox words`).
+
+A long request (a restore typed on the device) is sensitive to the tap
+pace through [rsemu#207](https://github.com/rsemu/rsemu/issues/207): at
+some timings one of the host's 200 ms polls is acknowledged by the USB
+controller but never reaches the firmware, which cancels the request after
+500 ms without a packet (`USB_OUTSTANDING_OP_TIMEOUT_MS`) and goes back to
+its logo. `bitbox words`' pace passes on the BitBox02 and loses a poll on
+the Nova; with a 500 ms pause after each word it is the other way round.
+`nova-restore.wlt` types its words one by one with the pause.
+
+A password or passphrase keyboard has modes (`keyboard_switch.c`,
+`trinary_input_string.c`): lowercase, uppercase, digits, and for the
+passphrase the special characters (two to a group); a tap in the upper
+slider's middle third (the "ABC" / "123" / "&?+" / "abc" label) moves to
+the next, and the mode stays until switched again. Which one it opens on
+is the firmware's (`workflow/password.rs`): the passphrase lowercase, the
+device password lowercase on an ATECC unit and **digits on an OPTIGA unit**
+(`default_to_digits`). `bitbox type` starts from lowercase, `bitbox pin`
+from digits; both switch as the text needs (letters and digits; the
+special characters are not typed).
 
 ## The host protocol
 
@@ -152,7 +179,11 @@ docs/automation.md), from BitBox's Apache-2.0 sources: the Python library
   32, its first 20 characters) until it is confirmed on the device. Noise
   is written from the Noise Protocol Framework rev. 34 on purecrypto. The
   host's static key is fixed and its ephemeral keys and channel ids come
-  from a counter, so a run is a pure function of its inputs.
+  from a counter, so a run is a pure function of its inputs. A device
+  that kept the host's static key from an earlier confirmation answers the
+  third handshake message with `00` (no confirmation needed,
+  `hww/noise.rs`), and the host then goes on without `v`, as the
+  BitBoxApp does (`paired known=true`).
 - **Requests**: `n` + a protobuf `Request` (its oneof), encrypted; the
   `Response` decrypted and decoded (`SCHEMA` in `src/drive/bitbox.rs`).
 - **Seen working on 9.29.0**: info, reset, pairing with confirmation,
@@ -203,21 +234,55 @@ OPTIGA board, `machines/bitbox02-nova.board` and the shared chunk:
   with a Macronix JEDEC id [?] (the part is MX25-class by the pin names).
   Without it the firmware's first status poll (`spi_mem_protected_area_lock`,
   WIP set on an empty bus) never ends and the screen stays black.
-- `ble_active_index` = 0 (the first BLE firmware slot) [?]: erased, every
-  request that reports the BLE firmware's version (`device_info`) fails
-  with "memory". The slot itself is erased, so the version reads as none.
-- Not modelled: the **DA14531** on SERCOM0's UART (PA04-PA07): no far end,
-  so no Bluetooth; the firmware writes to the UART and goes on. A
-  protocol-level model (its boot loader taking the BLE firmware over the
-  UART, then BitBox's framed protocol, `src/da14531/`) is the next step,
-  to be named as a shortcut where it stands in for the BLE firmware.
-- The **SSD1312** glass: rsemu has no SSD1312 ([rsemu#202](https://github.com/rsemu/rsemu/issues/202));
+- the **BLE image** and its metadata, as BitBox's factory leaves them
+  (`src/factorysetup.c`, `_setup_ble`): the image in the SPI NOR's first
+  32 KiB slot, its SHA-256 as the allowed hash, its size and XOR checksum,
+  `ble_active_index` 0; an identity resolving key and identity address
+  (minted, fixed for every emulated unit; the address's top bits set as
+  `memory_reset_hww` sets them). The image is **a stand-in minted by the
+  emulator** (`da14531::stand_in_image`: a tag, and the version record
+  the MCU reads at `0x110`, metadata version 1, firmware version 0), not
+  BitBox's BLE firmware, which is not run and not in this repository. So
+  `device_info` reports Bluetooth enabled, the stand-in's hash and version
+  "0".
+- the **DA14531** on SERCOM0's UART (PA04 TX, PA05 RX; SERCOM0's port is
+  the line to it, `NOVA_EDITS`): `bitbox.da14531`
+  (`src/wallet/bitbox/da14531.rs`), **a protocol-level model, a
+  shortcut**, from the MCU's side of the line in BitBox's Apache-2.0
+  sources (`src/da14531/`, `src/rust/bitbox-framed-serial-link`,
+  `src/rust/bitbox-da14531`, `main_loop.rs`):
+  - its **boot ROM's UART boot**: `STX` every 10 ms [?] until the MCU
+    answers `SOH` and the length; `ACK`; the image; its XOR; the MCU's
+    `ACK` (the steps of Renesas AN-B-072 [?], which is what the MCU's
+    loader expects). The MCU's loader checks the XOR against the one it
+    keeps for the slot;
+  - **BitBox's BLE application**, stood in for: the framed link (`7E`,
+    type, length, payload, CRC-16/ARC, `7E`, with `7E`/`7D` escaped, and
+    `02` too [?], which the MCU would take for a rebooted chip); once
+    started it asks for the identity address, the IRK, the bond database,
+    the device name and the product string [?] (order and set assumed:
+    every request the MCU answers) and reports "advertising"; it answers
+    the MCU's status request, stops at its power-down and goes back to the
+    ROM at its reset. No radio: no central connects, pairs or sends HWW
+    data. The model's own state goes in save states; the line is SERCOM0's
+    character port, which the model is the far end of, one byte in flight
+    at a time (rsemu has no UART `link` on the SAMD51's SERCOM:
+    [rsemu#204](https://github.com/rsemu/rsemu/issues/204)).
+- The **SSD1312** glass: rsemu 0.0.28 has no SSD1312 ([rsemu#202](https://github.com/rsemu/rsemu/issues/202),
+  added on rsemu's master as `variant = "ssd1312"`, not in a release);
   the screen-type byte is left erased so the firmware drives the SH1107
   that stands in.
 
-Seen (`nova.wlt`): the Nova firmware (9.29.0 btconly) starts, pairs over
-USB and answers `device_info` with `OPTIGA_TRUST_M_V3` and its Bluetooth
-section (enabled, no BLE firmware version).
+Seen (`nova.wlt`, `diag`): the Nova firmware (9.29.0 btconly) answers the
+DA14531's `STX`, sends the 512-byte image, checks its XOR and starts it;
+answers the identity address (6 bytes), the IRK (16), the bond database
+(none), sends its name ("BitBox SCFL") and product string
+(`{"p":"bb02p-btconly","v":"v9.29.0"}`); powers it down when the USB host
+first speaks; pairs over USB and answers `device_info` with
+`OPTIGA_TRUST_M_V3` and Bluetooth enabled. `nova-restore.wlt`: the restore
+of `restore-optiga.inc` on the Nova (its words typed one by one with a
+pause, for rsemu#207, *The sliders*), then the BIP-84 vector's
+fingerprint, xpub and address.
 
 ## Signing
 
@@ -251,8 +316,28 @@ host reads the card's backup back (`bitbox backup-read`: checksum, the
 directory's id, every copy alike, re-encoded byte for byte) and the
 fingerprint of its words is the device's.
 
-Not scripted yet: the passphrase (`set_mnemonic_passphrase_enabled`, then
-an unlock with the passphrase typed on the device), taproot and multisig.
+Not scripted yet: taproot and multisig.
+
+## The passphrase
+
+`passphrase-optiga.wlt`, from BitBox's Apache-2.0 sources
+(`hww/api/set_mnemonic_passphrase_enabled.rs`, `hww/api/unlock.rs`,
+`workflow/unlock.rs`, `messages/keystore.proto`): after the restore,
+`set_mnemonic_passphrase_enabled enabled=true` ("Enable / Optional
+passphrase", the gesture). The unit is power-cycled (`power cycle`): it
+comes back locked, and the host, whose static key the device kept, pairs
+without a confirmation. `Unlock` (inside the channel, 9.28 on): "Enter
+password" (`bitbox pin`, the gesture), answered `PASSPHRASE_PENDING`
+(state 0, which proto3 leaves out); "Optional passphrase" with TREZOR
+typed on the device (one switch to uppercase, `bitbox type TREZOR`; the
+gesture); `UnlockContinue` answered `PASSPHRASE_ENTERED`, then
+`UnlockContinue` again while the device asks "You will be asked to
+visually confirm your passphrase now." (tap) and shows "Confirm / TREZOR"
+(the gesture), answered `DONE`. The passphrase wallet's fingerprint
+(`b4e3f5ed`), BIP-84 account xpub and first address
+(`bc1qv5rmq0kt9yz3pm36wvzct7p3x6mtgehjul0feu`) are then checked by
+outscript with passphrase TREZOR. The host-entry branch
+(`request_host_entry`, `UnlockHostInfo`) is not scripted.
 
 ## USB interfaces and U2F
 
@@ -260,11 +345,27 @@ Seen on 9.29.0 (`scenarios/bitbox02/usb-interfaces.wlt`, `usb interfaces`):
 the multi edition's configuration has two HID interfaces (`03/00/00`), the
 Bitcoin-only edition's one; the HWW protocol answers on interface #0 in
 both (the multi edition's info says `edition=0`). The second is U2F/FIDO
-(`src/usb/usb.c` builds it with `APP_U2F`, multi only). It is enumerated,
-not exercised: the host moves packets on one interface's endpoints, and a
-U2F exchange (`U2FHID_INIT` on #1, a register and an authenticate) is not
-written. Whose report descriptor says FIDO (usage page `0xF1D0`) is not
-read either (the host does not fetch HID report descriptors).
+(`src/usb/usb.c` builds it with `APP_U2F`, multi only).
+
+**U2F** (`u2f-optiga.wlt`, model `bitbox02-optiga`, the multi edition):
+spoken natively (`drive::bitbox::u2f`), from the FIDO U2F HID Protocol and
+Raw Message Formats v1.2 and BitBox's `src/u2f.c` (Apache-2.0). The seed
+is restored over #0 (the multi edition asks "Is now?" before "How many
+words?"); `usb select 1` moves the host onto #1's endpoints
+(`Wallet::usb_select_interface`); `U2FHID_INIT` on the broadcast channel
+gets a channel (interface version 2, device version 9.29.x); `REGISTER`
+for the application id `https://wltemu.example` is answered `6985` while
+the device shows "U2F register" and the site as four BIP-39 words
+(`rust_u2f_app_string`), the host sending it again every 200 ms as a
+browser does, until the check mark is tapped; the answer's attestation
+signature verifies under the P-256 key of the certificate it carries.
+Two `AUTHENTICATE`s ("U2F auth", tapped) each verify under the registered
+key, with user presence set and the counter climbing from the restore's
+timestamp (`hww/api/restore.rs` sets it so: 1700000001, 1700000002).
+The certificate and attestation key are the firmware's own, compiled in
+(`U2F_ATT_CERT`, `U2F_ATT_PRIV_KEY`), so this is what a real unit returns.
+Whose report descriptor says FIDO (usage page `0xF1D0`) is not read (the
+host does not fetch HID report descriptors).
 
 ## The microSD card
 
@@ -281,9 +382,10 @@ pull-up [?] (the level the detect needs; not read off a schematic). PA02
 STOP-GAP ([rsemu#198](https://github.com/rsemu/rsemu/issues/198)):
 rsemu 0.0.28's `samd51j20a` socket card has no `size`, so it holds 512
 KiB and takes no larger image, and `bitbox02` (which `extends` it) cannot
-change that. `src/wallet/bitbox.rs` composes the board on `samd51j20a`
-with the card given 32 MiB and rsemu's `bitbox02` body spliced in from its
-catalog at run time.
+change that (fixed on rsemu's master, `param sd-size`, not in a release
+yet). `src/wallet/bitbox.rs` composes the board on `samd51j20a` with the
+card given 32 MiB and rsemu's `bitbox02` body spliced in from its catalog
+at run time.
 
 **Backups** (`src/rust/bitbox02-rust/src/backup.rs`, `messages/backup.proto`,
 Apache-2.0): a directory `bitbox02/<id>` with three copies of one protobuf
@@ -319,12 +421,19 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
   password, restoring and creating a seed stop there (the OPTIGA unit is
   not affected).
 - Which BitBox02 units carry the OPTIGA [?].
-- The Nova's DA14531 (Bluetooth) and SSD1312 (rsemu#202).
+- The Nova's DA14531 is a protocol-level stand-in: the order and set of
+  its start-up requests [?], its `STX` period [?], escaping `02` [?]; its
+  image is a minted stand-in, so `device_info`'s BLE version and hash are
+  not a real unit's. No radio. Its SSD1312 waits for rsemu#202 in a
+  release; its UART line for a `link` on the SERCOM
+  ([rsemu#204](https://github.com/rsemu/rsemu/issues/204)).
+- A host poll lost at some tap timings during a long request
+  ([rsemu#207](https://github.com/rsemu/rsemu/issues/207), *The sliders*).
 - The microSD card detect's pull-up (PA01) is assumed, not read off a
   schematic; `create_backup` waits for the KDF.
 - The bootloader path: where a bootloader expects the signing header and
   the boot data it leaves the firmware.
-- U2F: speaking it on interface #1 (and reading the report descriptors).
+- U2F's HID report descriptors are not read.
 - What a factory leaves in the shared chunk's `auto_enter` and
   `upside_down` bytes (erased here, so a bootloader draws upside down).
 - The catalog lists the newest 100 releases of the repository and needs
@@ -335,6 +444,5 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
   seed would need the ATECC's slots set from the board too.
 - Attestation (`a`): not exercised; the factory never wrote an attestation
   key or certificate here, so a host checking it would refuse the unit.
-- The U2F interface (multi edition) is not spoken.
-- Nova: the DA14531 BLE co-processor at its UART protocol (as OneKey's BLE
-  model), the OPTIGA Trust M on I2C, the SSD1312 glass.
+- The passphrase entered on the host (`UnlockContinue
+  request_host_entry`, `UnlockHostInfo`) is not scripted.

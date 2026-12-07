@@ -614,6 +614,36 @@ mod bitbox {
             false,
         );
     }
+
+    /// The Nova board, its DA14531 stand-in's boot ROM with an `STX` on the
+    /// line the synthetic application never reads.
+    #[test]
+    fn a_synthetic_nova_forks_identically() {
+        let img = signed_image();
+        forks_identically(
+            &|| open("bitbox02-nova", &img).unwrap(),
+            25_000_000,
+            20_000_000,
+            false,
+        );
+    }
+
+    /// A published Nova `firmware*.signed.bin` (`WLTEMU_BITBOX02_NOVA_BIN`),
+    /// saved while it loads the DA14531's image and talks to it.
+    #[test]
+    fn a_stock_nova_forks_identically() {
+        let Some(path) = std::env::var_os("WLTEMU_BITBOX02_NOVA_BIN") else {
+            return;
+        };
+        let img = std::fs::read(path).unwrap();
+        let d = forks_identically(
+            &|| open("bitbox02-nova", &img).unwrap(),
+            1_500_000_000,
+            1_500_000_000,
+            false,
+        );
+        assert!(d.contains("da14531 App"), "{d}");
+    }
 }
 
 #[cfg(feature = "passport")]

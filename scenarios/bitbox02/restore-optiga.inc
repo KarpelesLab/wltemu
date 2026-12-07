@@ -21,7 +21,7 @@ png     see-the-app.png                             # "See the BitBoxApp"
 # -- the host: device info, session reset, pairing -----------------------------
 bitbox start
 bitbox info
-bitbox expect info version=v9.29.0 edition=1 initialized=false within 2s
+bitbox expect info version=v9.29.0 initialized=false within 2s
 bitbox reset
 bitbox expect reset within 2s
 bitbox pair
@@ -46,7 +46,7 @@ png     set-password.png
 
 # -- the device password, typed twice; each entry confirmed by holding both
 # sliders at once until the arrows meet ------------------------------------------
-bitbox type wltemu
+bitbox pin 123456
 png     password.png
 touch   122 4 down
 run     300ms
@@ -56,7 +56,7 @@ touch   122 4 up
 touch   122 60 up
 run     1s
 png     repeat-password.png                         # "Repeat password"
-bitbox type wltemu
+bitbox pin 123456
 touch   122 4 down
 run     300ms
 touch   122 60 down

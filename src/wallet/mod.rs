@@ -285,6 +285,17 @@ pub trait Wallet: Send + core::fmt::Debug {
     fn usb_configuration(&self) -> alloc::vec::Vec<u8> {
         alloc::vec::Vec::new()
     }
+    /// Move [`Wallet::usb_send`]/[`Wallet::usb_take`] packets on the
+    /// endpoints of interface `n` (`bInterfaceNumber`) of the configuration
+    /// the host enumerated, instead of those the board chose (a composite
+    /// device's second function: the BitBox02's U2F interface). Holds until
+    /// the device is enumerated again. Boards whose host cannot say no.
+    fn usb_select_interface(&mut self, n: u8) -> crate::Result<()> {
+        let _ = n;
+        Err(crate::Error::Unimplemented(
+            "this board's USB host moves packets on one interface",
+        ))
+    }
     /// How many removable-media slots the board models (a microSD socket
     /// is one). Slots are numbered from 0 in the order the model's
     /// documentation lists them.
@@ -452,6 +463,9 @@ impl Wallet for Opened {
     }
     fn usb_configuration(&self) -> alloc::vec::Vec<u8> {
         self.board.usb_configuration()
+    }
+    fn usb_select_interface(&mut self, n: u8) -> Result<()> {
+        self.board.usb_select_interface(n)
     }
     fn card_slots(&self) -> usize {
         self.board.card_slots()

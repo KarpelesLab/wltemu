@@ -52,6 +52,11 @@ use crate::{Error, Result};
 
 use super::specter_board::{Board, Spec};
 
+pub mod da14531;
+
+/// The Nova's SPI NOR: 2 MiB (`machines/bitbox02-nova.board`).
+const NOR_SIZE: usize = 2 << 20;
+
 /// rsemu's board: the MCU with the secure chip, the OLED and the sliders.
 const BOARD: &str = "bitbox02";
 /// The MCU file it extends.
@@ -82,11 +87,24 @@ const SD_SLOT: &str = "sdhc0";
 /// time ([`board_source`]) ahead of our fragment. STOP-GAP: now that a board
 /// that `extends` the MCU can re-declare `sd-size`, the composition can move
 /// to `extends`.
-const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
+const EDITS: &[crate::board::Edit] = &[SD_EDIT];
+
+const SD_EDIT: crate::board::Edit = crate::board::Edit {
     find: "param sd-size  = 0 ",
     replace: "param sd-size  = 32M",
     why: "a 32 MiB microSD card the host puts in and takes out",
-}];
+};
+
+/// The Nova's: [`EDITS`], and SERCOM0's USART on the line to the DA14531
+/// ([`da14531`], `machines/bitbox02-nova.board`) rather than the console.
+const NOVA_EDITS: &[crate::board::Edit] = &[
+    SD_EDIT,
+    crate::board::Edit {
+        find: "object sercom0 \"samd51.sercom\" { clock = gclk_s0, port = console,",
+        replace: "object sercom0 \"samd51.sercom\" { clock = gclk_s0, port = \"ble\",",
+        why: "SERCOM0's USART runs to the DA14531 (bitbox.da14531), not a host port",
+    },
+];
 
 /// rsemu's `bitbox02` machine body (what it adds to the MCU), then our
 /// wiring: the fragment spliced into the MCU file ([`EDITS`]). With the
@@ -195,6 +213,36 @@ pub mod factory {
     /// fails every request that reports the BLE firmware's version
     /// (`device_info`: "memory").
     pub const BLE_ACTIVE_INDEX: usize = PLATFORM + 2 + 2 + 1024 + 16 + 6 + 2 + 32;
+    /// The identity resolving key (16 bytes) and identity address (6),
+    /// after `platform`, `ble_enabled` and the bond database.
+    pub const BLE_IRK: usize = PLATFORM + 2 + 2 + 1024;
+    /// The identity address.
+    pub const BLE_ADDRESS: usize = BLE_IRK + 16;
+    /// The hash of the BLE firmware the MCU may load (32 bytes).
+    pub const BLE_ALLOWED_HASH: usize = BLE_ACTIVE_INDEX - 32;
+    /// The two slots' XOR checksums, after the active index.
+    pub const BLE_CHECKSUMS: usize = BLE_ACTIVE_INDEX + 1;
+    /// The two slots' sizes (little-endian u16 each), after one reserved
+    /// byte.
+    pub const BLE_SIZES: usize = BLE_ACTIVE_INDEX + 4;
+
+    /// What BitBox's factory leaves for the BLE chip (`src/factorysetup.c`,
+    /// `_setup_ble`; `memory_reset_hww` for the identity): the image in the
+    /// SPI NOR's first slot, its hash allowed, its size and XOR checksum,
+    /// slot 0 active; an identity resolving key and identity address (the
+    /// address's top bits set, as `memory_reset_hww` sets them). The key and
+    /// address are minted, fixed for every emulated unit, as the other
+    /// factory keys here are.
+    pub fn write_ble(flash: &mut [u8], image: &[u8]) {
+        let hash = purecrypto::hash::sha256(image);
+        flash[BLE_ALLOWED_HASH..BLE_ALLOWED_HASH + 32].copy_from_slice(&hash);
+        flash[BLE_ACTIVE_INDEX] = 0;
+        flash[BLE_CHECKSUMS] = image.iter().fold(0, |a, b| a ^ b);
+        flash[BLE_SIZES..BLE_SIZES + 2].copy_from_slice(&(image.len() as u16).to_le_bytes());
+        let id = purecrypto::hash::sha256(b"wltemu bitbox02 nova ble identity");
+        flash[BLE_IRK..BLE_IRK + 22].copy_from_slice(&id[..22]);
+        flash[BLE_ADDRESS] |= 0x0c;
+    }
 
     // A Nova's screen type would be `0x01` (SSD1312); it stays erased
     // (SH1107) while the SH1107 stands in for that glass
@@ -341,27 +389,33 @@ pub(crate) fn open(
     if optiga {
         flash[factory::SECURECHIP_TYPE] = 0x01;
     }
+    let mut media = Vec::new();
     if nova {
         flash[factory::PLATFORM] = 0x01;
-        // The first BLE firmware slot, as a factory that loaded one leaves
-        // it [?]; the slot itself stays erased (no DA14531 model to run it),
-        // so its version reads as none.
-        flash[factory::BLE_ACTIVE_INDEX] = 0x00;
+        // The SPI NOR as the factory leaves it: the BLE image in its first
+        // slot (a stand-in, `da14531::stand_in_image`), the rest erased;
+        // the shared chunk says which image may be loaded.
+        let ble = da14531::stand_in_image();
+        factory::write_ble(&mut flash, &ble);
+        let mut nor = vec![0xFFu8; NOR_SIZE];
+        nor[..ble.len()].copy_from_slice(&ble);
+        media.push(("spimem", nor));
     }
+    media.insert(0, ("firmware", flash));
     let fragment = board_source(optiga, nova)?;
     let board = Board::build(Spec {
         name: model.id,
         mcu: MCU,
-        edits: EDITS,
+        edits: if nova { NOVA_EDITS } else { EDITS },
         fragment: &fragment,
-        media: vec![("firmware", flash)],
+        media,
         entropy: if optiga { NOVA_ENTROPY } else { ENTROPY },
         touch: None,
         scanner: None,
         ptc: Some(PTC),
         usb: Some(("usb", None)),
         sd_slot: Some(SD_SLOT),
-        install: None,
+        install: nova.then_some(da14531::install as super::specter_board::Install),
         panel: true,
     })?;
     Ok(Box::new(BitBox02 { model, board, how }))
@@ -421,7 +475,12 @@ impl Wallet for BitBox02 {
             Boot::Bootloader => "boot=bootloader",
             Boot::Direct => "boot=direct (lower fidelity)",
         };
-        alloc::format!("{} {how}", self.board.diag())
+        let ble = self
+            .board
+            .device_debug("ble")
+            .map(|d| alloc::format!(" {d}"))
+            .unwrap_or_default();
+        alloc::format!("{} {how}{ble}", self.board.diag())
     }
 
     fn usb_take(&mut self) -> Box<[u8]> {
@@ -438,6 +497,11 @@ impl Wallet for BitBox02 {
 
     fn usb_configuration(&self) -> Vec<u8> {
         self.board.usb_configuration()
+    }
+
+    /// Interface 0 is the HWW protocol's, 1 the U2F one (multi edition).
+    fn usb_select_interface(&mut self, n: u8) -> Result<()> {
+        self.board.usb_select_interface(n)
     }
 
     /// One: the microSD socket on SDHC0, its detect switch on PA01.

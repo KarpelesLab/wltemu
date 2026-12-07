@@ -28,7 +28,7 @@ card insert blank
 bitbox send set_password entropy=hex:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 run     2s
 png     set-password.png
-bitbox type wltemu
+bitbox pin 123456
 touch   122 4 down
 run     300ms
 touch   122 60 down
@@ -36,7 +36,7 @@ run     3s
 touch   122 4 up
 touch   122 60 up
 run     1s
-bitbox type wltemu
+bitbox pin 123456
 touch   122 4 down
 run     300ms
 touch   122 60 down

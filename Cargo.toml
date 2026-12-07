@@ -189,6 +189,9 @@ bitbox = [
     # names the touch and scanner host ports.
     "rsemu/dev-ft6x06",
     "rsemu/dev-gm65",
+    # The Nova's factory BLE metadata: the hash of the image in its slot.
+    "dep:purecrypto",
+    "purecrypto/hash",
 ]
 
 # Specter DIY: the STM32F469I-DISCO (DSI panel, FT6x06 touch, QSPI NOR,

@@ -11,6 +11,7 @@ keytime 200ms 800ms
 run     3s
 png     orientation.png                             # "Tap this side"
 touch   64 60
+diag                                                # the DA14531 model: booted, its image loaded
 run     2s
 bitbox start
 bitbox info
@@ -23,4 +24,5 @@ png     pairing-code.png
 touch   122 4
 bitbox expect paired confirmed=true within 10s
 bitbox send device_info
-bitbox expect device_info securechip_model=OPTIGA_TRUST_M_V3 monotonic_increments_remaining=590000 within 5s
+bitbox expect device_info securechip_model=OPTIGA_TRUST_M_V3 monotonic_increments_remaining=590000 bluetooth.enabled=true within 5s
+diag                                                # powered down once USB spoke

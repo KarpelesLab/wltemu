@@ -175,6 +175,9 @@ pub enum Command {
     /// (`Wallet::usb_configuration`) has N interfaces of class CLASS (hex,
     /// `03` HID); all of them are logged.
     UsbInterfaces(u8, usize),
+    /// `usb select N`: move the USB packets on interface N's endpoints
+    /// (`Wallet::usb_select_interface`; the BitBox02's U2F interface is 1).
+    UsbSelect(u8),
     /// `usb expect <hex>`: the next bytes the device sends start with this.
     UsbExpect(Vec<u8>, u64),
     /// `card ...`: the microSD card (slot 0), see [`CardOp`].
@@ -326,9 +329,14 @@ pub enum BitboxStep {
     /// `bitbox send NAME [field=value ...]`: one encrypted `Request`, its
     /// oneof field `NAME` (`device_name name=Emu`).
     Send(String, Vec<String>),
-    /// `bitbox type TEXT`: type TEXT (lowercase letters) on the device's
-    /// password keyboard, tapping the lower slider (`drive::bitbox`).
+    /// `bitbox type TEXT`: type TEXT (letters and digits) on the device's
+    /// password keyboard as it opens for the passphrase (lowercase first),
+    /// tapping the lower slider's groups and the keyboard switch in the
+    /// upper slider's middle (`drive::bitbox::password_taps`).
     Type(String),
+    /// `bitbox pin TEXT`: the same on the keyboard as it opens for the
+    /// device password of an OPTIGA unit (digits first).
+    Pin(String),
     /// `bitbox word WORD`: enter a BIP-39 word on the device's recovery-word
     /// keyboard, which offers only the letters that continue a word and
     /// completes a unique prefix.
@@ -361,6 +369,17 @@ pub enum BitboxStep {
     /// account's XPUB (at ACCOUNT, `m/84h/0h/0h`); the session answers every
     /// request of the device and ends in `signed` with `tx`.
     SignTx(Vec<String>),
+    /// `bitbox u2f-init`: `U2FHID_INIT` on the selected interface (`usb
+    /// select 1` first): `u2f_init` with the channel id (`drive::bitbox::u2f`).
+    U2fInit,
+    /// `bitbox u2f-register APP_ID CHALLENGE`: U2F `REGISTER`, sent again
+    /// while the device asks on its screen: `u2f_register`, its attestation
+    /// signature checked under the certificate's key.
+    U2fRegister(String, String),
+    /// `bitbox u2f-auth APP_ID CHALLENGE`: U2F `AUTHENTICATE` with the
+    /// credential registered for APP_ID: `u2f_authenticate` with `counter`,
+    /// its signature checked under the registered key.
+    U2fAuth(String, String),
 }
 
 /// A `ckcc` step.
@@ -1011,13 +1030,17 @@ fn command(w: &[String]) -> Result<Command, String> {
                 u8::from_str_radix(class, 16).map_err(|_| "usb interfaces CLASS(hex) N")?,
                 n.parse().map_err(|_| "usb interfaces CLASS(hex) N")?,
             ),
+            [_, s, n] if s == "select" => Command::UsbSelect(
+                n.parse()
+                    .map_err(|_| "usb select N (an interface number)")?,
+            ),
             [_, s, hex, rest @ ..] if s == "expect" => Command::UsbExpect(
                 hex_bytes(hex).ok_or("usb expect wants hex bytes")?,
                 within(rest)?.unwrap_or(super::ms(1000)),
             ),
             _ => {
                 return Err(
-                    "usb send <hex> | usb line <text> | usb expect <hex> [within <time>] | usb interfaces CLASS N".into(),
+                    "usb send <hex> | usb line <text> | usb expect <hex> [within <time>] | usb interfaces CLASS N | usb select N".into(),
                 );
             }
         },
@@ -2338,6 +2361,10 @@ fn step(
             d.wallet_mut().usb_send(b);
             Ok(())
         }
+        Command::UsbSelect(n) => d
+            .wallet_mut()
+            .usb_select_interface(*n)
+            .map_err(DriveError::Wallet),
         Command::UsbInterfaces(class, n) => {
             let cfg = d.wallet().usb_configuration();
             let ifaces = usb_interfaces(&cfg);
@@ -3101,7 +3128,7 @@ fn ckcc_command(w: &[String]) -> Result<CkccStep, String> {
 }
 
 fn bitbox_command(w: &[String]) -> Result<BitboxStep, String> {
-    let usage = "bitbox start|info|reset|pair|send NAME [field=value ...]|expect NAME [field=value ...] [within T]|type TEXT|word WORD|words MNEMONIC|backup-put NAME TIMESTAMP MNEMONIC|backup-read|sign-tx ACCOUNT XPUB in PATH AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]";
+    let usage = "bitbox start|info|reset|pair|send NAME [field=value ...]|expect NAME [field=value ...] [within T]|type TEXT|pin TEXT|word WORD|words MNEMONIC|backup-put NAME TIMESTAMP MNEMONIC|backup-read|u2f-init|u2f-register APP_ID CHALLENGE|u2f-auth APP_ID CHALLENGE|sign-tx ACCOUNT XPUB in PATH AMOUNT ... out ADDRESS AMOUNT ... [change PATH AMOUNT ...]";
     Ok(match (w.get(1).map(String::as_str), &w[w.len().min(2)..]) {
         (Some("start"), []) => BitboxStep::Start,
         (Some("info"), []) => BitboxStep::Info,
@@ -3109,9 +3136,13 @@ fn bitbox_command(w: &[String]) -> Result<BitboxStep, String> {
         (Some("pair"), []) => BitboxStep::Pair,
         (Some("send"), [name, rest @ ..]) => BitboxStep::Send(name.clone(), rest.to_vec()),
         (Some("type"), [text]) => BitboxStep::Type(text.clone()),
+        (Some("pin"), [text]) => BitboxStep::Pin(text.clone()),
         (Some("word"), [word]) => BitboxStep::Word(word.clone()),
         (Some("words"), rest) if !rest.is_empty() => BitboxStep::Words(rest.join(" ")),
         (Some("sign-tx"), rest) if rest.len() >= 7 => BitboxStep::SignTx(rest.to_vec()),
+        (Some("u2f-init"), []) => BitboxStep::U2fInit,
+        (Some("u2f-register"), [app, ch]) => BitboxStep::U2fRegister(app.clone(), ch.clone()),
+        (Some("u2f-auth"), [app, ch]) => BitboxStep::U2fAuth(app.clone(), ch.clone()),
         (Some("backup-read"), []) => BitboxStep::BackupRead,
         (Some("backup-put"), [name, ts, words @ ..]) if !words.is_empty() => {
             BitboxStep::BackupPut(name.clone(), ts.clone(), words.join(" "))
@@ -3164,10 +3195,12 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
         }
         return Ok(());
     }
-    if let BitboxStep::Type(t) | BitboxStep::Word(t) = c {
+    if let BitboxStep::Type(t) | BitboxStep::Pin(t) | BitboxStep::Word(t) = c {
+        use super::bitbox::{Keyboard, SWITCH, password_taps};
         let t = st.expand(t);
         let taps = match c {
-            BitboxStep::Type(_) => super::bitbox::password_taps(&t),
+            BitboxStep::Type(_) => password_taps(&t, Keyboard::Lower, true),
+            BitboxStep::Pin(_) => password_taps(&t, Keyboard::Digits, false),
             _ => super::bitbox::word_taps(
                 &t,
                 &outscript::bip39::Language::English
@@ -3176,9 +3209,14 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
             ),
         }
         .map_err(|e| bad("bitbox type/word", e))?;
-        // The lower slider's thirds, on the picture's lower half.
+        // The lower slider's thirds, on the picture's lower half; the
+        // keyboard switch in the upper slider's middle.
         for i in taps {
-            d.touch([15, 64, 113][usize::from(i)], 58)?;
+            if i == SWITCH {
+                d.touch(64, 4)?;
+            } else {
+                d.touch([15, 64, 113][usize::from(i)], 58)?;
+            }
         }
         return Ok(());
     }
@@ -3279,6 +3317,9 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
         BitboxStep::Info => Op::Info,
         BitboxStep::Reset => Op::Reset,
         BitboxStep::Pair => Op::Pair,
+        BitboxStep::U2fInit => Op::U2fInit,
+        BitboxStep::U2fRegister(a, c) => Op::U2fRegister(st.expand(a), st.expand(c)),
+        BitboxStep::U2fAuth(a, c) => Op::U2fAuthenticate(st.expand(a), st.expand(c)),
         BitboxStep::Send(name, args) => {
             let args: Vec<String> = args.iter().map(|a| st.expand(a)).collect();
             Op::Request(request(name, &args).map_err(|e| bad("bitbox send", e))?)
@@ -3294,6 +3335,7 @@ fn bitbox_step(d: &mut Driver, c: &BitboxStep, st: &mut State) -> Result<(), Dri
         | BitboxStep::BackupPut(..)
         | BitboxStep::BackupRead
         | BitboxStep::Type(_)
+        | BitboxStep::Pin(_)
         | BitboxStep::Word(_)
         | BitboxStep::Words(_) => unreachable!(),
     };

@@ -384,6 +384,32 @@ impl Board {
         self.usb.as_ref().is_some_and(UsbHost::ready)
     }
 
+    /// The `Debug` text of the device at `path` (a board model's own
+    /// diagnostics), if there is one.
+    #[cfg(feature = "bitbox")]
+    pub fn device_debug(&self, path: &str) -> Option<String> {
+        self.machine
+            .device(path)
+            .map(|d| alloc::format!("{:?}", d.device()))
+    }
+
+    /// Move packets on interface `n`'s endpoints (`Wallet::usb_select_interface`).
+    #[cfg(feature = "bitbox")]
+    pub fn usb_select_interface(&mut self, n: u8) -> Result<()> {
+        let Some(u) = self.usb.as_mut().filter(|u| u.ready()) else {
+            return Err(Error::Emulator(
+                "the USB device is not configured yet".into(),
+            ));
+        };
+        if u.select_interface(n) {
+            Ok(())
+        } else {
+            Err(Error::Emulator(alloc::format!(
+                "the configuration has no interface {n} with an IN and an OUT endpoint"
+            )))
+        }
+    }
+
     pub fn usb_send(&mut self, data: &[u8]) {
         if let Some(u) = self.usb.as_mut() {
             for chunk in data.chunks(64) {

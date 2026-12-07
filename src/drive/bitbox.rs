@@ -36,6 +36,7 @@
 
 pub mod noise;
 pub mod sign;
+pub mod u2f;
 
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -375,9 +376,18 @@ pub static SCHEMA: Schema = Schema {
                 f!("mnemonic_passphrase_enabled", 4, Ty::Bool),
                 f!("monotonic_increments_remaining", 5, Ty::Uint),
                 f!("securechip_model", 6, Ty::Str),
+                f!("bluetooth", 7, Ty::Msg("DeviceInfoBluetooth")),
                 f!("password_stretching_algo", 8, Ty::Str),
                 f!("language", 10, Ty::Str),
                 f!("supported_languages", 11, Ty::Str, repeated),
+            ]
+        ),
+        m!(
+            "DeviceInfoBluetooth",
+            [
+                f!("firmware_hash", 1, Ty::Bytes),
+                f!("firmware_version", 2, Ty::Str),
+                f!("enabled", 3, Ty::Bool),
             ]
         ),
         m!("PubResponse", [f!("pub", 1, Ty::Str)]),
@@ -490,6 +500,28 @@ pub enum Op {
     /// device asks answered ([`sign`]); ends in `signed` with `tx` (hex),
     /// or the first other response.
     SignTx(alloc::boxed::Box<sign::Signer>),
+    /// U2F ([`u2f`], on the interface the USB host has selected):
+    /// `U2FHID_INIT` on the broadcast channel; ends in `u2f_init` with the
+    /// channel id the device gives and its versions.
+    U2fInit,
+    /// U2F `REGISTER` for application id `.0` (a facet) with the challenge
+    /// text `.1`, sent again while the device asks its user; ends in
+    /// `u2f_register` with the credential, its attestation checked.
+    U2fRegister(String, String),
+    /// U2F `AUTHENTICATE` with the credential registered for `.0`, challenge
+    /// text `.1`; ends in `u2f_authenticate` with the flags and the counter,
+    /// the signature checked under the registered key.
+    U2fAuthenticate(String, String),
+}
+
+/// The U2F request in progress: its APDU, application and challenge
+/// parameters, and the registered key (for an authentication).
+#[derive(Debug, Clone)]
+struct U2fPending {
+    apdu: Vec<u8>,
+    app: [u8; 32],
+    challenge: [u8; 32],
+    key: Option<[u8; 65]>,
 }
 
 /// Where the op in progress is.
@@ -508,6 +540,10 @@ enum Stage {
     Verify,
     /// An encrypted request sent (or being polled).
     Noise,
+    /// `U2FHID_INIT` sent.
+    U2fInit,
+    /// A U2F APDU sent (or sent again while the device waits).
+    U2fMsg,
 }
 
 /// A host session with a BitBox02.
@@ -536,6 +572,13 @@ pub struct Session {
     reported: usize,
     /// The transaction being signed, while `Op::SignTx` runs.
     signer: Option<alloc::boxed::Box<sign::Signer>>,
+    /// The U2F channel the device gave (`U2FHID_INIT`).
+    u2f_cid: Option<u32>,
+    /// The U2F request in progress.
+    u2f: Option<U2fPending>,
+    /// Credentials registered in this session: application parameter, key
+    /// handle, public key.
+    credentials: Vec<([u8; 32], Vec<u8>, [u8; 65])>,
 }
 
 impl core::fmt::Debug for Session {
@@ -575,6 +618,9 @@ impl Session {
             now_ns: 0,
             reported: 0,
             signer: None,
+            u2f_cid: None,
+            u2f: None,
+            credentials: Vec::new(),
         }
     }
 
@@ -708,6 +754,133 @@ impl Session {
                 self.stage = Stage::Noise;
                 self.send_op(b'n', &enc);
             }
+            Op::U2fInit => {
+                let nonce: [u8; 8] = self.derive("u2f nonce")[..8].try_into().expect("8");
+                self.record(
+                    Dir::Out,
+                    "u2f_init",
+                    alloc::vec![("nonce".to_string(), Value::Bytes(nonce.to_vec()))],
+                );
+                self.stage = Stage::U2fInit;
+                self.cid = u2f::BROADCAST;
+                self.request = nonce.to_vec();
+                self.out.push_back(frame(u2f::BROADCAST, u2f::INIT, &nonce));
+            }
+            Op::U2fRegister(app_id, text) => {
+                let (app, challenge) = (u2f::app_param(&app_id), u2f::challenge_param(&text));
+                self.u2f_send(
+                    "u2f_register",
+                    &app_id,
+                    U2fPending {
+                        apdu: u2f::register(&app, &challenge),
+                        app,
+                        challenge,
+                        key: None,
+                    },
+                );
+            }
+            Op::U2fAuthenticate(app_id, text) => {
+                let (app, challenge) = (u2f::app_param(&app_id), u2f::challenge_param(&text));
+                let Some((_, kh, key)) = self.credentials.iter().find(|c| c.0 == app).cloned()
+                else {
+                    return self.fail(format!("u2f: nothing registered for {app_id}"));
+                };
+                self.u2f_send(
+                    "u2f_authenticate",
+                    &app_id,
+                    U2fPending {
+                        apdu: u2f::authenticate(&app, &challenge, &kh),
+                        app,
+                        challenge,
+                        key: Some(key),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Send a U2F APDU on the channel `U2FHID_INIT` gave.
+    fn u2f_send(&mut self, name: &str, app_id: &str, p: U2fPending) {
+        let Some(cid) = self.u2f_cid else {
+            return self.fail("u2f: no channel (`bitbox u2f-init` first)".into());
+        };
+        self.record(
+            Dir::Out,
+            name,
+            alloc::vec![
+                ("app_id".to_string(), Value::Str(app_id.to_string())),
+                ("apdu".to_string(), Value::Bytes(p.apdu.clone())),
+            ],
+        );
+        self.cid = cid;
+        self.request = p.apdu.clone();
+        self.out.push_back(frame(cid, u2f::MSG, &p.apdu));
+        self.u2f = Some(p);
+        self.stage = Stage::U2fMsg;
+    }
+
+    /// A U2F reply: `INIT`'s, or an APDU's answer.
+    fn u2f_reply(&mut self, cmd: u8, p: &[u8]) {
+        if self.stage == Stage::U2fInit {
+            // nonce (8), channel (4), interface version, major, minor,
+            // build, capabilities (U2F HID Protocol §4.1.3).
+            if cmd != u2f::INIT || p.len() < 17 || p[..8] != self.request[..] {
+                return self.fail(format!("u2f init: {:02x} {}", cmd, hex(p)));
+            }
+            let cid = u32::from_be_bytes([p[8], p[9], p[10], p[11]]);
+            self.u2f_cid = Some(cid);
+            let int = |i: usize| Value::Int(i64::from(p[i]));
+            return self.done(
+                "u2f_init",
+                alloc::vec![
+                    ("cid".to_string(), Value::Str(format!("{cid:08x}"))),
+                    ("interface".to_string(), int(12)),
+                    ("major".to_string(), int(13)),
+                    ("minor".to_string(), int(14)),
+                    ("build".to_string(), int(15)),
+                    ("capabilities".to_string(), int(16)),
+                ],
+            );
+        }
+        let Some((data, sw)) = u2f::status(p).filter(|_| cmd == u2f::MSG) else {
+            return self.fail(format!("u2f: {:02x} {}", cmd, hex(p)));
+        };
+        if sw == u2f::SW_WAIT {
+            // The device asks its user: the same APDU again, as a browser
+            // polls.
+            self.poll_at = Some((self.now_ns + POLL_NS, false));
+            return;
+        }
+        let pending = self.u2f.take().expect("a U2F request");
+        if sw != u2f::SW_OK {
+            return self.fail(format!("u2f: status {sw:04x}"));
+        }
+        match pending.key {
+            None => match u2f::read_registration(data, &pending.app, &pending.challenge) {
+                Ok(r) => {
+                    let f = alloc::vec![
+                        ("pubkey".to_string(), Value::Bytes(r.pubkey.to_vec())),
+                        ("key_handle".to_string(), Value::Bytes(r.key_handle.clone())),
+                        ("cert".to_string(), Value::Bytes(r.cert.clone())),
+                        ("attestation".to_string(), Value::Str("verified".into())),
+                    ];
+                    self.credentials.retain(|c| c.0 != pending.app);
+                    self.credentials.push((pending.app, r.key_handle, r.pubkey));
+                    self.done("u2f_register", f);
+                }
+                Err(e) => self.fail(format!("u2f register: {e}")),
+            },
+            Some(key) => match u2f::read_assertion(data, &pending.app, &pending.challenge, &key) {
+                Ok((flags, counter)) => self.done(
+                    "u2f_authenticate",
+                    alloc::vec![
+                        ("user_present".to_string(), Value::Bool(flags & 1 == 1)),
+                        ("counter".to_string(), Value::Int(i64::from(counter))),
+                        ("signature".to_string(), Value::Str("verified".into())),
+                    ],
+                ),
+                Err(e) => self.fail(format!("u2f authenticate: {e}")),
+            },
         }
     }
 
@@ -720,10 +893,12 @@ impl Session {
         }
         if cmd == ERROR_CMD {
             let code = payload.first().copied().unwrap_or(0);
+            self.u2f = None;
             self.fail(format!("U2F-HID error {code:#04x}"));
             return;
         }
         match self.stage {
+            Stage::U2fInit | Stage::U2fMsg => self.u2f_reply(cmd, &payload),
             Stage::Idle => {
                 self.log
                     .push(format!("bitbox: unasked reply {}", hex(&payload)));
@@ -808,17 +983,22 @@ impl Session {
                     return self.fail(format!("handshake: {}", hex(data)));
                 }
                 // The device asks for the pairing to be confirmed (`01`)
-                // or knows this host already (`00`). This host remembers
-                // no device, so it confirms every time, as a new host does.
+                // or knows this host already (`00`: its static key was
+                // confirmed before, and the device kept it), as the
+                // BitBoxApp then goes on without `v`.
+                let known = body.first() != Some(&1);
                 self.log.push(format!(
                     "bitbox: pairing code {} (device {})",
                     self.code,
-                    if body.first() == Some(&1) {
-                        "asks to confirm"
-                    } else {
+                    if known {
                         "knows this host"
+                    } else {
+                        "asks to confirm"
                     }
                 ));
+                if known {
+                    return self.paired(true, true);
+                }
                 self.stage = Stage::Verify;
                 self.send_op(b'v', &[]);
             }
@@ -827,14 +1007,7 @@ impl Session {
                 if !ok {
                     self.channel = None;
                 }
-                let mut f: Fields = alloc::vec![
-                    ("code".to_string(), Value::Str(self.code.clone())),
-                    ("confirmed".to_string(), Value::Bool(ok)),
-                ];
-                if let Some(k) = self.device_static {
-                    f.push(("device_static".to_string(), Value::Bytes(k.to_vec())));
-                }
-                self.done("paired", f);
+                self.paired(ok, false);
             }
             Stage::Noise => {
                 if status != Some(0) {
@@ -859,8 +1032,22 @@ impl Session {
                     Err(e) => self.fail(format!("response: {e}: {}", hex(&plain))),
                 }
             }
-            Stage::Idle | Stage::Info | Stage::Reset => {}
+            Stage::Idle | Stage::Info | Stage::Reset | Stage::U2fInit | Stage::U2fMsg => {}
         }
+    }
+
+    /// The pairing's outcome: `paired` with the code, `confirmed` (on the
+    /// device, or before: `known`) and the device's static key.
+    fn paired(&mut self, ok: bool, known: bool) {
+        let mut f: Fields = alloc::vec![
+            ("code".to_string(), Value::Str(self.code.clone())),
+            ("confirmed".to_string(), Value::Bool(ok)),
+            ("known".to_string(), Value::Bool(known)),
+        ];
+        if let Some(k) = self.device_static {
+            f.push(("device_static".to_string(), Value::Bytes(k.to_vec())));
+        }
+        self.done("paired", f);
     }
 
     /// A response while signing: the next request the device asks for, or
@@ -906,6 +1093,7 @@ impl Session {
             || self.stage != Stage::Idle
             || !self.ops.is_empty()
             || self.signer.is_some()
+            || self.u2f_cid.is_some()
         {
             return Some("a BitBox02 host session (its channel is not kept)".into());
         }
@@ -923,12 +1111,17 @@ impl Attachment for Session {
             && self.now_ns >= at
         {
             self.poll_at = None;
+            let cmd = if self.stage == Stage::U2fMsg {
+                u2f::MSG
+            } else {
+                HWW_CMD
+            };
             let p = if retry {
                 alloc::vec![0x01]
             } else {
                 self.request.clone()
             };
-            self.out.push_back(frame(self.cid, HWW_CMD, &p));
+            self.out.push_back(frame(self.cid, cmd, &p));
         }
         if self.stage == Stage::Idle
             && self.poll_at.is_none()
@@ -1215,12 +1408,72 @@ pub fn letter_taps(alphabet: &str, c: char) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The taps that type `text` on the password keyboard (lowercase letters
-/// only: the other modes are not modelled here).
-pub fn password_taps(text: &str) -> Result<Vec<u8>, String> {
+/// A tap on the upper slider's middle third: the keyboard switch, which
+/// shows the next mode's name ("ABC", "123", "&?+" or "abc") and moves the
+/// keyboard on to it (`src/ui/components/keyboard_switch.c`). The other taps
+/// are the lower slider's groups, 0 to 2.
+pub const SWITCH: u8 = 3;
+
+/// The password keyboard's modes (`keyboard_switch.c`, the alphabets of
+/// `trinary_input_string.c`). A mode stays until switched again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keyboard {
+    /// `a`-`z`: where the BIP-39 passphrase and the ATECC unit's device
+    /// password start.
+    Lower,
+    /// `A`-`Z`.
+    Upper,
+    /// `0`-`9`: where the OPTIGA unit's device password starts
+    /// (`workflow/password.rs`, `default_to_digits`).
+    Digits,
+    /// The special characters (the passphrase's keyboard only), offered
+    /// two to a group: not typed here.
+    Special,
+}
+
+impl Keyboard {
+    /// The characters the mode offers (`Special`'s are not typed here).
+    pub fn alphabet(self) -> &'static str {
+        match self {
+            Keyboard::Lower => PASSWORD_LETTERS,
+            Keyboard::Upper => "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            Keyboard::Digits => "0123456789",
+            Keyboard::Special => "",
+        }
+    }
+
+    /// The mode a tap on the switch moves to: lower, upper, digits, then
+    /// the special characters where the keyboard has them (`special`: the
+    /// passphrase's), else lower again.
+    pub fn next(self, special: bool) -> Keyboard {
+        match self {
+            Keyboard::Lower => Keyboard::Upper,
+            Keyboard::Upper => Keyboard::Digits,
+            Keyboard::Digits if special => Keyboard::Special,
+            Keyboard::Digits | Keyboard::Special => Keyboard::Lower,
+        }
+    }
+}
+
+/// The taps that type `text` on the password keyboard, starting in mode
+/// `start` (`special`: whether the switch offers the special characters):
+/// each character's groups on the lower slider, after as many [`SWITCH`]
+/// taps as reach its mode. Letters and digits only.
+pub fn password_taps(text: &str, start: Keyboard, special: bool) -> Result<Vec<u8>, String> {
     let mut taps = Vec::new();
+    let mut mode = start;
     for c in text.chars() {
-        taps.extend(letter_taps(PASSWORD_LETTERS, c)?);
+        let want = match c {
+            'a'..='z' => Keyboard::Lower,
+            'A'..='Z' => Keyboard::Upper,
+            '0'..='9' => Keyboard::Digits,
+            _ => return Err(format!("{c:?}: letters and digits only")),
+        };
+        while mode != want {
+            taps.push(SWITCH);
+            mode = mode.next(special);
+        }
+        taps.extend(letter_taps(mode.alphabet(), c)?);
     }
     Ok(taps)
 }
@@ -1303,6 +1556,24 @@ mod tests {
         assert_eq!(split3("abcdefgh"), ["abc", "de", "fgh"]);
         assert_eq!(letter_taps(PASSWORD_LETTERS, 'a').unwrap(), [0, 0, 0]);
         assert_eq!(letter_taps(PASSWORD_LETTERS, 'z').unwrap(), [2, 2, 2]);
+        // Upper case: one switch, then the same groups.
+        assert_eq!(
+            password_taps("aZ", Keyboard::Lower, true).unwrap(),
+            [0, 0, 0, SWITCH, 2, 2, 2]
+        );
+        // "0123456789": 012 | 345 | 6789, then 0 | 1 | 2.
+        assert_eq!(password_taps("1", Keyboard::Digits, false).unwrap(), [0, 1]);
+        // From digits back to lower: one switch without the special
+        // characters, two with.
+        assert_eq!(
+            password_taps("9a", Keyboard::Digits, false).unwrap(),
+            [2, 2, 2, SWITCH, 0, 0, 0]
+        );
+        assert_eq!(
+            password_taps("a", Keyboard::Digits, true).unwrap(),
+            [SWITCH, SWITCH, 0, 0, 0]
+        );
+        assert!(password_taps("a b", Keyboard::Lower, true).is_err());
         // The first recovery-word screen offers no x (no BIP-39 word starts
         // with one): "abcd efgh | ijkl mnop | qrstu vwyz".
         let words: Vec<&str> = outscript::bip39::Language::English.words().collect();
