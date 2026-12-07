@@ -41,8 +41,9 @@ repeat  1                       # 2.6 and later
   png     sign-btc-amount.png
   # 2.9.4 traps (UDF, "UF @ 0x081A9C2C": its arc drawing's angle check)
   # when CONFIRM lands at one instant 300 ms after the amount settles; 50
-  # ms later it does not. A narrow window, taken for the firmware's own
-  # race (docs/wallets/trezor.md): stay clear of it.
+  # ms later it does not: an emulator fault, not the firmware's (its
+  # compares make that trap unreachable on a real FPU; rsemu#206,
+  # docs/wallets/trezor.md). Stay clear of it.
   run     100ms
   touch   160 212               # CONFIRM
 end

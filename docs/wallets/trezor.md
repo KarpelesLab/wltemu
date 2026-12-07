@@ -318,16 +318,26 @@ some needed the scenarios or the font, not the emulation:
 - **2.3.0, 2.3.1, 2.6.0**: digits and bold-face titles ("Type word N of
   12", whose `Ty` touch) the font lacked; learned.
 - **2.9.4's sign-btc** stopped on "INTERNAL ERROR / UF @ 0x081A9C2C": a
-  UsageFault (`CFSR.UNDEFINSTR`) on a `udf #254`, the trap of a function
-  that checks an angle in [0, 45] (from the image's code: `vcmp` against
-  0 and 45.0, both failing branches to the `udf`; a NaN fails it too), called
-  per octant by the firmware's arc drawing. It happens when the CONFIRM on
-  the amount lands 300 ms after that screen settles, and not 50, 150, 300,
-  500 or 700 ms later: a narrow window at one instant, taken for a race in
-  the firmware's animation rather than the emulator's arithmetic (not
-  proven: open question below). It passed on rsemu 0.0.27, whose F427 core
-  ran at 168 MHz (rsemu#153), so the tap fell at another instant. The scenario
-  now waits 100 ms before that tap; all 22 releases from 2.6.0 pass it.
+  UsageFault (`CFSR.UNDEFINSTR`) on a `udf #254`, when the CONFIRM on the
+  amount landed 300 ms after that screen settled (not 50, 150, 300, 500 or
+  700 ms later). The scenario now waits 100 ms before that tap; all 22
+  releases from 2.6.0 pass it. **An emulator fault, not the firmware's**
+  (2026-12-08, from the image's code): the `udf` is the trap of the check
+  at `0x081a9ba8` (`s0 < 0` or `s0 > 45.0`; a NaN passes it), whose only
+  caller is the arc rasteriser at `0x081a9910` (eight octants of 45°, the
+  angles normalised by `fmodf(fmodf(x, 360) + 360, 360)`). Every value it
+  checks is 0, 45, or an angle minus the octant's start that compares
+  (`vcmp`, `vmrs`, branch) have put strictly inside the octant, an exact
+  subtraction; the NaN cases all branch around the subtractions. So no
+  input reaches the `udf` on an IEEE-754 FPU with the architecture's
+  compare flags: the core must have handed that code a flag or register it
+  did not compute, at one instant, with USB interrupts arriving (the tap
+  starts "Loading transaction" while the host's `TxAck`s come in): most
+  likely `FPSCR`'s flags or `S0`-`S15` across an exception:
+  [rsemu#206](https://github.com/rsemu/rsemu/issues/206). Since the
+  stand-in leaves SysTick running, the instant has moved: a sweep of that
+  tap from 0 to 400 ms after the settle in 10 ms steps (host live, 41
+  runs) never trapped, so there is no reproducer today.
 
 Earlier, on rsemu 0.0.27: re-run 2026-12-06 (later the same day) on 2.1.8, 2.3.6, 2.4.3, 2.5.3, 2.6.4,
 2.8.10 and 2.13.1: all five scenarios pass on all seven, onboarding before
@@ -874,11 +884,9 @@ everything, above.
 ## Open questions
 
 - Every `[?]` above, and the Model One's MCU marking from a board photo.
-- Model T 2.9.4: whether its arc drawing's angle trap (*Model T
-  scenarios*) can be hit on the device by a tap at the same instant, or the
-  angle it gets there is the emulator's (a NaN from the FPU or a time read
-  that goes backwards would do it). Not established; the scenario steps
-  around it.
+- Model T 2.9.4: which floating-point state the core got wrong to reach
+  the arc drawing's trap (*Model T scenarios*, rsemu#206); no reproducer
+  since the boardloader stand-in leaves SysTick running.
 - Model One 1.3.6–1.4.2 leave `GCCFG = 0` (`PWRDWN` clear: "Power down
   active", RM0033) after their USB init, yet work on the device: whether
   they write `GCCFG` before their core reset and it survives one on the
