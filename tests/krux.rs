@@ -96,17 +96,28 @@ fn the_rom_starts_the_kfpkg_bootloader() {
 
 #[test]
 fn the_scenarios_parse() {
+    let inc = |name: &str| -> Result<String, String> {
+        Ok(match name {
+            "boot.inc" => include_str!("../scenarios/krux/boot.inc"),
+            "words-abandon.inc" => include_str!("../scenarios/krux/words-abandon.inc"),
+            "load-abandon.inc" => include_str!("../scenarios/krux/load-abandon.inc"),
+            "sign-start.inc" => include_str!("../scenarios/krux/sign-start.inc"),
+            "sign-review.inc" => include_str!("../scenarios/krux/sign-review.inc"),
+            _ => return Err(format!("no {name}")),
+        }
+        .into())
+    };
     for text in [
         include_str!("../scenarios/krux/restore-camera.wlt"),
         include_str!("../scenarios/krux/sign-psbt.wlt"),
+        include_str!("../scenarios/krux/sign-psbt-bbqr.wlt"),
+        include_str!("../scenarios/krux/sign-psbt-ur.wlt"),
+        include_str!("../scenarios/krux/new-mnemonic-camera.wlt"),
+        include_str!("../scenarios/krux/passphrase.wlt"),
         include_str!("../scenarios/krux/load-abandon.inc"),
         include_str!("../scenarios/passport/restore.wlt"),
     ] {
-        wltemu::drive::script::parse_with(text, &mut |name| match name {
-            "load-abandon.inc" => Ok(include_str!("../scenarios/krux/load-abandon.inc").into()),
-            _ => Err(format!("no {name}")),
-        })
-        .expect("parses");
+        wltemu::drive::script::parse_with(text, &mut |name| inc(name)).expect("parses");
     }
 }
 

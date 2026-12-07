@@ -76,8 +76,64 @@ cycle (`capture SIGNED qr parts`): `btc psbt` finalizes it, the input's
 signature verifies under Bitcoin Core's script rules and the outputs are
 the ones asked for.
 
-Both start with `load-abandon.inc` (boot to the loaded wallet), which ends
-at `checkpoint krux-abandon` for `--prefix-state`.
+`scenarios/krux/sign-psbt-ur.wlt` **runs**: the same PSBT in as a
+`crypto-psbt` UR (seven fountain parts of 159 characters, upper case, in
+alphanumeric-mode codes, as a phone wallet shows them; `qrparts PARTS ur
+60 $PSBT` cuts them with outscript's encoder), the same review, and the
+signed PSBT read back as Krux shows it, a UR again (25 parts as it cycles;
+`capture SIGNED qr parts` fountain-decodes them through outscript).
+
+`scenarios/krux/sign-psbt-bbqr.wlt` **runs**: the same PSBT in as BBQr
+(five `B$ZP` parts of 104 characters, deflated, alphanumeric-mode codes:
+Krux's BBQr parser refuses a byte-mode part), the same review, and the
+signed PSBT read back as seven BBQr parts, joined and inflated. Krux draws
+the last of them (version 2-M, mask 5) with its bottom-right module light
+where the masked mode bit says dark, one codeword a reader must correct
+(*Open questions*); the screen reader corrects it, as a phone would.
+
+`scenarios/krux/new-mnemonic-camera.wlt` **runs**: New Mnemonic -> Via
+Camera -> 12 words, a picture of random colours in front of the lens
+(`camera noise`, the same every run), Krux's entropy estimate ("Good"),
+its Shannon figure and the SHA-256 of the snapshot, then the new words: all
+12 read off the editor (the twelfth sits under the Go button, which hides
+the end of a long word; four letters name a BIP-39 word), checked as a
+mnemonic and against the fingerprint above them and on the wallet card
+("No Passphrase"), the wallet loaded, and its first receive address read
+as text and from its QR code, checked against the words.
+
+`scenarios/krux/passphrase.wlt` **runs**: the abandon words, then on the wallet
+card Passphrase -> Type BIP39 Passphrase, and TREZOR typed on Krux's
+keypad with B, power and A (lower case, "ABC" to upper case, each letter by
+walking the cursor), the passphrase seed's fingerprint checked where Krux
+shows it, on the card ("Passphrase (6)") and in the status bar, and the
+first receive address of the passphrase wallet, as text and as a QR code.
+
+The scenarios share `boot.inc` (to the login menu, `checkpoint
+krux-login`), `words-abandon.inc` (the abandon words through the camera,
+to the wallet card, `checkpoint krux-abandon-card`), `load-abandon.inc`
+(the loaded wallet, `checkpoint krux-abandon`), and for signing
+`sign-start.inc` (to Load from camera, `$PSBT`) and `sign-review.inc` (the
+summary, spend and change, Sign to QR code), so `--prefix-state` skips
+the boot.
+
+### A single code of a whole PSBT
+
+A single camera code of the 488-character PSBT (version 14 at level M) is
+not decoded, and that is Krux's own processing, not the emulated camera:
+on the StickV Krux runs every QVGA frame through `lens_corr(strength=1.0,
+zoom=0.56)` before `find_qrcodes` (`krux.display.render_image`, which
+corrects the image in place; MaixPy's `imlib_lens_corr` samples the
+source at `1/zoom` times the radius), so the whole field of view lands in
+the middle 185 x 135 pixels, the region the preview shows. A version-14
+code that fills 84 % of the scene's height is 73 modules in about 120
+pixels there (1.6 pixels a module, checked on the preview: the symbol is
+whole, quiet zone included); even filling the frame it could not reach two
+pixels a module. A real StickV goes through the same steps, so it would
+not read such a code either; Krux itself shows a PSBT this size as parts.
+What the emulation lacks is the lens: the StickV's barrel distortion,
+which the correction is there to undo, is not modelled (rsemu's camera
+sees a rectilinear scene), so the corrected image of an emulated scene is
+slightly pincushioned at its edges; it does not change the scale.
 
 Verified by `tests/krux.rs` (a synthetic kfpkg in CI; a release with
 `WLTEMU_KRUX_ZIP`, which prints the console and can dump registers,
@@ -90,25 +146,40 @@ continue from a save state with `WLTEMU_KRUX_STATE`, press buttons with
 `krux-m5stickv.glyphs` (in `~/.local/share/wltemu/glyphs/`, never
 committed) is learned from this board's screens: `png` the disclaimer, the
 login menu, the Load Mnemonic menu, the words screen, the wallet card, the
-home menu, the address list and an address, then `wltemu glyphs learn`
+home menu, the address list and an address, the New Mnemonic menu ("Via
+D6": V, D), the snapshot's SHA-256 screen (H) and the upper-case keypad
+(J, X, Y, Z), then `wltemu glyphs learn`
 each with its text. Text in a grey panel (the status bar, the wallet card)
 is read with a `--region` inside the panel, so that its edges are the
 panel's colour; the scenario reads those with `capture ... region`.
 Krux takes a button press only once a page has settled: the scenario waits
 for the text, then `settle 700ms`, before each press.
 
+## Open questions
+
+- The last BBQr part of the signed PSBT (`sign-psbt-bbqr.wlt`, version
+  2-M, mask 5) has its bottom-right module light where the masked first
+  mode bit is dark; one codeword wrong, which Reed-Solomon corrects (as a
+  phone does). The six version-3 parts before it, whose masks leave that
+  module light, read as drawn. Whether Krux / MaixPy's QR bitmap does this
+  on a real StickV, or the emulated CPU computes the module wrong, is not
+  known: a photo of a real StickV showing a version-2 BBQr part with mask
+  5, 6 or 0 would settle it.
+
 ## Next
 
-- A single camera code of a 488-character PSBT (version 14 at level M)
-  is not decoded: the scanner's preview shows it cropped at the sides.
-  Whether a real StickV reads it from a phone is not known; the scenario
-  uses pMofN parts, as Krux itself does for output.
-- More scenarios: a new mnemonic from dice or camera entropy, the
-  passphrase, BBQr and BC-UR (the screen reader does not assemble those
-  yet).
-
-- The Maix Amigo (ILI9486-class 480 x 320 panel [?], FT6x36 touch, GC0328
-  camera) and the other boards in the release.
+- New mnemonic from dice (D6: 50 rolls on the keypad, about 175 presses;
+  the words then follow from the SHA-256 of the rolls, which a `btc` check
+  could recompute).
+- The Maix Amigo (`krux-amigo`): MaixPy's board config (`amigo.config.json`,
+  `builtin_py/board.py`, Krux's fork) has an ILI9486 480 x 320 panel
+  (`lcd_type: 1`) on SPI0 in octal mode (RST IO37, D/CX IO38, CS IO36,
+  SCLK IO39), an AXP173 PMU, buttons on IO16 / IO20 / IO23 (A, B, C), an
+  FT6x36 touch panel on I2C (SDA IO27, SCL IO24, IRQ IO33) and an OV7740 or
+  GC0328 camera [?]. rsemu has the K210, the AXP173 (`xpowers.axp192`,
+  `variant = "axp173"`), the FT6x06 and both sensors, but no ILI9486:
+  [rsemu#196](https://github.com/KarpelesLab/rsemu/issues/196). The
+  machine file waits on it; then the other boards in the release.
 - The TF card on SPI with a GPIO select.
 - Checking the release signature (`SHA256SUMS.sig`, Krux's key
   `selfcustody.pem`) for zips without a GitHub digest.
