@@ -75,15 +75,16 @@ const PTC: &str = "ptc";
 /// SDHC0's card socket (rsemu's `samd51j20a.machine`).
 const SD_SLOT: &str = "sdhc0";
 
-/// STOP-GAP (rsemu#198): the MCU file's socket
-/// card has no `size`, so it is a 512 KiB card a 32 MiB image cannot be
-/// loaded into, and a board that `extends` the MCU cannot set one. So the
-/// board is composed on the MCU file itself, with the card given the
-/// capacity `card insert blank` formats, and rsemu's `bitbox02` body taken
-/// from its catalog at run time ([`board_source`]) ahead of our fragment.
+/// The card in the socket: a 32 MiB blank, the capacity `card insert blank`
+/// formats. rsemu 0.0.29 gives the MCU file an `sd-size` param for it
+/// (rsemu#198), set here by an edit because the board is composed on the MCU
+/// file itself, with rsemu's `bitbox02` body taken from its catalog at run
+/// time ([`board_source`]) ahead of our fragment. STOP-GAP: now that a board
+/// that `extends` the MCU can re-declare `sd-size`, the composition can move
+/// to `extends`.
 const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
-    find: "object sdcard  \"sd.card\"        { drive = \"sd\", slot = \"sdhc0\" }",
-    replace: "object sdcard  \"sd.card\"        { drive = \"sd\", slot = \"sdhc0\", size = 32M }",
+    find: "param sd-size  = 0 ",
+    replace: "param sd-size  = 32M",
     why: "a 32 MiB microSD card the host puts in and takes out",
 }];
 

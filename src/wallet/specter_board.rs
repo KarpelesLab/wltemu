@@ -490,13 +490,8 @@ impl Board {
     /// says so.
     pub fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
         let door = self.door(slot)?;
-        let store = rsemu::core::space::RamStore::try_new(image.len() as u64).map_err(rs)?;
-        if !image.is_empty() {
-            store
-                .write_at(0, image)
-                .map_err(|e| Error::Emulator(alloc::format!("card image: {e}")))?;
-        }
-        door.insert(SD_BAY, Arc::new(store), false).map_err(rs)
+        door.insert(SD_BAY, crate::wallet::card_medium(image)?, false)
+            .map_err(rs)
     }
 
     /// The card's bytes as they stand.

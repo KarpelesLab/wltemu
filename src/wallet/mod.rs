@@ -47,6 +47,32 @@ pub mod trezor;
 ))]
 pub(crate) mod usb;
 
+/// The capacity of the microSD card in every board's socket (the Coldcard
+/// boards, Specter DIY, BitBox02): 32 MiB.
+#[cfg(any(feature = "coldcard", feature = "specter", feature = "bitbox"))]
+pub(crate) const CARD_BYTES: usize = 32 << 20;
+
+/// The card [`Wallet::insert_card`] pushes into a socket: [`CARD_BYTES`]
+/// long, `image` at its start and the rest erased (zero). rsemu's socket
+/// door (0.0.29 on) takes a card as large as the medium it is given, so the
+/// fixed capacity is ours to keep; an image larger than the card is refused.
+#[cfg(any(feature = "coldcard", feature = "specter", feature = "bitbox"))]
+pub(crate) fn card_medium(image: &[u8]) -> Result<alloc::sync::Arc<rsemu::core::space::RamStore>> {
+    if image.len() > CARD_BYTES {
+        return Err(Error::BadImage(
+            "the card image is larger than the socket's 32 MiB card",
+        ));
+    }
+    let store = rsemu::core::space::RamStore::try_new(CARD_BYTES as u64)
+        .map_err(|e| Error::Emulator(alloc::format!("{e}")))?;
+    if !image.is_empty() {
+        store
+            .write_at(0, image)
+            .map_err(|e| Error::Emulator(alloc::format!("card image: {e}")))?;
+    }
+    Ok(alloc::sync::Arc::new(store))
+}
+
 /// Non-character keys for [`InputEvent::Key`], above the Unicode range so
 /// they can never collide with a character. Printable keys send their
 /// Unicode scalar (lowercase letters, digits, punctuation as engraved; the

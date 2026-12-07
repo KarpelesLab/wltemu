@@ -1046,13 +1046,7 @@ impl Wallet for Coldcard {
         let door = self.door(slot)?;
         // rsemu's door copies the image into the socket's card and power-
         // cycles it, and the socket drives its card-detect switch.
-        let store = rsemu::core::space::RamStore::try_new(image.len() as u64).map_err(rs)?;
-        if !image.is_empty() {
-            store
-                .write_at(0, image)
-                .map_err(|e| Error::Emulator(alloc::format!("card image: {e}")))?;
-        }
-        let medium = Arc::new(store);
+        let medium = crate::wallet::card_medium(image)?;
         door.insert(SD_BAY, medium, false).map_err(rs)
     }
 
