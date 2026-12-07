@@ -31,7 +31,7 @@ once.
 
 **rsemu 0.0.28** (wltemu's `Cargo.toml`), 2026-12-07/08, stock factory
 images on the Mk4 board, `wltemu matrix --factory --versions
-5.6.3,5.6.2,5.6.1,5.6.0,5.5.1,5.5.0,5.4.5` (59 of 64 pass):
+5.6.3,5.6.2,5.6.1,5.6.0,5.5.1,5.5.0,5.4.5` (37 of 42 pass):
 
 | release | onboarding | restore | passphrase | sign-psbt | usb (v3) | usb-v1 |
 |---|---|---|---|---|---|---|
