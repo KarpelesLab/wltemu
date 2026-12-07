@@ -257,9 +257,10 @@ one GPIOD poll. What changed between the two measurements is the TE line:
 the 60 Hz `wltemu.square` stand-in then, the ST7789's own TE (59.3 Hz at its
 reset timing, ST7789VW §9.2.18) since rsemu 0.0.25; so the slow
 "Processing" was most likely the stand-in's, not the firmware's (whether
-the device's own "Processing" takes as long is not measured). Still 7 % slow
-against the device: the firmware programs 180 MHz and the core runs at
-168 MHz (*Board facts*, rsemu#153).
+the device's own "Processing" takes as long is not measured). These were
+7 % slow against the device: the firmware programs 180 MHz and the core
+ran at 168 MHz until rsemu 0.0.28 (*Board facts*, rsemu#153); not
+re-measured since.
 
 ### Model T scenarios
 
