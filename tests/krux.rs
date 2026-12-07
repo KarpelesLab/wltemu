@@ -114,8 +114,38 @@ fn a_release_boots() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(30_000);
     let mut w = open_board("krux-m5stickv", &bytes).expect("board builds");
+    // `WLTEMU_KRUX_STATE=<file.wltstate>`: continue from a save state of
+    // this release (bring-up: the console of a run a scenario reached).
+    if let Some(state) = std::env::var_os("WLTEMU_KRUX_STATE") {
+        let file = std::fs::read(state).expect("WLTEMU_KRUX_STATE");
+        let file = wltemu::wallet::state::StateFile::decode(&file).expect("a save state");
+        w.load_board(file.section("board").expect("a board section"))
+            .expect("loads");
+    }
+    // `WLTEMU_KRUX_KEYS=<ms>:<label>,...`: press a button (100 ms) that many
+    // ms into the run.
+    let keys: Vec<(u64, u8)> = std::env::var("WLTEMU_KRUX_KEYS")
+        .ok()
+        .map(|v| {
+            v.split(',')
+                .map(|k| {
+                    let (at, key) = k.split_once(':').expect("<ms>:<label>");
+                    let index = ["a", "b", "power"].iter().position(|l| *l == key);
+                    (at.parse().expect("ms"), index.expect("a, b or power") as u8)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut done = 0;
+    let mut shown = u64::MAX;
     while done < ms {
+        for &(at, index) in &keys {
+            if at == done {
+                w.input(InputEvent::Button { index, down: true });
+                w.run_for(100_000_000).expect("runs");
+                w.input(InputEvent::Button { index, down: false });
+            }
+        }
         // `WLTEMU_KRUX_STEP=<ns>`: run in slices that short (bring-up).
         let step: u64 = std::env::var("WLTEMU_KRUX_STEP")
             .ok()
@@ -127,6 +157,16 @@ fn a_release_boots() {
         done += 100;
         if std::env::var_os("WLTEMU_KRUX_TRACE").is_some() {
             eprintln!("{done:>6} ms {}", w.diag());
+        }
+        // `WLTEMU_KRUX_FRAMES=<dir>`: every new screen, as `<ms>.png`.
+        if let Some(dir) = std::env::var_os("WLTEMU_KRUX_FRAMES") {
+            let f = w.frame();
+            if f.generation != shown {
+                shown = f.generation;
+                let png = wltemu::drive::png::encode(f.width.into(), f.height.into(), f.rgba);
+                std::fs::write(std::path::Path::new(&dir).join(format!("{done}.png")), png)
+                    .expect("write PNG");
+            }
         }
     }
     // `WLTEMU_KRUX_PEEK=0x50000000+0x400,...`: words to dump at the end, a
