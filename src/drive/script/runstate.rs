@@ -35,7 +35,9 @@ use alloc::vec::Vec;
 use super::super::proto::{Fields, Schema, Value};
 use super::super::trezor::Session;
 use super::{Command, DriveError, Driver, Scenario, State, StepResult};
-use crate::wallet::state::{RSEMU_VERSION, Reader, StateFile, WLTEMU_VERSION, Writer, fnv128};
+use crate::wallet::state::{
+    FORMAT, RSEMU_VERSION, Reader, StateFile, WLTEMU_VERSION, Writer, fnv128,
+};
 
 /// The `script` section's layout version.
 const LAYOUT: u32 = 1;
@@ -385,7 +387,7 @@ pub(super) fn key(s: &Scenario, upto: usize, d: &Driver, from: Option<u128>) -> 
         return None;
     }
     let mut t = format!(
-        "wltemu prefix state {LAYOUT}\nwltemu {WLTEMU_VERSION}\nrsemu {RSEMU_VERSION}\nmodel {}\n{}\n",
+        "wltemu prefix state {LAYOUT}\nstate format {FORMAT}\nwltemu {WLTEMU_VERSION}\nrsemu {RSEMU_VERSION}\nmodel {}\n{}\n",
         id.model, id.image
     );
     if let Some(f) = d.font() {

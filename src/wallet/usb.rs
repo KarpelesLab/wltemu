@@ -18,6 +18,7 @@ use alloc::vec::Vec;
 
 use rsemu::bus::usb::host::{self as usbhost, ControlTransfer, Progress};
 use rsemu::bus::usb::{DeviceAddress, Status, UsbBus};
+use rsemu::core::state::SliceSource;
 
 use crate::wallet::state::{Reader, Writer};
 use crate::{Error, Result};
@@ -286,17 +287,12 @@ impl UsbHost {
 
     /// Write the host's state for a save state ([`crate::wallet::state`]).
     ///
-    /// Refused while a control transfer is under way (enumeration): rsemu's
-    /// `ControlTransfer` keeps its stage private and has no save of its own
-    /// (rsemu#167), so it cannot be written. Enumeration takes a few
-    /// tens of milliseconds of virtual time after the firmware connects.
+    /// Taken at any instant, enumeration included: a control transfer in
+    /// flight is written with rsemu's own [`ControlTransfer::save`] and
+    /// resumes at the transaction it had reached (restarting it from `SETUP`
+    /// would diverge from a straight run, the device having seen the earlier
+    /// stages).
     pub(crate) fn save(&self, w: &mut Writer) -> Result<()> {
-        if self.xfer.is_some() {
-            return Err(Error::State(alloc::format!(
-                "the USB host is enumerating the device ({:?}); a state can be saved once it is done, a few milliseconds on",
-                self.phase
-            )));
-        }
         let (tag, n) = match self.phase {
             Phase::Detached => (0, 0),
             Phase::Device => (1, 0),
@@ -334,6 +330,17 @@ impl UsbHost {
         // outside the machine: the controller's own load sets it from its
         // host-mode registers, which say nothing for a gadget's port.
         w.bool(self.bus.enabled(0));
+        match &self.xfer {
+            Some(x) => {
+                let mut b = Vec::new();
+                x.save(&mut b).map_err(|e| {
+                    Error::State(alloc::format!("the USB host's control transfer: {e}"))
+                })?;
+                w.bool(true);
+                w.bytes(&b);
+            }
+            None => w.bool(false),
+        }
         Ok(())
     }
 
@@ -356,7 +363,6 @@ impl UsbHost {
             }
             t => return Err(Error::State(alloc::format!("a USB host phase {t}"))),
         };
-        self.xfer = None;
         self.max0 = r.u16()?;
         self.device = r.bytes()?.to_vec();
         self.config = r.bytes()?.to_vec();
@@ -375,6 +381,16 @@ impl UsbHost {
         self.last_error = r.bool()?.then_some(e);
         let enabled = r.bool()?;
         self.bus.set_enabled(0, enabled);
+        self.xfer = if r.bool()? {
+            let b = r.bytes()?;
+            Some(
+                ControlTransfer::load(&mut SliceSource::new(b)).map_err(|e| {
+                    Error::State(alloc::format!("the USB host's control transfer: {e}"))
+                })?,
+            )
+        } else {
+            None
+        };
         Ok(())
     }
 
@@ -480,7 +496,103 @@ pub(crate) fn endpoints(cfg: &[u8], class: Option<u8>) -> (Option<u8>, Option<u8
 
 #[cfg(test)]
 mod tests {
-    use super::endpoints;
+    use super::*;
+    use rsemu::bus::usb::Speed;
+    use rsemu::bus::usb::descriptor::{ConfigurationDescriptor, Descriptors, DeviceDescriptor};
+    use rsemu::bus::usb::function::{Function, Peripheral};
+
+    /// A vendor device with an 8-byte control endpoint (so the descriptors
+    /// take several data packets) and one interrupt pair; stateless beyond
+    /// its control pipe, whose state rsemu's `Endpoint0::save` carries.
+    #[derive(Debug)]
+    struct Gadget(Descriptors);
+
+    impl Function for Gadget {
+        fn descriptors(&self) -> &Descriptors {
+            &self.0
+        }
+        fn speed(&self) -> Speed {
+            Speed::Full
+        }
+    }
+
+    fn gadget() -> (Arc<UsbBus>, Arc<Peripheral>) {
+        let device = DeviceDescriptor {
+            usb: 0x0200,
+            class: 0,
+            subclass: 0,
+            protocol: 0,
+            max_packet0: 8,
+            vendor: 0x1209,
+            product: 0x0001,
+            device: 0x0100,
+            manufacturer: 0,
+            product_name: 0,
+            serial: 0,
+            configurations: 1,
+        };
+        let config = ConfigurationDescriptor {
+            interfaces: 1,
+            value: 1,
+            name: 0,
+            attributes: ConfigurationDescriptor::RESERVED,
+            max_power: 50,
+        };
+        let body = [
+            9, 4, 0, 0, 2, 0xFF, 0, 0, 0, // interface 0: vendor
+            7, 5, 0x81, 3, 64, 0, 1, // interrupt IN 1
+            7, 5, 0x01, 3, 64, 0, 1, // interrupt OUT 1
+        ];
+        let d = Descriptors::new()
+            .with_device(&device)
+            .configuration(&config, &body);
+        let p = Arc::new(Peripheral::new(Arc::new(Gadget(d))));
+        let bus = Arc::new(UsbBus::new(1));
+        bus.attach(0, p.clone()).unwrap();
+        (bus, p)
+    }
+
+    /// Host and device saved together, as a board's save does.
+    fn save(h: &UsbHost, p: &Peripheral) -> Vec<u8> {
+        let mut w = Writer::new();
+        h.save(&mut w).unwrap();
+        let mut dev = Vec::new();
+        p.endpoint0().save(&mut dev).unwrap();
+        w.bytes(&dev);
+        w.into_vec()
+    }
+
+    /// Saved at every frame of the enumeration — a control transfer under
+    /// way at most of them — and loaded into a fresh host and device, the
+    /// host runs on to the very state of the one that ran straight through.
+    #[test]
+    fn a_save_mid_enumeration_runs_on_identically() {
+        let (bus, p) = gadget();
+        let mut straight = UsbHost::new(bus);
+        let mut states = Vec::new();
+        let mut in_flight = 0;
+        for _ in 0..40 {
+            straight.frame();
+            in_flight += usize::from(straight.xfer.is_some());
+            states.push(save(&straight, &p));
+        }
+        assert!(straight.ready(), "{}", straight.describe());
+        assert!(in_flight > 0);
+        let end = save(&straight, &p);
+        for (i, s) in states.iter().enumerate() {
+            let (bus, q) = gadget();
+            let mut h = UsbHost::new(bus);
+            let mut r = Reader::new(s);
+            h.load(&mut r).unwrap();
+            q.endpoint0()
+                .load(&mut SliceSource::new(r.bytes().unwrap()))
+                .unwrap();
+            for _ in i + 1..40 {
+                h.frame();
+            }
+            assert!(save(&h, &q) == end, "saved after frame {i}");
+        }
+    }
 
     /// A mass-storage interface (bulk 0x81/0x02), then a HID interface
     /// (interrupt 0x83/0x04).

@@ -127,7 +127,7 @@ driver.load_state(&bytes)?;
 |---|---|
 | **Boards** | every family: Coldcard (Mk3, Mk4, Mk5, Q), Trezor (Model One, Model T, Safe 3, Safe 5), OneKey (Classic, Classic 1S, Pro, Touch), KeepKey, Specter DIY, BitBox02, Passport, Krux. A board that cannot save says so (`Error::Unimplemented`). |
 | **Refused** | a state of another model, of another image (FNV-1a 128 of the image, of the bootloader it was given, and the machine seed), or written by another wltemu or rsemu version, with a message naming both sides; the wallet runs on as it was. A truncated or malformed file is refused the same way. |
-| **Not at every instant** | while the USB host is enumerating the device (a control transfer under way; tens of ms after the firmware connects USB) a save is refused, saying so: rsemu cannot snapshot its `ControlTransfer` yet (rsemu#167). Run on a few ms and save again. |
+| **At every instant** | enumeration included: a control transfer the USB host has under way is saved with rsemu's `ControlTransfer::save` and resumes at the transaction it had reached (tests/save_state.rs forks a published Model One and KeepKey at every millisecond of their enumeration). |
 | **Not in a state** | the entropy counters (they keep counting), the frame `generation` (it moves on, so front ends redraw), and what runs beside a driver: a Trezor host session is stopped by a load (its half of the conversation belongs to the run replaced; start another), a USB bridge stays attached. Scenario variables are not rewound by `restore`. |
 | **Size** | sections are run-length coded, so erased flash and empty cards cost next to nothing: about 0.5 MB for a booted Model One, 1.5 MB for a Coldcard Mk4 or Q (whose socket model holds a 32 MiB card even when the slot is empty). |
 
@@ -448,8 +448,8 @@ png     after-pin.png
 | `camera qr <text>` | hold a QR code of the text (byte mode, level M; `wltemu::drive::qr`) in front of the camera, black on white in a 640 x 480 picture; it stays until the next `camera` step (Passport, Krux) |
 | `camera <file.png>` / `camera none` | a picture from a file instead / nothing in front of the lens |
 | `qr <text>` | hold a code up to a QR *scanner module* (`Wallet::show_code`; Specter DIY's GM65): `text` is what the module decodes, verbatim, no picture is drawn. Codes shown faster than the firmware reads them queue, so the parts of an animated QR can follow one another. The web UI's way in is the server's `showCode` call (`{code: "text"}`, or `{upload: true}` for the binary message sent just before, a code that is not text; answers `null` or the board's refusal) and wasm's `wltemu_show_code(ptr, len)` (`null` or the error as a JSON string in the result buffer) |
-| `snapshot <name>` | keep the wallet's save state and the virtual clock under `name` (in memory; fails while the USB host is enumerating, see "Save states") |
-| `state save <file>` | write the run state (the wallet, the clock, the variables, an idle Trezor session) for another scenario's `state` header; fails when it cannot be taken (a ckcc session or bridge attached, a busy session, USB enumerating) |
+| `snapshot <name>` | keep the wallet's save state and the virtual clock under `name` (in memory) |
+| `state save <file>` | write the run state (the wallet, the clock, the variables, an idle Trezor session) for another scenario's `state` header; fails when it cannot be taken (a ckcc session or bridge attached, a busy session) |
 | `checkpoint <name>` | the end of a shared prefix: with a prefix cache (`--prefix-state`, the matrix), the run state here is kept, and runs of any scenario with the same steps so far resume from it ("Prefix states"); otherwise nothing. Not inside `repeat` |
 | `restore <name>` | continue from that snapshot: the wallet, its screen and the clock as they were, so one scenario forks from a shared prefix (variables are not rewound; a Trezor host session stops) |
 | `settle <time> [within <time>]` | run until the screen has not changed for that long (an animation is over; default limit 10 s) |
@@ -1090,7 +1090,6 @@ and skip without it.
 - A browser run's `include`d files and `card insert` files other than a
   `state` header's are still only the bundled texts: binary inputs beyond
   the state file are not handed over yet.
-- A save is refused while the USB host is enumerating (rsemu#167).
 - `usb` steps are raw payloads; vendor tools go through bridges (`ckcc`,
   `udp`). The web UI has no bridge or card controls yet (the local server
   has the `bridge` call).

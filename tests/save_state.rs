@@ -81,6 +81,61 @@ fn forks_identically(
     d
 }
 
+/// Save a wallet at every millisecond its USB host spends enumerating the
+/// device (control transfers in flight, rsemu's `ControlTransfer::save`);
+/// load the states of the first 12 of those instants and of every 25th
+/// after into a fresh wallet each and run it to `after` ns past the
+/// enumeration: each must be the wallet that ran straight through, its
+/// whole state included. Returns how many instants were forked.
+fn forks_during_enumeration(mk: &dyn Fn() -> Box<dyn Wallet>, limit: u64, after: u64) -> usize {
+    const MS: u64 = 1_000_000;
+    let mut straight = mk();
+    let mut states = Vec::new();
+    let (mut t, mut seen) = (0, 0u32);
+    loop {
+        straight.run_for(MS).unwrap();
+        t += MS;
+        let d = straight.diag();
+        if d.contains("configured") {
+            break;
+        }
+        assert!(t < limit, "never configured: {d}");
+        if !d.contains("usb=detached") {
+            let s = straight.save_state().expect("a save mid-enumeration");
+            assert_eq!(
+                straight.save_state().unwrap(),
+                s,
+                "a second save is the same bytes"
+            );
+            seen += 1;
+            if seen <= 12 || seen % 25 == 0 {
+                states.push((t, s));
+            }
+        }
+    }
+    assert!(!states.is_empty(), "never saw the enumeration");
+    let end = t + after;
+    straight.run_for(after).unwrap();
+    let (h, d, whole) = (
+        frame_hash(&straight.frame()),
+        straight.diag(),
+        straight.save_state().unwrap(),
+    );
+    assert!(d.contains("configured"), "{d}");
+    for (at, s) in &states {
+        let mut w = mk();
+        w.load_state(s).expect("loads");
+        w.run_for(end - at).unwrap();
+        assert_eq!(w.diag(), d, "saved at {at} ns: diag");
+        assert_eq!(frame_hash(&w.frame()), h, "saved at {at} ns: screen");
+        assert!(
+            w.save_state().unwrap() == whole,
+            "saved at {at} ns: the whole state"
+        );
+    }
+    states.len()
+}
+
 #[cfg(feature = "trezor")]
 mod trezor {
     use super::*;
@@ -223,28 +278,11 @@ mod trezor {
         assert!(d.contains("configured"), "{d}");
         forks_identically(&mk, 2_000_000_000, 300_000_000, true);
 
-        // While the host enumerates the device, a save is refused, saying
-        // so (rsemu#167); once it is configured, it is taken.
-        let mut w = mk();
-        let mut refused = false;
-        for _ in 0..6000 {
-            w.run_for(1_000_000).unwrap();
-            let d = w.diag();
-            if d.contains("configured") {
-                break;
-            }
-            // (Between control transfers, as in the address recovery
-            // interval, a save is taken.)
-            if !d.contains("usb=detached")
-                && let Err(e) = w.save_state()
-            {
-                let e = e.to_string();
-                assert!(e.contains("enumerating"), "{e}");
-                refused = true;
-            }
-        }
-        assert!(refused, "never saw the enumeration: {}", w.diag());
-        w.save_state().unwrap();
+        // While the host enumerates the device, a save is taken at any
+        // instant, a control transfer in flight included, and forks
+        // identically.
+        let n = forks_during_enumeration(&mk, 6_000_000_000, 200_000_000);
+        eprintln!("model one: forked at {n} instants of the enumeration");
     }
 
     /// A published Model T (`WLTEMU_T2T1_BIN`, on `WLTEMU_T2T1_BOOTLOADER`
@@ -458,6 +496,12 @@ mod keepkey {
             false,
         );
         assert!(d.contains("configured"), "{d}");
+        let n = forks_during_enumeration(
+            &|| open_with("keepkey-k1-14", &img, Some(&bl)).unwrap(),
+            8_000_000_000,
+            200_000_000,
+        );
+        eprintln!("keepkey: forked at {n} instants of the enumeration");
     }
 }
 

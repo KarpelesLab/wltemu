@@ -64,7 +64,7 @@ pub const MAGIC: &[u8; 8] = b"WLTSTATE";
 
 /// The envelope's format version. Bumped when the envelope or any board's
 /// `board` section changes layout; a file of another format is refused.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// The usual file extension.
 pub const EXTENSION: &str = "wltstate";
