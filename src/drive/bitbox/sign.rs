@@ -13,6 +13,7 @@
 //! `SIGHASH_ALL` and the input's public key, which the host derives from
 //! the account's xpub (the device returns signatures, not a transaction).
 
+use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
