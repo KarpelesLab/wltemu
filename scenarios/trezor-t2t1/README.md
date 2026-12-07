@@ -68,8 +68,8 @@ wltemu matrix --scenario restore.wlt --model trezor-t2t1 \
   --jobs 4 --out /tmp/t2-matrix
 ```
 
-All five pass on 2.6.4 to 2.13.1, and on 2.1.8, 2.3.6, 2.4.3 and 2.5.3
-too. Older releases draw other screens (the older UI before 2.6; a
+All five pass on every runnable release, 2.0.10 to 2.13.1 (44 of 50;
+docs/wallets/trezor.md, *Model T scenarios*). Older releases draw other screens (the older UI before 2.6; a
 passphrase question and a passphrase-state exchange before 2.3): the
 scenarios follow them with `repeat 1` / `break if not <screen>` blocks,
 which act as an if. Onboarding before 2.6 shows the words on four pages
@@ -79,6 +79,11 @@ backup check ("Select word N of 12:", answers on grey buttons lower down)
 with regions that reach the black panel on both sides, so the grey is
 background; it reads the question `nospace`, as that face's "12" has a
 gap as wide as a space.
+2.1.1 and before (2.0.10, 2.1.0 on bootloaders 2.0.2/2.0.3) put the word
+count straight up under "Device recovery" and go from it to the keyboard
+("Type the 1st word:"); their backup check has two words typed on that
+keyboard instead of chosen, and a typed word comes back in a green box
+that takes a second tap.
 The onboarding's backup check asks for a random word ("Select word N"): a
 font that has not met all ten digits of that bold face fails on `nth`
 until the missing one is learned from `final.png`.

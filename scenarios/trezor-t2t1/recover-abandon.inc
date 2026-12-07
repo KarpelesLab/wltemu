@@ -25,8 +25,9 @@ settle  500ms within 30s
 touch   172 212                 # RECOVER WALLET (the confirm button)
 # 2.6 and later: "Select the number of words in your backup." and the
 # choice at once. Before, "Select number of words" first, with a Select
-# button that brings up the choice ("Number of words?").
-wait    screen ~ "number of" within 60s
+# button that brings up the choice ("Number of words?"); 2.1.1 puts that
+# choice up at once, under "Device recovery".
+wait    screen ~ "umber of" within 60s
 settle  500ms within 10s        # touches during a screen's fade-in are not taken
 repeat  1
   break if not screen ~ "Select number of words"
@@ -34,12 +35,21 @@ repeat  1
   settle  500ms within 30s
 end
 touch   40 152                  # 12
-# "Enter your backup." (2.6 and later), "Enter recovery seed" before.
-wait    screen ~ "Enter" within 60s
-settle  500ms within 10s
-touch   172 212                 # CONTINUE
+# "Enter your backup." (2.6 and later), "Enter recovery seed" before;
+# 2.1.1 and earlier go straight to the keyboard ("Type the 1st word:").
+repeat  120
+  break if screen ~ "Enter"
+  break if region 0 15 240 35 ~ "Type the"
+  run     500ms
+end
+repeat  1
+  break if not screen ~ "Enter"
+  settle  500ms within 10s
+  touch   172 212               # CONTINUE
+end
 repeat  12
-  wait    region 0 15 240 35 ~ "of 12" within 60s
+  # "Type word N of 12", or "Type the Nth word:" (2.1.1 and earlier).
+  wait    region 0 15 240 35 ~ "word" within 60s
   settle  300ms within 10s      # a tap during the fade-in is lost
   capture Q region 0 15 240 35
   nth     W "$MNEMONIC" $Q
@@ -51,9 +61,10 @@ repeat  12
   touch   150 35                # the suggestion: the word typed
   settle  300ms within 30s
   # Before 2.6 that tap completes the word in a green box (with a check
-  # mark); a second one takes it.
+  # mark); a second one takes it. The region reaches left of the box's
+  # centre: 2.1.1 and earlier set the word further left.
   repeat  1
-    break if not region 92 18 110 36 ~ "$W"
+    break if not region 70 18 125 36 ~ "$W"
     touch   150 35
     settle  300ms within 30s
   end

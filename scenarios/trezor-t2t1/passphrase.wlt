@@ -27,6 +27,12 @@ settle  300ms within 10s
 png     passphrase-on.png
 touch   160 212                 # TURN ON / confirm
 trezor  expect Success within 30s
+# 2.0.10 keeps the setting's screen up for a while after Success: until it
+# is gone, so the passphrase screens below are not taken for it.
+repeat  40
+  settle  300ms within 30s
+  break if not screen ~ "passphrase"
+end
 
 trezor  passphrase TREZOR
 trezor  send   Initialize

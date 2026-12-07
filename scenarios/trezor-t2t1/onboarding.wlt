@@ -14,6 +14,8 @@
 # with an animated "Swipe" hint, so those pages never settle: the scenario
 # waits for the words instead. Their backup check ("Check seed: Select word
 # N of 12:") has its three answers lower on the screen, white on grey.
+# 2.1.1 and earlier (2.0.10, 2.1.0) ask for two words typed instead ("Type
+# the Nth word:"), on the recovery's multi-tap keyboard.
 #
 # The TFT's fonts are anti-aliased: a region is binarised against its own
 # background (text on the grey answer buttons reads as ink), and
@@ -85,7 +87,7 @@ repeat  1                       # 2.6 and later
     settle  500ms within 30s
   end
 end
-repeat  1                       # 2.1.5 and before
+repeat  1                       # 2.0.10 – 2.1.5
   break if not region 0 50 200 30 ~ "1."
   # "Recovery seed": four words a page, three pages, the third with Hold
   # To Confirm; then the check, as before 2.6.
@@ -107,12 +109,39 @@ repeat  1                       # 2.1.5 and before
   settle  500ms within 30s
   png     check-intro.png
   repeat  3
-    wait    region 0 55 240 25 ~ "of 12" within 30s
-    capture Q region 0 55 240 25 nospace
-    nth     W "$WORDS" $Q
-    png     check.png
-    tap-match $W region 0 99 240 40 region 0 142 240 42 region 0 186 240 40
-    settle  500ms within 30s
+    # 2.1.4 and 2.1.5 ask "Select word N of 12:" among three answers;
+    # 2.1.1 and earlier have the word typed ("Type the Nth word:") on the
+    # keyboard the recovery uses.
+    repeat  60
+      break if region 0 55 240 25 ~ "of 12"
+      break if region 0 15 240 35 ~ "Type the"
+      break if trezor received Success
+      run     500ms
+    end
+    png     check-$N.png
+    repeat  1
+      break if not region 0 55 240 25 ~ "of 12"
+      capture Q region 0 55 240 25 nospace
+      nth     W "$WORDS" $Q
+      tap-match $W region 0 99 240 40 region 0 142 240 42 region 0 186 240 40
+      settle  500ms within 30s
+    end
+    repeat  1
+      break if not region 0 15 240 35 ~ "Type the"
+      settle  300ms within 10s
+      capture Q region 0 15 240 35
+      nth     W "$WORDS" $Q
+      prefix  W4 $W 4
+      multitap $W4 abc=40,92 def=120,92 ghi=200,92 jkl=40,150 mno=120,150 pqr=200,150 stu=40,208 vwx=120,208 yz=200,208
+      run     300ms
+      # The first tap completes the word in a green box, the second takes
+      # it (a unique four-letter prefix always completes). The box's font
+      # is not the title's, so it is not read here.
+      touch   150 35
+      settle  300ms within 30s
+      touch   150 35
+      settle  300ms within 30s
+    end
   end
 end
 repeat  1                       # 2.1.8 – 2.5

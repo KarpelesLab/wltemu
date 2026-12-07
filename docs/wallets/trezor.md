@@ -216,7 +216,7 @@ access during a program (#107).
 (machine builder in `trezor/board.rs`, byte-capable stub in `trezor/direct.rs`).
 
 **Status: runs.** Every release tried reaches its home screen through the
-stock bootloader the manifest names (2.1.8 to 2.13.1; 2.0.5 with bootloader
+stock bootloader the manifest names (2.0.10 to 2.13.1; 2.0.5 with bootloader
 2.1.0) and draws on the RNG. USB enumerates (`1209:53c1`, the shared host in
 `trezor/usb.rs`, as on the Model One) and the touch screen drives the UI: on
 2.13.1, `Initialize` answers `Features`, `ResetDevice` puts up "Create
@@ -292,19 +292,29 @@ releases in the manifest, the prefix cache on):
 | 2.6.3 – 2.7.2 (4) | 2.1.4 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.6.0 | 2.1.0 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.1.4 – 2.5.3 (19) | 2.1.0 (2.6.0's) | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.1.1 | 2.1.0 (2.6.0's) | not driven: its backup check is typed, its recovery starts otherwise | | | | |
-| 2.0.10, 2.1.0 | 2.0.2, 2.0.3 | stay in the bootloader, black screen (*Version matrix*) | | | | |
+| 2.1.1 | 2.1.0 (2.6.0's) | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.0.10, 2.1.0 | 2.0.2, 2.0.3 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.0.5 – 2.0.9, 2.8.1 | 2.0.0, 2.1.6: not published (404) | not runnable | | | | |
 
 205 of the 205 runs on the 41 runnable releases pass (3932 s of wall time
-for the first pass of all 250, then the re-runs below). Before passing,
+for the first pass of all 250, then the re-runs below); with 2.0.10, 2.1.0
+and 2.1.1 since (below), 44 releases and 220 runs. Before passing,
 some needed the scenarios or the font, not the emulation:
 
 - **2.1.4, 2.1.5** (never run before): the backup is "Recovery seed", four
   words a page over three pages with Hold To Confirm on the third, and the
   passphrase question reads "Where to enter your passphrase?"; both now
-  followed. 2.1.1 shows the words straight after BACK UP (followed too)
-  but checks the backup by typing a word, which the scenario does not do.
+  followed. 2.1.1 shows the words straight after BACK UP (followed too).
+- **2.0.10, 2.1.0, 2.1.1** (2026-12-08; 2.0.10 and 2.1.0 first ran once
+  the stand-in left SysTick running, *Version matrix*): the word count
+  comes up at once under "Device recovery" and the keyboard straight after
+  it ("Type the 1st word:", no "Enter recovery seed"); the backup check is
+  two words typed on that keyboard ("Type the Nth word:"), each completed
+  into a green box and taken by a second tap; on 2.0.10 the passphrase
+  setting's screen stays up a while after `Success`. All followed: 15 of 15
+  pass, and a re-run of 2.1.1, 2.1.8, 2.3.6, 2.6.4, 2.8.10, 2.9.4 and 2.11.1
+  (35 of 35) and of onboarding and passphrase on 2.1.4, 2.5.3 and 2.13.1
+  checked the older releases did not move.
 - **2.3.0, 2.3.1, 2.6.0**: digits and bold-face titles ("Type word N of
   12", whose `Ty` touch) the font lacked; learned.
 - **2.9.4's sign-btc** stopped on "INTERNAL ERROR / UF @ 0x081A9C2C": a
