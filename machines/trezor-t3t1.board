@@ -29,9 +29,9 @@
   # AF12 (GPIOD AFR = c0cc00cc/cc00c000, GPIOE AFRH = 00000ccc).
   #
   # The firmware sends COLMOD = 05h, 16 bpp on the MCU interface (ST7789VW
-  # §9.1.32, D2-D0; decoded since rsemu 0.0.27, #147). Colours show
-  # inverted: the model applies INVON, and has no property for IPS glass,
-  # which is normally black [?] (rsemu#151).
+  # §9.1.32, D2-D0; decoded since rsemu 0.0.27, #147). It also sends INVON,
+  # which on IPS glass (normally black [?]) shows frame memory's true
+  # colours: `glass` says so (rsemu 0.0.28, #151).
   object lcd "sitronix.st77xx" {
     variant   = "st7789v"
     interface = "i8080-8"
@@ -39,6 +39,7 @@
     width     = 240
     height    = 240
     te        = true
+    glass     = "normally-black"
     # The panel's own oscillator, 10 MHz nominal (ST7789VW §9.2.18 note 1),
     # as an exact ratio of the 16 MHz HSE the machine language can name.
     clock     = hse * 5 / 8

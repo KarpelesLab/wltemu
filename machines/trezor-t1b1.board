@@ -21,8 +21,6 @@
   #     VBUS there (inferred; no schematic checked). rsemu's OTG FS (`dwc2`,
   #     variant f4) has no VBUS and takes the session as always valid, which
   #     is a cable always plugged in.
-  #   * OTG FS's DCTL reset value: STOP-GAP in src/wallet/trezor/t1.rs
-  #     (rsemu#157).
 
   # -- OLED: SSD1306-class 128x64 on SPI1 (SCK PA5, MOSI PA7, AF5), software
   # CS on PA4, D/C on PB0, RESET on PB1. SPI1 is a master, mode 0, PCLK2/8

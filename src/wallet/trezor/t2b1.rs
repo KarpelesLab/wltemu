@@ -185,7 +185,6 @@ fn build(
         usb: Some("usbhs"),
         seed,
         optiga: Some("i2c2"),
-        invert: false,
         buttons: true,
     })?;
     Ok(SafeF4 { model, board, how })

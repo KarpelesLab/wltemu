@@ -38,13 +38,13 @@
 //! option bytes, the watermarks and write protection, and whatever else the
 //! boardloader leaves in the TrustZone controllers.
 //!
-//! # How far it gets (rsemu 0.0.27)
+//! # How far it gets (rsemu 0.0.28)
 //!
 //! Both reach their lock screens on their stock bootloaders, with USB
-//! enumerated (docs/wallets/trezor.md has the account). Stop-gaps until the
-//! next rsemu release: the OPTIGA's HMAC authorization ([`super::tap`],
-//! rsemu#155), the CRS placed by the board files (rsemu#156) and the Safe
-//! 5's colours complemented back (IPS glass, rsemu#151).
+//! enumerated (docs/wallets/trezor.md has the account). No stop-gaps remain:
+//! rsemu 0.0.28 fixed the OPTIGA's HMAC authorization (rsemu#155), the CRS
+//! (rsemu#156) and the IPS glass's polarity (rsemu#151, `glass` in the
+//! Safe 5's board file).
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -181,8 +181,6 @@ struct Variant {
     touch: Option<&'static str>,
     /// The I2C bus the OPTIGA sits on.
     optiga: &'static str,
-    /// An IPS TFT whose colours rsemu 0.0.27 complements (rsemu#151).
-    ips: bool,
     /// What our boardloader stand-in leaves.
     handoff: fn() -> Vec<direct::Step>,
 }
@@ -192,7 +190,6 @@ const T3B1: Variant = Variant {
     fragment: include_str!("../../../machines/trezor-t3b1.board"),
     touch: None,
     optiga: "i2c1",
-    ips: false,
     handoff: t3b1_handoff,
 };
 
@@ -201,7 +198,6 @@ const T3T1: Variant = Variant {
     fragment: include_str!("../../../machines/trezor-t3t1.board"),
     touch: Some("touch"),
     optiga: "i2c3",
-    ips: true,
     handoff: || HANDOFF.to_vec(),
 };
 
@@ -302,7 +298,6 @@ fn build(
         usb: Some("usb"),
         seed,
         optiga: Some(v.optiga),
-        invert: v.ips,
         buttons: v.touch.is_none(),
     })?;
     Ok(SafeU5 { model, board, how })

@@ -51,14 +51,8 @@ pub(crate) struct Spec<'a> {
     /// TRNG's stream and the UID derive from it); `None` keeps the default.
     pub seed: Option<u64>,
     /// The I²C bus the fragment's OPTIGA (`object optiga`) sits on: the part
-    /// is reached through [`super::tap`] (its trace, `WLTEMU_OPTIGA=1`, and
-    /// the rsemu#155 stop-gap).
+    /// is reached through [`super::tap`] (its trace, `WLTEMU_OPTIGA=1`).
     pub optiga: Option<&'a str>,
-    /// STOP-GAP (rsemu#151, fixed upstream after 0.0.27): the panel is IPS
-    /// glass, normally black, so the `INVON` the firmware sends shows true
-    /// colours on the device; rsemu 0.0.27's ST7789 has no property for the
-    /// glass and complements them. `true` complements the capture back.
-    pub invert: bool,
     /// Whether the fragment has a `keypad.matrix` on the default port.
     pub buttons: bool,
 }
@@ -75,8 +69,6 @@ pub(crate) struct Board {
     touch: Option<Arc<Panel>>,
     keys: Option<Arc<Keys>>,
     usb: Option<UsbHost>,
-    /// STOP-GAP (rsemu#151): complement every captured pixel.
-    invert: bool,
 }
 
 impl core::fmt::Debug for Board {
@@ -206,7 +198,6 @@ impl Board {
             touch,
             keys,
             usb,
-            invert: spec.invert,
         };
         b.refresh();
         Ok(b)
@@ -218,13 +209,6 @@ impl Board {
         if now != self.seen {
             self.seen = now;
             self.panel.capture(&mut self.surface);
-            if self.invert {
-                for px in self.surface.pixels_mut().as_chunks_mut::<4>().0 {
-                    px[0] = !px[0];
-                    px[1] = !px[1];
-                    px[2] = !px[2];
-                }
-            }
             self.generation += 1;
         }
     }
