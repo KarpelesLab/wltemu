@@ -64,16 +64,24 @@ else the bootloader leaves behind (open question).
 
 ## Status
 
-v2.4.0 (and v2.3.5) run: the board init prints its clocks on USART2
+v2.4.0 on rsemu 0.0.28: the board init prints its clocks on USART2
 (480/480/240/120/120 MHz: so UART4's kernel clock for the SE is 120 MHz),
-MicroPython starts `main.py`, and the first read of the SPI NOR (settings)
-times out: an STM32H7 SPI + DMA transfer stops one frame short
-(**[rsemu#169](https://github.com/KarpelesLab/rsemu/issues/169)**). The
-firmware then soft-resets in a loop. Nothing is drawn yet. About x0.01 of
-real time on the interpreter.
+MicroPython starts `main.py`, the SPI NOR reads now complete
+([rsemu#169](https://github.com/KarpelesLab/rsemu/issues/169), fixed), the
+firmware probes the keypad controller (`keypad: using rev A keypad
+controller address`) and prints its banner. At about 2.1 s of virtual time
+it takes a UsageFault (CFSR `0x00010000`, UNDEFINSTR) on its first
+double-precision instruction, `vadd.f64` at `0x0802a2e2` (from the image's
+code): the STM32H753's Cortex-M7 has the FPv5 **double-precision** FPU,
+and rsemu models the single-precision one only
+(**[rsemu#187](https://github.com/KarpelesLab/rsemu/issues/187)**). The
+firmware's fault handler dumps its registers and stack on USART2 and
+stops. Nothing is drawn yet. About x0.004 of real time on the interpreter.
 
 Verified by `tests/passport.rs` (synthetic image in CI; a release with
-`WLTEMU_PASSPORT_BIN`, which prints the UART log).
+`WLTEMU_PASSPORT_BIN`, which prints the UART log) and
+`tests/save_state.rs` (save states, section `passport-founders/1`, fork
+identically on the synthetic image and on v2.4.0 during boot).
 
 ## Open questions
 

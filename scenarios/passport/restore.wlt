@@ -1,9 +1,10 @@
 # Foundation Passport Founder's Edition: restore the BIP-39 test mnemonic
 # from its words on the keypad, and check the fingerprint it shows.
 #
-# DRAFT, NOT RUN YET: v2.4.0 runs main.py on the board and stops reading its
-# SPI NOR (rsemu#169), before it draws. The flow is Foundation's documented
-# setup (docs.foundation.xyz: "Restore with seed words"); the screen texts
+# DRAFT, NOT RUN YET: v2.4.0 runs main.py on the board and faults on its
+# first double-precision instruction (rsemu#187: the H753's FPv5-DP FPU),
+# before it draws. The flow is Foundation's documented setup
+# (docs.foundation.xyz: "Restore with seed words"); the screen texts
 # and presses are to be recorded when the firmware draws, and the font
 # learned (`wltemu glyphs learn`). Key names are the catalog's
 # (passport-founders): digits, up/down/left/right, select (the check key),
