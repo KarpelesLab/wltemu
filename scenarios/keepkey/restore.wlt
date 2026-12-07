@@ -17,7 +17,8 @@ mark    screen
 trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS show_display=true
 wait    screen changed within 30s
 # Until the address is drawn: 5.11.0 fades the home screen out and
-# leaves the panel dark for about a second first, longer than a settle.
+# leaves the panel dark for about a second first, longer than a settle
+# (four 16 KiB flash sector erases: docs/wallets/keepkey.md).
 repeat  300
   break if screen ~ "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"
   break if screen ~ "dhfNsVncGkXed"

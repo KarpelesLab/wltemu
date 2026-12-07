@@ -205,7 +205,8 @@ bootloader). That run (3756 s of wall time on a shared host) passed 218:
 drawn too early. Asked for an address with `show_display`, 5.11.0 fades
 the home screen out and leaves the panel dark for about a second before
 it draws the address; that gap outlasted the scenarios' 800 ms `settle`,
-which then settled on the dark panel (it fit inside it on rsemu 0.0.27).
+which then settled on the dark panel (it fit inside it on rsemu 0.0.27;
+why it grew: *Investigated*, the dark second).
 Both now wait for the address itself (its text, or for the P2PKH one of
 5.6.1/5.7.0 the part the font reads) before settling, and a second run of
 those two scenarios on every release passed 88 of 88 (694 s). Onboarding
@@ -226,7 +227,7 @@ What is left: the releases before 5.6.
   emulated part refuses; which bootloader 1.0.x a KeepKey shipped with,
   and where KeepKey published it.
 
-## Investigated: the first screen and the backup pages
+## Investigated: the first screen, the backup pages, the dark second
 
 Both looked like display or core bugs; neither is. Found by watching the
 firmware's canvas (a 256 x 64 byte-per-pixel buffer at `0x2000EF80` in
@@ -251,3 +252,25 @@ the published image. rsemu's SSD1322 shows what the firmware sends.
   supply current, by our reading (the firmware says nothing of its
   purpose). Firmware behaviour; a device shows it too. 6.1-6.4 show all
   twelve words on one page across the panel, with no complement.
+- **The dark second before an address** (5.11.0, `GetAddress
+  show_display`; 2026-12-08, rsemu 0.0.28): the panel stays dark about
+  1.0 s, against a few milliseconds on rsemu 0.0.27. PC sampled every 5 ms
+  (`diag`) sits the whole second in one loop inside the SVC handler
+  (IPSR 11): `0x0809933a`, which polls `FLASH_SR.BSY` (`0x40023C0C`, bit
+  16), called from the firmware's sector erase (`0x0809942c`: `CR.SER`,
+  `SNB`, `PSIZE` x32, `STRT`; RM0033 §2.3.6), all from the image's code.
+  The caller is the storage commit (`0x0806ccea`), which erases the
+  storage sector it leaves and the one it moves to (sectors 1-3, 16 KiB
+  each, by the image's sector table at `0x080b5b50`). With the erase time
+  forced to 10 ms and then 100 ms (an `erase-time` edit of the board, not
+  kept) the dark gap became about 4 x that: four 16 KiB erases per
+  address shown (two commits, if each erases two). rsemu 0.0.27
+  erased a sector in 64 ticks; 0.0.28 (rsemu `ca5cdf07`, `dev-stm32-flash`)
+  times an F2/F4 erase at the datasheet's typical `tERASE16KB`, 250 ms at
+  x32 (DS6329's table, which the F4 datasheets share). So 4 x 250 ms is
+  what a real KeepKey's flash takes for the same erases (typical; the
+  datasheet's maximum is longer): an accuracy fix in rsemu, not a bug,
+  and nothing to file. The scenarios wait for the address (*Release
+  matrix*). Why 5.11.0 commits its storage twice to show an address was
+  not looked into; the other releases' gaps fit inside the scenarios' 800
+  ms settle (not measured one by one).
