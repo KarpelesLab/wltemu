@@ -119,10 +119,22 @@ rsemu 0.0.25, as of 2026-12-05:
   version and build date. v3.0.6 is the one Mk3 build that senses its keypad
   with the TSC (coldcard-emu `OPEN-ITEMS.md`), which rsemu does not model,
   so **use v4.1.9 or v4.2.0** as the Mk3 reference image.
-- **From the factory to a wallet, on stock 4.2.0** (2026-12-06; rsemu
-  0.0.27 plus local fixes for rsemu#160 and #165, see below). The four
-  scenarios in `scenarios/coldcard-mk3/` run end to end; their README has
-  what each proves and how it is checked:
+- **From the factory to a wallet, on stock 4.2.0 and 4.1.9, on released
+  rsemu 0.0.28** (2026-12-07; first run 2026-12-06 on 0.0.27 with local
+  fixes for rsemu#160 and #165, both in 0.0.28 now). The eight scenarios in
+  `scenarios/coldcard-mk3/` run end to end; their README has what each
+  proves and how it is checked. `wltemu matrix` over both releases
+  (`--no-prefix-state`, 8 jobs, 2026-12-07):
+
+  | release | onboarding | restore | passphrase | sign-psbt | usb | usb-backup | usb-multisig | restore-backup |
+  |---|---|---|---|---|---|---|---|---|
+  | 4.2.0 | pass | pass | pass | pass | pass | pass | pass | pass |
+  | 4.1.9 | pass | pass | pass | pass | pass | pass | pass | pass |
+  | 3.0.6 | stops at "Verifying" (the factory flow's first `wait` for "All on?" times out; keypad on the TSC, below) | — | — | — | — | — | — | — |
+
+  (passphrase.wlt first failed on both for a glyph: the fingerprint is
+  shown in brackets, `[B4E3F5ED]`, and the font had no `[`/`]`; learned,
+  both pass.) The steps:
   1. **Factory mode.** With the bag number blank and RDP below 2 (coldcard-emu
      `FIRMWARE-STARTUP.md` §2) the firmware starts its self-test, about 10 s
      after reset. It passes as on the bench: All on / All off (the first OK on
@@ -152,14 +164,14 @@ rsemu 0.0.25, as of 2026-12-05:
      73C5DA0A under View Identity. The passphrase editor takes "TREZOR".
      **Ready To Sign** finds the PSBT on the card, shows amount, destination,
      fee and change, and writes `<name>-signed.psbt` and `<name>-final.txn`.
-- **What it took, in rsemu** (filed; the STOP-GAP is in wltemu):
+- **What it took, in rsemu** (all three fixed in 0.0.28; wltemu's
+  STOP-GAP for #162 is gone):
   - **rsemu#160**, `stm32.sdio`: a polled card-to-host transfer latches
     `DBCKEND`/`DATAEND` inside the write that starts it, before the guest has
     read the FIFO. The L4 HAL's SCR read (`ACMD51`) then leaves its loop with
     nothing read, sees no 4-bit support, and the card never mounts: the
-    self-test sits at "MicroSD Card: Testing". Fixed locally by latching the
-    two flags when the FIFO empties (a probe, not the fix the issue asks
-    for: pacing by `SDMMC_CK`).
+    self-test sits at "MicroSD Card: Testing". Fixed in 0.0.28 by pacing the
+    transfer by `SDIO_CK`.
   - **rsemu#165**, `st.firewall`: once the unit has left the factory
     (bagged, and also shipped without a bag: `SYSCFG_CFGR1.FWDIS` reads 0 on
     both paths, where coldcard-emu `PERIPHERALS.md` §4 says only a bag
@@ -173,16 +185,16 @@ rsemu 0.0.25, as of 2026-12-05:
   - **rsemu#162**, `st.exti` (`l4`): a reset clears EXTI's memory of each
     line's level while SYSCFG keeps it, so after wltemu's replug the first
     press on each keypad column raised no interrupt (the release did, and
-    scanned nothing). **STOP-GAP** in `Coldcard::power_cycle`
-    (`resync_exti`): `SYSCFG_EXTICRx` pointed away and back before the first
-    instruction, so SYSCFG drives every line again while no edge is armed.
+    scanned nothing). Fixed in 0.0.28 (a reset keeps the level each wired
+    line is at); the STOP-GAP wltemu had (`resync_exti`, `SYSCFG_EXTICRx`
+    pointed away and back after every reset) is removed.
 - **Seen, not explained**: some screens take one OK and ignore it when it
   comes before they are ready (the bag-number story, Choose PIN, the
   anti-phishing words, which appear a moment after their title). The
   scenarios press again after 2.5 s, as a person would. Whether a real unit
   drops the same presses is not established.
-- **v4.1.9** has not been run past the factory flow on these fixes; v3.0.6
-  needs the TSC (above).
+- **v4.1.9** behaves as 4.2.0 throughout (the matrix above); v3.0.6 needs
+  the TSC (above).
 - Entropy meters (rsemu#73): the first boot reads ~1 MB from the STM32 RNG
   (256,192 draws by the end of the verify); SE1 delivers 64 B (two random
   Nonces on the second boot).
@@ -193,8 +205,9 @@ rsemu 0.0.25, as of 2026-12-05:
   CI. With `WLTEMU_MK3_DFU=<release.dfu>` it checks the stock first screen
   and the whole factory flow to the firmware handover.
 
-**Mk4 and Mk5** (`machines/coldcard-mk4.board`, `src/wallet/coldcard.rs`), on
-rsemu 0.0.27, as of 2026-12-06:
+**Mk4 and Mk5** (`machines/coldcard-mk4.board`, `src/wallet/coldcard.rs`);
+the history below is on rsemu 0.0.27 and master (2026-12-06), the current
+state on released 0.0.28 (2026-12-07) at the end:
 
 - One board for both. It is rsemu's `stm32l4s5` (STM32L4S5VI, rsemu#63) plus our
   wiring:
@@ -272,22 +285,63 @@ rsemu 0.0.27, as of 2026-12-06:
      not place, and the HardFault vector is then a fetch out of the open
      firewall (**rsemu#179**). The unit comes back on its PIN prompt with no
      seed, so restore, passphrase and signing stop at the same place.
-- Two more rsemu gaps on that path, both worked around in wltemu with
-  STOP-GAPs that name **rsemu#158**: the bootloader hashes 0x28 bytes of
-  option bytes at `0x1FFF7800`/`0x1FFFF800` into its world digest (RM0432's
-  memory map puts them there; the MCU file maps them only at `0x1FF00000`),
-  which the boards alias with a `map`; and the firmware reads the 16-bit
-  `FLASHSIZE_BASE` with a 32-bit load that runs past the MCU file's
-  signature block, which an edit of the MCU file in `coldcard.rs` widens.
-- **SysTick runs 8x fast in the firmware (rsemu#163).** Both the Mk4 and
-  the Q firmware run SysTick off the STM32's HCLK/8 reference (`CLKSOURCE =
-  0`, `SYST_RVR = 14999`, 1 kHz on silicon); rsemu counts the core clock for
-  it. Every firmware timeout is then an eighth of what it should be. The
-  first casualty is SE1: called from the firmware, the bootloader's driver
-  gives up on `Nonce` after eight polls about 1.4 ms apart (8 ms on
-  silicon) and the unit stops on `-/-` (`fatal_mitm`). With rsemu#163 fixed
-  locally the SE1 traffic passes (`Nonce`, `CheckMac`, `GenDig`, `MAC`,
-  `Counter`). There is no board-side workaround.
+- **On released rsemu 0.0.28 (2026-12-07) the five Mk4 scenarios pass**
+  on the stock v5.6.3 factory image (`scenarios/coldcard-mk4/`, README
+  there), `wltemu matrix --factory --versions 5.6.3`:
+
+  | release | onboarding | restore | passphrase | sign-psbt | usb (ckcc v3) |
+  |---|---|---|---|---|---|
+  | 5.6.3 (Mk4) | pass | pass | pass | pass | pass |
+
+  1. the self-test passes every step, the microSD card included (rsemu#177
+     in 0.0.28), so the jig bags the unit over USB (`bagi`, as on the Mk3)
+     and `factory.inc` no longer takes "Ship W/O Bag";
+  2. a seed is saved (the AES coprocessor, rsemu#179, in 0.0.28) once the
+     USB interrupt storm below is stopped, and v5.6 then shows its
+     first-seed story once: "Welcome! Your COLDCARD has been configured for
+     best security: - USB disabled - NFC disabled - VirtDisk disabled"
+     (hw-reference help-and-warning-screens.md), OK, the main menu;
+  3. New Seed Words (12, with 50 dice rolls), the quiz, the fingerprint the
+     words derive; the restore of "abandon ... about" (73C5DA0A); TREZOR
+     in the passphrase editor (B4E3F5ED on applying it and under View
+     Identity, which then opens with "BIP-39 passphrase is in effect.");
+     `unsigned.psbt` from the card: v5.6.3's review is titled "OK TO
+     SEND?" with "Sending" above the amount, and the signed PSBT and final
+     transaction (txid `68dffdb4...`, the Mk3's) verify offline;
+  4. **ckcc over USB on the version 3 link** (`usb.wlt`): USB is switched
+     back on in Settings -> Hardware On/Off -> USB Port -> Default On; `ncry`
+     version 3 is answered `mypb` (fingerprint `73c5da0a`, the words' master
+     xpub), and every message after it carries an HMAC tag both ways
+     (hw-reference usb-ckcc-protocol.md §2.4-§2.6: HKDF-SHA256 over the
+     session key and a transcript of `ccncry3`, the version and both public
+     keys; AES-256-CTR and HMAC keys per direction; tags over direction,
+     sequence number and ciphertext); wltemu checks the device's tags and
+     the device checks wltemu's (it drops the session on a bad one).
+     `mitm` verifies, `vers` answers `2026-09-30 / 5.6.3 / 3.3.0 /
+     260930202659 / mk4`, `blkc` BTC, the BIP-84 account xpub is the
+     words', `show` puts BIP-84's first address on the OLED, and
+     `unsigned.psbt` is reviewed and signed; the download finalizes to a
+     transaction whose input verifies.
+- **STOP-GAP for rsemu#190** (`Coldcard::drop_early_epdisd`): switching USB
+  off after the first seed closes the HID endpoints. The firmware's
+  deactivate routine (from the image's code) sets `SNAK` and `EPDIS` on the
+  armed OUT endpoint 1 and then masks it in `DAINTMSK`; rsemu's `usb.dwc2`
+  answers `EPDIS` inside the store, so `DOEPINT1.EPDISD` is pending before
+  the mask, and the firmware's OUT-endpoint handler (which acknowledges
+  XFRC, STUP, OTEPDIS, STSPHSRX and NAK, not EPDISD) is re-entered about
+  300,000 times a second: "Applying..." forever. RM0432 completes an OUT
+  endpoint disable only once Global OUT NAK is in effect, which this
+  firmware never requests. Between USB frames wltemu acknowledges an
+  `EPDISD` raised while `DCTL.GONSTS` is clear, as the firmware's own
+  write-one-to-clear would.
+- The rsemu#158 STOP-GAPs (option bytes at `0x1FFF7800`/`0x1FFFF800`, a
+  word read of `FLASHSIZE_BASE`) went with the move to 0.0.28, and so did
+  the need for a local rsemu#163 fix (SysTick at HCLK/8: before it, every
+  firmware timeout was an eighth of its length and SE1's `Nonce` timed out,
+  `fatal_mitm`).
+- Not run yet on 0.0.28: the Mk5 board through these scenarios (it ran
+  factory.inc and pin.inc on rsemu master before), the other factory
+  releases (5.4.5 to 5.6.2), and a restore over USB (`rest`).
 - `wltemu run` prints `secrets=blank|pending|no-se1-serial|ok|zero|corrupt`
   in its diagnostics. These are the bootloader's own acceptance rules
   (platform.md), read black-box from the flash array.
@@ -295,12 +349,10 @@ rsemu 0.0.27, as of 2026-12-06:
 - NFC_ED (PC4; PD6 on the Q) is the ST25DV's open-drain GPO, pulled up.
   `Wallet::nfc_tap` (scenario step `nfc tap`) is a phone on rsemu's RF
   reader door (`st25dv-rf`): field, Inventory, Read Multiple Blocks over the
-  first 256 bytes of user memory, field off, at one virtual instant. The
-  firmware enables only `RF_ACTIVITY` and `RF_WRITE` on GPO, and rsemu's
-  tag gives `RF_ACTIVITY` no width on the pin (a door command takes no
-  time), so the read alone raises no NFC_ED edge (**rsemu#176**). STOP-GAP:
-  the tap then writes block 0 back with the bytes it read, which changes
-  nothing in the tag and pulses GPO through `RF_WRITE`.
+  first 256 bytes of user memory, field off. Since rsemu 0.0.28 (#176)
+  each command takes its time on the air and `RF_ACTIVITY` holds GPO from
+  the request to the response, so the read alone pulls NFC_ED, as a
+  phone's does; the STOP-GAP that wrote block 0 back is removed.
 - Not modelled: V12EN (PC1; the SSD1306 model has no supply pin), the SD
   activity LEDs (PC6, PC7), and the genuine light (SE1's GPIO: the part
   drives its `gpio` port, but rsemu has no LED class to hang on it and
@@ -311,7 +363,9 @@ rsemu 0.0.27, as of 2026-12-06:
   factory flow on both boards to the replug and the second boot's screen
   (`secrets=ok`, `replugs=1`).
 
-**Q** (`machines/coldcard-q1.board`), on rsemu 0.0.27, as of 2026-12-06:
+**Q** (`machines/coldcard-q1.board`); history on rsemu 0.0.27 and master
+(2026-12-06), the state on 0.0.28 (2026-12-07) in "The Q's GPU" and at
+the end:
 
 - The board is the Mk4's MCU, SE1, SE2, NFC and PSRAM wiring, plus:
   - the ST7789 (`sitronix.st77xx`, 240×320 glass) on SPI1, with the same
@@ -335,11 +389,9 @@ rsemu 0.0.27, as of 2026-12-06:
   scalar of a printable legend, or `0x110000` + n for the others. Each code
   is one physical key, and the firmware does its own SHIFT/SYMBOL. POWER is
   PWR_BTN, not a matrix key, and is not wired yet.
-- **The GPU co-processor is absent.** Its firmware ships inside the Q's main
-  firmware and is installed through the STM32C011's ST ROM I²C bootloader.
-  With nothing at 0x64/0x65, stock firmware takes its documented "co-MCU
-  absent" path (gpu.md): no cursor and no busy bar, and the main MCU keeps
-  the LCD. Wiring it is evaluated below ("The Q's GPU").
+- **The GPU co-processor is on the board since 0.0.28** ("The Q's GPU"
+  below): an STM32C011 that leaves ST blank, so the main firmware finds
+  its ROM bootloader at 0x64 and nothing at 0x65.
 - **The stock v1.5.3Q factory bootloader runs the factory flow** as the
   Mk4's does: it provisions SE2 and SE1, commits the pairing secret, and
   powers itself off where the Mk4 asks for a replug (BOOT-SEQUENCE.md §3);
@@ -366,10 +418,11 @@ rsemu 0.0.27, as of 2026-12-06:
   drives it from its own scan (rsemu#99; `te = true` on a 10 MHz clock in
   the board).
 - The capture is turned to landscape and un-inverted in wltemu
-  (`q1_glass`). The panel is mounted landscape and driven with `MADCTL 60h`,
-  and the IPS glass needs `INVON`, which the model shows as an inversion.
-  rsemu master has `glass = "normally-black"` on the st77xx (rsemu#151),
-  which replaces `q1_glass` once it is released (0.0.28).
+  (`q1_glass`) until 0.0.28. The panel is mounted landscape and driven
+  with `MADCTL 60h`, and the IPS glass needs `INVON`. Since 0.0.28 the
+  board says so to the st77xx: `glass = "normally-black"` (rsemu#151) and
+  `mount = "anticlockwise"` (#99), and `q1_glass` is gone; the frames are
+  pixel-identical (same frame hash).
 - **On rsemu master (2026-12-06; #154, #163, #164 fixed there)** the Q's
   screens draw whole within a second, and the stock v1.5.3Q factory image
   goes from the replug to its factory self-test in about 10 s of virtual
@@ -391,8 +444,8 @@ rsemu 0.0.27, as of 2026-12-06:
   modelled (below) the self-test goes on: "All pixels are RED?", GREEN?,
   BLUE?, each confirmed with ENTER. The step after the colours fails,
   **"Test failed: selftest.py:60"**, and "GPU Test okay?" is drawn over it:
-  the GPU co-processor, which is absent ("The Q's GPU" below; what rsemu
-  needs for it, two machines on one board, is rsemu#184). So the unit
+  the GPU co-processor (absent then; on 0.0.28 present but taken for dead,
+  rsemu#192, "The Q's GPU" below). So the unit
   cannot bag ("Bag Me Now" says "Cannot Bag / Not tested yet"); it leaves
   the factory with "Ship W/O Bag" and a power cycle, and then runs the
   normal firmware: the terms, "NOT BAGGED", Choose PIN (the Q enters both
@@ -439,25 +492,57 @@ rsemu 0.0.27, as of 2026-12-06:
   CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock factory flow to
   the replug and checks the second boot's screen and its colours.
 
-**The Q's GPU** (STM32C011, gpu.md), evaluated 2026-12-06. rsemu 0.0.27 has
-the chip as a template (`stm32c011-chip.machine`, a board instantiates it)
-and its ST ROM I²C bootloader as a behavioural model (`st.sysboot`, AN4221
-at 0x64 on I2C1's *named* bus, rsemu#103). Wiring it onto the Q needs two
-things the parts do not offer yet, so it is not done:
+**The Q's GPU** (STM32C011F4, gpu.md), on rsemu 0.0.28, 2026-12-07.
 
-1. **The bus.** The main MCU reaches 0x64/0x65 by bit-banging PB6/PB7 (the
-   same open-drain pair as the ST25DV), which in rsemu is the *wired* I²C
-   link (`bus::i2c::wires`). The C011's I2C1 and `st.sysboot` answer on a
-   *transactional* named bus. A wired-to-named bridge (a target that sits on
-   the two nets and replays each transaction onto the named bus) would join
-   them; nothing in rsemu does that yet.
-2. **The LCD.** The GPU draws the cursor and the busy bar on the same ST7789
-   while the main MCU lets go of SPI1 (G_CTRL PE5 / G_BUSY PE2 arbitration,
-   gpu.md). Two masters on one set of SPI wires, with the idle one tri-stated,
-   is not something rsemu's SPI wiring models.
-
-Until both exist the absent-GPU path is the honest model: stock firmware
-treats it as a supported state, with no cursor and no busy bar.
+- **Wired** (rsemu#184: two chips, one machine). The Q board instantiates
+  rsemu's `stm32c011` template as `gpu`, its flash blank (`gpu-firmware`
+  slot, empty), so it boots ST's ROM bootloader (`st.sysboot`, AN4221, at
+  0x64). An `i2c.bridge` joins the main MCU's bit-banged PB6/PB7 (shared
+  with the ST25DV) to the C011's I2C1 bus. The panel's SCK, MOSI, CS and
+  D/C are each one net with both chips' pads; the L4S5's SPI1 reaches PA5
+  and PA7 through the GPIO alternate function, so the firmware's
+  `give_spi()` (pins to inputs) really lets go. G_CTRL (PE5) and G_BUSY
+  (PE2) and LCD_TEAR are wired. The C011's own pins are not in the
+  clean-room material; they are read **from the GPU image's code** (the
+  3,536-byte image the Q firmware carries, zlib-compressed, disassembled):
+  PA0 G_CTRL in, PA1 SPI1_SCK and PA2 SPI1_MOSI (AF0, a half-duplex
+  transmitter), PA3 D/C, PA4 CS, PA5 TEAR in, PA14 G_BUSY out (BRR at
+  start), PB6/PB7 I2C1 AF6 open-drain with own address 0x65 (`OAR1` 0xCA);
+  it sets VTOR to its flash, runs a polled main loop (I2C, then a frame
+  when G_CTRL is low and TEAR high), and makes PA1-PA4 outputs only while
+  it draws.
+- **STOP-GAP (rsemu#186)**: rsemu ships the C011 only as a whole catalog
+  machine; its chip template is derived from that text in `coldcard.rs`.
+  G_RESET (PE6, the C011's NRST) is not wired: the template has no reset
+  input (#186 too).
+- **What the stock 1.5.3Q factory image does with it** (bus traffic from
+  `WLTEMU_GPU_I2C=1`, a go-between that prints every address, byte and
+  acknowledge): at boot it writes 0x65 (NACK), then probes 0x64 with Get:
+  write `00 FF`, read the ACK (`79`), read 20 bytes, read one more and
+  expect the final ACK. rsemu's Get answer is N = 0x11, the version, 17
+  codes and the ACK, all inside those 20 bytes, so the last read is `FF`
+  and the firmware calls the GPU "FAIL" (**rsemu#192**). The self-test's
+  GPU step then fails, "Test failed: selftest.py:60" (as with no GPU), and
+  Advanced/Tools -> I Am Developer. -> Reflash GPU says "Current GPU
+  version is: FAIL / We have version: 1.3.3 / Continue?" and then "GPU
+  Flash Failed!".
+- **With a Get answer of N = 0x12** (a go-between inserting one code, tried
+  and not kept), the firmware takes the C011 for "BL" and **programs it by
+  itself at boot**: Erase (`44`/`45`), Write Memory No-Stretch (`32`) in
+  256-byte blocks, BUSY polls, then Go (`21`) to `0x08000000`. The C011
+  then runs the GPU firmware (`gpu=app` in the diagnostics), acknowledges
+  0x65 and takes the firmware's commands (`c`, `a`, ...). But every byte
+  it sends back reads `FF`: rsemu's wired target engine takes the byte
+  before honouring the C011's clock stretch, so its `st.i2c-v2` slave
+  underruns (`OVR`) while the firmware is still loading `TXDR`
+  (**rsemu#193**). `get_version` never sees "1.3.3", and the self-test
+  dies on "Yikes!! ... selftest.py:60 test-gpu, gpu.py:222 get-version,
+  ValueError". With #192 and #193 fixed the GPU should come up as on the
+  bench; until then the C011 stays blank, the firmware's writes to 0x65
+  go unacknowledged, and it runs its documented "co-MCU absent" path (no
+  cursor, no busy bar).
+- Diagnostics: `gpu=blank|rom|app gpu-pc=...`; `WLTEMU_GPU_PEEK=<hex>,...`
+  reads words of the C011's address space.
 
 ## Host I/O: microSD, USB, ckcc
 
@@ -514,9 +599,9 @@ host:
   `a_stock_mk3_speaks_ckcc_over_an_encrypted_link` (`WLTEMU_MK3_DFU`). A
   short `ncry` is answered `err_buffer too small`.
 - **The whole desktop-wallet set, on the "abandon ... about" wallet**
-  (`scenarios/coldcard-mk3/usb.wlt`; rsemu 0.0.27 plus the local #160 and
-  #165 probe fixes the other Mk3 scenarios need, 161 s of virtual time,
-  about 3 min of host time, 2026-12-06). Each result is checked by wltemu's own
+  (`scenarios/coldcard-mk3/usb.wlt`; first run on rsemu 0.0.27 plus local
+  #160 and #165 fixes, 161 s of virtual time, about 3 min of host time,
+  2026-12-06; passes on released 0.0.28 with 4.2.0 and 4.1.9, 2026-12-07). Each result is checked by wltemu's own
   Bitcoin code, not the device's:
   1. `mypb` gives fingerprint `73c5da0a` and the master xpub the words
      derive; `mitm` returns 65 bytes (recovery header, r, s) that verify
@@ -572,8 +657,8 @@ host:
   fingerprint+path entries in script order) shows the address on the OLED
   and returns `bc1qm43n7nne...r6twa`, the address wltemu derives from the
   three xpubs (`drive::btc::multisig`).
-- **A multisig PSBT signed over USB** (same scenario, step 6; rsemu probe
-  build, 2026-12-06): `multisig.psbt` (880 bytes, made offline by
+- **A multisig PSBT signed over USB** (same scenario, step 6; 2026-12-06,
+  and on released 0.0.28 with 4.2.0 and 4.1.9, 2026-12-07): `multisig.psbt` (880 bytes, made offline by
   `drive::btc::psbt::multisig_unsigned`: 100,000 sat at the wallet's 0/0,
   60,000 sat to the BIP-173 example address, 39,000 sat of change to its
   1/0, each input and change output with its witness script and the three
@@ -595,8 +680,8 @@ host:
   Mk4/Q when they can save a seed (rsemu#179). What the Mk3 can do is
   restore the same archive from microSD, and that runs:
 - **The USB backup restored on a blank unit**
-  (`scenarios/coldcard-mk3/restore-backup.wlt`, rsemu probe build,
-  2026-12-06): the blank unit (factory, PIN) is kept as a snapshot; the
+  (`scenarios/coldcard-mk3/restore-backup.wlt`, 2026-12-06; on released
+  0.0.28 with 4.2.0 and 4.1.9, 2026-12-07): the blank unit (factory, PIN) is kept as a snapshot; the
   wallet is restored and backed up over USB exactly as in usb-backup.wlt;
   the snapshot is put back (`mypb` reports fingerprint 00000000); the
   archive goes on a card; Import Existing -> Restore Backup shows "Select
@@ -606,9 +691,8 @@ host:
   ("Word 1".."Word 12" at the top right) by `nest-pick`. Then
   "Decrypting...", "Saving...", "Success! Everything has been
   successfully restored". OK restarts the unit (a reset the firmware asks
-  for, which loses the keypad's line levels as a power cycle does,
-  rsemu#162; the STOP-GAP now runs after those too, or the first PIN digits
-  are lost); logged in with 12-3456, the main menu. Over USB `mypb` gives
+  for; the keypad's line levels survive it since rsemu 0.0.28, #162);
+  logged in with 12-3456, the main menu. Over USB `mypb` gives
   **73C5DA0A**, and `xpub m/84'/0'/0'` is the words' account key
   (`btc xpub`). PASSED, 264 s of virtual time, 303 s of host time.
 - `nest-pick WORD region X Y W H` (docs/automation.md) picks any word in
@@ -674,6 +758,15 @@ receiver samples them, #110), the L4 system memory and option bytes (#97),
 SPI DMA requests (#114), PSRAM `02h` in QPI mode (#95), the ST7789's TE
 output (#99, first part), and the ST25DVxxKC series.
 
+Done in 0.0.28 (every Coldcard stop-gap for them removed from wltemu):
+OCTOSPI's indirect write (#154), the L4S5's option bytes and
+`FLASHSIZE_BASE` (#158), `stm32.sdio`'s polled receive (#160), EXTI levels
+across a reset (#162), SysTick at HCLK/8 (#163), SPI DMA through DMAMUX
+(#164), the firewall's snoop (#165), the L4/L4+ OTP area (#170), the
+ST25DV's RF_ACTIVITY on GPO (#176), `stm32.sdmmc`'s polled receive (#177),
+the L4+ AES (#179), the ST7789's glass and mount (#151, #99), and two
+chips on one board with the I2C bridge and shared SPI (#184).
+
 Open:
 
 - Speed: since 0.0.26 the wired SPI clocks a frame per scheduler event
@@ -682,42 +775,23 @@ Open:
   host time, against about x0.05 before). The v7-M JIT that 0.0.26 offers
   on the L4 boards (`param engine`) reaches the same state but runs at half
   the interpreter's speed on aarch64 hosts (#128), so the boards keep the
-  interpreter.
-- OCTOSPI: an `AR` write in indirect-write mode with a data phase opens a
-  transaction; RM0432 §19.4.8 starts that one on `DR`. Stops every Mk4/Mk5/Q
-  boot at the PSRAM (#154).
-- STM32L4S5: the option bytes at `0x1FFF7800`/`0x1FFFF800` (RM0432's memory
-  map) and a word read of `FLASHSIZE_BASE` bus-fault (#158; worked around
-  in the boards).
-- SysTick: `CLKSOURCE = 0` counts the core clock, not the STM32's HCLK/8
-  reference, so Mk4/Q firmware time runs 8x fast (#163). (#161, filed first
-  as an ATECC timing issue, was this; closed.)
-- DMA through `st.dmamux` (every L4+ request): one FIFO fill per scheduler
-  turn, so SPI1 TX DMA runs at ~4.5 KB per virtual second (#164).
+  interpreter. The Q with its GPU runs about 1.5x slower than without
+  (the C011 polls its I2C and GPIO).
+- **#186**: the STM32C011 chip template (`stm32c011-chip.machine`) is not
+  reachable from another crate (STOP-GAP: derived from the catalog machine
+  in `coldcard.rs`), and it has no NRST input for the Q's G_RESET.
+- **#190**: `usb.dwc2` completes an OUT endpoint disable inside the
+  `DOEPCTL` store (STOP-GAP: `drop_early_epdisd`).
+- **#192**: `st.sysboot`'s Get lists 17 commands where the Q firmware reads
+  N = 0x12 worth before the ACK, so it takes the C011's bootloader for
+  dead ("FAIL") and never programs it.
+- **#193**: `bus::i2c::wires` asks a target transmitter for its byte before
+  honouring its clock stretch, so every byte the GPU firmware sends reads
+  `FF`.
 - ST25DV: check the -64K variant's memory size.
-- ST7789: describe the glass. Done on rsemu master (`glass =
-  "normally-black"`, #151); `q1_glass` until 0.0.28.
-- STM32C011: `st.sysboot` (#103) is in 0.0.25+; the Q's GPU still needs a
-  wired-to-named I²C bridge and a shared LCD bus ("The Q's GPU" above).
 - USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
   I/O above); not filed until the cause is traced to the model or the
   firmware.
-- `stm32.sdio`: a polled receive latches `DBCKEND`/`DATAEND` before the FIFO
-  is read (#160; local probe fix).
-- `st.exti` (`l4`/`f4`): line levels lost across a reset (#162; STOP-GAP in
-  wltemu).
-- `st.firewall`: fetches outside flash and SRAM1 judged as leaving the
-  protected code (#165; local probe fix).
-- `st.flash` (`l4`/`l4plus`): the OTP area is a ROM, so the bootloader's
-  firmware-version high-water (callgate 21) is never recorded (#170).
-- `st.st25dv`: `RF_ACTIVITY` never reaches GPO (#176; STOP-GAP in
-  `nfc_tap`).
-- `stm32.sdmmc` (L4+): a polled receive latches `DATAEND` before the FIFO is
-  read; the Mk4's SCR reads as zeros and its microSD self-test fails (#177).
-- `stm32l4s5`: the AES coprocessor is not placed; the Mk4 bootloader uses it
-  to save a seed (#179).
-- #154, #158, #160, #162, #163, #164, #165 are fixed on rsemu master, not
-  released (0.0.27 is the latest).
 
 ## CatCard
 
