@@ -245,6 +245,12 @@ pub enum Command {
     Multitap(String, Vec<(String, u16, u16)>, u64),
     /// `prefix NAME TEXT N`: NAME is the first N characters of TEXT.
     Prefix(String, String, usize),
+    /// `qrparts NAME bbqr|ur SIZE TEXT`: NAME is the space-separated codes
+    /// a phone wallet would animate to show TEXT ([`super::qr::sequence`]:
+    /// BBQr parts of at most SIZE characters, or UR parts of fragments of
+    /// at most SIZE bytes; a PSBT goes as binary), and `NAME_COUNT` how
+    /// many; `nth` picks one for `camera qr`.
+    QrParts(String, String, usize, String),
     /// `char NAME TEXT N`: NAME is TEXT's Nth character (from 1; empty past
     /// its end). N is expanded when the step runs, so a loop's `$N` works.
     Char(String, String, String),
@@ -480,12 +486,17 @@ pub enum Cond {
 /// [`Wallet::camera`]: crate::wallet::Wallet::camera
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CameraOp {
-    /// `camera qr <text...>`: a QR code of the text (byte mode, level M),
+    /// `camera qr <text...>`: a QR code of the text (level M, alphanumeric
+    /// mode when the text allows it, byte mode otherwise),
     /// black on white, centred in a 640 × 480 picture ([`super::qr`]).
     Qr(String),
     /// `camera <file.png>`: a picture from a file ([`Host::load`]; a PNG
     /// [`super::png::decode`] reads).
     Picture(String),
+    /// `camera noise [SEED]`: a 64 × 48 picture of random colours (a
+    /// SplitMix64 stream from SEED, default 0), the same every run: a scene
+    /// for a wallet that draws entropy from its camera.
+    Noise(u64),
     /// `camera none`: nothing in front of the lens.
     None,
 }
@@ -878,6 +889,19 @@ fn command(w: &[String]) -> Result<Command, String> {
             ),
             _ => return Err("prefix NAME TEXT N".into()),
         },
+        "qrparts" => match w {
+            [_, n, f, k, t @ ..]
+                if valid_name(n) && (f == "bbqr" || f == "ur") && !t.is_empty() =>
+            {
+                Command::QrParts(
+                    n.clone(),
+                    f.clone(),
+                    k.parse().map_err(|_| "qrparts NAME bbqr|ur SIZE TEXT")?,
+                    t.join(" "),
+                )
+            }
+            _ => return Err("qrparts NAME bbqr|ur SIZE TEXT".into()),
+        },
         "char" => match w {
             [_, n, t, k] if valid_name(n) => Command::Char(n.clone(), t.clone(), k.clone()),
             _ => return Err("char NAME TEXT N".into()),
@@ -1017,8 +1041,17 @@ fn command(w: &[String]) -> Result<Command, String> {
         "camera" => Command::Camera(match w {
             [_, q, text @ ..] if q == "qr" && !text.is_empty() => CameraOp::Qr(text.join(" ")),
             [_, n] if n == "none" => CameraOp::None,
+            [_, n] if n == "noise" => CameraOp::Noise(0),
+            [_, n, seed] if n == "noise" => {
+                CameraOp::Noise(seed.parse().map_err(|_| "camera noise [SEED]")?)
+            }
             [_, f] if f != "qr" => CameraOp::Picture(f.clone()),
-            _ => return Err("camera qr <text> | camera <file.png> | camera none".into()),
+            _ => {
+                return Err(
+                    "camera qr <text> | camera <file.png> | camera noise [SEED] | camera none"
+                        .into(),
+                );
+            }
         }),
         "bridge" => Command::Bridge(one("spec (udp:21324)")?),
         "env" => match w {
@@ -1925,9 +1958,10 @@ fn check_cond(d: &Driver, st: &State, host: &mut dyn Host, c: &Cond) -> Result<b
 }
 
 /// `capture NAME qr [parts]`: the screen's QR code, or every part of an
-/// animated one, read as the wallet runs (every 20 ms of virtual time,
-/// within `within`), as text.
-fn read_qr(d: &mut Driver, parts: bool, within: u64) -> Result<String, DriveError> {
+/// animated one (pMofN, BBQr or UR: [`super::qr::Parts`]), read as the
+/// wallet runs (every 20 ms of virtual time, within `within`), as text (a
+/// binary PSBT in Base64), and a log line naming the format.
+fn read_qr(d: &mut Driver, parts: bool, within: u64) -> Result<(String, String), DriveError> {
     const POLL: u64 = 20_000_000;
     let mut all = super::qr::Parts::default();
     let mut seen = u64::MAX;
@@ -1960,8 +1994,9 @@ fn read_qr(d: &mut Driver, parts: bool, within: u64) -> Result<String, DriveErro
         d.run(POLL)?;
         waited += POLL;
     }
-    let data = all.result().unwrap_or_default();
-    Ok(String::from_utf8_lossy(&data).into_owned())
+    let (got, of) = all.count();
+    let what = format!("qr: {} ({got} of {of})", all.format().name());
+    Ok((all.text().unwrap_or_default(), what))
 }
 
 fn step(
@@ -2030,7 +2065,12 @@ fn step(
                     }
                 }
                 Source::Rpc => st.rpc_last.clone(),
-                Source::Qr { parts, within } => read_qr(d, *parts, *within)?,
+                Source::Qr { parts, within } => {
+                    let (t, l) = read_qr(d, *parts, *within)?;
+                    host.log(&l);
+                    log.push(l);
+                    t
+                }
                 Source::Usb(t) => usb_line(d, *t)?,
                 Source::Trezor(path) => {
                     let (path, b64) = match path.strip_suffix(":base64") {
@@ -2394,6 +2434,15 @@ fn step(
             st.set(name, v);
             Ok(())
         }
+        Command::QrParts(name, format, size, text) => {
+            let parts = qr_parts(format, *size, &st.expand(text))?;
+            let l = format!("{name} = {} {format} part(s)", parts.len());
+            host.log(&l);
+            log.push(l);
+            st.set(&format!("{name}_COUNT"), parts.len().to_string());
+            st.set(name, parts.join(" "));
+            Ok(())
+        }
         Command::Char(name, text, n) => {
             let n = st.expand(n);
             let k: usize = n.trim().parse().map_err(|_| DriveError::Failed {
@@ -2601,7 +2650,8 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
     let mut a: Vec<String> = args.iter().map(|x| st.expand(x)).collect();
     // The mnemonic as read off a screen: lower case (1.5.x Model One
     // firmware shows words in capitals, whose I is the bitmap of the bold
-    // l, so a word read in capitals means I by l).
+    // l, so a word read in capitals means I by l), a word's first four or
+    // more letters standing for it.
     if matches!(
         a[0].as_str(),
         "mnemonic" | "address" | "xpub" | "fingerprint"
@@ -2610,11 +2660,23 @@ fn btc_step(args: &[String], st: &mut State, host: &mut dyn Host) -> Result<(), 
         a[1] = a[1]
             .split_whitespace()
             .map(|w| {
-                if w.chars().any(char::is_uppercase) {
+                let w = if w.chars().any(char::is_uppercase) {
                     w.replace('l', "I").to_lowercase()
                 } else {
                     w.to_string()
+                };
+                // A word cut short where the screen draws over it (Krux's
+                // last word under its Go button): BIP-39's English words
+                // differ in their first four letters, so four or more
+                // letters that begin exactly one word are that word.
+                let lang = outscript::bip39::Language::English;
+                if w.len() >= 4 && lang.word_index(&w).is_none() {
+                    let mut m = lang.words().filter(|x| x.starts_with(w.as_str()));
+                    if let (Some(x), None) = (m.next(), m.next()) {
+                        return x.to_string();
+                    }
                 }
+                w
             })
             .collect::<Vec<_>>()
             .join(" ");
@@ -2896,6 +2958,28 @@ fn json_text(v: &crate::json::Value) -> String {
 fn btc_step(_: &[String], _: &mut State, _: &mut dyn Host) -> Result<(), DriveError> {
     Err(DriveError::Unsupported(
         "btc steps: built without the `btc` feature".into(),
+    ))
+}
+
+/// `qrparts`'s codes ([`super::qr::sequence`]).
+#[cfg(feature = "btc")]
+fn qr_parts(format: &str, size: usize, text: &str) -> Result<Vec<String>, DriveError> {
+    use super::qr::Sequence;
+    let how = if format == "bbqr" {
+        Sequence::Bbqr(size)
+    } else {
+        Sequence::Ur(size)
+    };
+    super::qr::sequence(text, how).map_err(|e| DriveError::Failed {
+        what: format!("qrparts {format} {size}"),
+        seen: e.into(),
+    })
+}
+
+#[cfg(not(feature = "btc"))]
+fn qr_parts(_: &str, _: usize, _: &str) -> Result<Vec<String>, DriveError> {
+    Err(DriveError::Unsupported(
+        "qrparts: built without the `btc` feature".into(),
     ))
 }
 
@@ -3886,6 +3970,28 @@ fn camera(d: &mut Driver, op: &CameraOp, host: &mut dyn Host) -> Result<(), Driv
     let err = |e: &str| DriveError::Unsupported(format!("camera: {e}"));
     let image = match op {
         CameraOp::None => None,
+        CameraOp::Noise(seed) => {
+            const W: u32 = 64;
+            const H: u32 = 48;
+            let mut x = *seed;
+            let mut pixels = Vec::with_capacity((W * H * 3) as usize);
+            while pixels.len() < (W * H * 3) as usize {
+                // SplitMix64 (Steele, Lea, Flood, "Fast splittable
+                // pseudorandom number generators", OOPSLA 2014).
+                x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = x;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                z ^= z >> 31;
+                pixels.extend_from_slice(&z.to_le_bytes()[..6]);
+            }
+            pixels.truncate((W * H * 3) as usize);
+            Some(CameraImage {
+                width: W,
+                height: H,
+                pixels,
+            })
+        }
         CameraOp::Qr(text) => {
             Some(CameraImage::qr(text.as_bytes()).ok_or_else(|| err("too long for a QR code"))?)
         }
@@ -4717,6 +4823,16 @@ mod tests {
             Command::Camera(CameraOp::Picture("seed.png".into()))
         );
         assert_eq!(s.steps[2].command, Command::Camera(CameraOp::None));
+        let s = parse("camera noise\ncamera noise 7\n").unwrap();
+        assert_eq!(s.steps[0].command, Command::Camera(CameraOp::Noise(0)));
+        assert_eq!(s.steps[1].command, Command::Camera(CameraOp::Noise(7)));
+        assert!(parse("camera noise x\n").is_err());
+        let s = parse("qrparts P bbqr 120 cHNidP8B\n").unwrap();
+        assert_eq!(
+            s.steps[0].command,
+            Command::QrParts("P".into(), "bbqr".into(), 120, "cHNidP8B".into())
+        );
+        assert!(parse("qrparts P pmofn 120 x\n").is_err());
         assert!(parse("camera\n").is_err());
         assert!(parse("camera qr\n").is_err());
     }

@@ -262,10 +262,12 @@ fstool = { version = "0.5.4", default-features = false, features = ["fat"], opti
 # addresses of every type, signed messages, transaction parsing, and a port of
 # Bitcoin Core's script interpreter with the legacy, BIP-143 and BIP-341
 # sighashes, so a scenario verifies what a device signed as a node would.
-# First-party (KarpelesLab, MIT), built on purecrypto, no_std. Only `alloc`
-# and the Bitcoin parts: no other chain, no BBQr/BC-UR. Since 0.4 `alloc` is
-# only `alloc`: no crate beyond purecrypto comes with it.
-outscript = { version = "0.4.0", optional = true, default-features = false, features = ["alloc", "bitcoin", "bip32", "bip39"] }
+# First-party (KarpelesLab, MIT), built on purecrypto, no_std. Only `alloc`,
+# the Bitcoin parts, and the animated-QR transports the screen QR reader
+# assembles and `qrparts` cuts (`drive::qr`): BC-UR (`bcur`, no new crate)
+# and BBQr (`bbqr`, which brings compcol's deflate: KarpelesLab, MIT, no_std).
+# No other chain.
+outscript = { version = "0.4.0", optional = true, default-features = false, features = ["alloc", "bitcoin", "bip32", "bip39", "bbqr", "bcur"] }
 
 [lints.rust]
 unsafe_code = "deny"

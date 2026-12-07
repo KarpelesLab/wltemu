@@ -168,14 +168,16 @@ impl CameraImage {
         })
     }
 
-    /// A QR code of `data` (byte mode, level M), black on white, centred in
+    /// A QR code of `data` (level M; alphanumeric mode when every character
+    /// allows it, as a phone's QR library encodes BBQr or an upper-case UR,
+    /// byte mode otherwise), black on white, centred in
     /// a 640 × 480 picture, the VGA frame the wallets' sensors deliver.
     /// `None` when it is too long for a QR code. What a scenario's `camera
     /// qr`, the web UI and the server's `camera` call show.
     pub fn qr(data: &[u8]) -> Option<CameraImage> {
         const W: u32 = 640;
         const H: u32 = 480;
-        let s = crate::drive::qr::encode(data, crate::drive::qr::Ecc::M)?;
+        let s = crate::drive::qr::encode_auto(data, crate::drive::qr::Ecc::M)?;
         Some(CameraImage {
             width: W,
             height: H,

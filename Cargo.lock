@@ -108,6 +108,7 @@ version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08edaafff831f91c26816fcf85ac944163ba27c6fcba17c3ccd86f51f3a3a186"
 dependencies = [
+ "compcol 0.8.1",
  "purecrypto",
 ]
 

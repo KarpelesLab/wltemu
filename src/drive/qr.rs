@@ -2,18 +2,25 @@
 //!
 //! The QR-airgapped wallets (Foundation Passport, Krux, ...) take seeds,
 //! PSBTs and descriptors through their camera, so a scenario needs to show
-//! one a QR code: `camera qr <text>` renders [`encode`]'s symbol into a
-//! picture ([`render`]) and the board's camera sees it.
+//! one a QR code: `camera qr <text>` renders [`encode_auto`]'s symbol into
+//! a picture ([`render`]) and the board's camera sees it.
 //!
-//! Byte mode only, any error-correction level, versions 1 to 40, the mask
-//! with the lowest penalty. Written from ISO/IEC 18004:2015 (the symbol
-//! structure §6.3, byte mode §7.4.5, the bit stream §7.4.10, error
+//! One segment in byte mode or alphanumeric mode, any error-correction
+//! level, versions 1 to 40, the mask with the lowest penalty. Written from
+//! ISO/IEC 18004:2015 (the symbol structure §6.3, alphanumeric mode §7.4.4,
+//! byte mode §7.4.5, the bit stream §7.4.10, error
 //! correction §7.5 with Table 9's block structure, codeword placement §7.7,
 //! masking §7.8 with the penalty rules of Table 11, format and version
-//! information §7.9 and §7.10). Checked bit for bit against another encoder
-//! (`qrencode`, all four levels, versions 1 to 27: tests/qr_render.rs); the
-//! unit tests pin the parts the standard fixes.
+//! information §7.9 and §7.10). Byte mode is checked bit for bit against
+//! another encoder (`qrencode`, all four levels, versions 1 to 27:
+//! tests/qr_render.rs); the unit tests pin the parts the standard fixes
+//! (alphanumeric mode: §7.4.4's example) and read every symbol back.
+//!
+//! The reader ([`read_rgba`]) and [`Parts`], which puts an animated
+//! sequence back together (pMofN, BBQr, UR), read a wallet's screen; with
+//! the `btc` feature [`sequence`] cuts a payload into BBQr or UR parts.
 
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -133,11 +140,50 @@ pub fn encode(data: &[u8], ecc: Ecc) -> Option<Symbol> {
 /// [`encode`] with the mask pattern (0 to 7) forced, or chosen by penalty
 /// when `None`. For comparing with another encoder's symbol.
 pub fn encode_with_mask(data: &[u8], ecc: Ecc, mask: Option<u32>) -> Option<Symbol> {
+    encode_in(data, false, ecc, mask)
+}
+
+/// Encode `text` in alphanumeric mode (§7.4.4: `0`-`9`, `A`-`Z`, space and
+/// `$%*+-./:`, eleven bits a pair) at `ecc`, in the smallest version that
+/// holds it. `None` if a character is outside that set, or it does not fit.
+/// What a phone wallet's QR library does with BBQr or an upper-case UR.
+pub fn encode_alphanumeric(text: &[u8], ecc: Ecc) -> Option<Symbol> {
+    encode_in(text, true, ecc, None)
+}
+
+/// Alphanumeric mode when every byte allows it, byte mode otherwise: the
+/// choice a QR library makes for a whole payload in one segment.
+pub fn encode_auto(data: &[u8], ecc: Ecc) -> Option<Symbol> {
+    let alnum = !data.is_empty() && data.iter().all(|&b| alnum_value(b).is_some());
+    encode_in(data, alnum, ecc, None)
+}
+
+/// A character's value in alphanumeric mode (§7.4.4, Table 5).
+fn alnum_value(c: u8) -> Option<u32> {
+    const SET: &[u8; 45] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:";
+    SET.iter().position(|&x| x == c).map(|i| i as u32)
+}
+
+/// The length of the data in bits after the mode indicator and the count
+/// (§7.4.4, §7.4.5), and the count's width (Table 3).
+fn segment_bits(len: usize, alnum: bool, version: usize) -> (usize, usize) {
+    let band = usize::from(version >= 10) + usize::from(version >= 27);
+    if alnum {
+        (11 * (len / 2) + 6 * (len % 2), [9, 11, 13][band])
+    } else {
+        (8 * len, [8, 16, 16][band])
+    }
+}
+
+fn encode_in(data: &[u8], alnum: bool, ecc: Ecc, mask: Option<u32>) -> Option<Symbol> {
+    if alnum && !data.iter().all(|&b| alnum_value(b).is_some()) {
+        return None;
+    }
     let version = (1..=40).find(|&v| {
-        let count_bits = if v < 10 { 8 } else { 16 };
-        4 + count_bits + 8 * data.len() <= data_codewords(v, ecc) * 8
+        let (bits, count_bits) = segment_bits(data.len(), alnum, v);
+        4 + count_bits + bits <= data_codewords(v, ecc) * 8
     })?;
-    let codewords = add_ecc(&bit_stream(data, version, ecc), version, ecc);
+    let codewords = add_ecc(&bit_stream(data, alnum, version, ecc), version, ecc);
     let mut q = Grid::new(version);
     q.function_patterns(ecc);
     q.place(&codewords);
@@ -162,12 +208,26 @@ pub fn encode_with_mask(data: &[u8], ecc: Ecc, mask: Option<u32>) -> Option<Symb
 }
 
 /// The data codewords: mode, count, bytes, terminator, padding (§7.4).
-fn bit_stream(data: &[u8], version: usize, ecc: Ecc) -> Vec<u8> {
+fn bit_stream(data: &[u8], alnum: bool, version: usize, ecc: Ecc) -> Vec<u8> {
     let mut bits = Bits::default();
-    bits.push(0b0100, 4);
-    bits.push(data.len() as u32, if version < 10 { 8 } else { 16 });
-    for &b in data {
-        bits.push(u32::from(b), 8);
+    let (_, count_bits) = segment_bits(data.len(), alnum, version);
+    if alnum {
+        bits.push(0b0010, 4);
+        bits.push(data.len() as u32, count_bits);
+        let v = |b: u8| alnum_value(b).unwrap_or(0);
+        for pair in data.chunks(2) {
+            match *pair {
+                [a, b] => bits.push(45 * v(a) + v(b), 11),
+                [a] => bits.push(v(a), 6),
+                _ => {}
+            }
+        }
+    } else {
+        bits.push(0b0100, 4);
+        bits.push(data.len() as u32, count_bits);
+        for &b in data {
+            bits.push(u32::from(b), 8);
+        }
     }
     let cap = data_codewords(version, ecc) * 8;
     let term = (cap - bits.len).min(4);
@@ -1017,58 +1077,304 @@ fn parse_segments(stream: &[u8], version: usize) -> Option<Vec<u8>> {
 
 /// The parts of a payload a wallet shows as a sequence of QR codes, put
 /// back together. Formats known: Krux's "pMofN" (`p1of3 ` before each part
-/// of the text); anything else is a single code. (BBQr and BC-UR, which
-/// also animate, are not assembled yet.)
+/// of the text); with the `btc` feature, Coinkite's BBQr (`B$ZP0300...`,
+/// any order, none missed) and Blockchain Commons' multi-part UR
+/// (`ur:crypto-psbt/1-3/...`, fountain-coded), both through outscript;
+/// anything else is a single code.
 #[derive(Debug, Default, Clone)]
 pub struct Parts {
-    /// `Some(n)` once a part said there are `n`.
+    format: Format,
+    /// pMofN: `Some(n)` once a part said there are `n`.
     total: Option<usize>,
     parts: Vec<Option<Vec<u8>>>,
     single: Option<Vec<u8>>,
+    /// BBQr and UR: each distinct part as read; they are put together
+    /// (outscript's `Joiner` / `Decoder`) when asked.
+    #[cfg_attr(not(feature = "btc"), allow(dead_code))]
+    seq: Vec<String>,
+}
+
+/// The format of the codes a [`Parts`] has read.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Format {
+    /// Nothing read yet.
+    #[default]
+    None,
+    /// One code that is the whole payload.
+    Single,
+    /// Krux's `pMofN `.
+    PMofN,
+    /// BBQr.
+    Bbqr,
+    /// A multi-part (or single-part) UR.
+    Ur,
+}
+
+impl Format {
+    /// The format's name, for a log line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::None => "no code",
+            Format::Single => "a single code",
+            Format::PMofN => "pMofN parts",
+            Format::Bbqr => "BBQr parts",
+            Format::Ur => "UR parts (fragments)",
+        }
+    }
+
+    /// The format of one code's payload. BBQr and UR are only told apart
+    /// with the `btc` feature; without it they are single codes.
+    pub fn of(data: &[u8]) -> Format {
+        #[cfg(feature = "btc")]
+        if let Ok(t) = core::str::from_utf8(data) {
+            if outscript::bbqr::Header::parse(t).is_ok() {
+                return Format::Bbqr;
+            }
+            if t.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("ur:"))
+                && outscript::bcur::Ur::parse(t).is_ok()
+            {
+                return Format::Ur;
+            }
+        }
+        if pmofn(data).is_some() {
+            Format::PMofN
+        } else {
+            Format::Single
+        }
+    }
 }
 
 impl Parts {
     /// Take one code's payload. An error when it contradicts what came
-    /// before (another total).
+    /// before (another total, another format, another file).
     pub fn add(&mut self, data: &[u8]) -> Result<(), &'static str> {
-        let Some((index, total, body)) = pmofn(data) else {
-            if self.total.is_some() {
-                return Err("a single code among pMofN parts");
-            }
-            self.single = Some(data.to_vec());
-            return Ok(());
-        };
-        if *self.total.get_or_insert(total) != total {
-            return Err("pMofN parts with different totals");
+        let format = Format::of(data);
+        match (self.format, format) {
+            (Format::None, _) => {}
+            (a, b) if a == b => {}
+            (Format::PMofN, _) => return Err("another kind of code among pMofN parts"),
+            (Format::Bbqr, _) => return Err("another kind of code among BBQr parts"),
+            (Format::Ur, _) => return Err("another kind of code among UR parts"),
+            _ => return Err("parts after a single code"),
         }
-        self.parts.resize(total, None);
-        self.parts[index - 1] = Some(body.to_vec());
+        self.format = format;
+        match format {
+            Format::PMofN => {
+                let (index, total, body) = pmofn(data).ok_or("not a pMofN part")?;
+                if *self.total.get_or_insert(total) != total {
+                    return Err("pMofN parts with different totals");
+                }
+                self.parts.resize(total, None);
+                self.parts[index - 1] = Some(body.to_vec());
+            }
+            #[cfg(feature = "btc")]
+            Format::Bbqr | Format::Ur => {
+                let t = core::str::from_utf8(data).map_err(|_| "not text")?;
+                if !self.seq.iter().any(|p| p == t) {
+                    self.seq.push(t.into());
+                    if let Err(e) = self.check() {
+                        self.seq.pop();
+                        return Err(e);
+                    }
+                }
+            }
+            _ => self.single = Some(data.to_vec()),
+        }
         Ok(())
+    }
+
+    /// The format of the parts read.
+    pub fn format(&self) -> Format {
+        self.format
     }
 
     /// Whether every part is in.
     pub fn complete(&self) -> bool {
-        self.single.is_some() || (self.total.is_some() && self.parts.iter().all(Option::is_some))
+        match self.format {
+            Format::None => false,
+            Format::Single => self.single.is_some(),
+            Format::PMofN => self.total.is_some() && self.parts.iter().all(Option::is_some),
+            #[cfg(feature = "btc")]
+            Format::Bbqr => self.bbqr().is_some_and(|j| j.is_complete()),
+            #[cfg(feature = "btc")]
+            Format::Ur => self.ur().is_some_and(|d| d.is_complete()),
+            #[cfg(not(feature = "btc"))]
+            Format::Bbqr | Format::Ur => false,
+        }
     }
 
-    /// Parts in and expected, for a progress line.
+    /// Parts (UR: fragments) in and expected, for a progress line.
     pub fn count(&self) -> (usize, usize) {
-        match self.total {
-            Some(n) => (self.parts.iter().filter(|p| p.is_some()).count(), n),
-            None => (usize::from(self.single.is_some()), 1),
+        match self.format {
+            Format::PMofN => (
+                self.parts.iter().filter(|p| p.is_some()).count(),
+                self.total.unwrap_or(0),
+            ),
+            #[cfg(feature = "btc")]
+            Format::Bbqr => self
+                .bbqr()
+                .map_or((0, 0), |j| (j.received_part_count(), j.part_count())),
+            #[cfg(feature = "btc")]
+            Format::Ur => self.ur().map_or((0, 0), |d| {
+                (d.received_fragment_count(), d.fragment_count())
+            }),
+            _ => (usize::from(self.single.is_some()), 1),
         }
     }
 
-    /// The payload, once [`Parts::complete`].
+    /// The payload, once [`Parts::complete`]: the text of pMofN parts; the
+    /// file of BBQr parts, uncompressed; the CBOR byte string of a UR of
+    /// type `bytes`, `crypto-psbt` or `psbt`, the CBOR itself for another.
     pub fn result(&self) -> Option<Vec<u8>> {
-        if let Some(s) = &self.single {
-            return Some(s.clone());
+        match self.format {
+            Format::Single => self.single.clone(),
+            Format::PMofN => {
+                let mut out = Vec::new();
+                for p in &self.parts {
+                    out.extend_from_slice(p.as_ref()?);
+                }
+                self.total.map(|_| out)
+            }
+            #[cfg(feature = "btc")]
+            Format::Bbqr => self.bbqr()?.finish().ok().map(|(_, data)| data),
+            #[cfg(feature = "btc")]
+            Format::Ur => {
+                let d = self.ur()?;
+                let cbor = d.message()?;
+                Some(match d.ur_type() {
+                    Some("bytes" | "crypto-psbt" | "psbt") => {
+                        outscript::bcur::cbor_to_bytes(cbor).ok()?.to_vec()
+                    }
+                    _ => cbor.to_vec(),
+                })
+            }
+            _ => None,
         }
-        let mut out = Vec::new();
-        for p in &self.parts {
-            out.extend_from_slice(p.as_ref()?);
+    }
+
+    /// The payload as text, once [`Parts::complete`]: text as it is; a
+    /// binary PSBT (BBQr type `P`, a `crypto-psbt` or `psbt` UR) in Base64,
+    /// as wallets write PSBTs out; other binary data in hex.
+    pub fn text(&self) -> Option<String> {
+        let data = self.result()?;
+        #[cfg(feature = "btc")]
+        {
+            let psbt = match self.format {
+                Format::Bbqr => self.bbqr()?.file_type()?.as_char() == 'P',
+                Format::Ur => matches!(self.ur()?.ur_type(), Some("crypto-psbt" | "psbt")),
+                _ => false,
+            };
+            if psbt {
+                return Some(outscript::base64::encode(&data));
+            }
+            if matches!(self.format, Format::Bbqr | Format::Ur) {
+                return Some(match String::from_utf8(data) {
+                    Ok(t) => t,
+                    Err(e) => hex(e.as_bytes()),
+                });
+            }
         }
-        self.total.map(|_| out)
+        Some(String::from_utf8_lossy(&data).into_owned())
+    }
+
+    /// The BBQr parts so far, joined as far as they go.
+    #[cfg(feature = "btc")]
+    fn bbqr(&self) -> Option<outscript::bbqr::Joiner> {
+        let mut j = outscript::bbqr::Joiner::new();
+        for p in &self.seq {
+            j.receive(p).ok()?;
+        }
+        Some(j)
+    }
+
+    /// The UR parts so far, decoded as far as they go.
+    #[cfg(feature = "btc")]
+    fn ur(&self) -> Option<outscript::bcur::Decoder> {
+        let mut d = outscript::bcur::Decoder::new();
+        for p in &self.seq {
+            d.receive(p).ok()?;
+        }
+        Some(d)
+    }
+
+    /// Whether the parts so far agree with each other.
+    #[cfg(feature = "btc")]
+    fn check(&self) -> Result<(), &'static str> {
+        match self.format {
+            Format::Bbqr if self.bbqr().is_none() => Err("BBQr parts of different files"),
+            Format::Ur if self.ur().is_none() => Err("UR parts of different messages"),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Lower-case hex.
+#[cfg(feature = "btc")]
+fn hex(data: &[u8]) -> String {
+    const H: &[u8; 16] = b"0123456789abcdef";
+    data.iter()
+        .flat_map(|b| {
+            [
+                H[usize::from(b >> 4)] as char,
+                H[usize::from(b & 15)] as char,
+            ]
+        })
+        .collect()
+}
+
+/// How [`sequence`] cuts a payload.
+#[cfg(feature = "btc")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sequence {
+    /// BBQr parts of at most this many characters, header included
+    /// (compressed when that is shorter, as outscript's `bbqr::split` does).
+    Bbqr(usize),
+    /// UR parts of fragments of at most this many bytes: the first
+    /// `fragment_count` parts, all a reader that misses none needs, in
+    /// upper case, as a phone wallet puts them in alphanumeric QR codes.
+    Ur(usize),
+}
+
+/// The codes a wallet would animate to show `text`: a PSBT (Base64 or hex)
+/// goes as the binary file (BBQr type `P`, UR type `crypto-psbt`), anything
+/// else as UTF-8 text (BBQr type `U`, UR type `bytes`).
+#[cfg(feature = "btc")]
+pub fn sequence(text: &str, how: Sequence) -> Result<Vec<String>, &'static str> {
+    use outscript::{bbqr, bcur};
+    let t = text.trim();
+    let psbt: Option<Vec<u8>> = if t.starts_with("cHNidP8") {
+        outscript::base64::decode(t).ok()
+    } else if t.len().is_multiple_of(2)
+        && t.is_ascii()
+        && t.to_ascii_lowercase().starts_with("70736274ff")
+    {
+        (0..t.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&t[i..i + 2], 16).ok())
+            .collect()
+    } else {
+        None
+    };
+    match how {
+        Sequence::Bbqr(n) => {
+            let (data, ft) = match &psbt {
+                Some(p) => (&p[..], bbqr::FileType::PSBT),
+                None => (text.as_bytes(), bbqr::FileType::UNICODE),
+            };
+            bbqr::split(data, ft, n).map_err(|_| "BBQr: parts too short, or too many")
+        }
+        Sequence::Ur(n) => {
+            let (data, ty) = match &psbt {
+                Some(p) => (&p[..], bcur::TYPE_CRYPTO_PSBT),
+                None => (text.as_bytes(), bcur::TYPE_BYTES),
+            };
+            let mut e = bcur::Encoder::new(ty, &bcur::bytes_to_cbor(data), n)
+                .map_err(|_| "UR: an empty payload, or fragments of 0 bytes")?;
+            Ok((0..e.fragment_count())
+                .map(|_| e.next_part().to_ascii_uppercase())
+                .collect())
+        }
     }
 }
 
@@ -1107,6 +1413,104 @@ mod tests {
         // Not a part header: a payload that starts with "p".
         assert_eq!(pmofn(b"p0of3 x"), None);
         assert_eq!(pmofn(b"psbt"), None);
+    }
+
+    /// scenarios/coldcard-mk3/unsigned.psbt, in Base64.
+    #[cfg(feature = "btc")]
+    const PSBT: &str = concat!(
+        "cHNidP8BAHECAAAAAT7lkRHJCb3ITrYM+ARjkBicJf2ZlFvwAz9ESeRQRPcvAAAAAAD9////AmDq",
+        "AAAAAAAAFgAUdR526BmRltRUlBxF0bOjI/FDO9ZYmAAAAAAAABYAFD40mF3Kb93J+zaZQOTH2OKH",
+        "P1KcAAAAAAABAFICAAAAAaZW4WZ0x8FycXbF2oglvbjJbtrnggK01BhuSrgqCyGhAAAAAAD/////",
+        "AaCGAQAAAAAAFgAUwM681sPTyox13F7GLr5VMw75EOIAAAAAAQEfoIYBAAAAAAAWABTAzrzWw9PK",
+        "jHXcXsYuvlUzDvkQ4iIGAzDVT9DdQgpuX402JPXzSCyuNQ951fB1O/W+75wtka88GHPF2gpUAACA",
+        "AAAAgAAAAIAAAAAAAAAAAAAAIgIDAlMkiI5Cmrjj268feAJki5zQHptBhIXF+kwbm1cA4aYYc8Xa",
+        "ClQAAIAAAACAAAAAgAEAAAAAAAAAAA=="
+    );
+
+    /// A code put on a screen (2 px a module, on black) and read back.
+    #[cfg(feature = "btc")]
+    fn through_a_screen(text: &str) -> Vec<u8> {
+        let s = encode(text.as_bytes(), Ecc::M).unwrap();
+        let (w, h) = (s.size * 2 + 40, s.size * 2 + 40);
+        let rgba = frame(
+            &s,
+            2,
+            (20, 20),
+            (w, h),
+            [[0, 0, 0], [255, 255, 255], [0, 0, 0]],
+        );
+        read_rgba(w, h, &rgba).unwrap().data
+    }
+
+    #[test]
+    #[cfg(feature = "btc")]
+    fn bbqr_and_ur_sequences_read_back() {
+        for (how, format) in [
+            (Sequence::Bbqr(120), Format::Bbqr),
+            (Sequence::Ur(60), Format::Ur),
+        ] {
+            let codes = sequence(PSBT, how).unwrap();
+            assert!(codes.len() >= 3, "{how:?}: {codes:?}");
+            // Out of order, the last first, each code seen twice.
+            let mut p = Parts::default();
+            for c in codes.iter().rev().chain(codes.iter().rev()) {
+                p.add(&through_a_screen(c)).unwrap();
+                if !p.complete() {
+                    assert!(p.result().is_none() && p.text().is_none());
+                }
+            }
+            assert!(p.complete(), "{how:?}");
+            assert_eq!(p.format(), format);
+            let (got, of) = p.count();
+            assert_eq!(got, of);
+            assert_eq!(p.text().unwrap(), PSBT, "{how:?}");
+            assert_eq!(&p.result().unwrap()[..5], b"psbt\xff");
+            // Text goes as text: BBQr type U, UR type bytes.
+            let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+            let codes = sequence(
+                words,
+                match how {
+                    Sequence::Bbqr(_) => Sequence::Bbqr(16),
+                    Sequence::Ur(_) => Sequence::Ur(30),
+                },
+            )
+            .unwrap();
+            assert!(codes.len() >= 2);
+            let mut p = Parts::default();
+            for c in &codes {
+                assert!(!p.complete());
+                p.add(c.as_bytes()).unwrap();
+            }
+            assert_eq!(p.text().unwrap(), words);
+            // Another kind of code among them is refused.
+            assert!(p.add(b"p1of2 x").is_err());
+            assert!(p.add(b"plain").is_err());
+        }
+        // The UR parts in lower case, as some wallets show them.
+        let codes = sequence(PSBT, Sequence::Ur(100)).unwrap();
+        let mut p = Parts::default();
+        for c in &codes {
+            p.add(c.to_ascii_lowercase().as_bytes()).unwrap();
+        }
+        assert_eq!(p.text().unwrap(), PSBT);
+        // Parts of two files do not mix.
+        let a = sequence(PSBT, Sequence::Bbqr(120)).unwrap();
+        let b = sequence(PSBT, Sequence::Bbqr(60)).unwrap();
+        assert_ne!(a.len(), b.len());
+        let mut p = Parts::default();
+        p.add(a[0].as_bytes()).unwrap();
+        assert!(p.add(b[1].as_bytes()).is_err());
+        p.add(a[1].as_bytes()).unwrap();
+        assert_eq!(p.count(), (2, a.len()));
+        let mut p = Parts::default();
+        p.add(b"p1of2 x").unwrap();
+        assert!(p.add(a[0].as_bytes()).is_err());
+        // A hex PSBT goes as the same file.
+        let hex_psbt = hex(&outscript::base64::decode(PSBT).unwrap());
+        assert_eq!(
+            sequence(&hex_psbt, Sequence::Bbqr(120)).unwrap(),
+            sequence(PSBT, Sequence::Bbqr(120)).unwrap()
+        );
     }
 
     #[test]
@@ -1244,6 +1648,41 @@ mod tests {
         assert!(read_grey(210, 210, &g).is_none());
         // Nothing to read.
         assert!(read_grey(8, 8, &[128; 64]).is_none());
+    }
+
+    #[test]
+    fn alphanumeric_encoding() {
+        // §7.4.4's example: "AC-42", version 1: 0010 000000101
+        // 00111001110 11100111001 000010, then the terminator.
+        let s = bit_stream(b"AC-42", true, 1, Ecc::M);
+        assert_eq!(
+            &s[..5],
+            [
+                0b0010_0000,
+                0b0010_1001,
+                0b1100_1110,
+                0b1110_0111,
+                0b0010_0001
+            ]
+        );
+        assert_eq!(parse_segments(&s, 1).unwrap(), b"AC-42");
+        // Not in the set: lower case, or nothing to choose from.
+        assert!(encode_alphanumeric(b"ur:abc", Ecc::M).is_none());
+        assert_eq!(encode_auto(b"ur:abc", Ecc::M).unwrap().version, 1);
+        // Denser than byte mode, and it reads back.
+        let text: Vec<u8> = (0..300u32)
+            .map(|i| b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:"[(i * 7 % 45) as usize])
+            .collect();
+        let a = encode_auto(&text, Ecc::M).unwrap();
+        let b = encode(&text, Ecc::M).unwrap();
+        assert!(a.version < b.version);
+        // The count field widens at versions 10 and 27.
+        for len in [1, 2, 25, 200, 900, 1800] {
+            let s = encode_alphanumeric(&text.repeat(6)[..len], Ecc::L).unwrap();
+            let g = render(&s, s.size as u32 + 8, s.size as u32 + 8);
+            let d = read_grey(s.size + 8, s.size + 8, &g).unwrap();
+            assert_eq!(d.data, &text.repeat(6)[..len], "{len}");
+        }
     }
 
     #[test]
