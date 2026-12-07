@@ -223,21 +223,28 @@ fn a_stock_classic_takes_its_keys() {
     assert_eq!(w.frame().rgba, &menu[..], "up did not move it back");
 }
 
-/// The Classic 1S application walks its SE handshake on the model and then
-/// asks the co-processor for its version (whose answer is open).
+/// The Classic 1S application draws its logo, walks its SE handshake on the
+/// model and then asks the co-processor for its version. The answer reaches
+/// its receive ring by DMA, but a character short (rsemu#189), so it asks
+/// again and in the end powers off.
 #[test]
 fn a_stock_classic1s_application_reaches_its_coprocessor() {
     let Some(path) = std::env::var_os("WLTEMU_ONEKEY_CLASSIC1S") else {
         return;
     };
     let mut w = OneKey::open("onekey-classic1s", &std::fs::read(path).unwrap()).unwrap();
-    w.run_for(8_000_000_000).unwrap();
+    w.run_for(3_000_000_000).unwrap();
+    assert!(lit(&w) > 100, "its logo: {}", w.diag());
+    w.run_for(2_000_000_000).unwrap();
     let se = w.se_log();
     assert!(
         se.iter().any(|l| l.starts_with("W 10: 00 05 00 f5 00 06")),
         "{se:?}"
     );
     assert!(w.ble_log().iter().any(|l| l == "06 01 01"), "{}", w.diag());
+    // DMA1 stream 5 (USART2 RX) has taken the answer's bytes into its ring.
+    let ndtr = w.peek32(0x4002_608C).unwrap();
+    assert!(ndtr < 0x100, "NDTR {ndtr:#x}: nothing received");
 }
 
 /// A stock Classic 1S release runs the bootloader it carries.
@@ -256,12 +263,13 @@ fn a_stock_classic1s_bootloader_runs() {
     );
 }
 
-/// A stock Pro bootloader, on the boardloader stand-in, runs until it reads
-/// the DSI host the H743 does not have (rsemu#174) and then draws its own
-/// fault screen ("System problem detected", "Internal error (HF)") through
-/// the LTDC (docs/wallets/onekey.md).
+/// A stock Pro bootloader, on the boardloader stand-in, with the image's
+/// tail on the eMMC's FAT volume: it restarts the DSI host, sets up its
+/// GT911, mounts the eMMC, asks its four SE stand-ins for their state and,
+/// told they are in their boot state (rsemu's `tmc.thd89` answers 0x00),
+/// draws its "Update Mode" screen without a fault.
 #[test]
-fn a_stock_pro_bootloader_reaches_its_dsi_host() {
+fn a_stock_pro_bootloader_reaches_its_update_mode() {
     let (Some(app), Some(boot)) = (
         std::env::var_os("WLTEMU_ONEKEY_PRO"),
         std::env::var_os("WLTEMU_ONEKEY_PRO_BOOT"),
@@ -270,22 +278,26 @@ fn a_stock_pro_bootloader_reaches_its_dsi_host() {
     };
     let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
     let mut w = OneKey::open_with_bootloader("onekey-pro", &app, &boot).unwrap();
-    w.run_for(1_000_000_000).unwrap();
-    assert!(
-        w.diag().contains("(last at 0x50000004)"),
-        "it stops at the DSI host: {}",
-        w.diag()
-    );
-    assert!(lit(&w) > 1000, "its fault screen is drawn");
+    // The screen comes up 5.6 s in.
+    w.run_for(7_000_000_000).unwrap();
+    assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
+    assert_eq!(w.cpu().with_sys(|s| s.cfsr), 0, "no fault");
+    assert_eq!(w.peek32(0x5000_0004), Some(1), "DSI_CR.EN");
+    let pc = w.cpu().pc();
+    assert!((0x0802_0400..0x0806_0000).contains(&pc), "{pc:#x}");
+    // Its screen: white text and the logo on black.
+    assert!(lit(&w) > 3_000, "its screen is drawn: {}", lit(&w));
 }
 
 /// A stock Touch bootloader, on the boardloader stand-in with its
 /// application's tail in the QUADSPI NOR, records its first boot in the
-/// flash sector past the image, draws its colour-bar screen (red, green and
-/// blue thirds) and then polls its touch controller (I2C1, 0x1A), which has
-/// no model yet (rsemu#181).
+/// flash sector past the image and draws its colour bars (red, green and
+/// blue thirds); a tap on its CST3xx moves it to a checkerboard, a factory
+/// touch test, whose red squares it waits to be tapped. Then it wakes its
+/// ATECC on PD13 and fails to read its configuration (open:
+/// docs/wallets/onekey.md, *Touch*).
 #[test]
-fn a_stock_touch_bootloader_draws_its_colour_bars() {
+fn a_stock_touch_bootloader_runs_its_touch_test() {
     let (Some(app), Some(boot)) = (
         std::env::var_os("WLTEMU_ONEKEY_TOUCH"),
         std::env::var_os("WLTEMU_ONEKEY_TOUCH_BOOT"),
@@ -298,14 +310,34 @@ fn a_stock_touch_bootloader_draws_its_colour_bars() {
     w.run_for(1_500_000_000).unwrap();
     assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
     assert_ne!(w.peek32(0x081E_01E0), Some(0xFFFF_FFFF), "the record");
-    let f = w.frame();
-    let px = |y: usize| {
-        let i = (y * usize::from(f.width) + 240) * 4;
+    let px = |w: &OneKey, x: usize, y: usize| {
+        let f = w.frame();
+        let i = (y * usize::from(f.width) + x) * 4;
         (f.rgba[i], f.rgba[i + 1], f.rgba[i + 2])
     };
-    assert_eq!(px(100), (0xFF, 0, 0), "red");
-    assert_eq!(px(400), (0, 0xFF, 0), "green");
-    assert_eq!(px(700), (0, 0, 0xFF), "blue");
+    assert_eq!(px(&w, 240, 100), (0xFF, 0, 0), "red");
+    assert_eq!(px(&w, 240, 400), (0, 0xFF, 0), "green");
+    assert_eq!(px(&w, 240, 700), (0, 0, 0xFF), "blue");
+    let tap = |w: &mut OneKey, x: u16, y: u16| {
+        w.input(InputEvent::Touch { x, y, down: true });
+        w.run_for(100_000_000).unwrap();
+        w.input(InputEvent::Touch { x, y, down: false });
+        w.run_for(200_000_000).unwrap();
+    };
+    tap(&mut w, 240, 400);
+    w.run_for(500_000_000).unwrap();
+    // 80-pixel squares, red where row + column is even.
+    assert_eq!(px(&w, 40, 40), (0xFF, 0, 0), "the checkerboard");
+    assert_eq!(px(&w, 120, 40), (0, 0, 0), "the checkerboard");
+    for r in 0..10u16 {
+        for c in 0..6u16 {
+            if (r + c) % 2 == 0 {
+                tap(&mut w, 40 + 80 * c, 40 + 80 * r);
+            }
+        }
+    }
+    w.run_for(1_000_000_000).unwrap();
+    assert_ne!(px(&w, 40, 40), (0xFF, 0, 0), "past the touch test");
 }
 
 /// A board's state (the SE and co-processor models included) survives a

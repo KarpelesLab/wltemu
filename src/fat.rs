@@ -244,6 +244,14 @@ pub fn write(img: &mut [u8], path: &str, data: &[u8]) -> Result<(), FatErr> {
     Ok(())
 }
 
+/// Make the directory at `path`; its parent must exist.
+pub fn mkdir(img: &mut [u8], path: &str) -> Result<(), FatErr> {
+    let mut v = mount(Mem::Rw(img))?;
+    v.create_dir(&abs(path)).map_err(err)?;
+    v.unmount().map_err(err)?;
+    Ok(())
+}
+
 /// Remove the file at `path`.
 pub fn remove(img: &mut [u8], path: &str) -> Result<(), FatErr> {
     let mut v = mount(Mem::Rw(img))?;

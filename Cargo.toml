@@ -119,7 +119,15 @@ onekey = [
     # Model T: the STM32F427 with the ST7789V on its FMC, the FT6x06 touch
     # controller and the microSD slot (machines/trezor-t2t1.board).
     "rsemu/machine-stm32f427",
-    "rsemu/machine-stm32h743",
+    # Touch / Pro: the H747's M7 side, with its DSI host, the Pro's GT911,
+    # eMMC and THD89 stand-ins; the Touch's CST3xx and its ATECC on a single
+    # wire.
+    "rsemu/machine-stm32h747",
+    "rsemu/dev-cst3xx",
+    # The Pro's eMMC is FAT-formatted from the factory.
+    "fat",
+    "rsemu/bus-swi",
+    "rsemu/dev-atecc",
     "rsemu/cpu-arm-v7m-fp",
     "rsemu/dev-ssd1306",
     "rsemu/dev-stm32-spi",

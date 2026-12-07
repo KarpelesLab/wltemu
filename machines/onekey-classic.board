@@ -23,8 +23,8 @@
   # onboarding on, `back` back, `down`/`up` the selection of a menu.
   # PC2, PC3 and PC5 are the inputs the firmware gives an internal pull-up
   # (PUPDR = 01): their p{n} is on the switch's net with no board resistor
-  # (`pull = "none"`), so the pad's own pull-up holds them high (rsemu#159:
-  # an unwired pin ignores it). Held at power-on, `down` (PC5) keeps the
+  # (`pull = "none"`), so the pad's own pull-up holds them high and a press
+  # pulls them low. Held at power-on, `down` (PC5) keeps the
   # Classic bootloader in its own screen. PA1 has no internal pull, so an
   # external pull-up [?].
   # The Classic 1S configures the same pins; the same wiring is assumed [?].

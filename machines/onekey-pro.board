@@ -1,0 +1,14 @@
+  # OneKey Pro: the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32h747` machine (its M7 side) by src/board. That
+  # machine already carries what the Pro bootloader was seen to use: the DSI
+  # host and a 480 x 800 panel behind it, the GT911 touch controller on I2C1
+  # (0x5D), the eMMC on SDMMC1 and four THD89 stand-ins on I2C4
+  # (0x10-0x13). src/wallet/onekey.rs fits a 32 MiB SDRAM on SDNE1 [?],
+  # which the boardloader stand-in initialises, sets the board-identity
+  # voltage on ADC1 channel 7, and FAT-formats the eMMC with the image's
+  # tail as `data/fw_p2.bin` (docs/wallets/onekey.md, *Pro*).
+  #
+  # No QUADSPI NOR is fitted: the bootloader's MPU forbids the QUADSPI
+  # window and it reads the tail from the eMMC (docs/wallets/onekey.md).
+  # Whether the board carries one at all is open [?].

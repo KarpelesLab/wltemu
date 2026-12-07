@@ -9,7 +9,7 @@
 //! |---|---|---|
 //! | Classic 1S | STM32F42x/F43x: 91 IRQ vectors, 192 KiB SRAM, code past 1 MiB | rsemu `stm32f427` + `machines/onekey-classic1s.board` |
 //! | Classic | STM32F205-class: 81 IRQ vectors, 128 KiB SRAM, image > 512 KiB | rsemu `stm32f205` (1 MiB) + `machines/onekey-classic.board` |
-//! | Touch, Pro | STM32H7: 150 IRQ vectors, 128 KiB DTCM stack | rsemu `stm32h743` + `machines/onekey-h7.board` |
+//! | Touch, Pro | STM32H747: 150 IRQ vectors, 128 KiB DTCM stack, a DSI host | rsemu `stm32h747` + `machines/onekey-touch.board` / `onekey-pro.board` |
 //!
 //! **Boot**, per model, as close to the device's chain as the published
 //! files allow:
@@ -26,7 +26,8 @@
 //!   not. A declared stand-in of ours runs in its place (`H7_BOARDLOADER`:
 //!   what the later stages were seen to rely on) and jumps to the bootloader
 //!   given to [`OneKey::open_with_bootloader`], or straight to the
-//!   application. The image's tail goes to the QUADSPI NOR.
+//!   application. The image's tail goes to the QUADSPI NOR (Touch) or to a
+//!   file on the eMMC's FAT volume (Pro) ([`Tail`]).
 //!
 //! Nothing else is synthesised in flash: what is not programmed stays erased.
 //!
@@ -111,16 +112,62 @@ struct Board {
     /// The application's vector table, where the stub jumps without a
     /// bootloader.
     app_vectors: u32,
-    /// Where the image stops being programmed into the MCU's flash and the
-    /// rest goes to the external NOR flash on QUADSPI, at its offset 0 (0:
-    /// all of it in the MCU's flash).
-    qspi_split: usize,
+    /// Where the image's tail goes, past the part the MCU's flash holds.
+    tail: Tail,
     /// Device paths of the TRNGs, in [`Model::entropy_sources`] order; `None`
     /// for a chip with no model (yet).
     entropy: &'static [Option<&'static str>],
     /// The USB bus the MCU's OTG controller wired to the host connector
     /// plugs into (rsemu's `bus` property), where the host end is opened.
     usb_bus: &'static str,
+    /// The size of the eMMC's user area, which the board gets FAT-formatted
+    /// as from the factory (0: no eMMC, or the MCU file's own left blank).
+    emmc: usize,
+    /// The touch controller the panel's fingers go to, if the board has one.
+    touch: Option<TouchCtl>,
+}
+
+/// A touch controller, by the class rsemu models it with; each takes its
+/// fingers from the host touch port `touch` (the record/replay seam).
+#[derive(Clone, Copy)]
+enum TouchCtl {
+    /// `goodix.gt911` (the Pro's).
+    Gt911,
+    /// `hynitron.cst3xx` (the Touch's).
+    Cst3xx,
+}
+
+/// The host end of a board's touch controller.
+enum TouchPort {
+    Gt911(Arc<rsemu::dev::gt911::Panel>),
+    Cst3xx(Arc<rsemu::dev::cst3xx::Panel>),
+}
+
+/// Where a Touch or Pro image's tail lives (docs/wallets/onekey.md, *The
+/// image's tail*): the release file's first `split` bytes go to the MCU's
+/// flash at the image base, the rest elsewhere, from where the firmware
+/// copies it to SDRAM at 0xD1C00000.
+#[derive(Clone, Copy)]
+enum Tail {
+    /// The whole image is in the MCU's flash.
+    None,
+    /// The rest in the external NOR on QUADSPI, at its offset 0.
+    Qspi { split: usize },
+    /// The rest as a file on the eMMC's FAT volume.
+    EmmcFile {
+        split: usize,
+        dir: &'static str,
+        path: &'static str,
+    },
+}
+
+impl Tail {
+    fn split(self) -> usize {
+        match self {
+            Tail::None => 0,
+            Tail::Qspi { split } | Tail::EmmcFile { split, .. } => split,
+        }
+    }
 }
 
 /// Classic 1S: the STM32F42x. The image is linked at 0x08010000 (its string
@@ -139,6 +186,26 @@ const CLASSIC1S: Board = Board {
             replace: "  object usart2 \"st.usart\" {\n    clock   = uartclk / 160\n    link    = \"ble\"\n",
             why: "USART2 runs to the co-processor (onekey.ble), not a host port",
         },
+        // The crystal: the firmware programs the PLL with M = 25, N = 240,
+        // P = 2 from HSE (`RCC_PLLCFGR` = 0x05403C19), which RM0090 §7.3.2's
+        // 1-2 MHz VCO input admits only for a 25 MHz HSE (an 8 MHz one gives
+        // 0.32 MHz). So a 25 MHz crystal [?], and the core at 120 MHz; the
+        // MCU file's 8 MHz Discovery crystal ran it at 38.4 MHz.
+        Edit {
+            find: "  osc hse = 8000000 Hz",
+            replace: "  osc hse = 25000000 Hz",
+            why: "the 1S's HSE crystal is 25 MHz",
+        },
+        Edit {
+            find: "    clock-hz = 8000000\n    variant = \"f42x\"",
+            replace: "    clock-hz = 25000000\n    variant = \"f42x\"",
+            why: "the flash's timing clock is the 25 MHz crystal",
+        },
+        Edit {
+            find: "    variant = \"f4\"\n    hse     = 8000000",
+            replace: "    variant = \"f4\"\n    hse     = 25000000",
+            why: "RCC runs PLLCFGR over the 25 MHz crystal",
+        },
         Edit {
             find: "  object lcd \"sitronix.st77xx\" {\n    variant   = \"st7789v\"\n    interface = lcd-interface\n    dcx-bit   = lcd-dcx-bit\n    width     = 240\n    height    = 240\n  }\n  map fmcbus 0 size 64M = mirror(lcd.i8080)   # NE1\n",
             replace: "  # (no TFT on the FMC: the Classic 1S has an OLED, see the board file)\n",
@@ -154,10 +221,12 @@ const CLASSIC1S: Board = Board {
     stand_in: &[],
     boardloader: None,
     app_vectors: 0x0801_0400,
-    qspi_split: 0,
+    tail: Tail::None,
     entropy: &[Some("rng"), None],
     // OTG FS on PA11/PA12 (docs/wallets/onekey.md, *Board wiring*).
     usb_bus: "usb",
+    emmc: 0,
+    touch: None,
 };
 
 /// Classic: an STM32F205-class part. Its image is linked at 0x08010000 and
@@ -204,46 +273,56 @@ const CLASSIC: Board = Board {
     stand_in: &[(0x4002_3834, 1 << 6), (0x5006_0800, 1 << 2)],
     boardloader: None,
     app_vectors: 0x0801_0400,
-    qspi_split: 0,
+    tail: Tail::None,
     entropy: &[Some("rng"), None],
     // OTG FS on PA11/PA12 (docs/wallets/onekey.md, *Board wiring*).
     usb_bus: "usb",
+    emmc: 0,
+    touch: None,
 };
 
-/// Touch and Pro: an STM32H7 with 150 IRQ vectors. The images are linked at
-/// 0x08060000 (`OKTV` vendor header there, the firmware header at +0x600,
-/// code at +0xA00, the full vector table at +0xC00). Their first 1.5 MiB is
-/// programmed into the MCU's flash and the rest into the QUADSPI NOR
-/// (`qspi_split`, docs/wallets/onekey.md, *Image format*). The boardloader
-/// at 0x08000000 is not published: a declared stand-in ([`H7_BOARDLOADER`])
-/// runs there and jumps to the bootloader, or straight to the application
-/// without one.
-const H7: Board = Board {
-    mcu: "stm32h743",
+/// Touch and Pro: an STM32H747 (the M7 side) with 150 IRQ vectors. The
+/// images are linked at 0x08060000 (`OKTV` vendor header there, the firmware
+/// header at +0x600, code at +0xA00, the full vector table at +0xC00). Their
+/// first 1.5 MiB is programmed into the MCU's flash and the rest where each
+/// model keeps it ([`Tail`], docs/wallets/onekey.md, *Image format*). The
+/// boardloader at 0x08000000 is not published: a declared stand-in
+/// ([`H7_BOARDLOADER`]) runs there and jumps to the bootloader, or straight
+/// to the application without one. An H747 rather than an H757: the images
+/// hold the DSI host's address and none of the H757's CRYP or HASH [?].
+///
+/// The application and bootloader keep frame buffers at 0xD0000000 (SDNE1):
+/// an SDRAM on bank 2, whose size is not known [?].
+const SDRAM2: Edit = Edit {
+    find: "  param sdram2 = 0",
+    replace: "  param sdram2 = 32M",
+    why: "SDRAM on SDNE1 (0xD0000000) [?]",
+};
+
+/// Pro: rsemu's `stm32h747` board already carries the Pro's GT911 (I2C1,
+/// 0x5D), its eMMC (SDMMC1) and its four THD89 stand-ins (I2C4, 0x10-0x13),
+/// each placed there from what this bootloader does.
+const PRO: Board = Board {
+    mcu: "stm32h747",
     edits: &[
-        // The LTDC's panel: the catalog's 480 x 800 portrait glass, not the
-        // MCU file's 480 x 272 default.
+        SDRAM2,
+        // A board-identity voltage on ADC1 channel 7 (PA7, `ADC_SQR1` = 0x1C0,
+        // `PCSEL` = 0x80): the bootloader converts it to millivolts
+        // (raw x 3300 / 65535) and maps bands of it to a code, from the
+        // image's code (the routine at 0x0803A36A): 256-344 mV 300, 897-1212
+        // 1055, 1264-1709 1487, 1710-2257 1964, anything else 0. A code up
+        // to 1963 copies the image's tail from the QUADSPI window
+        // (0x90000000), which this bootloader's own MPU forbids (region 0's
+        // subregion 0x80000000-0x9FFFFFFF has no access): a MemManage fault
+        // and its wipe. 1964 reads it from the eMMC instead, so that is the
+        // band this board is in: 2000 mV [?].
         Edit {
-            find: "  param lcd-height = 272",
-            replace: "  param lcd-height = 800",
-            why: "the Touch and Pro panels are 480 x 800",
-        },
-        // The application and bootloader keep frame buffers at 0xD0000000
-        // (SDNE1): an SDRAM on bank 2. Its size is not known [?].
-        Edit {
-            find: "  param sdram2 = 0",
-            replace: "  param sdram2 = 32M",
-            why: "SDRAM on SDNE1 (0xD0000000) [?]",
-        },
-        // The Touch bootloader's touch controller (7-bit 0x1A) is on I2C1;
-        // the parts there are byte-level models (none is fitted yet).
-        Edit {
-            find: "  object i2c1 \"st.i2c-v2\" { clock = pclk1, link = \"wired\" }",
-            replace: "  object i2c1 \"st.i2c-v2\" { clock = pclk1, link = \"transactional\", bus = \"i2c1\" }",
-            why: "I2C1's parts are byte-level models",
+            find: "  object adc12 \"st.adc\" { variant = \"h7\", adcs = 2 }",
+            replace: "  object adc12 \"st.adc\" { variant = \"h7\", adcs = 2, adc1-mv = [0, 0, 0, 0, 0, 0, 0, 2000] }",
+            why: "the Pro's board-identity divider on PA7 [?]",
         },
     ],
-    wiring: include_str!("../../machines/onekey-h7.board"),
+    wiring: include_str!("../../machines/onekey-pro.board"),
     flash: 2 << 20,
     image_base: 0x0806_0000,
     embedded_boot: 0,
@@ -254,10 +333,60 @@ const H7: Board = Board {
     stand_in: &[],
     boardloader: Some(H7_BOARDLOADER),
     app_vectors: 0x0806_0C00,
-    qspi_split: 0x18_0000,
+    // The bootloader reads `0:data/fw_p2.bin` from the eMMC's FAT volume
+    // into 0xD1C00000 (the strings beside the copy: "Firmware file P2 size
+    // mismatch!", "... (P2_EMMC_1)").
+    tail: Tail::EmmcFile {
+        split: 0x18_0000,
+        dir: "data",
+        path: "data/fw_p2.bin",
+    },
     entropy: &[Some("rng"), None, None],
     // Which of the two OTG controllers reaches the connector is open [?].
     usb_bus: "usb1",
+    // The eMMC's user area, FAT-formatted [?]: the bootloader stops on
+    // "emmc_fs_mount" over a blank one. The real part's size is not known;
+    // 16 MiB holds the image's tail.
+    emmc: 16 << 20,
+    touch: Some(TouchCtl::Gt911),
+};
+
+/// Touch: the same MCU, with its own parts in place of the Pro's.
+const TOUCH: Board = Board {
+    mcu: "stm32h747",
+    edits: &[
+        SDRAM2,
+        // The touch controller on I2C1 is a Hynitron CST3xx-class part at
+        // 0x1A (docs/wallets/onekey.md, *Touch*), not the Pro's GT911: the
+        // same wires, the other part.
+        Edit {
+            find: "  object touch \"goodix.gt911\" {\n    clock   = hse-osc * 1000000 / hse\n    address = touch-address\n",
+            replace: "  object touch \"hynitron.cst3xx\" {\n    clock   = hse-osc * 1000000 / hse\n",
+            why: "the Touch's touch controller is a CST3xx at 0x1A",
+        },
+        // No THD89 on the Touch: its images hold no I2C4 address, and its
+        // secure element is the single-wire part on PD13 (the board file).
+        Edit {
+            find: "  object se1 \"tmc.thd89\" { bus = \"i2c4\", address = 0x10, state = se-state }\n  object se2 \"tmc.thd89\" { bus = \"i2c4\", address = 0x11, state = se-state }\n  object se3 \"tmc.thd89\" { bus = \"i2c4\", address = 0x12, state = se-state }\n  object se4 \"tmc.thd89\" { bus = \"i2c4\", address = 0x13, state = se-state }\n",
+            replace: "",
+            why: "the Touch has no THD89s on I2C4",
+        },
+    ],
+    wiring: include_str!("../../machines/onekey-touch.board"),
+    flash: 2 << 20,
+    image_base: 0x0806_0000,
+    embedded_boot: 0,
+    boot_base: 0x0802_0000,
+    boot_from_updater: false,
+    stand_in: &[],
+    boardloader: Some(H7_BOARDLOADER),
+    app_vectors: 0x0806_0C00,
+    tail: Tail::Qspi { split: 0x18_0000 },
+    entropy: &[Some("rng"), None, None],
+    // Which of the two OTG controllers reaches the connector is open [?].
+    usb_bus: "usb1",
+    emmc: 0,
+    touch: Some(TouchCtl::Cst3xx),
 };
 
 /// The STM32H7 boards' **boardloader stand-in**: what the published
@@ -267,8 +396,8 @@ const H7: Board = Board {
 /// docs/wallets/onekey.md (*Boardloader stand-in*); the values only the
 /// boardloader knows (the SDRAM's geometry, the panel's timings) are ours
 /// [?]. Not done: the clock tree (the core stays on the 64 MHz HSI, and the
-/// firmware derives its clocks from what it reads in RCC), the DSI host and
-/// its panel (the H743 has none: rsemu#174).
+/// firmware derives its clocks from what it reads in RCC), and the panel's
+/// own set-up over DSI (the bootloaders do that).
 const H7_BOARDLOADER: &[direct::Step] = &[
     // The RNG, its clock and the block (RM0433 §8.7.41 RCC_AHB2ENR.RNGEN,
     // §34.7.1 RNG_CR.RNGEN): both stages read it without enabling it.
@@ -295,7 +424,8 @@ const H7_BOARDLOADER: &[direct::Step] = &[
     // picture at 0xD0000000 and never writes the LTDC. RCC_APB3ENR.LTDCEN;
     // sync 2/2, back porch 40/20, front porch 40/20 [?]; layer 1 over the
     // whole panel from 0xD0000000, RGB565; reloaded (SRCR.IMR), enabled.
-    direct::Step::Word(0x5802_44E4, 1 << 3),
+    // RCC_APB3ENR.DSIEN too, for the DSI host below.
+    direct::Step::Word(0x5802_44E4, (1 << 3) | (1 << 4)),
     direct::Step::Word(0x5000_1008, 0x0001_0001),
     direct::Step::Word(0x5000_100C, 0x0029_0015),
     direct::Step::Word(0x5000_1010, 0x0209_0335),
@@ -309,6 +439,31 @@ const H7_BOARDLOADER: &[direct::Step] = &[
     direct::Step::Word(0x5000_1084, 1),
     direct::Step::Word(0x5000_1024, 1),
     direct::Step::Word(0x5000_1018, 1),
+    // The DSI host (RM0399 §34) carrying the LTDC to the panel: the Pro
+    // bootloader stops it and starts it again (DSI_CR.EN 1, 0, 1), so it
+    // finds it running; the Touch bootloader never touches it and still
+    // shows a picture. The regulator (WRPCR.REGEN, then WISR.RRS), the
+    // D-PHY PLL (NDIV 125, IDF 2, ODF 1: 500 Mbit/s a lane off 8 MHz [?])
+    // and its lock (WISR.PLLLS), the PHY's clock and data-lane enables
+    // (PCTLR.CKE, DEN), two lanes (PCONFR.NL) [?], then the host and its
+    // wrapper on (DSI_CR.EN, DSI_WCR.DSIEN).
+    direct::Step::Word(0x5000_0430, 1 << 24),
+    direct::Step::Wait(0x5000_040C, 1 << 12),
+    direct::Step::Word(0x5000_0430, (1 << 24) | (125 << 2) | (2 << 11) | 1),
+    direct::Step::Wait(0x5000_040C, 1 << 8),
+    direct::Step::Word(0x5000_00A0, (1 << 1) | (1 << 2)),
+    direct::Step::Word(0x5000_00A4, 1),
+    direct::Step::Word(0x5000_0004, 1),
+    direct::Step::Word(0x5000_0404, 1 << 3),
+    // The panel out of sleep and on (DCS SLPOUT 11h, DISPON 29h, as short
+    // writes through DSI_GHCR, each once the command FIFO has drained,
+    // GPSR.CMDFE): neither bootloader sends the panel anything, and a
+    // panel left asleep shows nothing. Which controller the glass has is
+    // open [?]: rsemu's board fits an OTM8009A.
+    direct::Step::Word(0x5000_006C, 0x05 | (0x11 << 8)),
+    direct::Step::Wait(0x5000_0074, 1),
+    direct::Step::Word(0x5000_006C, 0x05 | (0x29 << 8)),
+    direct::Step::Wait(0x5000_0074, 1),
     // I2C1's clock (RCC_APB1LENR.I2C1EN): the Touch bootloader programs I2C1
     // and talks to its touch controller without enabling it.
     direct::Step::Word(0x5802_44E8, 1 << 21),
@@ -362,8 +517,8 @@ fn board_for(model: &Model, img: &TrezorImage) -> Result<&'static Board> {
         "classic1s" => Err(Error::WrongModel),
         // The Classic shares the Trezor One's `T1B1` tag.
         "classic" if img.magic == *b"TRZF" && img.model == Some(*b"T1B1") => Ok(&CLASSIC),
-        "touch" if img.magic == *b"OKTF" => Ok(&H7),
-        "pro" if img.magic == *b"TC2F" => Ok(&H7),
+        "touch" if img.magic == *b"OKTF" => Ok(&TOUCH),
+        "pro" if img.magic == *b"TC2F" => Ok(&PRO),
         _ => Err(Error::Unimplemented("OneKey board")),
     }
 }
@@ -391,6 +546,8 @@ pub struct OneKey {
     labels: &'static [&'static str],
     /// The host end of the board's USB connector.
     usb: UsbHost,
+    /// The host end of the touch controller, where the board has one.
+    touch: Option<TouchPort>,
 }
 
 impl core::fmt::Debug for OneKey {
@@ -437,11 +594,11 @@ impl OneKey {
 
         // Erased flash reads 0xFF; the release file, headers and all, goes
         // where the device's bootloader would have written it: into the
-        // MCU's flash, and past `qspi_split` into the external NOR.
+        // MCU's flash, and past the split where the model keeps its tail.
         let mut flash = vec![0xFFu8; board.flash];
         let off = (board.image_base - FLASH_BASE) as usize;
         let len = (img.code_offset as usize + img.code_len as usize).min(raw.len());
-        let (here, external) = match board.qspi_split {
+        let (here, external) = match board.tail.split() {
             0 => (len, &[][..]),
             split => (len.min(split), raw.get(split..len).unwrap_or(&[])),
         };
@@ -513,8 +670,23 @@ impl OneKey {
             .with_classes(classes)
             .with_bindings(bindings);
         options.realize.media.insert("firmware", flash);
-        if !external.is_empty() {
+        if let Tail::Qspi { .. } = board.tail
+            && !external.is_empty()
+        {
             options.realize.media.insert("qspi", external.to_vec());
+        }
+        if board.emmc > 0 {
+            let fat = |e: crate::fat::FatErr| Error::Emulator(alloc::format!("the eMMC: {e}"));
+            let mut fs = crate::fat::format(board.emmc, "ONEKEY").map_err(fat)?;
+            if let Tail::EmmcFile { dir, path, .. } = board.tail {
+                crate::fat::mkdir(&mut fs, dir).map_err(fat)?;
+                crate::fat::write(&mut fs, path, external).map_err(fat)?;
+            }
+            options.realize.media.insert("emmc", fs);
+            options.resolve.params.push((
+                alloc::string::String::from("emmc-size"),
+                alloc::format!("{}", board.emmc),
+            ));
         }
         // The machine seed (rsemu's `seed` parameter of the MCU file): the
         // TRNG's stream and the UID derive from it.
@@ -526,6 +698,16 @@ impl OneKey {
         }
         capture::install(&mut options).map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
+        let hosts = &options.realize.hosts;
+        let touch = match board.touch {
+            Some(TouchCtl::Gt911) => Some(TouchPort::Gt911(
+                rsemu::dev::gt911::touch::open(hosts, "touch").map_err(rs)?,
+            )),
+            Some(TouchCtl::Cst3xx) => Some(TouchPort::Cst3xx(
+                rsemu::dev::cst3xx::touch::open(hosts, "touch").map_err(rs)?,
+            )),
+            None => None,
+        };
         let ports = PORTS
             .iter()
             .map(|&n| rsemu::host::chardev::ports::open(&options.realize.hosts, n).map(|p| (n, p)))
@@ -597,6 +779,7 @@ impl OneKey {
             ports,
             labels,
             usb: UsbHost::new(bus),
+            touch,
         };
         ok.refresh();
         Ok(ok)
@@ -790,10 +973,18 @@ impl Wallet for OneKey {
     }
 
     fn input(&mut self, ev: InputEvent) {
-        if let InputEvent::Button { index, down } = ev
-            && let Some(name) = self.labels.get(usize::from(index))
-        {
-            self.keys.press(name, down);
+        match ev {
+            InputEvent::Button { index, down } => {
+                if let Some(name) = self.labels.get(usize::from(index)) {
+                    self.keys.press(name, down);
+                }
+            }
+            InputEvent::Touch { x, y, down } => match &self.touch {
+                Some(TouchPort::Gt911(p)) => p.set(0, down, x, y),
+                Some(TouchPort::Cst3xx(p)) => p.set(0, down, x, y),
+                None => {}
+            },
+            _ => {}
         }
     }
 

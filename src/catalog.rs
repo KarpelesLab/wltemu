@@ -739,12 +739,12 @@ pub static MODELS: &[Model] = &[
         internal: "touch",
         year: 2022,
         mcu: Chip {
-            part: "STM32H7 (H743/H747-class [?])",
+            part: "STM32H747 (M7 side; DSI host, no CRYP/HASH used) [?]",
             role: "Cortex-M7",
             trng: true,
         },
         secure: &[Chip {
-            part: "SE [?]",
+            part: "ATECC608-class on a single wire, PD13 [?]",
             role: "secure element",
             trng: true,
         }],
@@ -759,7 +759,7 @@ pub static MODELS: &[Model] = &[
             height: 800,
             format: PixelFormat::Rgb565,
         },
-        input: &[Input::Touch("capacitive [?]")],
+        input: &[Input::Touch("CST3xx-class capacitive, I2C 0x1A [?]")],
         firmware: &[FirmwareSource::GithubReleases {
             label: "OneKey",
             repo: "OneKeyHQ/firmware",
@@ -774,7 +774,7 @@ pub static MODELS: &[Model] = &[
         internal: "pro",
         year: 2024,
         mcu: Chip {
-            part: "STM32H7 (H743/H747-class [?])",
+            part: "STM32H747 (M7 side; DSI host, no CRYP/HASH used) [?]",
             role: "Cortex-M7",
             trng: true,
         },

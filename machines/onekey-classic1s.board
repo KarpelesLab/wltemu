@@ -14,7 +14,9 @@
   # as the bootloader programs them; it then streams ~1 KiB (one frame) over
   # SPI1. SSD1306 command set [?] (the Classic's bootloader, same pins, draws
   # a correct picture through rsemu's SSD1306). No chip-select output is
-  # configured during boot, so CS is left unwired (selected) [?].
+  # configured, by the bootloader or the application, so the panel's CS is
+  # tied to ground on the board [?]: selected for good. (Left unwired it
+  # reads deselected since rsemu 0.0.28, and the panel never takes a byte.)
   object oled "solomon.ssd1306" {
     variant   = "ssd1306"
     interface = "spi4"
@@ -25,6 +27,7 @@
   wire spi1.mosi -> oled.mosi
   wire gpiob.p0  -> oled.dc
   wire gpiob.p1  -> oled.res { pull = "up" }
+  wire gnd       -> oled.cs
 
   # -- Secure element: the bootloader addresses 7-bit 0x10 on I2C1 (PB6/PB7,
   # AF4) right after the display. THD89 [?] (the part the release assets'
@@ -39,8 +42,8 @@
   # onboarding on, `back` back, `down`/`up` the selection of a menu.
   # PC2, PC3 and PC5 are the inputs the firmware gives an internal pull-up
   # (PUPDR = 01): their p{n} is on the switch's net with no board resistor
-  # (`pull = "none"`), so the pad's own pull-up holds them high (rsemu#159:
-  # an unwired pin ignores it). Held at power-on, `down` (PC5) keeps the
+  # (`pull = "none"`), so the pad's own pull-up holds them high and a press
+  # pulls them low. Held at power-on, `down` (PC5) keeps the
   # Classic bootloader in its own screen. PA1 has no internal pull, so an
   # external pull-up [?].
   # The Classic 1S configures the same pins; the same wiring is assumed [?].

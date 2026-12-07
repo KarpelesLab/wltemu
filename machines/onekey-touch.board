@@ -1,0 +1,51 @@
+  # OneKey Touch: the board around the MCU.
+  #
+  # Spliced into rsemu's `stm32h747` machine (its M7 side) by src/board,
+  # with that machine's Pro parts exchanged for the Touch's in
+  # src/wallet/onekey.rs: the touch controller on I2C1 is a Hynitron
+  # CST3xx-class part at 0x1A [?] (the bootloader writes `A8` and reads a
+  # byte, then polls by writing the 16-bit register address `D0 00` and
+  # reading seven bytes: that part's report), on the wires the machine file
+  # gives its touch controller; no THD89s on I2C4. The DSI host and its
+  # panel, DMA2D, the LTDC and the SDRAM (32 MiB on SDNE1 [?], initialised by
+  # the boardloader stand-in) are the machine's. Observed so far, black-box:
+  # the images use GPIOK (so a 176-pin or larger package [?]); the
+  # bootloader drives UART4 (PA0/PA1, AF8) and TIM1 CH1 as a PWM (the
+  # backlight [?]) (docs/wallets/onekey.md).
+
+  # -- External NOR flash on QUADSPI, bank 1 --------------------------------
+  #
+  # The applications set QUADSPI up for a 16 MiB part (DCR.FSIZE = 0x17) and
+  # read it memory-mapped with `EBh` (one-line instruction, four-line
+  # address and data, six dummy cycles: a quad NOR's fast read quad I/O),
+  # and copy from 0x90000000 the part of the image that is linked at
+  # 0xD1C00000 in SDRAM: the image's tail past its first 1.5 MiB lives here,
+  # at offset 0 (src/wallet/onekey.rs `Tail::Qspi`). A W25Q-class serial
+  # NOR [?] (rsemu's default identity, Winbond's); its real make and size
+  # are not known.
+  object qspiflash "flash.spinor" {
+    size  = 16M
+    bus   = qspi-bus
+    cs    = 0
+    image = "qspi?"
+  }
+
+  # -- Secure element on one wire: PD13 -------------------------------------
+  #
+  # The bootloader drives PD13 push-pull with a pull-up, as output and input
+  # in turn: a ~100 us low pulse (an ATECC wake, tWLO >= 60 us), then the
+  # single-wire tokens, bit-banged; on a failure it names CryptoAuthLib's
+  # `atca_read_config_zone`. An ATECC608A-class part [?] on its single-wire
+  # interface (DS40002249B §8), its `sda` the GPIO's net: the host drives
+  # it through the pad, the part pulls it low, open drain.
+  object se "atmel.atecc" {
+    clock     = hse-osc * 1000000 / hse
+    part      = "atecc608a"
+    interface = "swi"
+    seed      = seed
+  }
+  wire gpiod.p13 -> se.sda { pull = "up" }
+  wire se.sda -> gpiod.in13
+
+  # Not fitted yet: the co-processor on UART4 (docs/wallets/onekey.md,
+  # *Touch*).
