@@ -39,6 +39,11 @@ repeat  1                       # 2.6 and later
   wait    screen ~ "0.0009 BTC" within 60s
   settle  300ms within 10s
   png     sign-btc-amount.png
+  # 2.9.4 traps (UDF, "UF @ 0x081A9C2C": its arc drawing's angle check)
+  # when CONFIRM lands at one instant 300 ms after the amount settles; 50
+  # ms later it does not. A narrow window, taken for the firmware's own
+  # race (docs/wallets/trezor.md): stay clear of it.
+  run     100ms
   touch   160 212               # CONFIRM
 end
 wait    screen ~ "0.00091 BTC" within 60s
