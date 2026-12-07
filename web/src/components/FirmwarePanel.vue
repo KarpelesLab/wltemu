@@ -109,8 +109,17 @@ async function fetchVersion(s, v) {
 // boots directly instead.
 const direct = ref(false);
 
-async function onFile(file) {
-  if (file) await use(file.name, new Uint8Array(await file.arrayBuffer()), direct.value ? new Uint8Array(0) : undefined);
+// Several files at once are one image, concatenated in the order given: a
+// Ledger Nano S takes a unit's dumps that way (its MCU flash, its SE user
+// flash, optionally the ST31 ROM and system area) and the board tells them
+// apart by their shape (src/wallet/ledger.rs).
+async function onFiles(list) {
+  const files = [...(list ?? [])];
+  if (!files.length) return;
+  const parts = await Promise.all(files.map(async (f) => new Uint8Array(await f.arrayBuffer())));
+  const bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (bytes.set(p, at), at + p.length), 0);
+  await use(files.map((f) => f.name).join(" + "), bytes, direct.value ? new Uint8Array(0) : undefined);
 }
 
 function hex(n) {
@@ -127,13 +136,15 @@ function hex(n) {
       :class="{ over: dragging }"
       @dragover.prevent="dragging = true"
       @dragleave="dragging = false"
-      @drop.prevent="dragging = false; onFile($event.dataTransfer.files[0])"
+      @drop.prevent="dragging = false; onFiles($event.dataTransfer.files)"
     >
-      <input type="file" hidden @change="onFile($event.target.files[0]); $event.target.value = ''" />
+      <input type="file" hidden multiple @change="onFiles($event.target.files); $event.target.value = ''" />
       Drop an image here, or <u>choose a file</u>
-      <span class="dim">.dfu · .bin — stays in your browser</span>
+      <span v-if="model.vendor === 'ledger'" class="dim">your unit's dumps, all at once: MCU flash and SE user flash (+ ST31 ROM, system area) — stays in your browser</span>
+      <span v-else class="dim">.dfu · .bin — stays in your browser</span>
     </label>
-    <label class="dim" title="An image without a bootloader otherwise runs on the bootloader an earlier image left in flash">
+    <p v-if="!sources.length" class="dim">Nothing is published to fetch for this model: its firmware is closed, so it runs only images you supply.</p>
+    <label v-if="model.vendor !== 'ledger'" class="dim" title="An image without a bootloader otherwise runs on the bootloader an earlier image left in flash">
       <input type="checkbox" v-model="direct" /> boot directly (no bootloader kept in flash)
     </label>
 
@@ -141,6 +152,11 @@ function hex(n) {
       <template v-if="report.format === 'dfuse'">
         DfuSe · {{ report.elements.length }} element(s)
         <div v-for="(e, i) in report.elements" :key="i" class="dim">{{ hex(e.address) }} · {{ e.size.toLocaleString() }} B</div>
+      </template>
+      <template v-else-if="report.format === 'ledger-nanos'">
+        Ledger Nano S dumps
+        <div class="dim">MCU flash {{ report.mcuFlash ? report.mcuFlash.toLocaleString() + " B" : "missing" }} · SE user flash {{ report.seFlash ? report.seFlash.toLocaleString() + " B" : "missing" }}</div>
+        <div class="dim">ST31 ROM {{ report.st31Rom ? "given" : "stand-in" }} · system area {{ report.st31Sys ? "given" : "stand-in" }}</div>
       </template>
       <template v-else>
         {{ report.magic }} ({{ report.shape }}) · {{ report.version ?? "no version" }} · {{ report.model ?? "untagged" }}

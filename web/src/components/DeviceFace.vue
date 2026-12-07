@@ -84,6 +84,15 @@ function key(index, down) {
   emit("input", { kind: "button", index, down });
 }
 
+// Two-button devices (Trezor Model One, Ledger Nano S) confirm with both
+// buttons pressed together, which one pointer cannot do on two keys.
+function bothOf(inp) {
+  return inp.labels.includes("left") && inp.labels.includes("right");
+}
+function both(inp, down) {
+  key(inp.labels.indexOf("left"), down);
+  key(inp.labels.indexOf("right"), down);
+}
 function touch(ev, down) {
   if (!props.model.input.some((i) => i.kind === "touch")) return;
   const r = canvas.value.getBoundingClientRect();
@@ -112,6 +121,7 @@ function touch(ev, down) {
       </div>
       <div v-else-if="inp.kind === 'buttons'" class="buttons">
         <button v-for="(k, i) in inp.labels" :key="i" class="key" @pointerdown="key(i, true)" @pointerup="key(i, false)" @pointerleave="key(i, false)">{{ k }}</button>
+        <button v-if="bothOf(inp)" class="key" title="both buttons at once" @pointerdown="both(inp, true)" @pointerup="both(inp, false)" @pointerleave="both(inp, false)">both</button>
       </div>
       <div v-else-if="inp.kind === 'keyboard'" class="keyboard">
         <div class="cluster">
