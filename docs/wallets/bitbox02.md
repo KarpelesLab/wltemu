@@ -9,12 +9,12 @@ this page says what was used.
 
 | model | board | reaches | blocked on |
 |---|---|---|---|
-| `bitbox02` | rsemu's `bitbox02` machine (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted reaches its UI and is driven on its sliders: the orientation screen, "See the BitBoxApp", pairing (the code shown and confirmed), a device name, `RestoreFromMnemonic` with the 12 words typed on the device and the password typed twice | the password stretch: the secure chip's `KDF` is not modelled ([rsemu#194](https://github.com/rsemu/rsemu/issues/194)), so setting a password, restoring or creating a seed ends in "Error SecureChip(210)" |
+| `bitbox02` | rsemu's `bitbox02` machine (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted, driven on its sliders: pairing, a device name, `RestoreFromMnemonic` through to the end (the password stretched with the ATECC608's `KDF`, rsemu 0.0.29), a microSD backup restored, onboarding with a backup, messages and transactions signed | — (a host poll lost at some tap timings, [rsemu#207](https://github.com/rsemu/rsemu/issues/207): two scenarios pause once) |
 | `bitbox02-optiga` | the same board with rsemu's OPTIGA Trust M V3 in the ATECC608's place (`machines/bitbox02-optiga.board`), the flash saying so | firmware 9.29.0 restores a seed through to the end (the password stretched on the OPTIGA), derives the BIP-84 vector's fingerprint, xpub and address; signs messages and transactions (*Signing*); the optional passphrase, typed on the device at unlock (*The passphrase*); the multi edition speaks U2F on its second interface (*U2F*) | — |
 | `bitbox02-nova` | the OPTIGA board plus the Nova's SPI NOR, with the BLE image in its first slot, and the DA14531 at its UART (`machines/bitbox02-nova.board`; a protocol-level stand-in, *BitBox02 Nova*), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, loads its image into the DA14531 and answers its requests, pairs over USB (the DA14531 powered down then), restores a seed and derives the BIP-84 vector's keys | the SSD1312 glass ([rsemu#202](https://github.com/rsemu/rsemu/issues/202), fixed on rsemu's master, not in a release; the SH1107 stands in); no radio, so no Bluetooth host |
 
-Verified (model `bitbox02-optiga`, firmware 9.29.0, rsemu 0.0.28,
-2026-12-08, all pass): `restore-optiga.wlt` (273 s host, 168 s virtual),
+Verified (model `bitbox02-optiga`, firmware 9.29.0, rsemu 0.0.28 then
+0.0.29, 2026-12-08, all pass): `restore-optiga.wlt` (273 s host, 168 s virtual),
 `sign-message-optiga.wlt` (292 s), `sign-btc-optiga.wlt` (283 s),
 `onboarding-optiga.wlt` (112 s), `passphrase-optiga.wlt` (366 s host,
 213 s virtual), `u2f-optiga.wlt` (multi edition, 303 s, 167 s virtual); `nova.wlt` (15
@@ -23,9 +23,15 @@ password `123456` on the digits keyboard the OPTIGA unit opens on (`bitbox
 pin`). Model `bitbox02`:
 `scenarios/bitbox02/pair.wlt` (passes), `bootloader.wlt` and
 `bootloader-refuses.wlt` (pass: the published bootloader 1.0.1 verifies
-and starts firmware 4.1.0, and refuses 9.29.0), `restore.wlt` (draft, to
-the KDF), `sdcard.wlt` (draft: the microSD card detected and mounted, a
-host-written backup listed and restored as far as the KDF); `tests/bitbox.rs` (a synthetic application; with
+and starts firmware 4.1.0, and refuses 9.29.0), and on rsemu 0.0.29 (the ATECC608's `KDF`, rsemu#194): `restore.wlt`
+(`restore.inc`; 307 s, 168 s virtual; fingerprint, xpub and address),
+`sdcard.wlt` (97 s: a host-written backup listed and restored, the
+fingerprint of its words checked), `onboarding.wlt` (102 s),
+`sign-message.wlt` (271 s), `sign-btc.wlt` (318 s). The ATECC unit's
+device password is `wltemu` (it opens on lowercase). `onboarding.wlt`
+and `sign-message.wlt` pause 500 ms once (before the second password
+entry, before the gesture): at the plain pace a host poll is lost
+(rsemu#207); `tests/bitbox.rs` (a synthetic application; with
 `WLTEMU_BITBOX02_BIN` the published image reaches the lit orientation
 screen and a tap moves it on); unit tests in `src/wallet/bitbox.rs` (image
 placement, factory chunks, the slider mapping), `src/wallet/bitbox/da14531.rs`
@@ -188,7 +194,9 @@ docs/automation.md), from BitBox's Apache-2.0 sources: the Python library
   `Response` decrypted and decoded (`SCHEMA` in `src/drive/bitbox.rs`).
 - **Seen working on 9.29.0**: info, reset, pairing with confirmation,
   `device_info`, `device_name` (confirmed on the device),
-  `restore_from_mnemonic` (to the KDF), `set_password` (to the KDF).
+  `restore_from_mnemonic`, `set_password`, `create_backup`,
+  `restore_backup`, `btc_pub`, `btc` signing, `set_mnemonic_passphrase_enabled`,
+  `unlock`.
 
 ## The OPTIGA Trust M (later BitBox02s, the Nova)
 
@@ -268,10 +276,15 @@ OPTIGA board, `machines/bitbox02-nova.board` and the shared chunk:
     character port, which the model is the far end of, one byte in flight
     at a time (rsemu has no UART `link` on the SAMD51's SERCOM:
     [rsemu#204](https://github.com/rsemu/rsemu/issues/204)).
-- The **SSD1312** glass: rsemu 0.0.28 has no SSD1312 ([rsemu#202](https://github.com/rsemu/rsemu/issues/202),
-  added on rsemu's master as `variant = "ssd1312"`, not in a release);
-  the screen-type byte is left erased so the firmware drives the SH1107
-  that stands in.
+- The **SSD1312** glass: rsemu 0.0.29 has it (`variant = "ssd1312"`,
+  [rsemu#202](https://github.com/rsemu/rsemu/issues/202)), and the Nova
+  was tried on it (the screen-type byte `0x01`, the SH1107 object
+  replaced): the firmware's right-way-up frames (`src/ui/oled/ssd1312.c`:
+  `A0h`, `C8h`) came out upside down with the module mounted plain and
+  mirrored with it rotated, and the variant takes no `seg-flip` to say how
+  the Nova's glass is bonded ([rsemu#208](https://github.com/rsemu/rsemu/issues/208)).
+  Until it does, the screen-type byte stays erased and the firmware drives
+  the SH1107 that stands in, which draws correctly.
 
 Seen (`nova.wlt`, `diag`): the Nova firmware (9.29.0 btconly) answers the
 DA14531's `STX`, sends the 512-byte image, checks its XOR and starts it;
@@ -288,7 +301,8 @@ fingerprint, xpub and address.
 
 Native, from BitBox's Apache-2.0 sources (`messages/btc.proto`; the
 Python library's `btc_sign` and `btc_sign_msg`), on `bitbox02-optiga`
-after a restore (the ATECC unit cannot get that far, rsemu#194):
+after a restore (and on `bitbox02` since rsemu 0.0.29: `sign-message.wlt`,
+`sign-btc.wlt`):
 
 - **Messages**: `Request.btc` with `sign_message` (coin, P2WPKH at
   m/84'/0'/0'/0/0, the text), no anti-klepto host nonce, so the device
@@ -380,12 +394,11 @@ pull-up [?] (the level the detect needs; not read off a schematic). PA02
 `Wallet::insert_card` push a card in.
 
 STOP-GAP ([rsemu#198](https://github.com/rsemu/rsemu/issues/198)):
-rsemu 0.0.28's `samd51j20a` socket card has no `size`, so it holds 512
-KiB and takes no larger image, and `bitbox02` (which `extends` it) cannot
-change that (fixed on rsemu's master, `param sd-size`, not in a release
-yet). `src/wallet/bitbox.rs` composes the board on `samd51j20a` with the
-card given 32 MiB and rsemu's `bitbox02` body spliced in from its catalog
-at run time.
+rsemu 0.0.29's `samd51j20a` takes the socket card's size from its
+`sd-size` param, which `src/wallet/bitbox.rs` sets to 32 MiB by an edit,
+because the board is still composed on `samd51j20a` with rsemu's
+`bitbox02` body spliced in from its catalog at run time; now that a board
+that `extends` the MCU can re-declare the param, that composition can go.
 
 **Backups** (`src/rust/bitbox02-rust/src/backup.rs`, `messages/backup.proto`,
 Apache-2.0): a directory `bitbox02/<id>` with three copies of one protobuf
@@ -397,9 +410,10 @@ bytes, hex; each copy carries a SHA-256 checksum over its fields
 blank card, then the host-written backup with its id, time and name (so the
 firmware mounted the FAT32 card, read the three copies, and accepted the
 checksum and the id); `restore_backup` shows "Restore backup?", the backup's
-name, the password keyboard, and stops at the KDF ("Could not restore
-backup / SecureChip(210)"). Making a backup (`create_backup`) needs a seed,
-so the KDF, first.
+name, the password keyboard, and, with the ATECC608's `KDF` (rsemu
+0.0.29), restores it (`sdcard.wlt`: the fingerprint is the backup words').
+`create_backup` writes one the host reads back (`onboarding.wlt`,
+`onboarding-optiga.wlt`).
 
 ## Board wiring
 
@@ -416,21 +430,17 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
 
 ## Not modelled / open questions
 
-- The ATECC608's `KDF` (rsemu#194, fixed on rsemu's master, not in a
-  release): the password stretch needs it, so on model `bitbox02` setting a
-  password, restoring and creating a seed stop there (the OPTIGA unit is
-  not affected).
 - Which BitBox02 units carry the OPTIGA [?].
 - The Nova's DA14531 is a protocol-level stand-in: the order and set of
   its start-up requests [?], its `STX` period [?], escaping `02` [?]; its
   image is a minted stand-in, so `device_info`'s BLE version and hash are
-  not a real unit's. No radio. Its SSD1312 waits for rsemu#202 in a
-  release; its UART line for a `link` on the SERCOM
+  not a real unit's. No radio. Its SSD1312 waits for a way to describe
+  its glass (rsemu#208); its UART line for a `link` on the SERCOM
   ([rsemu#204](https://github.com/rsemu/rsemu/issues/204)).
 - A host poll lost at some tap timings during a long request
   ([rsemu#207](https://github.com/rsemu/rsemu/issues/207), *The sliders*).
 - The microSD card detect's pull-up (PA01) is assumed, not read off a
-  schematic; `create_backup` waits for the KDF.
+  schematic.
 - The bootloader path: where a bootloader expects the signing header and
   the boot data it leaves the firmware.
 - U2F's HID report descriptors are not read.
