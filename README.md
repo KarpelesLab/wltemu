@@ -1,7 +1,7 @@
 # wltemu
 
 A hardware-level emulator for cryptocurrency hardware wallets, built on
-[rsemu](https://github.com/KarpelesLab/rsemu).
+[rsemu](https://github.com/rsemu/rsemu).
 
 Each wallet is emulated as its circuit board: the MCU core and peripherals, the
 secure element(s), the display controller, buttons, keypad or touch panel, USB
@@ -14,7 +14,7 @@ compared across versions, and driven by scripts.
 - **OneKey**: Classic, Classic 1S, Touch, Pro
 
 It runs natively (`wltemu` CLI, a local web UI served by `wltemu serve`) and in
-the browser at <https://karpeleslab.github.io/wltemu/>.
+the browser at <https://rsemu.github.io/wltemu/>.
 
 > **Status: scaffold.** The model catalog and the firmware image parsers work.
 > No wallet boots yet. See [`docs/PLAN.md`](docs/PLAN.md).

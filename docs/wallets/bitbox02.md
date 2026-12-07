@@ -9,9 +9,9 @@ this page says what was used.
 
 | model | board | reaches | blocked on |
 |---|---|---|---|
-| `bitbox02` | rsemu's `bitbox02` machine (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted reaches its UI and is driven on its sliders: the orientation screen, "See the BitBoxApp", pairing (the code shown and confirmed), a device name, `RestoreFromMnemonic` with the 12 words typed on the device and the password typed twice | the password stretch: the secure chip's `KDF` is not modelled ([rsemu#194](https://github.com/KarpelesLab/rsemu/issues/194)), so setting a password, restoring or creating a seed ends in "Error SecureChip(210)" |
+| `bitbox02` | rsemu's `bitbox02` machine (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted reaches its UI and is driven on its sliders: the orientation screen, "See the BitBoxApp", pairing (the code shown and confirmed), a device name, `RestoreFromMnemonic` with the 12 words typed on the device and the password typed twice | the password stretch: the secure chip's `KDF` is not modelled ([rsemu#194](https://github.com/rsemu/rsemu/issues/194)), so setting a password, restoring or creating a seed ends in "Error SecureChip(210)" |
 | `bitbox02-optiga` | the same board with rsemu's OPTIGA Trust M V3 in the ATECC608's place (`machines/bitbox02-optiga.board`), the flash saying so | firmware 9.29.0 restores a seed through to the end (the password stretched on the OPTIGA), derives the BIP-84 vector's fingerprint, xpub and address; signs messages and transactions (*Signing*) | — |
-| `bitbox02-nova` | the OPTIGA board plus the Nova's SPI NOR (`machines/bitbox02-nova.board`), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, pairs over USB, answers `device_info` with its Bluetooth section | the DA14531 (not modelled: no Bluetooth), the SSD1312 glass ([rsemu#202](https://github.com/KarpelesLab/rsemu/issues/202); the SH1107 stands in) |
+| `bitbox02-nova` | the OPTIGA board plus the Nova's SPI NOR (`machines/bitbox02-nova.board`), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, pairs over USB, answers `device_info` with its Bluetooth section | the DA14531 (not modelled: no Bluetooth), the SSD1312 glass ([rsemu#202](https://github.com/rsemu/rsemu/issues/202); the SH1107 stands in) |
 
 Verified (model `bitbox02-optiga`, firmware 9.29.0, rsemu 0.0.28,
 2026-12-08, all pass): `restore-optiga.wlt` (273 s host, 168 s virtual),
@@ -211,7 +211,7 @@ OPTIGA board, `machines/bitbox02-nova.board` and the shared chunk:
   protocol-level model (its boot loader taking the BLE firmware over the
   UART, then BitBox's framed protocol, `src/da14531/`) is the next step,
   to be named as a shortcut where it stands in for the BLE firmware.
-- The **SSD1312** glass: rsemu has no SSD1312 ([rsemu#202](https://github.com/KarpelesLab/rsemu/issues/202));
+- The **SSD1312** glass: rsemu has no SSD1312 ([rsemu#202](https://github.com/rsemu/rsemu/issues/202));
   the screen-type byte is left erased so the firmware drives the SH1107
   that stands in.
 
@@ -278,7 +278,7 @@ pull-up [?] (the level the detect needs; not read off a schematic). PA02
 `card` steps (`card insert blank`, a 32 MiB FAT32 card) and
 `Wallet::insert_card` push a card in.
 
-STOP-GAP ([rsemu#198](https://github.com/KarpelesLab/rsemu/issues/198)):
+STOP-GAP ([rsemu#198](https://github.com/rsemu/rsemu/issues/198)):
 rsemu 0.0.28's `samd51j20a` socket card has no `size`, so it holds 512
 KiB and takes no larger image, and `bitbox02` (which `extends` it) cannot
 change that. `src/wallet/bitbox.rs` composes the board on `samd51j20a`

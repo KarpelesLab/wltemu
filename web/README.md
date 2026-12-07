@@ -4,7 +4,7 @@ A Vue 3 + Vite app that drives wltemu through one of two backends
 (`src/backend.js`):
 
 - **wasm** — wltemu compiled to `wasm32-unknown-unknown`, running in the tab.
-  This is what <https://karpeleslab.github.io/wltemu/> serves.
+  This is what <https://rsemu.github.io/wltemu/> serves.
 - **server** — a native `wltemu serve` on your machine, over a WebSocket: the
   same page, the emulator at native speed, and no CORS limits on firmware
   downloads. Selected when the server injects `window.WLTEMU_SERVER`, or by

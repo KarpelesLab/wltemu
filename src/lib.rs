@@ -1,6 +1,6 @@
 //! wltemu — a hardware-level emulator for cryptocurrency hardware wallets.
 //!
-//! Each supported wallet is an [rsemu](https://github.com/KarpelesLab/rsemu)
+//! Each supported wallet is an [rsemu](https://github.com/rsemu/rsemu)
 //! machine: the real MCU core and its peripherals, the secure element(s), the
 //! display controller, the buttons/keypad/touch panel, USB and the rest of the
 //! board, so an **unmodified, vendor-signed firmware image boots** — bootloader

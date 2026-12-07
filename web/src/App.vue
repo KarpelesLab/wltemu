@@ -213,7 +213,7 @@ function onInput(ev) {
       <div class="meta">
         <span v-if="backend" class="pill" :class="backend.kind">{{ backend.kind === "wasm" ? "in-browser" : "local server" }}</span>
         <span v-if="version" class="dim">v{{ version }}</span>
-        <a class="dim" href="https://github.com/KarpelesLab/wltemu" target="_blank" rel="noopener">source</a>
+        <a class="dim" href="https://github.com/rsemu/wltemu" target="_blank" rel="noopener">source</a>
       </div>
     </header>
 

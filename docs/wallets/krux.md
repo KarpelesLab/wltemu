@@ -48,7 +48,7 @@ real chain: rsemu's boot ROM model checks and loads Kboot stage 1 from
 flash address 0, Kboot prints its banner (`K210 bootloader by LoBo
 v.1.4.1`) through the ROM's `printf`, reads its configuration, checks
 MaixPy at `0x80000` and starts it. (Until rsemu 0.0.28 this could not run
-— [rsemu#166](https://github.com/KarpelesLab/rsemu/issues/166) — and the
+— [rsemu#166](https://github.com/rsemu/rsemu/issues/166) — and the
 ROM model loaded MaixPy directly as a stop-gap; that is gone.)
 
 ## Status
@@ -178,7 +178,7 @@ for the text, then `settle 700ms`, before each press.
   FT6x36 touch panel on I2C (SDA IO27, SCL IO24, IRQ IO33) and an OV7740 or
   GC0328 camera [?]. rsemu has the K210, the AXP173 (`xpowers.axp192`,
   `variant = "axp173"`), the FT6x06 and both sensors, but no ILI9486:
-  [rsemu#196](https://github.com/KarpelesLab/rsemu/issues/196). The
+  [rsemu#196](https://github.com/rsemu/rsemu/issues/196). The
   machine file waits on it; then the other boards in the release.
 - The TF card on SPI with a GPIO select.
 - Checking the release signature (`SHA256SUMS.sig`, Krux's key

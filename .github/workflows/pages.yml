@@ -1,6 +1,6 @@
 name: Pages
 
-# Publishes the web UI to https://karpeleslab.github.io/wltemu/ on every push
+# Publishes the web UI to https://rsemu.github.io/wltemu/ on every push
 # to master. Non-threaded wasm: Pages cannot send the COOP/COEP headers
 # SharedArrayBuffer needs (docs/PLAN.md §4.1).
 on:
@@ -24,7 +24,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
-    if: github.repository == 'KarpelesLab/wltemu'
+    if: github.repository == 'rsemu/wltemu'
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable

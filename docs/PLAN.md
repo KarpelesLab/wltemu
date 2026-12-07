@@ -1,7 +1,7 @@
 # wltemu — plan
 
 wltemu emulates cryptocurrency hardware wallets at the hardware level, on
-[rsemu](https://github.com/KarpelesLab/rsemu), so that **every current and past
+[rsemu](https://github.com/rsemu/rsemu), so that **every current and past
 firmware version of each wallet runs unmodified**, the way it runs on the
 device, for evaluation.
 
@@ -58,14 +58,14 @@ each needs from rsemu is filed there; the rest is board glue here.
 
 | wallet | hardware | firmware (licence) | rsemu needs |
 |---|---|---|---|
-| KeepKey | STM32F205RG, 256x64 OLED (SSD1322 on a GPIO 8080 bus [?]), one button | LGPL-3.0: never read | [#130](https://github.com/KarpelesLab/rsemu/issues/130) SSD1322, [#131](https://github.com/KarpelesLab/rsemu/issues/131) GPIO 8080 front end |
-| Specter DIY / Shield | STM32F469I-DISCO: DSI 480x800 (OTM8009A or NT35510), touch, QSPI NOR, SDRAM; GM65 QR scanner; Shield smartcard | MIT; release includes its bootloader | [#132](https://github.com/KarpelesLab/rsemu/issues/132) F469 + DSI + QUADSPI, [#133](https://github.com/KarpelesLab/rsemu/issues/133) DSI panels, [#134](https://github.com/KarpelesLab/rsemu/issues/134) QR scanner |
-| Foundation Passport | STM32H753, ATECC608A (SWI), Sharp memory LCD [?], ADP5587 keypad, OVM7690 camera | MIT + GPL parts, derived from Coldcard: never read | [#135](https://github.com/KarpelesLab/rsemu/issues/135) H7 SPI/QSPI/ADC/USB + H753, [#136](https://github.com/KarpelesLab/rsemu/issues/136) DCMI, [#137](https://github.com/KarpelesLab/rsemu/issues/137) camera sensors, [#138](https://github.com/KarpelesLab/rsemu/issues/138) Sharp LCD, [#139](https://github.com/KarpelesLab/rsemu/issues/139) ADP5587 |
-| BitBox02 / Nova | ATSAMD51J20A, ATECC608B (Nova: OPTIGA Trust M), 128x64 OLED (controller open), touch sliders (PTC); Nova: DA14531 BLE | Apache-2.0 | [#140](https://github.com/KarpelesLab/rsemu/issues/140) SAMD51 (the PTC is the hard part) |
-| Krux | Kendryte K210 boards (M5StickV, Maix Amigo, ...): ST7789/ILI948x, cameras, AXP192/173 | MIT or Apache-2.0 | [#141](https://github.com/KarpelesLab/rsemu/issues/141) K210, [#142](https://github.com/KarpelesLab/rsemu/issues/142) AXP192, #137 |
-| Blockstream Jade / Jade Plus | ESP32 (Plus: ESP32-S3 + STM32G030 co-processor), ST7789, camera, BLE | MIT; app-only images | [#143](https://github.com/KarpelesLab/rsemu/issues/143) Xtensa, [#144](https://github.com/KarpelesLab/rsemu/issues/144) ESP32, [#145](https://github.com/KarpelesLab/rsemu/issues/145) ESP32-S3, #137 |
-| SeedSigner | Raspberry Pi Zero (BCM2835), ST7789 HAT, OV5647 | MIT; whole SD images | [#146](https://github.com/KarpelesLab/rsemu/issues/146) BCM2835 (camera: a named high-level boundary) |
-| Trezor Safe 3B / 5 / 7 | STM32U585 (TrustZone), OPTIGA Trust M; Safe 7: TROPIC01, nRF52840 | GPL-3.0: never read | [#147](https://github.com/KarpelesLab/rsemu/issues/147) ST7789 COLMOD, [#148](https://github.com/KarpelesLab/rsemu/issues/148) HASH under DMA, [#149](https://github.com/KarpelesLab/rsemu/issues/149) U5 I2C/SPI/OTG/DMA requests, TAMP, SAES (all in 0.0.27) |
+| KeepKey | STM32F205RG, 256x64 OLED (SSD1322 on a GPIO 8080 bus [?]), one button | LGPL-3.0: never read | [#130](https://github.com/rsemu/rsemu/issues/130) SSD1322, [#131](https://github.com/rsemu/rsemu/issues/131) GPIO 8080 front end |
+| Specter DIY / Shield | STM32F469I-DISCO: DSI 480x800 (OTM8009A or NT35510), touch, QSPI NOR, SDRAM; GM65 QR scanner; Shield smartcard | MIT; release includes its bootloader | [#132](https://github.com/rsemu/rsemu/issues/132) F469 + DSI + QUADSPI, [#133](https://github.com/rsemu/rsemu/issues/133) DSI panels, [#134](https://github.com/rsemu/rsemu/issues/134) QR scanner |
+| Foundation Passport | STM32H753, ATECC608A (SWI), Sharp memory LCD [?], ADP5587 keypad, OVM7690 camera | MIT + GPL parts, derived from Coldcard: never read | [#135](https://github.com/rsemu/rsemu/issues/135) H7 SPI/QSPI/ADC/USB + H753, [#136](https://github.com/rsemu/rsemu/issues/136) DCMI, [#137](https://github.com/rsemu/rsemu/issues/137) camera sensors, [#138](https://github.com/rsemu/rsemu/issues/138) Sharp LCD, [#139](https://github.com/rsemu/rsemu/issues/139) ADP5587 |
+| BitBox02 / Nova | ATSAMD51J20A, ATECC608B (Nova: OPTIGA Trust M), 128x64 OLED (controller open), touch sliders (PTC); Nova: DA14531 BLE | Apache-2.0 | [#140](https://github.com/rsemu/rsemu/issues/140) SAMD51 (the PTC is the hard part) |
+| Krux | Kendryte K210 boards (M5StickV, Maix Amigo, ...): ST7789/ILI948x, cameras, AXP192/173 | MIT or Apache-2.0 | [#141](https://github.com/rsemu/rsemu/issues/141) K210, [#142](https://github.com/rsemu/rsemu/issues/142) AXP192, #137 |
+| Blockstream Jade / Jade Plus | ESP32 (Plus: ESP32-S3 + STM32G030 co-processor), ST7789, camera, BLE | MIT; app-only images | [#143](https://github.com/rsemu/rsemu/issues/143) Xtensa, [#144](https://github.com/rsemu/rsemu/issues/144) ESP32, [#145](https://github.com/rsemu/rsemu/issues/145) ESP32-S3, #137 |
+| SeedSigner | Raspberry Pi Zero (BCM2835), ST7789 HAT, OV5647 | MIT; whole SD images | [#146](https://github.com/rsemu/rsemu/issues/146) BCM2835 (camera: a named high-level boundary) |
+| Trezor Safe 3B / 5 / 7 | STM32U585 (TrustZone), OPTIGA Trust M; Safe 7: TROPIC01, nRF52840 | GPL-3.0: never read | [#147](https://github.com/rsemu/rsemu/issues/147) ST7789 COLMOD, [#148](https://github.com/rsemu/rsemu/issues/148) HASH under DMA, [#149](https://github.com/rsemu/rsemu/issues/149) U5 I2C/SPI/OTG/DMA requests, TAMP, SAES (all in 0.0.27) |
 
 Deferred: Keystone 3 (MH1903S [?], DS28S60 under NDA [?], MAX32520), Passport
 Prime (SAMA5D2 [?]), Bitkey, Cypherock X1, Portal, Frostsnap. Out of scope:
@@ -126,7 +126,7 @@ Vue 3 + Vite app in `web/`, wltemu compiled to `wasm32-unknown-unknown`
   firmware; a ring flash means the chip used randomness internally (key
   generation, a signing nonce). Running byte and draw counts sit beside each
   LED. The data is `Wallet::entropy()`, read from each device's rsemu
-  entropy meter ([rsemu#73](https://github.com/KarpelesLab/rsemu/issues/73)).
+  entropy meter ([rsemu#73](https://github.com/rsemu/rsemu/issues/73)).
 
 ### 4.2 Local server — `wltemu serve`
 
@@ -170,31 +170,31 @@ by default. rsemu's `gdb` stub and `monitor` attach to any session.
 
 ### 5.1 rsemu gaps (land upstream)
 
-Each missing chip is an issue on KarpelesLab/rsemu. Already in rsemu and used
+Each missing chip is an issue on rsemu/rsemu. Already in rsemu and used
 as is: the Cortex-M0+/M3/M4F/M33 cores, STM32U585, ATECC508A/608 (I²C and
 SWI), SSD1306/SSD1309/SH1106, ST7789/ST7735 over SPI, ST25DV, QSPI PSRAM, the
 STM32L4 firewall class, the keypad matrix, and the DfuSe loader.
 
 | issue | chip | for |
 |---|---|---|
-| [#62](https://github.com/KarpelesLab/rsemu/issues/62) | STM32L496 machine | Coldcard Mk3 |
-| [#63](https://github.com/KarpelesLab/rsemu/issues/63) | STM32L4S5 (L4+) machine, firewall placed, OCTOSPIM | Coldcard Mk4, Mk5, Q |
-| [#75](https://github.com/KarpelesLab/rsemu/issues/75) | USART as the host end of the SWI bus | every Coldcard (SE1 on UART4) |
-| [#76](https://github.com/KarpelesLab/rsemu/issues/76) | ATECC608 model gaps a stock bootloader hits (spec on [#27](https://github.com/KarpelesLab/rsemu/issues/27)) | every Coldcard (SE1) |
-| [#28](https://github.com/KarpelesLab/rsemu/issues/28) | DS28C36B (spec in its comments) | Coldcard SE2 |
-| [#74](https://github.com/KarpelesLab/rsemu/issues/74) | STM32C011 machine | Coldcard Q display co-processor |
-| [#64](https://github.com/KarpelesLab/rsemu/issues/64) | STM32F205 machine | Trezor Model One, OneKey Classic line |
-| [#94](https://github.com/KarpelesLab/rsemu/issues/94), [#96](https://github.com/KarpelesLab/rsemu/issues/96), [#98](https://github.com/KarpelesLab/rsemu/issues/98), [#107](https://github.com/KarpelesLab/rsemu/issues/107) | F2/F4 option bytes; a ground net for buttons; `dwc2` `SET_ADDRESS`; flash stall while `BSY` | Trezor Model One (worked around in wltemu; #107 blocks 1.8.0–1.9.3) |
-| [#65](https://github.com/KarpelesLab/rsemu/issues/65) | STM32F427/F429 machine, FMC LCD bank | Trezor Model T |
-| [#71](https://github.com/KarpelesLab/rsemu/issues/71) | ST77xx 8080 parallel interface | Trezor Model T |
-| [#70](https://github.com/KarpelesLab/rsemu/issues/70) | FT6x06-class touch controller | Trezor T/5/7, OneKey Touch/Pro |
-| [#68](https://github.com/KarpelesLab/rsemu/issues/68) | Infineon OPTIGA Trust M | Trezor Safe 3/5/7 |
-| [#69](https://github.com/KarpelesLab/rsemu/issues/69) | Tropic Square TROPIC01 | Trezor Safe 7 |
-| [#147](https://github.com/KarpelesLab/rsemu/issues/147), [#148](https://github.com/KarpelesLab/rsemu/issues/148), [#149](https://github.com/KarpelesLab/rsemu/issues/149) | ST7789 `COLMOD = 05h`; HASH's DMA request at 16 words; the U5's I2C, OTG_FS, GPDMA requests, SPI, TAMP, SAES (in 0.0.27; wltemu's stop-gaps removed) | Trezor Safe 5 and Safe 3 rev. B |
-| [#66](https://github.com/KarpelesLab/rsemu/issues/66) | STM32H7 + Cortex-M7 caches/TCM | OneKey Touch/Pro |
-| [#72](https://github.com/KarpelesLab/rsemu/issues/72) | nRF52832/52840 | BLE co-processors (Safe 7, OneKey) |
-| [#73](https://github.com/KarpelesLab/rsemu/issues/73) | per-device entropy meter on every RNG/SE | the entropy indicators and audit |
-| [#87](https://github.com/KarpelesLab/rsemu/issues/87) | speed: the Mk3 bootloader runs at x0.05 (interpreter, status polls, firewall filter) | usable UI and the version matrix |
+| [#62](https://github.com/rsemu/rsemu/issues/62) | STM32L496 machine | Coldcard Mk3 |
+| [#63](https://github.com/rsemu/rsemu/issues/63) | STM32L4S5 (L4+) machine, firewall placed, OCTOSPIM | Coldcard Mk4, Mk5, Q |
+| [#75](https://github.com/rsemu/rsemu/issues/75) | USART as the host end of the SWI bus | every Coldcard (SE1 on UART4) |
+| [#76](https://github.com/rsemu/rsemu/issues/76) | ATECC608 model gaps a stock bootloader hits (spec on [#27](https://github.com/rsemu/rsemu/issues/27)) | every Coldcard (SE1) |
+| [#28](https://github.com/rsemu/rsemu/issues/28) | DS28C36B (spec in its comments) | Coldcard SE2 |
+| [#74](https://github.com/rsemu/rsemu/issues/74) | STM32C011 machine | Coldcard Q display co-processor |
+| [#64](https://github.com/rsemu/rsemu/issues/64) | STM32F205 machine | Trezor Model One, OneKey Classic line |
+| [#94](https://github.com/rsemu/rsemu/issues/94), [#96](https://github.com/rsemu/rsemu/issues/96), [#98](https://github.com/rsemu/rsemu/issues/98), [#107](https://github.com/rsemu/rsemu/issues/107) | F2/F4 option bytes; a ground net for buttons; `dwc2` `SET_ADDRESS`; flash stall while `BSY` | Trezor Model One (worked around in wltemu; #107 blocks 1.8.0–1.9.3) |
+| [#65](https://github.com/rsemu/rsemu/issues/65) | STM32F427/F429 machine, FMC LCD bank | Trezor Model T |
+| [#71](https://github.com/rsemu/rsemu/issues/71) | ST77xx 8080 parallel interface | Trezor Model T |
+| [#70](https://github.com/rsemu/rsemu/issues/70) | FT6x06-class touch controller | Trezor T/5/7, OneKey Touch/Pro |
+| [#68](https://github.com/rsemu/rsemu/issues/68) | Infineon OPTIGA Trust M | Trezor Safe 3/5/7 |
+| [#69](https://github.com/rsemu/rsemu/issues/69) | Tropic Square TROPIC01 | Trezor Safe 7 |
+| [#147](https://github.com/rsemu/rsemu/issues/147), [#148](https://github.com/rsemu/rsemu/issues/148), [#149](https://github.com/rsemu/rsemu/issues/149) | ST7789 `COLMOD = 05h`; HASH's DMA request at 16 words; the U5's I2C, OTG_FS, GPDMA requests, SPI, TAMP, SAES (in 0.0.27; wltemu's stop-gaps removed) | Trezor Safe 5 and Safe 3 rev. B |
+| [#66](https://github.com/rsemu/rsemu/issues/66) | STM32H7 + Cortex-M7 caches/TCM | OneKey Touch/Pro |
+| [#72](https://github.com/rsemu/rsemu/issues/72) | nRF52832/52840 | BLE co-processors (Safe 7, OneKey) |
+| [#73](https://github.com/rsemu/rsemu/issues/73) | per-device entropy meter on every RNG/SE | the entropy indicators and audit |
+| [#87](https://github.com/rsemu/rsemu/issues/87) | speed: the Mk3 bootloader runs at x0.05 (interpreter, status polls, firewall filter) | usable UI and the version matrix |
 
 Not filed: the parts not yet identified (Safe 3 rev. A MCU, Safe 7 MCU, the
 Safe 5 haptic driver) and the wallet-specific parts that stay in wltemu
@@ -311,7 +311,7 @@ What "for evaluation" needs beyond running:
 - CI (`.github/workflows/ci.yml`): fmt, clippy, tests, `--no-default-features`,
   the wasm cdylib, the MSRV toolchain, the web build.
 - Pages (`.github/workflows/pages.yml`): builds the wasm and the Vue app,
-  deploys to `https://karpeleslab.github.io/wltemu/`.
+  deploys to `https://rsemu.github.io/wltemu/`.
 - Firmware cache: `fw/` locally; a keyed Actions cache in CI.
 
 ## 9. Phases

@@ -16,7 +16,7 @@ communication, security model), UM1932 and the part datasheets.
 | main firmware | runs (MicroPython), formats its internal flash file system on first start, then LVGL draws | see *Boot timeline* |
 | display | DSI → OTM8009A, LTDC + DMA2D: the bootloader's screens render exactly | PNGs of the scenario |
 | touch | FT6x06 on I2C1 (rsemu's), `InputEvent::Touch`: the scrambled PIN keypad read and typed (`tap-match`), the PIN set (choose, confirm), the main menu, "Enter recovery phrase" and its QWERTY keyboard (twelve words typed key by key, Next word, Done), Device settings and its menus, the transaction review | `scenarios/specter-diy/restore.wlt` |
-| QSPI NOR (`/qspi`) | the firmware formats, mounts and keeps its wallets and settings there (FAT on the N25Q128A, rsemu 0.0.28's `flash.spinor` with `family = "n25q"`): the default wallet after a key is loaded, the USB setting kept across the reboot | `restore.wlt` (fixed upstream: [rsemu#183](https://github.com/KarpelesLab/rsemu/issues/183)) |
+| QSPI NOR (`/qspi`) | the firmware formats, mounts and keeps its wallets and settings there (FAT on the N25Q128A, rsemu 0.0.28's `flash.spinor` with `family = "n25q"`): the default wallet after a key is loaded, the USB setting kept across the reboot | `restore.wlt` (fixed upstream: [rsemu#183](https://github.com/rsemu/rsemu/issues/183)) |
 | QR scanner | rsemu's `grow.gm65` on USART6, codes from `Wallet::show_code` / the `qr` scenario step; main menu *Scan QR code* reads a PSBT (Base64) at once, shows the transaction, and on *Confirm* shows the signed PSBT as a QR code, which `capture NAME qr` reads back off the screen | `restore.wlt` |
 | USB | OTG FS on bus `usb`, the host on the CDC data interface. The firmware leaves USB off (`pyb.usb_mode(None)` at boot) until *Device settings → Communication → USB communication* is switched on and the device rebooted; it then serves its text protocol only with VBUS high on PA9 and once the host has opened the port (DTR/RTS: `SET_CONTROL_LINE_STATE`, which the board's host sends after configuring the device, as a PC's serial driver does). `fingerprint`, `xpub`, `showaddr` answered (`usb line`, `capture NAME usb`) | `restore.wlt` |
 | save states | the machine (touch contacts and the scanner's queued codes are device state in it) and the USB host; saved, loaded and run on, bit for bit the straight run | `tests/save_state.rs` (synthetic, and the published image with `WLTEMU_SPECTER_BIN`) |
@@ -64,14 +64,14 @@ Wall time is about 3.5× virtual on an M-series Mac with the interpreter.
   "Reboot required! … reboot now?") spins forever after its `AIRCR` store.
   The fragment adds `wire cpu.sysresetreq -> rcc.sftrst` and the edit turns
   on the RCC's `system-reset`, as rsemu's `stm32f205` has them.
-  [rsemu#188](https://github.com/KarpelesLab/rsemu/issues/188).
+  [rsemu#188](https://github.com/rsemu/rsemu/issues/188).
 
 Gone with rsemu 0.0.28: the core clock following the RCC
-([rsemu#153](https://github.com/KarpelesLab/rsemu/issues/153)), byte stores
+([rsemu#153](https://github.com/rsemu/rsemu/issues/153)), byte stores
 to the flash registers
-([rsemu#171](https://github.com/KarpelesLab/rsemu/issues/171)), and the QSPI
+([rsemu#171](https://github.com/rsemu/rsemu/issues/171)), and the QSPI
 NOR read as a Micron part
-([rsemu#183](https://github.com/KarpelesLab/rsemu/issues/183)).
+([rsemu#183](https://github.com/rsemu/rsemu/issues/183)).
 
 ## Board wiring
 
