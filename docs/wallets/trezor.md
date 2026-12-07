@@ -94,7 +94,7 @@ release also runs every scenario it supports (*Scenarios* below), 1.8.0 –
 
 | firmware | bootloader | result |
 |---|---|---|
-| 1.3.6 – 1.4.2 | none carried: direct boot, or 1.4.0 supplied | home screen ("Go to mytrezor.com"); identical picture both ways. USB `534C:0001` enumerates (since the rsemu#157 stop-gap, below) |
+| 1.3.6 – 1.4.2 | none carried: direct boot, or 1.4.0 supplied | home screen ("Go to mytrezor.com"); identical picture both ways. USB `534C:0001` enumerates (rsemu 0.0.28: `DCTL` resets clear on the F2/F4, rsemu#157) |
 | 1.5.0 – 1.6.0 | direct boot, or 1.4.0 supplied | home screen, USB `534C:0001` enumerates |
 | 1.6.1 | 1.4.0 (carried) | home screen, USB enumerates |
 | 1.6.2 – 1.7.3 | 1.5.0, 1.5.1, 1.6.0, 1.6.1 (carried) | home screen, USB enumerates |
@@ -144,9 +144,10 @@ On 1.14.3 (2026-12-06, rsemu 0.0.26, `seed 1`; the same on 0.0.27):
 | `sign-btc.wlt` | **pass** | a P2WPKH spend from a made-up previous transaction (never broadcast); the output address and amount, the total and the fee read on the OLED and confirmed; the input verified against the spent output (Bitcoin Core's script rules, BIP-143, ECDSA), the outputs compared |
 | `sign-message.wlt` | **pass** | the signature verified by public-key recovery against the address |
 
-Across all 38 releases (`wltemu matrix --versions all`, rsemu 0.0.27,
-2026-12-06; each release on the bootloader it carries, 1.3.6–1.6.0 by
-direct boot):
+Across all 38 releases (`wltemu matrix --versions all`, rsemu 0.0.28,
+2026-12-07, `--jobs 4`, 2079 s of wall time with the prefix cache; each
+release on the bootloader it carries, 1.3.6–1.6.0 by direct boot; the
+same table as on 0.0.27):
 
 | scenario | passes | fails, and why |
 |---|---|---|
@@ -157,10 +158,13 @@ direct boot):
 | `sign-btc.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: `Can't encode address` for the P2WPKH input's address; 1.3.6 – 1.4.2 take the P2WPKH `SignTx` and stay on "Signing transaction" |
 
 Every failure is the release's own lack of native segwit (BIP-84
-addresses, P2WPKH spends), a device behaviour, not the emulator's.
-Compared with the previous run (rsemu 0.0.26): 1.3.6 – 1.4.2 now run
-everything they can (USB connects since the rsemu#157 stop-gap below), and
-1.6.0's restore passes (its address screen was only a glyph short).
+addresses, P2WPKH spends), a device behaviour, not the emulator's. On
+0.0.28 1.3.6 – 1.4.2 connect with no help from wltemu (rsemu#157, below).
+Five runs first failed on glyphs only (the 1.3.6 – 1.4.2 onboarding's
+large capitals `M` and `P`, 1.6.0's address `K` and `Y`: the font had
+lost them again, *glyph font* below) and pass with them learned.
+(0.0.26 to 0.0.27: 1.3.6 – 1.4.2 began to run everything they can, and
+1.6.0's restore passed.)
 
 Screens that differ between releases are handled in the scenarios: the
 recovery's "recover the device?" (1.6.1+), "create a new wallet?" (1.7+),
@@ -172,7 +176,7 @@ on your computer") or a real one by its place ("the 12th word of your
 mnemonic"), and `trezor matrix` types it.
 
 The glyph font these runs used (`~/.local/share/wltemu/glyphs/
-trezor-t1b1.glyphs`, 198 templates) was rebuilt on 2026-12-06: the one the
+trezor-t1b1.glyphs`, 192 templates on 2026-12-07) was rebuilt on 2026-12-06: the one the
 previous matrix was learned into lived in a deleted worktree, and the copy
 left lacked the address font's `0 8 9 g q j K Y` and the large faces of
 1.3.6 – 1.9. A font is not in the repository (CLAUDE.md); the README says
@@ -191,19 +195,15 @@ the interpreter's MPU check (rsemu#127).
 
 ### Workarounds in wltemu
 
-One, a STOP-GAP for **rsemu#157** (`TrezorOne::sdis_stopgap` in `t1.rs`):
-rsemu's `dwc2` brings `DCTL` out of reset (and out of a `GRSTCTL.CSRST`
-core reset) with `SDIS` set, where RM0033 Rev 10 (`OTG_FS_DCTL`, p. 1001)
-and RM0090 Rev 23 give it the reset value `0x0000_0000`: on an F2/F4 the
-device is soft-connected as soon as it is in device mode. Firmware 1.5.0
-and later clear `SDIS` themselves; 1.3.6 to 1.4.2 never do, and so never
-connected (the old open question "USB stays soft-disconnected"). Found
-black-box: after their USB init they leave `GUSBCFG = 0x4000_3E40`
-(`FDMOD`), `GINTMSK = 0x8004_2810`, `GCCFG = 0` and `DCTL = 0x2`, and one
-debugger write clearing `SDIS` makes them enumerate and answer. The board
-clears it once, the first time it sees the core in device mode with `SDIS`
-still set, which is what the reset value would have done; later soft
-disconnects are the firmware's own. It goes when rsemu#157 is released.
+None since rsemu 0.0.28. Until then a STOP-GAP stood in for **rsemu#157**:
+rsemu's `dwc2` brought `DCTL` out of reset with `SDIS` set, where RM0033
+Rev 10 (`OTG_FS_DCTL`, p. 1001) and RM0090 Rev 23 give it the reset value
+`0x0000_0000`: on an F2/F4 the device is soft-connected as soon as it is in
+device mode. Firmware 1.5.0 and later clear `SDIS` themselves; 1.3.6 to
+1.4.2 never do (they leave `GUSBCFG = 0x4000_3E40`, `GCCFG = 0` and
+`DCTL = 0x2` after their USB init), and so never connected; the board
+cleared the bit once. rsemu 0.0.28's `f4` variant resets it clear, and
+1.3.6 enumerates with nothing done here (checked 2026-12-07).
 
 Everything else is rsemu's since 0.0.25: the option bytes (#94), the `gnd`
 rail the buttons are wired from (#96), `SET_ADDRESS` taking effect after
@@ -409,7 +409,7 @@ dumps, the PC and fault registers, and what the firmware draws):
 | microSD on SDIO (PC8–PC12, PD2, AF12) | the pins it configures |
 | USB on OTG HS (PB14/PB15) | it clears the HS core's FIFO RAM and configures PB14/PB15 |
 | DMA2D in use | the bootloader and later firmware draw through it |
-| The core runs at 180 MHz on later releases | 2.13.1 programs SysTick's reload for 180 000 cycles a millisecond and `RCC_PLLCFGR = 0x2F41_5A04` (HSE, M = 4, N = 360, P = 4, Q = 15). rsemu's `stm32f427` keeps the core at 168 MHz whatever RCC says (rsemu#153), so the firmware's time runs 7 % slow |
+| The core runs at 180 MHz on later releases | 2.13.1 programs SysTick's reload for 180 000 cycles a millisecond and `RCC_PLLCFGR = 0x2F41_5A04` (HSE, M = 4, N = 360, P = 4, Q = 15). since rsemu 0.0.28 the `stm32f427` machine's RCC re-rates the core to what the firmware programs (rsemu#153; before, it stayed at 168 MHz and the firmware's time ran 7 % slow) |
 | An 8 MHz HSE crystal | that `PLLCFGR` gives SYSCLK = HSE × 22.5 and the 48 MHz clock (USB, SDIO, RNG: RM0090 §7.2) = HSE × 6 only with HSE = 8 MHz, and 180 MHz is the part's maximum |
 
 ### Not working yet
@@ -493,7 +493,7 @@ So the stub moved out of the area; nothing is minted into it (the device
 starts as a factory-fresh one, and what the boot chain writes there, it
 writes itself).
 
-### What runs (rsemu 0.0.27, 2026-12-06)
+### What runs (rsemu 0.0.28, 2026-12-07)
 
 | model | bootloader | firmware | screen | USB |
 |---|---|---|---|---|
@@ -504,17 +504,41 @@ writes itself).
 
 `scenarios/trezor-t3t1/`, `scenarios/trezor-t3b1/` (READMEs there): the
 Model T's five, native, each on its stock bootloader (`bootloader auto`).
-`wltemu matrix`, rsemu 0.0.27, 2026-12-06 (host time per run):
+`wltemu matrix --versions all --jobs 4`, rsemu 0.0.28, 2026-12-07, every
+release in the manifest, the prefix cache on (host time per run; the host
+was shared with other work):
 
-| model | firmware | onboarding | restore | passphrase | sign-message | sign-btc |
-|---|---|---|---|---|---|---|
-| Safe 5 | 2.11.1, 2.12.5, 2.13.1 | **pass** (2 min) | **pass** (2.5 min) | **pass** (2.7 min) | **pass** (2.7 min) | **pass** (2.9 min) |
-| Safe 3 | 2.12.5, 2.13.1 | **pass** (0.7 min) | **pass** (4.2 min) | **pass** (4.1 min) | **pass** (4 min) | **pass** (4.2 min) |
-| Safe 3 | 2.8.10, 2.10.0 (bootloader 2.1.10) | **pass** (2.3–3 min) | **pass** (10–11 min) | **pass** (10–11 min) | **pass** (10–11 min) | **pass** (10–11 min) |
+| model | firmware | bootloader | onboarding | restore | passphrase | sign-message | sign-btc |
+|---|---|---|---|---|---|---|---|
+| Safe 5 | 2.11.0 – 2.13.1 (10 releases) | 2.1.16 | **pass** (up to 3.5 min) | **pass** (about 4 min) | **pass** | **pass** | **pass** |
+| Safe 5 | 2.7.2 – 2.10.0 (11) | 2.1.6 – 2.1.10, not published (404) | not runnable | | | | |
+| Safe 3 | 2.11.0 – 2.13.1 (10) | 2.1.16, 2.1.18 | **pass** (1–2 min) | **pass** (6.5–9.5 min) | **pass** | **pass** | **pass** |
+| Safe 3 | 2.8.10, 2.9.1, 2.9.4, 2.10.0 | 2.1.10 | **pass** (1–1.5 min) | **pass** (6.5–8 min) | **pass** | **pass** | **pass** |
+| Safe 3 | 2.9.0 | 2.1.10 | stops on first boot (below) | | | | |
+| Safe 3 | 2.8.3 – 2.8.9 (3) | 2.1.8, not published (404) | not runnable | | | | |
 
-Re-run 2026-12-06 with `checkpoint restored` at the end of each
+Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time). Safe 3: 74
+of 75 (2275 s of wall time); 2.8.10's onboarding first failed on an `x` the font lacked (its
+words included "express") and passes with it learned. The scenarios
+passing from a prefix state took 1–2 min each.
+
+**Safe 3 2.9.0** stops at first boot on "INTERNAL ERROR / MM @ 0x0C05F5E4"
+(a MemManage fault, `mmfar = 0x40022020`). From the image's code: the
+function at `0x0C05F5C0` picks the flash status register to poll from a
+word of its state at `0x30032018`, `FLASH_NSSR` through the Non-secure
+alias (`0x40022020`) when its top bit is set (it holds `0x80000001` there),
+`FLASH_SECSR` (`0x50022024`) otherwise; the firmware's own MPU set-up
+(`MPU_CTRL = 3`, no `PRIVDEFENA`) maps only the Secure alias of the
+peripherals (`0x50000000`–`0x60FFFFFF`), so the read faults. The
+manifest's changelog for 2.9.1 reads "Fix crash on first boot", and the
+emulated device is always on its first boot: this is taken as the
+release's own behaviour, not the emulator's. 2.9.1 and later pass.
+
+Earlier, on rsemu 0.0.27 (2026-12-06, the Safe 5 on 2.11.1, 2.12.5,
+2.13.1, the Safe 3 on 2.8.10, 2.10.0, 2.12.5, 2.13.1, with the stop-gaps
+now gone), re-run with `checkpoint restored` at the end of each
 `recover-abandon.inc` (docs/automation.md, *Prefix states*), `wltemu
-matrix --jobs 4`, all five on the releases above: the same passes with no
+matrix --jobs 4`: the same passes with no
 prefix cache, with an empty one and with it filled (Safe 5, 15 of 15: 865
 s, 391 s, 249 s of wall time; Safe 3, 20 of 20: 1443 s, 491 s, 106 s) (the
 runs shared the host with other work, the no-cache ones with more of it,
@@ -537,8 +561,9 @@ Older releases:
   `0x520C0804`): the boardloader must leave it clocked and enabled, and our
   stand-in does [?]. Past that, 2.1.10 verifies and starts the firmware,
   and the firmware never sets up the display either (below, *The display
-  hand-off*). With both in the stand-in, all five scenarios pass on 2.8.10
-  and 2.10.0. 2.8.3–2.8.9 name bootloader 2.1.8, not published.
+  hand-off*). With both in the stand-in, all five scenarios pass on 2.8.10,
+  2.9.1, 2.9.4 and 2.10.0 (2.9.0: its first-boot crash, above).
+  2.8.3–2.8.9 name bootloader 2.1.8, not published.
 
 #### The display hand-off (Safe 3 rev. B, 2.8.10–2.10.0)
 
@@ -591,17 +616,18 @@ conditions), the counters `0xE120`–`0xE122`, the key `0xE0F3` and the
 symmetric key `0xE200`, writes a 32-byte secret to `0xF1D0` and then
 authorizes against it (`GetRandom` into a session, `DecryptSym` in HMAC-SHA256
 mode). The rsemu model mints a factory-fresh part from the machine seed;
-nothing has to be paired in advance. rsemu 0.0.27 MACs the authorization's
+nothing has to be paired in advance. rsemu 0.0.27 MACed the authorization's
 challenge twice (rsemu#155), so the firmware stopped on **"derive_kek_set
-failed / storage.c:861"**; a tap in front of the part fixes the command up
-until the next release (`src/wallet/trezor/tap.rs`). `WLTEMU_OPTIGA=1`
-prints every I2C frame to and from the part.
+failed / storage.c:861"** until a tap in front of the part fixed the
+command up; 0.0.28 MACs it once and the tap (`src/wallet/trezor/tap.rs`)
+is a trace only: `WLTEMU_OPTIGA=1` prints every I2C frame to and from the
+part.
 
-**Colours.** The Safe 5's panel is IPS glass, normally black, so the `INVON`
-the firmware sends gives true colours on the device; the ST7789 model of
-0.0.27 complements them (the red error screen showed cyan). rsemu#151 adds
-the glass's polarity; until it is released the board complements the
-capture back.
+**Colours.** The Safe 5's panel is IPS glass, normally black [?], so the
+`INVON` the firmware sends gives true colours on the device; the ST7789
+model of 0.0.27 complemented them (the red error screen showed cyan).
+Since rsemu 0.0.28 the board file says so (`glass = "normally-black"`,
+rsemu#151) and the capture is the panel's.
 
 ### Board facts and how each was established
 
@@ -649,18 +675,13 @@ Safe 3 rev. B (T3B1):
 
 ### Stop-gaps in wltemu
 
-rsemu 0.0.27 places the U5's I2C1–4, SPI1–3, OTG_FS, GPDMA1's request lines
-(HASH at request 89), TAMP and SAES itself; the boards' stand-ins for them
-(rsemu#149) are gone. Three stop-gaps remain, each fixed upstream after
-0.0.27 and to be removed with the bump:
-
-- **rsemu#155**, the OPTIGA's HMAC authorization: `src/wallet/trezor/tap.rs`
-  drops the challenge from the host's input of `DecryptSym` (HMAC modes), so
-  0.0.27 MACs what the part would.
-- **rsemu#156**, the CRS not placed on the U5: both board files place
-  `st.crs` at `0x40006000`/`0x50006000` with its RCC bits (the firmware
-  bus-faulted at `CRS_CFGR` setting up USB from HSI48).
-- **rsemu#151**, the IPS glass: `Board` complements the Safe 5's capture.
+None since rsemu 0.0.28. rsemu 0.0.27 placed the U5's I2C1–4, SPI1–3,
+OTG_FS, GPDMA1's request lines (HASH at request 89), TAMP and SAES
+(rsemu#149); 0.0.28 fixed the last three this board worked around: the
+OPTIGA's HMAC authorization (rsemu#155, re-framed by `tap.rs` before), the
+U5's CRS (rsemu#156, placed by the board files before) and the IPS glass
+(rsemu#151, the capture complemented before). Each fix was checked in the
+0.0.28 source before its stop-gap went.
 
 The OPTIGA is rsemu's model, minted from the machine seed; the firmware
 provisions what it needs on it at first boot (above).
@@ -718,40 +739,56 @@ STM32F427 datasheet's.
 | PC6 on AF3 with TIM8 clocked | a PWM (TIM8_CH1), function unknown [?] |
 
 The I2C link is the MCU file's `transactional` one here (an edit of
-`i2clink`), so the board's OPTIGA tap (`trezor/tap.rs`: the rsemu#155
-stop-gap) sits on the named bus `i2c2`.
+`i2clink`), so the board's OPTIGA tap (`trezor/tap.rs`, a trace since
+rsemu 0.0.28) sits on the named bus `i2c2`.
 
-### What runs (rsemu 0.0.27, 2026-12-06)
+### What runs (rsemu 0.0.28, 2026-12-07)
 
 | firmware | bootloader | result |
 |---|---|---|
-| 2.11.1, 2.12.5, 2.13.1 | 2.1.16, 2.1.18 | lock screen ("Trezor Safe 3"), USB configured, the wire protocol |
+| 2.11.0 – 2.13.1 | 2.1.16, 2.1.18 | lock screen ("Trezor Safe 3"), USB configured, the wire protocol |
 | 2.8.7 – 2.10.0 | 2.1.8 named, not published (404) | on 2.1.16 instead: "Incompatible embedded bootloader" (as on the Safe 5) |
-| 2.6.3 – 2.8.0 | 2.1.4 | the bootloader draws and starts the firmware; the firmware stops on "optiga_random_buffer failed": **rsemu#182** (below) |
+| 2.6.3 – 2.8.0 | 2.1.4 | lock screen, USB, the wire protocol: since rsemu 0.0.28 (#182, below) |
 
 Scenarios (`scenarios/trezor-t2b1/`: the rev. B's five, the model and
-font renamed; the font is a copy of `trezor-t3b1.glyphs`, the OLED's
-pictures being the same bitmaps):
+font renamed; the font started as a copy of `trezor-t3b1.glyphs`, the
+OLED's pictures being the same bitmaps). `wltemu matrix --versions all
+--jobs 4`, rsemu 0.0.28, 2026-12-07, every release in the manifest, the
+prefix cache on (2647 s of wall time; host time per run, the host shared
+with other work):
 
 | firmware | bootloader | onboarding | restore | passphrase | sign-message | sign-btc |
 |---|---|---|---|---|---|---|
-| 2.11.1, 2.12.5, 2.13.1 | 2.1.16 / 2.1.18 | **pass** (27–31 s virtual) | **pass** (172 s) | **pass** (173 s) | **pass** (175 s) | **pass** (176–178 s) |
-| 2.6.3 – 2.8.0 | 2.1.4 | blocked: rsemu#182 | | | | |
-| 2.8.7 – 2.10.0 | 2.1.8 (unpublished) | not runnable | | | | |
+| 2.11.0 – 2.13.1 (10 releases) | 2.1.16 / 2.1.18 | **pass** (1.5–3 min) | **pass** (7–10.5 min) | **pass** | **pass** | **pass** |
+| 2.6.3, 2.6.4, 2.7.0, 2.7.2, 2.8.0 | 2.1.4 | **pass** (1.5–2.5 min) | **pass** (7–10.5 min) | **pass** | **pass** | **pass** |
+| 2.8.7 – 2.10.0 (7) | 2.1.8 (unpublished) | not runnable | | | | |
 
-(`wltemu script`, rsemu 0.0.27, `seed 1`, 2026-12-06; 15 runs in parallel,
-3–12 min of host time each.) What the scenarios found about the emulation:
-nothing new beyond rsemu#182; the OPTIGA (through the rsemu#155 tap), USB
-on OTG HS, flash storage and the OLED behaved as the firmware and the host
-expect.
+70 of the 70 runnable runs pass. Three first failed on the scenarios or
+the font, not the emulation, and pass since:
 
-Re-run 2026-12-06 with `checkpoint restored` (docs/automation.md, *Prefix
-states*), `wltemu matrix --jobs 4` on 2.11.1, 2.12.5 and 2.13.1: 15 of 15
-pass with no prefix cache, with an empty one and with it filled, in 1152
-s, 474 s and 159 s of wall time (the runs shared the host with other work,
-the no-cache ones with more of it, so the ratios are rough).
+- 2.6.x let a right press on "RECOVER WALLET" 2/2 pass unseen now and then,
+  so `recover-abandon.inc`'s three fixed presses reached the word-count
+  carousel and moved it off 12; it now presses on until the title reads
+  "NUMBER OF WORDS" (and, after the count, until "WORD 1 OF 12").
+- 2.6.x title the backup check "SELECT 2ND WORD": the font lacked the
+  title face's `N`; 2.6.3's words wanted an `x`.
+- 2.13.0's check offered "project": the carousel's bold face draws `j` as
+  two blobs, its stem and a one-pixel hook; the stem is learned as `j` and
+  the hook as a space, which the text match ignores. (The rev. B's font
+  has the same three glyphs.)
 
-**rsemu#182** (filed 2026-12-06): on the transactional I2C link, rsemu's
+What the scenarios found about the emulation: nothing. The OPTIGA (rsemu's
+model, the tap a trace only), USB on OTG HS, flash storage and the OLED
+behaved as the firmware and the host expect, on the 2.1.4 bootloader's
+releases too.
+
+Earlier, on rsemu 0.0.27 with the rsemu#155 stop-gap (2026-12-06), 2.11.1,
+2.12.5 and 2.13.1 passed all five, with `checkpoint restored`
+(docs/automation.md, *Prefix states*) with no prefix cache, with an empty
+one and with it filled, in 1152 s, 474 s and 159 s of wall time.
+
+**rsemu#182** (filed 2026-12-06, fixed in 0.0.28): on the transactional
+I2C link, rsemu 0.0.27's
 `st.i2c` (v1) ignores `CR1.POS`, so RM0090's two-byte receive (POS and
 ACK, address, clear ADDR, clear ACK, wait for BTF, STOP, read DR twice)
 ends after one byte and `BTF` never sets. Found with the OPTIGA tap: on
@@ -760,20 +797,23 @@ returns one byte, 11 times over, before the firmware goes on without it;
 2.6.3–2.8.0 give up. Reproduced by driving I2C2 from the host (the issue
 has the sequence); on the `wired` link the same firmware reads both bytes
 and goes on, to stop on "derive_key_set failed", the rsemu#155 that the
-tap cannot fix up on that link. So 2.6.3–2.8.0 wait for #182 (or for #155
-to be released, which would allow the wired link).
+tap cannot fix up on that link. 0.0.28 honours `POS` (checked in its
+`st.i2c` source) and MACs the authorization once (#155): 2.6.3–2.8.0 run
+everything, above.
 
 ## rsemu work
 
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
   DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
-  0.0.27. Fixed after 0.0.27, stop-gaps here until released: #151 (ST7789
-  glass polarity), #155 (OPTIGA HMAC authorization), #156 (U5 CRS).
-- Model One: rsemu#157 (`dwc2` `DCTL` reset value on the F2/F4), a
-  stop-gap in `t1.rs` until it is released.
+  0.0.27; #151 (ST7789 glass polarity), #155 (OPTIGA HMAC authorization)
+  and #156 (U5 CRS) in 0.0.28, their stop-gaps removed.
+- Model One: rsemu#157 (`dwc2` `DCTL` reset value on the F2/F4), in 0.0.28,
+  its stop-gap removed.
 - Model T 2.5.x colours: rsemu#150 (`RAMCTRL.ENDIAN`), in 0.0.27.
 - Safe 3 rev. A: rsemu#182 (`st.i2c` v1 ignores `POS` on the
-  transactional link; 2.6.3–2.8.0 blocked), open.
+  transactional link; 2.6.3–2.8.0 were blocked), in 0.0.28. Model T and
+  Safe 3 rev. A: rsemu#153 (the F427's core re-rated to the 180 MHz the
+  firmware programs), in 0.0.28.
 - Done, in 0.0.25: Model One rsemu#94, #96, #98, #107; Model T #101, #102,
   #99 (TE), #116; the TrustZone-enabled U585 #117.
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
