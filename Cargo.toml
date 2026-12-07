@@ -82,6 +82,10 @@ coldcard = [
     "rsemu/dev-flash-spinor",
     "rsemu/dev-stm32-sdio",
     "rsemu/dev-usb-dwc2",
+    # The Q's GPU co-processor: the C011, and the bridge from the main chip's
+    # bit-banged I2C to the C011's I2C bus (rsemu#184).
+    "rsemu/machine-stm32c011",
+    "rsemu/dev-i2c-bridge",
 ]
 
 # SatoshiLabs Trezor: Model One (STM32F205), Model T (STM32F427), Safe 3/5/7

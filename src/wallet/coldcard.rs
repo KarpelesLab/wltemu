@@ -44,6 +44,7 @@
 //! its card-detect switch drives the board's detect pin.
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -161,6 +162,59 @@ const Q1_EDITS: &[crate::board::Edit] = &[
         why: "the Q's battery on VIN_SENSE (PA1, ADC1_IN6)",
     },
 ];
+/// How a board instantiates the Q's GPU co-processor (machines/coldcard-q1.board).
+const GPU_INSTANCE: &str = "instance gpu = stm32c011(";
+/// The file name the board's `include` gives the C011 template.
+const GPU_CHIP_FILE: &str = "stm32c011-chip.machine";
+
+/// STOP-GAP (rsemu#186): the STM32C011 as a `template` a larger board
+/// instantiates. rsemu generates that template beside the catalog's
+/// `stm32c011` machine (machines/stm32c011-chip.machine, the same text with
+/// the machine's `param`s as the template's arguments), but ships only the
+/// machine, so a board in another crate cannot `include` it. This makes the
+/// one from the other: `machine "stm32c011" { param NAME = VALUE ... }`
+/// becomes `template stm32c011(NAME = VALUE, ...) { ... }`. Any line it does
+/// not understand fails the build.
+fn chip_template(machine: &str) -> Result<String> {
+    let bad = |why: &str| {
+        Error::Emulator(alloc::format!(
+            "the stm32c011 machine no longer reads as a chip template: {why}"
+        ))
+    };
+    let mut args = Vec::new();
+    let mut body = String::new();
+    let mut opened = false;
+    for line in machine.lines() {
+        let t = line.trim();
+        if !opened {
+            if t.starts_with("machine \"stm32c011\"") {
+                if !t.ends_with('{') {
+                    return Err(bad("the machine line"));
+                }
+                opened = true;
+            }
+            continue;
+        }
+        if let Some(param) = t.strip_prefix("param ") {
+            let decl = param.split('#').next().unwrap_or("").trim();
+            if !decl.contains('=') {
+                return Err(bad("a param without a default"));
+            }
+            args.push(String::from(decl));
+            continue;
+        }
+        body.push_str(line);
+        body.push('\n');
+    }
+    if !opened || args.is_empty() {
+        return Err(bad("no machine block with params"));
+    }
+    Ok(alloc::format!(
+        "template stm32c011({}) {{\n{body}",
+        args.join(", ")
+    ))
+}
+
 /// The host port of the Q's power-path switch (machines/coldcard-q1.board).
 const POWER_PATH: &str = "power-path";
 /// The L4S5VI's flash: 2 MiB.
@@ -391,9 +445,9 @@ pub struct Coldcard {
     meters: Vec<Option<Arc<EntropyMeter>>>,
     /// Key labels, by the index [`InputEvent::Button`] carries.
     labels: &'static [&'static str],
-    /// The Q's picture as the user sees it (RGBA, landscape), when the panel
-    /// model's own capture is not that: see [`Coldcard::q1_glass`].
-    view: Option<Vec<u8>>,
+    /// The Q's GPU co-processor's core (machines/coldcard-q1.board), for
+    /// the diagnostics.
+    gpu: Option<Arc<ArmV7m>>,
     /// The listener on SE1's wire.
     tap: Arc<se::Se1Tap>,
     /// SE1 itself.
@@ -420,30 +474,6 @@ pub struct Coldcard {
     camera: Option<Arc<qr::Camera>>,
     /// Virtual time run since the secrets page was last looked at.
     since_replug_poll: u64,
-}
-
-/// The Q's 320x240 view of its ST7789's 240x320 frame memory.
-///
-/// A workaround, to remove once rsemu's `sitronix.st77xx` can say how its
-/// glass is mounted (rsemu#99, last paragraph). The panel is mounted in
-/// landscape, and the bootloader writes it with `MADCTL = 60h` (MV, MX; hw-
-/// reference display.md), so the picture the firmware draws at window
-/// (x, y) sits in frame memory at (239 - y, x). The panel is also an IPS glass
-/// that needs `INVON` to show true colours (display.md: "display inversion on
-/// — required for this panel"), and the model applies `INVON` as an inversion,
-/// so this inverts it back.
-fn q1_glass(frame: &[u8], fw: usize, out: &mut Vec<u8>) {
-    let fh = frame.len() / 4 / fw.max(1);
-    let (w, h) = (fh, fw);
-    out.clear();
-    out.reserve(w * h * 4);
-    for y in 0..h {
-        for x in 0..w {
-            let i = (x * fw + (fw - 1 - y)) * 4;
-            let p = &frame[i..i + 4];
-            out.extend_from_slice(&[255 - p[0], 255 - p[1], 255 - p[2], p[3]]);
-        }
-    }
 }
 
 impl core::fmt::Debug for Coldcard {
@@ -497,11 +527,23 @@ impl Coldcard {
         let entry = catalog::machine(mcu).ok_or(Error::Unimplemented(
             "the MCU machine is not compiled into rsemu",
         ))?;
-        let source = crate::board::compose_with(entry.source, edits, model.id, wiring)?;
+        let mut source = crate::board::compose_with(entry.source, edits, model.id, wiring)?;
+        // A board with a second chip (the Q's GPU) instantiates rsemu's
+        // `stm32c011` template, which the description includes.
+        let mut includes = rsemu::machine::sources::MemoryLoader::new();
+        if wiring.contains(GPU_INSTANCE) {
+            let c011 = catalog::machine("stm32c011").ok_or(Error::Unimplemented(
+                "the STM32C011 machine is not compiled into rsemu",
+            ))?;
+            includes.insert(GPU_CHIP_FILE, chip_template(c011.source)?);
+            source = alloc::format!("include \"{GPU_CHIP_FILE}\"\n{source}");
+        }
 
         // Keep the core, for the diagnostics a bring-up lives on.
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
         let kept = Arc::clone(&cores);
+        let gpus: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
+        let kept_gpu = Arc::clone(&gpus);
         let mut bindings = catalog::bindings().map_err(rs)?;
         let mut registry = catalog::registry().map_err(rs)?;
         let mut classes = catalog::classes();
@@ -521,7 +563,13 @@ impl Coldcard {
         .map_err(rs)?;
         bindings.replace("cpu.arm.v7m", move |props| {
             let cpu = Arc::new(ArmV7m::from_props(props)?);
-            kept.push(&cpu);
+            // The main MCU's core, not the Q's GPU (a Cortex-M0+).
+            let part = props.get("part").and_then(|v| v.as_str());
+            if part == Some("cortex-m0plus") {
+                kept_gpu.push(&cpu);
+            } else {
+                kept.push(&cpu);
+            }
             Ok(cpu)
         });
         // SE1: keep the part, and splice the tap in between it and the UART.
@@ -546,6 +594,10 @@ impl Coldcard {
             options = options.with_param(*name, *value);
         }
         options.realize.media.insert("firmware", flash);
+        if wiring.contains(GPU_INSTANCE) {
+            // The GPU ships blank; the main firmware installs its firmware.
+            options.realize.media.insert("gpu-firmware", Vec::new());
+        }
         if let Some(nor) = nor {
             options.realize.media.insert("spiflash", nor);
         }
@@ -568,7 +620,25 @@ impl Coldcard {
         )
         .map_err(rs)?;
 
-        let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
+        // WLTEMU_GPU_I2C=1: every address the main MCU puts on the GPU's
+        // I2C bus, printed (a listener that acknowledges nothing).
+        #[cfg(feature = "std")]
+        if wiring.contains(GPU_INSTANCE) && std::env::var_os("WLTEMU_GPU_I2C").is_some() {
+            source = source.replacen("i2c1-bus = \"gpu-i2c\"", "i2c1-bus = \"gpu-i2c-chip\"", 1);
+            let chip =
+                rsemu::bus::i2c::buses::open(&options.realize.hosts, "gpu-i2c-chip").map_err(rs)?;
+            rsemu::bus::i2c::buses::open(&options.realize.hosts, "gpu-i2c")
+                .and_then(|bus| bus.attach(Arc::new(GpuI2cWatch(chip))))
+                .map_err(rs)?;
+        }
+        let machine = rsemu::machine::build_with_includes(
+            model.id,
+            &source,
+            &mut includes,
+            &registry,
+            &options,
+        )
+        .map_err(rs)?;
         // The board's socket is built holding a blank card of the board's
         // capacity (`size` in machines/coldcard-*.board), so that later
         // insertions have a card of that size to load into (rsemu's
@@ -605,6 +675,7 @@ impl Coldcard {
             model,
             machine,
             cpu,
+            gpu: gpus.last(),
             panel,
             keys,
             power_path,
@@ -612,7 +683,6 @@ impl Coldcard {
             seen: u64::MAX,
             generation: 0,
             labels,
-            view: (model.internal == "q1").then(Vec::new),
             tap,
             se1: parts.last(),
             auto_replug: false,
@@ -716,11 +786,51 @@ impl Coldcard {
         if now != self.seen {
             self.seen = now;
             self.panel.capture(&mut self.surface);
-            if let Some(view) = self.view.as_mut() {
-                q1_glass(self.surface.pixels(), self.surface.width() as usize, view);
-            }
             self.generation += 1;
         }
+    }
+}
+
+/// A go-between on the Q's GPU bus that prints every address, byte and
+/// acknowledge (`WLTEMU_GPU_I2C`, for bring-up). The bridge's bus is this
+/// device's; it forwards each call, as the bus's master, to the C011's bus.
+#[cfg(feature = "std")]
+#[derive(Debug)]
+struct GpuI2cWatch(Arc<rsemu::bus::i2c::I2cBus>);
+
+#[cfg(feature = "std")]
+impl rsemu::bus::i2c::I2cSlave for GpuI2cWatch {
+    fn address(
+        &self,
+        address: rsemu::bus::i2c::Address,
+        dir: rsemu::bus::i2c::Direction,
+    ) -> rsemu::bus::i2c::Ack {
+        let a = self.0.start(address, dir);
+        std::eprintln!("gpu-i2c: {address:?} {dir:?} {a:?}");
+        a
+    }
+    fn write(&self, byte: u8) -> rsemu::bus::i2c::Ack {
+        let a = self.0.write(byte);
+        std::eprintln!("gpu-i2c:   w {byte:02x} {a:?}");
+        a
+    }
+    fn read(&self) -> u8 {
+        let b = self.0.read_byte();
+        std::eprintln!("gpu-i2c:   r {b:02x}");
+        b
+    }
+    fn read_ack(&self, ack: rsemu::bus::i2c::Ack) {
+        self.0.read_ack(ack);
+    }
+    fn stop(&self) {
+        std::eprintln!("gpu-i2c: stop");
+        self.0.stop();
+    }
+    fn stretching(&self) -> bool {
+        self.0.stretching()
+    }
+    fn peek(&self) -> u8 {
+        self.0.peek()
     }
 }
 
@@ -761,14 +871,6 @@ impl Wallet for Coldcard {
     }
 
     fn frame(&self) -> Frame<'_> {
-        if let Some(view) = &self.view {
-            return Frame {
-                width: self.surface.height() as u16,
-                height: self.surface.width() as u16,
-                rgba: view,
-                generation: self.generation,
-            };
-        }
         Frame {
             width: self.surface.width() as u16,
             height: self.surface.height() as u16,
@@ -870,6 +972,24 @@ impl Wallet for Coldcard {
                 let _ = mem.read_bytes(addr, &mut b, attrs);
                 s += &alloc::format!(" [{addr:x}]={:08x}", u32::from_le_bytes(b));
             }
+        }
+        if let Some(gpu) = &self.gpu {
+            // What the C011 runs: blank flash (ST's ROM bootloader), the ROM
+            // bootloader over installed flash, or the GPU firmware.
+            let mut first = [0u8; 4];
+            if let Some(mem) = self.machine.space("gpu.mem") {
+                let attrs = rsemu::core::space::MemAttrs::DEFAULT.with_debug(true);
+                let _ = mem.read_bytes(0x0800_0000, &mut first, attrs);
+            }
+            let pc = gpu.pc();
+            let state = if u32::from_le_bytes(first) == u32::MAX {
+                "blank"
+            } else if (0x1fff_0000..0x2000_0000).contains(&pc) {
+                "rom"
+            } else {
+                "app"
+            };
+            s += &alloc::format!(" gpu={state} gpu-pc={pc:#010x}");
         }
         if self.replugs > 0 {
             s += &alloc::format!(" replugs={}", self.replugs);
@@ -1105,19 +1225,5 @@ mod tests {
         assert_eq!(q1_key(u32::from('Q')), None);
         assert_eq!(q1_key(super::super::keys::POWER), None);
         assert_eq!(q1_key(super::super::keys::BASE + 15), None);
-    }
-
-    #[test]
-    fn q1_glass_turns_and_un_inverts_the_frame_memory() {
-        // A 2-wide, 3-tall frame memory; each pixel's value is its index.
-        let frame: Vec<u8> = (0..6u8).flat_map(|i| [i, i, i, 0xff]).collect();
-        let mut out = Vec::new();
-        q1_glass(&frame, 2, &mut out);
-        // The view is 3 wide and 2 tall; view (x, y) = memory (1 - y, x).
-        let at = |x: usize, y: usize| 255 - out[(y * 3 + x) * 4];
-        assert_eq!(at(0, 0), 1);
-        assert_eq!(at(2, 0), 5);
-        assert_eq!(at(0, 1), 0);
-        assert_eq!(out[3], 0xff);
     }
 }

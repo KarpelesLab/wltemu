@@ -7,6 +7,12 @@
   # a 10x6 QWERTY matrix instead of the numpad, a QR scanner, a battery, and an
   # STM32C011 "GPU" co-processor that draws the cursor and the busy bar.
   #
+  # Two chips, one machine (rsemu#184): the L4S5 is the base, the C011 is
+  # rsemu's `stm32c011` template instantiated as `gpu` (its objects are
+  # `gpu.*`); src/wallet/coldcard.rs puts the `include` for it in front.
+  # One scheduler orders both cores, so a run is deterministic and a save
+  # state is one state.
+  #
   # Sources, all clean-room (CLAUDE.md): ../coldcard/hw-reference gpio.md (the
   # Q pin map, the I2C buses), display.md (the ST7789 and its bring-up),
   # input.md (the keyboard matrix and its decode), gpu.md (the co-processor and
@@ -14,12 +20,6 @@
   # storage.md and secure-elements.md.
   #
   # Not here yet:
-  #   * The GPU co-processor. Its firmware ships inside the Q's main firmware
-  #     and is installed through the C011's ST ROM bootloader (gpu.md), which
-  #     rsemu does not model. With no part at 0x64/0x65 the stock firmware takes
-  #     its documented "co-MCU absent" path: no cursor, no busy bar, the main MCU
-  #     keeps the LCD (gpu.md, "Probe / absent behaviour"). G_BUSY (PE2) reads
-  #     its pull-down, so taking the bus never waits.
   #   * PWR_BTN (PB12), TURN_OFF (PC0): the power button is never pressed,
   #     and a power-off request does nothing. The battery is a fixed voltage
   #     on VIN_SENSE (src/wallet/coldcard.rs, Q1_EDITS) and the power path a
@@ -28,10 +28,14 @@
   #   * BL_ENABLE (PE3), the activity LEDs, NFC_ACTIVE (PE4).
 
   # -- LCD: ST7789, 320x240 RGB565 in landscape (MADCTL 60h), on SPI1 (SCK
-  # PA5, MOSI PA7), software CS PA4, D/C PA8, RESET PA6 (display.md). Its
+  # PA5, MOSI PA7, AF5), software CS PA4, D/C PA8, RESET PA6 (display.md). Its
   # tearing-effect output is LCD_TEAR (PB11), the ~61 Hz interrupt the
-  # keyboard scan is clocked from. The clock is the part's internal
-  # oscillator, 10 MHz nominal (ST7789VW §8.15, §9.2.18 note 1).
+  # keyboard scan is clocked from, and the GPU's vsync. The clock is the
+  # part's internal oscillator, 10 MHz nominal (ST7789VW §8.15, §9.2.18 note
+  # 1). The glass is IPS, so normally black (display.md: "display inversion
+  # on - required for this panel"), and fitted a quarter turn anticlockwise:
+  # the firmware draws landscape with MV|MX (60h) into the 240x320 frame
+  # memory, so the picture stands up for the person holding the Q.
   object lcd "sitronix.st77xx" {
     variant   = "st7789"
     interface = "spi4"
@@ -39,26 +43,63 @@
     height    = 320
     te        = true
     clock     = hse * 5 / 4
+    glass     = "normally-black"
+    mount     = "anticlockwise"
   }
   wire lcd.te    -> gpiob.in11
-  wire spi1.sck  -> lcd.sck
-  wire spi1.mosi -> lcd.mosi
-  wire gpioa.p4  -> lcd.cs  { pull = "up" }
-  wire gpioa.p8  -> lcd.dc
-  wire gpioa.p6  -> lcd.res { pull = "up" }
+  wire lcd.te    -> gpu.gpioa.in5
+
+  # -- The GPU co-processor: an STM32C011F4 (gpu.md; 16 KiB of flash) that
+  # draws the text cursor and the busy bar on the same panel. It ships
+  # blank: the main firmware installs the GPU's firmware through ST's ROM
+  # I2C bootloader at 0x64 (`st.sysboot`), then talks to it at 0x65.
+  #
+  # Its pins are not in the clean-room material. They are read from the GPU
+  # image the Q firmware carries (from the image's code: v1.5.3Q,
+  # disassembled): PA0 G_CTRL in, PA1 SPI1_SCK and PA2 SPI1_MOSI (AF0; SPI1
+  # a half-duplex transmitter), PA3 the panel's D/C, PA4 its CS, PA5
+  # LCD_TEAR in, PA14 G_BUSY out, PB6/PB7 I2C1 (AF6, own address 0x65). It
+  # makes PA1-PA4 outputs only while it draws a frame, inputs otherwise.
+  #
+  # G_RESET (PE6, the C011's NRST) is not wired: rsemu's template has no
+  # reset pin (rsemu#186), so the C011 runs from power-on, as it does once
+  # the main firmware lets go of G_RESET.
+  instance gpu = stm32c011(
+    firmware = "gpu-firmware", console = "gpu-console", usart1-port = "gpu-usart1",
+    flash = 16K, i2c1-bus = "gpu-i2c", spi1-bus = "gpu-spi1", spi1-link = "wired",
+    system-reset = false
+  )
+
+  # Each panel line is one net carrying both chips' pads; the panel follows
+  # whichever drives it (G_CTRL/G_BUSY settle which, gpu.md).
+  wire spi1.sck      -> gpioa.af5
+  wire spi1.mosi     -> gpioa.af7
+  wire gpu.spi1.sck  -> gpu.gpioa.af1
+  wire gpu.spi1.mosi -> gpu.gpioa.af2
+  wire gpioa.p5      -> lcd.sck  { pull = "down" }
+  wire gpu.gpioa.p1  -> lcd.sck
+  wire gpioa.p7      -> lcd.mosi { pull = "down" }
+  wire gpu.gpioa.p2  -> lcd.mosi
+  wire gpioa.p4      -> lcd.cs   { pull = "up" }
+  wire gpu.gpioa.p4  -> lcd.cs
+  wire gpioa.p8      -> lcd.dc   { pull = "up" }
+  wire gpu.gpioa.p3  -> lcd.dc
+  wire gpioa.p6      -> lcd.res  { pull = "up" }
+
+  # G_CTRL (PE5): open-drain, pulled up; high, the main chip owns the panel.
+  # G_BUSY (PE2): the GPU's, pulled down; high while it draws a frame.
+  wire gpioe.p5      -> gpu.gpioa.in0 { pull = "up" }
+  wire gpu.gpioa.p14 -> gpioe.in2     { pull = "down" }
 
   # -- Straps and power-path inputs (power.md, gpu.md). Each net carries its
   # resistor and nothing but the port drives it; the `wire.not`s are only
   # sinks to hang the nets on.
   #   REV_D (PC3): fitted on rev D and later, pulling it low.
   #   PWR_BTN (PB12): pulled up, not pressed.
-  #   G_BUSY (PE2): the GPU's busy line, pulled down; no GPU drives it.
   object rev-d     "wire.not" { }
   object pwr-btn   "wire.not" { }
-  object gpu-busy  "wire.not" { }
   wire gpioc.p3  -> rev-d.in    { pull = "down" }
   wire gpiob.p12 -> pwr-btn.in  { pull = "up" }
-  wire gpioe.p2  -> gpu-busy.in { pull = "down" }
 
   # -- NOT_BATTERY (PE7, power.md): high on external (USB) power, low when
   # the Q runs from its cells. The power-path circuit behind it is not in the
@@ -155,18 +196,26 @@
   wire i2c2.sda -> se2.sda  { pull = "up" }
   wire se2.sda  -> i2c2.sda
 
-  # -- NFC: ST25DV64KC (DS13519; secure-elements.md), the KC series, on the
-  # bit-banged I2C1 (PB6 SCL, PB7 SDA), the bus the GPU would share at
-  # 0x64/0x65.
+  # -- I2C1, bit-banged on PB6 (SCL) and PB7 (SDA) as open-drain GPIO with
+  # external pull-ups (gpio.md), shared by the NFC tag and the GPU. The
+  # ST25DV64KC (DS13519; secure-elements.md), the KC series, sits on the
+  # wires. The GPU's I2C1 (and its ROM bootloader) answer on a named bus,
+  # which an `i2c.bridge` joins to the wires as their master (rsemu#184),
+  # polling a stretching target on the bootloader's 1 MHz clock.
   object nfc "st.st25dv" {
     clock   = hse / 8
     density = "64K"
     series  = "kc"
   }
-  wire gpiob.p6 -> nfc.scl  { pull = "up" }
-  wire nfc.scl  -> gpiob.in6
-  wire gpiob.p7 -> nfc.sda  { pull = "up" }
-  wire nfc.sda  -> gpiob.in7
+  object gpui2c "i2c.bridge" { clock = gpu.blclk, bus = "gpu-i2c" }
+  wire gpiob.p6    -> nfc.scl    { pull = "up" }
+  wire gpiob.p6    -> gpui2c.scl { pull = "up" }
+  wire nfc.scl     -> gpiob.in6
+  wire gpui2c.scl  -> gpiob.in6
+  wire gpiob.p7    -> nfc.sda    { pull = "up" }
+  wire gpiob.p7    -> gpui2c.sda { pull = "up" }
+  wire nfc.sda     -> gpiob.in7
+  wire gpui2c.sda  -> gpiob.in7
   # NFC_ED (PD6 on the Q): the tag's open-drain GPO, active low, into the
   # MCU with its internal pull-up, as on the Mk4.
   wire nfc.gpo  -> gpiod.in6 { pull = "up" }
