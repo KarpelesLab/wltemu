@@ -18,6 +18,8 @@ with its panel and strap set: `model coldcard-mk5`.
 | `restore.wlt` | the restore, then 73C5DA0A checked |
 | `passphrase.wlt` | TREZOR applied in the passphrase editor, B4E3F5ED checked (on applying it and under View Identity) |
 | `sign-psbt.wlt` | `unsigned.psbt` (the Mk3's fixture) signed from the card ("OK TO SEND?", then "PSBT Signed"), the signed PSBT and the final transaction verified offline |
+| `usb-enable.inc`, `usb-checks.inc` | the two halves `usb.wlt` and `usb-v1.wlt` share |
+| `usb-v1.wlt` | the same over the version 1 link (every release here) |
 | `usb.wlt` | USB switched back on (Settings -> Hardware On/Off -> USB Port -> Default On), then a desktop wallet's work over **ckcc's version 3 link** (`ckcc start v3`: HKDF keys, HMAC-tagged both ways): `mypb` and `mitm` checked against the words, `vers`, `blkc`, the BIP-84 account xpub, an address shown on the OLED, `unsigned.psbt` reviewed and signed, the download finalized and verified |
 
 Every scenario marks the end of the blank unit with `checkpoint mk4-blank`
@@ -27,16 +29,25 @@ once.
 
 ## What runs, and on what
 
-**rsemu 0.0.28** (wltemu's `Cargo.toml`), 2026-12-07, stock v5.6.3 factory
-image on the Mk4 board, `wltemu matrix --factory --versions 5.6.3`:
+**rsemu 0.0.28** (wltemu's `Cargo.toml`), 2026-12-07/08, stock factory
+images on the Mk4 board, `wltemu matrix --factory --versions
+5.6.3,5.6.2,5.6.1,5.6.0,5.5.1,5.5.0,5.4.5` (59 of 64 pass):
 
-| scenario | result |
-|---|---|
-| onboarding.wlt | pass |
-| restore.wlt | pass |
-| passphrase.wlt | pass |
-| sign-psbt.wlt | pass |
-| usb.wlt | pass (v3 link) |
+| release | onboarding | restore | passphrase | sign-psbt | usb (v3) | usb-v1 |
+|---|---|---|---|---|---|---|
+| 5.6.3 | pass | pass | pass | pass | pass | pass |
+| 5.6.2 | pass | pass | pass | pass | pass | pass |
+| 5.6.1 | pass | pass | pass | pass | refused: "bad ncry version" | pass |
+| 5.6.0 | pass | pass | pass | pass | refused | pass |
+| 5.5.1 | pass | pass | pass | pass | refused | pass |
+| 5.5.0 | pass | pass | pass | pass | refused | pass |
+| 5.4.5 | pass | pass | pass | pass | refused | pass |
+
+So ckcc's version 3 link arrived in 5.6.2; older releases answer `ncry` 3
+with a `fram` "bad ncry version" and speak version 1 (`usb-v1.wlt`). The
+dice-roll entropy step arrived in 5.6.1 (5.6.0 and older show the words at
+once; onboarding.wlt takes either), and Codex32 on the Empty Wallet menu
+in 5.6.3 (restore-abandon.inc looks for it).
 
 What 0.0.28 brought: the PSRAM (rsemu#154), the option bytes and
 `FLASHSIZE_BASE` (#158), SysTick at HCLK/8 (#163), SPI DMA through DMAMUX
@@ -53,9 +64,11 @@ does not acknowledge it, so the OTG interrupt was re-taken forever
 ("Applying..." for good). `Coldcard::drop_early_epdisd` acknowledges such
 an `EPDISD` between USB frames.
 
-The Mk5 board (`model coldcard-mk5`) ran factory.inc and pin.inc on rsemu
-master before 0.0.28; it has not been run through these scenarios on 0.0.28
-yet.
+The Mk5 board (`model coldcard-mk5`, same 5.6.3 image) passes factory.inc
+(bagged) and pin.inc on 0.0.28; the scenarios then stop on menu lines the
+font cannot read: the Mk5's selected line and a few story glyphs are drawn
+differently from the Mk4's (its panel is driven the other way round), and
+`coldcard-mk4.glyphs` has not learned them yet.
 
 ## The font
 

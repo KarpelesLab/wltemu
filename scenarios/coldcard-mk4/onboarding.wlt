@@ -28,26 +28,34 @@ include factory.inc
 include pin.inc
 checkpoint mk4-blank
 
-# Empty Wallet -> New Seed Words -> 12 Words: "Generating...", then the
-# entropy the user must add (hw-reference firmware-features.md §2): Dice
-# Rolls, its story, then 50 rolls.
+# Empty Wallet -> New Seed Words -> 12 Words: "Generating...", then, from
+# 5.6.1 on, the entropy the user must add (hw-reference
+# firmware-features.md §2): Dice Rolls, its story, then 50 rolls. 5.6.0 and
+# older go straight to the words.
 run     500ms
 press   ok
 wait    region 0 0 122 64 ~ "24 Words"          within 10s
 run     500ms
 press   ok
-wait    region 0 0 122 64 ~ "Dice Rolls"        within 30s
-settle  500ms within 10s
-press   8
-press   ok
-wait    region 0 0 122 16 ~ "Dice Rolls"        within 20s
-settle  500ms within 10s
-press   ok
-wait    screen ~ "Roll Dice"                    within 20s
-settle  500ms within 10s
-type    12345612345612345612345612345612345612345612345612
-settle  500ms within 10s
-press   ok
+repeat  60
+  run     500ms
+  break if region 0 0 122 64 ~ "Dice Rolls"
+  break if region 0 1 92 13 ~ "Record these"
+end
+repeat  1
+  break if not region 0 0 122 64 ~ "Dice Rolls"
+  settle  500ms within 10s
+  press   8
+  press   ok
+  wait    region 0 0 122 16 ~ "Dice Rolls"      within 20s
+  settle  500ms within 10s
+  press   ok
+  wait    screen ~ "Roll Dice"                  within 20s
+  settle  500ms within 10s
+  type    12345612345612345612345612345612345612345612345612
+  settle  500ms within 10s
+  press   ok
+end
 
 # The 12 words, with the entropy artwork beside them, moved a line at a
 # time with 8. Each word is read from the fourth line of the list (row 40),
