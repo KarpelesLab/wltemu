@@ -16,8 +16,9 @@
 # `power cycle` is that unplug; the next boot is a shipped unit's: the
 # terms of sale.
 #
-# The bag number is ours, 1234567890: it puts every digit of the title font
-# on one screen, which is how the font learns them.
+# The bag number is ours, C0123456: v3.0.6 takes only "C0" and six more
+# characters (from the image's code: usb.py handle_bag_number), and every
+# later release takes it too.
 
 card    insert blank
 # Each question takes its OK only once it is listening: the first OK on

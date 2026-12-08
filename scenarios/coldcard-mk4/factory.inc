@@ -33,36 +33,71 @@ press   ok
 wait    screen !~ "All off?"                    within 10s
 run     5s
 nfc     tap "NFC is working"
-wait    screen ~ "Numpad"                       within 30s
-type    123456789
-press   x
-press   0
-press   ok
-# The light questions, each answered yes: on the Mk4 "Red ON? -->",
-# "Green ON? -->", "<-- Green ON?", "<-- Green off?", "USB light is on?";
-# the Mk5 words them by where its lights are ("^^-- Red?", ...). Answered
-# until the microSD step asks for the card.
-wait    screen ~ "Red"                          within 30s
-repeat  10
-  settle  500ms within 10s
-  break if screen ~ "Remove"
-  press   ok
-  wait    screen changed                        within 30s
-end
-# The card test: it asks for the card out, then in, tests it, and asks for
-# it out once more.
-wait    screen ~ "Remove"                       within 15s
-repeat  4
-  card    eject
-  settle  1s within 30s
-  break if not screen ~ "Insert"
-  card    insert blank
-  repeat  60
-    run   500ms
-    break if screen ~ "Remove"
-    break if region 0 0 122 64 ~ "Test failed"
-  end
+# The rest comes in a different order by release (5.1.x and 5.2.x test
+# the microSD slot before the keys), so each step is answered as it comes:
+# - "Numpad Test": the twelve keys in the order the test asks for them;
+# - the light questions, each answered yes: on the Mk4 "Red ON? -->",
+#   "Green ON? -->", "<-- Green ON?", "<-- Green off?", "USB light is on?";
+#   the Mk5 words them by where its lights are ("^^-- Red?", ...). Only
+#   these get an OK: a key pressed while the microSD step waits for the
+#   card aborts it ("MicroSD test aborted", ux_poll_key in the image's
+#   code);
+# - the microSD slot: card out ("Remove"), in ("Insert"), tested, out again.
+repeat  40
+  settle  500ms within 15s
+  break if region 0 0 122 64 ~ "Selftest complete"
   break if region 0 0 122 64 ~ "Test failed"
+  break if screen ~ "Yikes"
+  repeat  1
+    break if not screen ~ "Numpad"
+    type    123456789
+    press   x
+    press   0
+    press   ok
+    wait    screen !~ "Numpad"                  within 30s
+  end
+  repeat  1
+    break if not screen ~ "Remove"
+    card    eject
+    settle  1s within 30s
+  end
+  repeat  1
+    break if not screen ~ "Insert"
+    card    insert blank
+    repeat  60
+      run   500ms
+      break if screen ~ "Remove"
+      break if region 0 0 122 64 ~ "Test failed"
+      break if screen ~ "Yikes"
+    end
+  end
+  repeat  1
+    break if not screen ~ "Red"
+    mark
+    press   ok
+    repeat  25
+      run   100ms
+      break if screen changed
+    end
+  end
+  repeat  1
+    break if not screen ~ "Green"
+    mark
+    press   ok
+    repeat  25
+      run   100ms
+      break if screen changed
+    end
+  end
+  repeat  1
+    break if not screen ~ "light"
+    mark
+    press   ok
+    repeat  25
+      run   100ms
+      break if screen changed
+    end
+  end
 end
 # The self-test passed: the Factory Menu ("Bag Me Now", the version, "DFU
 # Upgrade", "Ship W/O Bag", ...; read as bands, the lines touch), and the
@@ -70,7 +105,7 @@ end
 wait    region 0 0 122 64 ~ "Selftest complete"  within 30s
 png     factory-selftest.png
 press   ok
-wait    region 0 30 122 13 ~ "DFU Upgrade"     within 30s
+wait    screen ~ "DFU Up"                       within 30s
 usb     send 8e626167693132333435363738393000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 usb     expect 8e61736369 within 20s             # "asci", then the number
 wait    screen ~ "1234567890"                   within 20s

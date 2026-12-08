@@ -279,8 +279,9 @@ pub enum Command {
     NestPick(String, String, String, Option<Rect>),
     /// `menu-pick TEXT [DOWN OK] [region X Y W H]`: in a menu whose
     /// selected entry is drawn inverted (a lit bar, as [`Command::NestPick`]
-    /// reads it), move the selection down until it is the entry that reads
-    /// TEXT (spaces and case ignored), then OK. Fails once the selection has
+    /// reads it), move the selection down until it is the entry that begins
+    /// with TEXT (spaces and case ignored: `Advanced` picks `Advanced/Tools`),
+    /// then OK. Fails once the selection has
     /// gone round the whole menu without finding it. For menus whose order
     /// differs between releases.
     MenuPick(String, String, String, Option<Rect>),
@@ -1939,7 +1940,7 @@ fn menu_pick(
         if std::env::var_os("WLTEMU_NEST").is_some() {
             std::eprintln!("menu {text}: [{sel:?}] {below:?}");
         }
-        if sel.as_deref() == Some(want.as_str()) {
+        if sel.as_deref().is_some_and(|s| s.starts_with(want.as_str())) {
             d.press(ok)?;
             let _ = d.wait_until(&super::Predicate::Changed, super::ms(5000));
             return Ok(());
