@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use rsemu::bus::i2c::{I2cSlave, buses as i2c_buses};
+use rsemu::bus::i2c::{Ack, Address, Direction, I2cSlave, buses as i2c_buses};
 use rsemu::core::Captured;
 use rsemu::core::clock::GlobalTime;
 use rsemu::core::entropy::EntropyMeter;
@@ -27,6 +27,9 @@ use crate::board::Edit;
 use crate::wallet::usb::{FRAME_NS, UsbHost};
 use crate::wallet::{EntropyCount, Frame};
 use crate::{Error, Result};
+
+/// The OPTIGA's I²C address, the part's default (0x30).
+const OPTIGA_ADDRESS: Address = Address::Seven(0x30);
 
 /// How to build one board.
 pub(crate) struct Spec<'a> {
@@ -57,6 +60,29 @@ pub(crate) struct Spec<'a> {
     pub optiga: Option<&'a str>,
     /// Whether the fragment has a `keypad.matrix` on the default port.
     pub buttons: bool,
+    /// The GPIO pin the firmware pulses to reset (or power-cycle) the
+    /// OPTIGA, if the board has one: [`ResetPin`].
+    pub optiga_reset: Option<ResetPin>,
+}
+
+/// A GPIO output that holds the OPTIGA in reset while it is driven low.
+///
+/// **Stop-gap** for a gap in rsemu 0.0.29: its `infineon.optiga` has no
+/// reset or supply input (only SCL and SDA), so a firmware that resets the
+/// part by its pin, as 2.13.1 does each time it starts the OPTIGA, would
+/// find it keeping its link state, and fail on "Cannot initialize optiga"
+/// once the part has been talked to before (docs/wallets/trezor.md, *Stop-gaps
+/// in wltemu*). Until the model has the pin, the board looks at the pin
+/// between slices (a debugger's read: `MODER` says output, `ODR` says low)
+/// and gives the part the warm reset its `SOFT_RESET` register gives (IFX
+/// I2C Protocol Specification, Table 2-1), which the model documents as the
+/// same reset as the pin's.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResetPin {
+    /// The port's base address (`MODER` at +0, `ODR` at +0x14).
+    pub port: u32,
+    /// The pin number.
+    pub pin: u32,
 }
 
 /// A built board.
@@ -71,6 +97,8 @@ pub(crate) struct Board {
     touch: Option<Arc<Panel>>,
     keys: Option<Arc<Keys>>,
     usb: Option<UsbHost>,
+    /// The OPTIGA's reset pin and the part, for [`ResetPin`].
+    optiga_reset: Option<(ResetPin, Arc<Captured<dyn I2cSlave>>)>,
 }
 
 impl core::fmt::Debug for Board {
@@ -139,9 +167,13 @@ impl Board {
         capture::install(&mut options).map_err(rs)?;
         if let Some(bus) = tapped {
             i2c_buses::open(&options.realize.hosts, bus)
-                .and_then(|b| b.attach(Arc::new(tap::OptigaTap::new(optiga, print))))
+                .and_then(|b| b.attach(Arc::new(tap::OptigaTap::new(Arc::clone(&optiga), print))))
                 .map_err(rs)?;
         }
+        let optiga_reset = spec
+            .optiga_reset
+            .filter(|_| tapped.is_some())
+            .map(|pin| (pin, optiga));
         let usb = match spec.usb {
             Some(name) => Some(UsbHost::new(
                 rsemu::bus::usb::buses::open(&options.realize.hosts, name, 1).map_err(rs)?,
@@ -201,6 +233,7 @@ impl Board {
             touch,
             keys,
             usb,
+            optiga_reset,
         };
         b.refresh();
         Ok(b)
@@ -235,10 +268,32 @@ impl Board {
             if let Some(u) = self.usb.as_mut() {
                 u.frame();
             }
+            self.optiga_reset_pin();
             left -= step;
         }
         self.refresh();
         r
+    }
+
+    /// [`ResetPin`]: while the pin is an output driven low, keep the OPTIGA
+    /// in its warm reset, by a write of its `SOFT_RESET` register (0x88).
+    fn optiga_reset_pin(&self) {
+        let Some((pin, part)) = &self.optiga_reset else {
+            return;
+        };
+        let moder = self.peek32(pin.port).unwrap_or(0) >> (2 * pin.pin) & 3;
+        let odr = self.peek32(pin.port + 0x14).unwrap_or(1 << pin.pin) >> pin.pin & 1;
+        if moder != 1 || odr != 0 {
+            return;
+        }
+        if let Some(p) = part.last()
+            && p.address(OPTIGA_ADDRESS, Direction::Write) == Ack::Ack
+        {
+            for b in [0x88, 0x00, 0x00] {
+                p.write(b);
+            }
+            p.stop();
+        }
     }
 
     /// Bytes the device sent on its IN endpoint since the last call.

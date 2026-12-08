@@ -266,6 +266,7 @@ pub(crate) fn open(
         engine,
         optiga: None,
         buttons: false,
+        optiga_reset: None,
     })?;
     Ok(Box::new(ModelT { model, board, how }))
 }

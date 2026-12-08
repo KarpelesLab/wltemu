@@ -88,6 +88,35 @@ pub(crate) fn version_text(blob: &[u8]) -> Option<String> {
     blob.split(|&c| c == 0).find(|s| is_ver(s)).map(text)
 }
 
+/// The boardloader version our stand-in reports in [`capabilities`] [?]: a
+/// real boardloader's is not known (none is published), and no firmware
+/// seen does more with it than keep a copy.
+pub(crate) const BOARDLOADER_VERSION: [u8; 4] = [1, 0, 0, 0];
+
+/// The board-capabilities block a boardloader leaves in the last 256 bytes
+/// of its flash area (`0x0800BF00` on the STM32F4 boards, `0x0C00FF00` on
+/// the STM32U5 ones), for the model tagged `model`.
+///
+/// From the image's code (firmware 2.13.1 of the Safe 3 rev. A and B and
+/// the Safe 5, `0x0C055638` in the rev. B's; every firmware from 2.5.2 has
+/// the same reader): the magic `TRZC`, then entries of a tag byte, a length
+/// byte and the value, read until tag 0 or the end of the area. Tag 2 with
+/// 4 bytes is the hardware model, tag 3 with 4 bytes the boardloader's
+/// version; others are skipped. The model is what the firmware checks the
+/// bootloader it carries against before it installs it (docs/wallets/
+/// trezor.md, *Bootloader mode, and installing firmware*): with no block it
+/// takes the board for a Model T and stops on "Incompatible embedded
+/// bootloader". The entries' order and the terminator are ours [?].
+pub(crate) fn capabilities(model: &[u8; 4]) -> Vec<u8> {
+    let mut out = Vec::from(*b"TRZC");
+    out.extend_from_slice(&[2, 4]);
+    out.extend_from_slice(model);
+    out.extend_from_slice(&[3, 4]);
+    out.extend_from_slice(&BOARDLOADER_VERSION);
+    out.extend_from_slice(&[0, 0]);
+    out
+}
+
 /// One step of the direct-boot stub's register programme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
@@ -186,6 +215,15 @@ pub(crate) fn direct_boot_stub(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capabilities_name_the_model() {
+        let c = capabilities(b"T3B1");
+        assert_eq!(&c[..4], b"TRZC");
+        assert_eq!(&c[4..10], &[2, 4, b'T', b'3', b'B', b'1']);
+        assert_eq!(c[10..12], [3, 4]);
+        assert_eq!(&c[c.len() - 2..], &[0, 0]);
+    }
 
     #[test]
     fn finds_a_blob_at_an_odd_offset() {

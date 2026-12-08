@@ -19,7 +19,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::board::{Board, Spec};
+use super::board::{Board, ResetPin, Spec};
 use super::boot;
 use super::direct::{self, Step};
 use super::t2;
@@ -47,6 +47,10 @@ const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
 }];
 
 const FLASH_BASE: u32 = 0x0800_0000;
+/// The board-capabilities block ([`boot::capabilities`]): the last 256
+/// bytes of the boardloader's sectors 0–2, where firmware 2.5.2 and later
+/// read it (the address from the image's code, as on the U5 boards).
+const CAPABILITIES: u32 = 0x0800_bf00;
 const RCC: u32 = 0x4002_3800;
 
 /// The first part of what our boardloader stand-in leaves: the clock tree,
@@ -139,6 +143,12 @@ fn flash_image(bytes: &[u8], bootloader_image: Option<&[u8]>, vectors: u32) -> R
     }
     let stub = direct::image(FLASH_BASE, vectors, &handoff());
     boot::place(&mut flash, FLASH_BASE, FLASH_BASE, &stub)?;
+    boot::place(
+        &mut flash,
+        FLASH_BASE,
+        CAPABILITIES,
+        &boot::capabilities(b"T2B1"),
+    )?;
     Ok(flash)
 }
 
@@ -196,6 +206,13 @@ fn build(
         engine,
         optiga: Some("i2c2"),
         buttons: true,
+        // PD9: from the image's code, 2.13.1's OPTIGA start-up drives it low
+        // for 10 ms, then high, and waits 20 ms (the part's reset or its
+        // supply [?]).
+        optiga_reset: Some(ResetPin {
+            port: GPIOD,
+            pin: 9,
+        }),
     })?;
     Ok(SafeF4 { model, board, how })
 }

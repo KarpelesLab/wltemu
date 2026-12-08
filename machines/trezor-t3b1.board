@@ -12,8 +12,10 @@
   # enables and interrupts; Infineon's OPTIGA Trust M documents (rsemu's
   # model). Facts inferred rather than read off a schematic carry [?].
   #
-  # Not here: the OLED's reset and supply lines (PG8 and PE13 are outputs the
-  # firmware holds high, PF13 an open-drain output it holds low [?]), and PA5
+  # Not here: the OLED's reset or supply line (PG8, an output the firmware
+  # holds high [?]), the OPTIGA's (PE13, pulsed low for 10 ms when the
+  # firmware starts the part, with PF13 an open-drain output held low [?];
+  # src/wallet/trezor/board.rs, `ResetPin`, stands in for the wire), and PA5
   # (AF1 with TIM2 clocked: a PWM, function unknown [?]).
 
   # -- the display: a 128x64 OLED on SPI1 -------------------------------------

@@ -50,7 +50,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::board::{Board, Spec};
+use super::board::{Board, ResetPin, Spec};
 use super::boot;
 use super::direct;
 use crate::catalog::{Input, Model};
@@ -80,18 +80,24 @@ const SECRET_SIZE: u32 = 0x4000;
 /// Where our boardloader stand-in goes, and where the core resets to
 /// (SECBOOTADD0): the sector after the secret area.
 const STUB_BASE: u32 = FLASH_BASE + SECRET_SIZE;
-/// The stub's room (up to the bootloader).
-const STUB_MAX: usize = (BOOTLOADER_BASE - STUB_BASE) as usize;
+/// The board-capabilities block ([`boot::capabilities`]): the last 256
+/// bytes before the bootloader, where firmware 2.5.2 and later read it.
+const CAPABILITIES: u32 = BOOTLOADER_BASE - 0x100;
 
 /// What our boardloader stand-in leaves running: the RNG, clocked
 /// (`RCC_AHB2ENR1.RNGEN`, bit 18, RM0456) and enabled (`RNG_CR.RNGEN`, bit
 /// 2). Bootloader 2.1.10 (the Safe 3's for firmware 2.8.10–2.10.0) reads
 /// the RNG first thing without setting it up, spinning on `RNG_SR.DRDY`, so
 /// the boardloader must leave it so [?]; 2.1.16 and later set it up
-/// themselves, and this changes nothing for them.
+/// themselves, and this changes nothing for them. And the FPU on (`CPACR`
+/// CP10/CP11 full access, ARMv8-M B3.2): the Safe 3's firmware 2.8.3 and
+/// 2.8.7 execute FP instructions without enabling it (a NOCP UsageFault, then
+/// a lockup, on bootloader 2.1.10, which leaves `CPACR` as it finds it), as
+/// the Model T's stand-in leaves it on ([`super::t2::HANDOFF`]) [?].
 const HANDOFF: &[direct::Step] = &[
     direct::Step::Word(0x4602_0c8c, 1 << 18),
     direct::Step::Word(0x420c_0800, 1 << 2),
+    direct::Step::Word(0xe000_ed88, 0x00f0_0000),
 ];
 
 /// What the Safe 3 rev. B's boardloader stand-in leaves on top of
@@ -183,6 +189,11 @@ struct Variant {
     optiga: &'static str,
     /// What our boardloader stand-in leaves.
     handoff: fn() -> Vec<direct::Step>,
+    /// The pin the firmware pulses low to reset the OPTIGA (from the image's
+    /// code: 2.13.1's OPTIGA start-up drives it low for 10 ms, then high,
+    /// and waits 20 ms; whether it is the part's reset or its supply is not
+    /// known [?]).
+    optiga_reset: ResetPin,
 }
 
 const T3B1: Variant = Variant {
@@ -191,6 +202,11 @@ const T3B1: Variant = Variant {
     touch: None,
     optiga: "i2c1",
     handoff: t3b1_handoff,
+    // PE13; PF13, an open-drain output, is held low through it [?].
+    optiga_reset: ResetPin {
+        port: 0x5202_1000,
+        pin: 13,
+    },
 };
 
 const T3T1: Variant = Variant {
@@ -199,6 +215,11 @@ const T3T1: Variant = Variant {
     touch: Some("touch"),
     optiga: "i2c3",
     handoff: || HANDOFF.to_vec(),
+    // PB1; PF13, an open-drain output, is held low through it [?].
+    optiga_reset: ResetPin {
+        port: 0x5202_0400,
+        pin: 1,
+    },
 };
 
 fn variant(model: &Model) -> Result<&'static Variant> {
@@ -242,16 +263,23 @@ fn flash_image(
     bytes: &[u8],
     bootloader_image: Option<&[u8]>,
     vectors: u32,
-    handoff: &[direct::Step],
+    v: &Variant,
 ) -> Result<Vec<u8>> {
+    let handoff = (v.handoff)();
     let mut flash = vec![0xFFu8; FLASH_SIZE];
     boot::place(&mut flash, FLASH_BASE, FIRMWARE_BASE, bytes)?;
     if let Some(bl) = bootloader_image {
         boot::place(&mut flash, FLASH_BASE, BOOTLOADER_BASE, bl)?;
     }
-    let stub = direct::image(STUB_BASE, vectors, handoff);
-    debug_assert!(stub.len() <= STUB_MAX);
+    let stub = direct::image(STUB_BASE, vectors, &handoff);
+    debug_assert!(stub.len() <= (CAPABILITIES - STUB_BASE) as usize);
     boot::place(&mut flash, FLASH_BASE, STUB_BASE, &stub)?;
+    boot::place(
+        &mut flash,
+        FLASH_BASE,
+        CAPABILITIES,
+        &boot::capabilities(v.tag),
+    )?;
     Ok(flash)
 }
 
@@ -288,11 +316,11 @@ fn build(
         Some(bl) if !bl.is_empty() => {
             let (hdr, version) = bootloader(bl, v.tag)
                 .ok_or(Error::BadImage("not a bootloader for this model (TRZB)"))?;
-            let flash = flash_image(bytes, Some(bl), BOOTLOADER_BASE + hdr, &(v.handoff)())?;
+            let flash = flash_image(bytes, Some(bl), BOOTLOADER_BASE + hdr, v)?;
             (flash, Boot::Stock { version })
         }
         _ => (
-            flash_image(bytes, None, FIRMWARE_BASE + img.code_offset, &(v.handoff)())?,
+            flash_image(bytes, None, FIRMWARE_BASE + img.code_offset, v)?,
             Boot::Direct,
         ),
     };
@@ -309,6 +337,7 @@ fn build(
         engine,
         optiga: Some(v.optiga),
         buttons: v.touch.is_none(),
+        optiga_reset: Some(v.optiga_reset),
     })?;
     Ok(SafeU5 { model, board, how })
 }
@@ -435,7 +464,7 @@ mod tests {
 
     #[test]
     fn the_stub_resets_into_the_secure_alias() {
-        let flash = flash_image(&[0u8; 0x900], None, FIRMWARE_BASE + 0x800, HANDOFF).unwrap();
+        let flash = flash_image(&[0u8; 0x900], None, FIRMWARE_BASE + 0x800, &T3T1).unwrap();
         let stub = (STUB_BASE - FLASH_BASE) as usize;
         assert_eq!(&flash[stub + 4..stub + 8], &0x0c00_4009u32.to_le_bytes());
         assert_eq!(
@@ -445,5 +474,8 @@ mod tests {
         assert_eq!(flash[0x5_0000], 0);
         // The secret area is left erased, as the factory leaves it.
         assert!(flash[..SECRET_SIZE as usize].iter().all(|&b| b == 0xff));
+        // The board capabilities name the model, before the bootloader.
+        let caps = (CAPABILITIES - FLASH_BASE) as usize;
+        assert_eq!(&flash[caps..caps + 10], b"TRZC\x02\x04T3T1");
     }
 }
