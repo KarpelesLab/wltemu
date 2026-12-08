@@ -116,57 +116,90 @@ rsemu 0.0.25, as of 2026-12-05:
 - **The stock firmware draws its UI** (rsemu#114: SPI DMA requests).
   v4.2.0 sends its frames to the SSD1306 with **DMA1 channel 3 → SPI1**.
   20 s of virtual time after reset it shows "Coldcard Wallet" with its
-  version and build date. v3.0.6 is the one Mk3 build that senses its keypad
-  with the STM32L4's own **touch sensing controller** (TSC, RM0351 Rev 11
-  §26; coldcard-emu `OPEN-ITEMS.md`, "mk3: the TSC address"); use v4.1.9
-  or v4.2.0 as the Mk3 reference image. Until rsemu 0.0.29 its first TSC
-  access bus-faulted (`0x40024000`), reset the board and looped on
-  "Verifying" (rsemu#197).
-- **v3.0.6 on the TSC** (rsemu 0.0.29, 2026-12-08, black-box). rsemu's
-  `st.tsc` is on the `stm32l496` (`0x4002_4000`, IRQ 77, `TSCEN`/`TSCRST`),
-  and the image runs to its factory self-test. Its strings carry both a
-  `MembraneNumpad` and a `TouchNumpad` (`touchpad.py`, `HAL_TSC_*`,
-  `has_membrane`, `probe_system`), and on this board it takes the touch
-  one: rows on AF9, columns left analog, and a scan that acquires one
-  channel at a time, `TSC_CR` = `0xBB0020C1` (CTPH = CTPL = 11, PGPSC 2,
-  MCV 16383), sampling capacitors `G1_IO4`, `G2_IO4`, `G4_IO2`
-  (`IOSCR` = `0x2088`), and the seven channels coldcard-emu lists,
-  `G1_IO1..3`, `G4_IO1`, `G2_IO1..3` (`IOCCR` sampled every 1 ms).
-  wltemu lays the numpad out on them (`MK3_PARAMS`, the MCU's `tsc-keys`):
-  a key is its row's electrode (`G1_IO1`, `G1_IO2`, `G1_IO3`, `G4_IO1` for
-  the membrane rows PB12, PB13, PB14, PC6, which the STM32L496 datasheet's
-  AF9 column gives those groups) and its column's (`G2_IO1..3` in the
-  matrix's column order), and every press goes to both the membrane matrix
-  and the TSC port. That order is the one the self-test's numpad step,
-  which asks for all twelve keys by name, accepts. A finger lowers a
-  channel's count by `touch-delta` = 300 below its idle 1000 `[?]` (no
-  source gives the pad's counts): at rsemu's default 200 the image takes
-  no key, at 300 and 400 every key, at 600 the first press only.
-  Presses must be held about 200 ms and spaced (80 ms presses, or the
-  numpad step's keys one straight after another, are not taken).
-  `scenarios/coldcard-mk3/selftest-touch.wlt` drives it to **PASS /
-  Selftest complete**: All on/off, the card out/in/out, the twelve keys,
-  Red ON, Green ON (there is no "<-- Green ON?" step in this build). The
-  shared `factory.inc` (80 ms presses, the 4.x light steps, bagging over
-  USB) does not fit it, so the other Mk3 scenarios have not been run on
-  3.0.6; coldcard-emu notes that this build does not act on the jig's
-  `bagi` (OPEN-ITEMS.md), so its factory exit would be "Ship W/O Bag".
-  Whether a real Mk3 running 3.0.6 also picks the touch driver is an open
-  question (below).
-- **From the factory to a wallet, on stock 4.2.0 and 4.1.9, on released
-  rsemu 0.0.28** (2026-12-07; first run 2026-12-06 on 0.0.27 with local
-  fixes for rsemu#160 and #165, both in 0.0.28 now). The eight scenarios in
-  `scenarios/coldcard-mk3/` run end to end; their README has what each
-  proves and how it is checked. `wltemu matrix` over both releases
-  (`--no-prefix-state`, 8 jobs, 2026-12-07):
+  version and build date.
+- **v3.0.6 reads a board strap, and a Mk3 answers "membrane"** (2026-12-08,
+  from the image's code; MicroPython 1.9.4 frozen bytecode, names from the
+  image's qstr pool). v3.0.6 is the last release that also runs on a Mk1,
+  and it carries two numpad drivers: `mempad.py` (`MembraneNumpad`) and
+  `touchpad.py` (`TouchNumpad`, the STM32L4 touch sensing controller,
+  `HAL_TSC_*`). `version.py`'s `probe_system` chooses:
+  `Pin('MARK2', Pin.IN, pull=Pin.PULL_UP).value() == 0` sets
+  `has_membrane = True` and `hw_label = 'mk2'`, otherwise `False` and
+  `'mk1'`; then `ckcc.is_stm32l496()` makes it `'mk3'`. The image's pin
+  table puts `MARK2` on **PA10**, which is hw-reference gpio.md's Mk3
+  `MARK2=PA10` (a name later firmware no longer reads: 3.2.1's
+  `probe_system` has no strap and no touch driver, and only 3.0.6 among
+  the Mk3 releases carries one). The Mk3 has the membrane (input.md), and
+  Coinkite shipped Mk3 units on 3.0.x, so a real Mk3 holds PA10 low and
+  3.0.6 scans its membrane. wltemu's board had left PA10 open, the pull-up
+  read 1, and 3.0.6 took the Mk1's touch driver: that is why it needed
+  rsemu's `st.tsc` electrodes and 200 ms touches. The board now pulls PA10
+  down (`machines/coldcard-mk3.board`; whether the board has a resistor or
+  a hard tie is not in the clean-room material `[?]`), the TSC electrode
+  map is gone, and 3.0.6 runs the membrane and the Mk3 scenarios. (Until
+  rsemu 0.0.29 3.0.6's touch driver bus-faulted on the TSC, rsemu#197;
+  that path is now the Mk1's, which wltemu does not model.)
+- **How the Mk3's numpad must be pressed** (from the images' code, and
+  measured black-box). 3.0.6's `mempad.py`: a column edge (both edges, on
+  the three columns) starts a scan only while the driver is idle; TIM7 at
+  200 Hz samples the matrix ten times (random row order), a key counts only
+  if all ten saw it, and an asyncio callback 60 ms after the scan began
+  judges it, reports the key, and scans again while anything is down; only
+  a scan that finds the pad empty reports the release and re-arms the edge
+  interrupt. So a press must cover a whole scan, and a key pressed before
+  the release has been seen raises no interrupt and is lost; the callback
+  is late by however long the UI takes to act on the last key. Measured:
+  80 ms presses 120 ms apart lose the third key of the self-test's numpad
+  step; 80/200, 100/200 and 120/200 take every key. Its PIN entry redraws
+  in two steps about 650 ms apart (most of the CPU time in MicroPython's
+  garbage collector, `gc_mark_subtree`), and a digit pressed before the
+  second is lost even 800 ms after the last. 3.2.1 and later scan at 60 Hz
+  over three samples (input.md). The Mk3's key timing is therefore the
+  model's, not the scripts' (`Wallet::key_timing`, `MK3_KEY_TIMING`):
+  held 100 ms, 200 ms apart, then the screen left to stay still for 800 ms
+  before the next key, as a person waits to see a key taken. 4.x takes it
+  as well as 80/120 and runs slower; scripts can still set `keytime`.
+- **rsemu's L4 DMA re-arms a finished channel** (found 2026-12-08 on
+  3.0.6, rsemu issue drafted). 3.0.6's self-test writes the SPI NOR and
+  reads each page back; with 150 ms presses (not the timing the scenarios
+  use) it failed "sflash write". On the wire (a local trace of the
+  flash's bytes and SPI2/DMA1 registers) the read command went out with
+  one extra byte, `0B`, the command buffer's first byte again: the
+  5-byte TX DMA on DMA1 channel 5 finished, rsemu cleared `CCR.EN` as the
+  F4's streams do, and the HAL's half-transfer handler, delayed by the
+  numpad's TIM7 interrupt, then wrote back the `CCR` it had read before
+  the end, with `EN` set. rsemu took that as a new enable, reloaded
+  `CNDTR` from the programmed 5 and sent the buffer's first byte again;
+  the receive then ran one byte late. RM0351 §11.6.3: on the L4's DMA
+  `EN` is set and cleared by software only, and a channel whose `CNDTR`
+  is zero serves no request. With `EN` left set at the end of a normal
+  transfer (a local patch of 0.0.29) the same run passes. With the
+  scenarios' timing it hits 4.0.1 and 4.0.2 (below); any L4 firmware whose
+  DMA interrupt can be delayed past the end of a transfer can meet it.
+- **From the factory to a wallet, on every fetchable Mk3 release** (first
+  on 4.2.0 and 4.1.9 on rsemu 0.0.27/0.0.28, 2026-12-06/07). The eight
+  scenarios in `scenarios/coldcard-mk3/` run end to end; their README has
+  what each proves and how it is checked. **rsemu 0.0.29, 2026-12-08**,
+  `wltemu matrix --model coldcard-mk3 --versions all` (prefix states, 2
+  jobs; sign-psbt on 3.x rerun after its wait was fixed): **104 of 104** on
+  the thirteen releases that run, 3.0.6 to 4.2.0 but 4.0.x:
 
   | release | onboarding | restore | passphrase | sign-psbt | usb | usb-backup | usb-multisig | restore-backup |
   |---|---|---|---|---|---|---|---|---|
-  | 4.2.0 | pass | pass | pass | pass | pass | pass | pass | pass |
-  | 4.1.9 | pass | pass | pass | pass | pass | pass | pass | pass |
-  | 3.0.6 | self-test passes on the TSC (`selftest-touch.wlt`, rsemu 0.0.29); not run past it (above) | — | — | — | — | — | — | — |
+  | 4.1.1 - 4.2.0 (10) | pass | pass | pass | pass | pass | pass | pass | pass |
+  | 4.0.1, 4.0.2 | self-test "Test failed:" at the SPI NOR (rsemu DMA re-arm, above; passes with it patched) | | | | | | | |
+  | 3.2.1, 3.2.2 | pass | pass | pass | pass | pass | pass | pass | pass |
+  | 3.0.6 | pass | pass | pass | pass | pass | pass | pass | pass |
+  | 4.1.0, 5.0.1, 5.0.3 | not in the archive (HTTP 404 from TibaneLabs/coldcard-firmware-archive; Coinkite's signed list names them) | | | | | | | |
 
-  (passphrase.wlt first failed on both for a glyph: the fingerprint is
+  4.0.1 and 4.0.2 test the SPI NOR right after the keys, and with the
+  Mk3's key timing the HAL's late DMA interrupt meets rsemu's re-arm of a
+  finished channel ("rsemu's L4 DMA re-arms a finished channel", above):
+  "Test failed:" with no message (the image's `test_sflash` asserts carry
+  none). With EN left set at the end of the transfer (a local patch of
+  rsemu 0.0.29), 4.0.1's restore.wlt passes.
+
+  (passphrase.wlt first failed on 4.2.0 and 4.1.9 for a glyph: the fingerprint is
   shown in brackets, `[B4E3F5ED]`, and the font had no `[`/`]`; learned,
   both pass.) The steps:
   1. **Factory mode.** With the bag number blank and RDP below 2 (coldcard-emu
@@ -227,8 +260,7 @@ rsemu 0.0.25, as of 2026-12-05:
   anti-phishing words, which appear a moment after their title). The
   scenarios press again after 2.5 s, as a person would. Whether a real unit
   drops the same presses is not established.
-- **v4.1.9** behaves as 4.2.0 throughout (the matrix above); v3.0.6 senses
-  its numpad with the TSC (above).
+- **v4.1.9** behaves as 4.2.0 throughout (the matrix above).
 - Entropy meters (rsemu#73): the first boot reads ~1 MB from the STM32 RNG
   (256,192 draws by the end of the verify); SE1 delivers 64 B (two random
   Nonces on the second boot).
@@ -362,6 +394,53 @@ state on released 0.0.28 (2026-12-07) at the end:
      words', `show` puts BIP-84's first address on the OLED, and
      `unsigned.psbt` is reviewed and signed; the download finalizes to a
      transaction whose input verifies.
+- **On rsemu 0.0.29 (2026-12-08), all 23 Mk4 factory images, 5.1.1 to
+  5.6.3**, `wltemu matrix --factory` (prefix states; the 5.1.x/5.2.x
+  rows rerun after the scenario fixes below): **85 of 105** on the
+  fifteen releases that leave the factory, the rest refusals and absences
+  that are the releases' own:
+
+  | release | onboarding | restore | passphrase | sign-psbt | usb (ckcc v3) | usb-v1 | usb-restore |
+  |---|---|---|---|---|---|---|---|
+  | 5.6.3, 5.6.2 | pass | pass | pass | pass | pass | pass | pass |
+  | 5.6.1, 5.6.0, 5.5.1, 5.5.0, 5.4.5 | pass | pass | pass | pass | refused: `fram` "bad ncry version" | pass | pass |
+  | 5.4.4 | pass | pass | pass | pass | refused | pass | pass |
+  | 5.4.3 - 5.3.0 (8) | the factory self-test fails its microSD step (the release's own bug, below): no scenario gets past `factory.inc` | | | | | | |
+  | 5.2.2 - 5.1.1 (7) | pass | pass | pass | pass | refused: `err_` "Confused usb.py:65x" | pass | n/a: no `rest` (no "Restore uploaded" in the image) |
+
+- **5.3.0 to 5.4.3 cannot pass their own factory self-test** (2026-12-08,
+  from the image's code; MicroPython 1.12 frozen bytecode). Their microSD
+  step ends in ">>>> Yikes!! <<<< ... selftest.py:369 test_microsd
+  OSError: [Errno 19] ENODEV" (coldcard-emu OPEN-ITEMS.md met the same on
+  5.4.3 and left it for a device). The step asks for the card out, in,
+  out and in (`ph >= 2` before it tests), then `fn, fname =
+  card.pick_filename('test-delme.txt')` (pick_filename returns the full
+  path under the mount point, then the bare name) and opens **`fname`**,
+  the bare name, relative to a current directory with nothing mounted:
+  MicroPython's VFS answers `ENODEV` without touching the bus, exactly as
+  the trace shows (the card is mounted and its root directory read). 5.4.4
+  opens `fn`, the one change in that function between the two images, and
+  passes. So the emulator is not at fault; a real unit running these
+  factory images should fail the same way (unless its firmware were
+  started with a mounted current directory, which nothing in the image
+  does). After the "Yikes" screen no key does anything and a power cycle
+  restarts the self-test, so the unit cannot be bagged or shipped: every
+  scenario stops in `factory.inc` on these eight releases.
+- **5.1.x and 5.2.x** order the self-test differently (the microSD slot
+  right after the NFC tap, then the keys and lights), list 24 Words first
+  under Import Existing, show the Factory Menu with "DFU Upgrade" on its
+  second line, word the 12th nest word like any other (`ab-`, `abo-`,
+  `about`), and after the first seed ask "Enable NFC/Tap?" and "Disable USB
+  port?" one at a time where later releases tell the "Welcome!" story.
+  `factory.inc` now answers each self-test step as it comes (only the light
+  questions get an OK: a key pressed while the microSD step waits aborts
+  it, "MicroSD test aborted", `ux_poll_key` in the image's code), and the
+  menus are picked by name (`menu-pick`).
+
+- **The Mk5 on 0.0.29 (2026-12-08)**: the six `mk` factory images, 5.5.0 to
+  5.6.3, run the seven Mk4 scenarios on the Mk5 board, `wltemu matrix
+  --model coldcard-mk5 --factory --versions all`: 38 of 42; the four
+  others are 5.5.0 to 5.6.1 refusing ckcc's version 3 link, as on the Mk4.
 - **A restore over USB (`rest`) runs** (`usb-restore.wlt`, 2026-12-08,
   0.0.28). The wallet's backup is made over USB as on the Mk3, the unit
   is put back to its blank snapshot, and the archive goes up (`upld`).
@@ -1068,16 +1147,10 @@ the local #91 fix (both in 0.0.25 since):
   to the board yet `[?]`. A real Mk5 would show whether the top row ever
   carries a stray line (on an SSD1306 the `7Fh` would set start line 63
   there too).
-- Whether a real Mk3 running v3.0.6 senses its numpad with the TSC. The
-  image carries both drivers and picks `TouchNumpad` on this board; its
-  bootloader is the Mk3's (2.0.0, `git=mark3`, SE=6), so it was built for
-  Mk3 hardware, but what `probe_system` reads to choose (`has_membrane`)
-  has not been traced, and a membrane pad has no electrodes. If the real
-  unit takes the membrane driver, the TSC electrodes on the Mk3 board are
-  a misdetection's crutch and the fault is in what this board answers
-  `probe_system`. Also open: the pad's real counts (`touch-delta` 300 is
-  chosen from the window the image accepts) and why it needs 200 ms
-  presses.
+- How the Mk3 ties MARK2 (PA10) low, a resistor or a hard tie (the board
+  pulls it down: 3.0.6 reads it to tell a Mk1 from a Mk2/Mk3, above). A
+  real Mk3 on 3.0.6 would also show whether its PIN entry is as slow to
+  redraw as the emulated one (two steps ~650 ms apart).
 - Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
 - The Q's SD_MUX (PC13): what holds the select while the pin is an input
   (the board assumes a pull-down [?]), and the mux part.

@@ -30,21 +30,26 @@ once.
 
 ## What runs, and on what
 
-**rsemu 0.0.28**, 2026-12-07/08, stock factory
-images on the Mk4 board, `wltemu matrix --factory --versions
-5.6.3,5.6.2,5.6.1,5.6.0,5.5.1,5.5.0,5.4.5` (44 of 49 pass, rerun
-2026-12-08). `--versions all` lists 23 factory images; the 16 before 5.4.5
-have not been run:
+**rsemu 0.0.29**, 2026-12-08, the 23 stock factory images on the Mk4
+board, `wltemu matrix --factory --versions all` (85 of 105 on the
+fifteen releases that leave the factory):
 
-| release | onboarding | restore | passphrase | sign-psbt | usb (v3) | usb-v1 | usb-restore |
+| release | onboarding | restore | passphrase | sign-psbt | usb (ckcc v3) | usb-v1 | usb-restore |
 |---|---|---|---|---|---|---|---|
-| 5.6.3 | pass | pass | pass | pass | pass | pass | pass |
-| 5.6.2 | pass | pass | pass | pass | pass | pass | pass |
-| 5.6.1 | pass | pass | pass | pass | refused: "bad ncry version" | pass | pass |
-| 5.6.0 | pass | pass | pass | pass | refused | pass | pass |
-| 5.5.1 | pass | pass | pass | pass | refused | pass | pass |
-| 5.5.0 | pass | pass | pass | pass | refused | pass | pass |
-| 5.4.5 | pass | pass | pass | pass | refused | pass | pass |
+| 5.6.3, 5.6.2 | pass | pass | pass | pass | pass | pass | pass |
+| 5.6.1, 5.6.0, 5.5.1, 5.5.0, 5.4.5 | pass | pass | pass | pass | refused: `fram` "bad ncry version" | pass | pass |
+| 5.4.4 | pass | pass | pass | pass | refused | pass | pass |
+| 5.4.3 - 5.3.0 (8) | the factory self-test fails its microSD step (the release's own bug, below): no scenario gets past `factory.inc` | | | | | | |
+| 5.2.2 - 5.1.1 (7) | pass | pass | pass | pass | refused: `err_` "Confused usb.py:65x" | pass | n/a: no `rest` (no "Restore uploaded" in the image) |
+
+5.3.0 to 5.4.3 open the self-test's microSD file by its bare name instead
+of its path (from the image's code; 5.4.4 fixed it) and stop on "Yikes ...
+ENODEV": they never leave the factory, here or, by the same code, on a
+real unit (docs/wallets/coldcard.md). 5.1.x and 5.2.x test the card before
+the keys, order some menus otherwise, and ask "Enable NFC/Tap?" and
+"Disable USB port?" after the first seed; the scenarios read their way
+through either (`factory.inc`, `welcome.inc`, `menu-pick`). On rsemu
+0.0.28 the seven releases from 5.4.5 passed 44 of 49, the same as now.
 
 `usb-restore.wlt` holds the backup password's keys 150 ms (`keytime`), as
 a person does: held 80 ms, 5.6.1 and 5.6.2 lost the last word's OK. The
@@ -54,7 +59,7 @@ with the session's heap a garbage collection (about 44 ms, one every
 into a press (docs/wallets/coldcard.md).
 
 So ckcc's version 3 link arrived in 5.6.2; older releases answer `ncry` 3
-with a `fram` "bad ncry version" and speak version 1 (`usb-v1.wlt`). The
+with a `fram` "bad ncry version" (5.2.x and older: `err_` "Confused") and speak version 1 (`usb-v1.wlt`). The
 dice-roll entropy step arrived in 5.6.1 (5.6.0 and older show the words at
 once; onboarding.wlt takes either), and Codex32 on the Empty Wallet menu
 in 5.6.3 (restore-abandon.inc looks for it).
@@ -75,12 +80,13 @@ so the OTG interrupt was re-taken forever ("Applying..." for good), and
 `Coldcard::drop_early_epdisd` acknowledged it between USB frames
 (**rsemu#190**). 0.0.29 completes the disable only under Global OUT NAK,
 as RM0432 says, and `restore.wlt` passes on the Mk4 with 5.6.3 without the
-stop-gap. The rest of the Mk4 matrix above has not been rerun on 0.0.29.
+stop-gap. The whole Mk4 matrix above is on 0.0.29.
 
-**The Mk5** (`model coldcard-mk5`, the same 5.6.3 image) runs every
-scenario on 0.0.29: `wltemu matrix --model coldcard-mk5 --versions 5.6.3
---factory`, 7 of 7 (onboarding, restore, passphrase, sign-psbt, usb,
-usb-v1, usb-restore), 2026-12-08, with the Mk4's font and regions. On
+**The Mk5** (`model coldcard-mk5`, the `mk` factory images 5.5.0 to
+5.6.3, the ones built for it) runs every scenario on 0.0.29: `wltemu
+matrix --model coldcard-mk5 --factory --versions all`, 38 of 42, the four
+others ckcc v3 refused as on the Mk4, 2026-12-08, with the Mk4's font and
+regions. On
 0.0.28 it passed only factory.inc and pin.inc: its bootloader sends the
 panel an SSD1309-style `29h` with seven parameters, rsemu parsed five, and
 the leftover `7Fh` set the display start line to 63, so every frame from
@@ -90,7 +96,8 @@ the PIN prefix on sat one row low (**rsemu#200**). The board's OLED is now
 
 | release | onboarding | restore | passphrase | sign-psbt | usb (v3) | usb-v1 | usb-restore |
 |---|---|---|---|---|---|---|---|
-| Mk5, 5.6.3 | pass | pass | pass | pass | pass | pass | pass |
+| Mk5, 5.6.3, 5.6.2 | pass | pass | pass | pass | pass | pass | pass |
+| Mk5, 5.6.1, 5.6.0, 5.5.1, 5.5.0 | pass | pass | pass | pass | refused: "bad ncry version" | pass | pass |
 
 ## The font
 
