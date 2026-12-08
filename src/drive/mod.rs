@@ -55,6 +55,9 @@ pub const fn ms(n: u64) -> u64 {
     n * 1_000_000
 }
 
+/// The longest [`Driver::key_settle_ns`] waits for the screen after a key.
+pub const KEY_SETTLE_LIMIT_NS: u64 = ms(5_000);
+
 /// What went wrong while driving.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DriveError {
@@ -279,6 +282,10 @@ pub struct Driver {
     pub key_down_ns: u64,
     /// The pause after a key is released.
     pub key_gap_ns: u64,
+    /// After that pause, when not zero: run until the screen has stayed
+    /// unchanged this long, at most [`KEY_SETTLE_LIMIT_NS`]
+    /// ([`crate::wallet::KeyTiming::settle_ns`]).
+    pub key_settle_ns: u64,
     /// The slice [`Driver::wait_until`] advances by between checks.
     pub poll_ns: u64,
     /// The slice [`Driver::run`] advances by between pumps of the
@@ -298,11 +305,13 @@ impl Driver {
     /// Take over a wallet. Its screen now is the first mark.
     pub fn new(wallet: Box<dyn Wallet>) -> Driver {
         let n = wallet.entropy().len();
+        let keys = wallet.key_timing();
         let mut d = Driver {
             wallet,
             now_ns: 0,
-            key_down_ns: ms(80),
-            key_gap_ns: ms(120),
+            key_down_ns: keys.down_ns,
+            key_gap_ns: keys.gap_ns,
+            key_settle_ns: keys.settle_ns,
             poll_ns: ms(10),
             pump_ns: ms(1),
             watch_ns: ms(10),
@@ -666,7 +675,22 @@ impl Driver {
         self.hold(label)?;
         self.run(self.key_down_ns)?;
         self.release(label)?;
-        self.run(self.key_gap_ns)
+        self.run(self.key_gap_ns)?;
+        self.key_settle()
+    }
+
+    /// After a key: wait for the screen to settle, when
+    /// [`Driver::key_settle_ns`] asks for it. A screen that is still moving
+    /// at [`KEY_SETTLE_LIMIT_NS`] (an animation) is not an error: the next
+    /// step goes ahead.
+    fn key_settle(&mut self) -> Result<(), DriveError> {
+        if self.key_settle_ns == 0 {
+            return Ok(());
+        }
+        match self.settle(self.key_settle_ns, KEY_SETTLE_LIMIT_NS) {
+            Ok(_) | Err(DriveError::Timeout { .. }) => Ok(()),
+            Err(e) => Err(e),
+        }
     }
 
     /// Tap the touch panel at (x, y).
@@ -762,6 +786,7 @@ impl Driver {
                 self.run(self.key_down_ns)?;
                 self.wallet.input(InputEvent::Key { code, down: false });
                 self.run(self.key_gap_ns)?;
+                self.key_settle()?;
             } else {
                 return Err(DriveError::CannotType(c));
             }

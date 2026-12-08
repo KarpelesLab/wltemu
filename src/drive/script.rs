@@ -146,8 +146,10 @@ pub enum Command {
     /// ([`crate::wallet::Wallet::nfc_tap`]); with TEXT, what it reads from
     /// the tag must contain it.
     NfcTap(Option<String>),
-    /// `keytime <down> <gap>`: how long `press` holds a key, and the pause.
-    KeyTime(u64, u64),
+    /// `keytime <down> <gap> [settle <quiet>]`: how long `press` holds a
+    /// key, the pause, and how long the screen must then stay unchanged
+    /// (0: not waited for).
+    KeyTime(u64, u64, u64),
     /// `snapshot <name>`: keep the wallet's save state and the driver's
     /// clock under `name` ([`Driver::save_state`]), in memory, for
     /// `restore`.
@@ -275,6 +277,13 @@ pub enum Command {
     /// the list read in the region (the whole screen by default: leave out a
     /// line the screen cuts off).
     NestPick(String, String, String, Option<Rect>),
+    /// `menu-pick TEXT [DOWN OK] [region X Y W H]`: in a menu whose
+    /// selected entry is drawn inverted (a lit bar, as [`Command::NestPick`]
+    /// reads it), move the selection down until it is the entry that reads
+    /// TEXT (spaces and case ignored), then OK. Fails once the selection has
+    /// gone round the whole menu without finding it. For menus whose order
+    /// differs between releases.
+    MenuPick(String, String, String, Option<Rect>),
     /// `trezor start`: a native Trezor host session on the device's USB.
     TrezorStart,
     /// `trezor send <Message> [name=value ...]`.
@@ -899,8 +908,9 @@ fn command(w: &[String]) -> Result<Command, String> {
             _ => return Err("nfc tap [TEXT]".into()),
         },
         "keytime" => match w {
-            [_, d, g] => Command::KeyTime(dur(d)?, dur(g)?),
-            _ => return Err("keytime wants <down> <gap>".into()),
+            [_, d, g] => Command::KeyTime(dur(d)?, dur(g)?, 0),
+            [_, d, g, s, q] if s == "settle" => Command::KeyTime(dur(d)?, dur(g)?, dur(q)?),
+            _ => return Err("keytime wants <down> <gap> [settle <quiet>]".into()),
         },
         "snapshot" => Command::Snapshot(one("name")?),
         "restore" => Command::Restore(one("name")?),
@@ -1003,8 +1013,13 @@ fn command(w: &[String]) -> Result<Command, String> {
             }
             Command::PressMatch(w[1].clone(), choices)
         }
-        "nest-pick" => {
-            let usage = "nest-pick WORD [DOWN-KEY OK-KEY] [region X Y W H]";
+        "nest-pick" | "menu-pick" => {
+            let menu = w[0] == "menu-pick";
+            let usage = if menu {
+                "menu-pick TEXT [DOWN-KEY OK-KEY] [region X Y W H]"
+            } else {
+                "nest-pick WORD [DOWN-KEY OK-KEY] [region X Y W H]"
+            };
             let (keys, region) = match w.iter().position(|x| x == "region") {
                 Some(i) => {
                     let n = |k: usize| -> Result<u16, String> {
@@ -1025,12 +1040,15 @@ fn command(w: &[String]) -> Result<Command, String> {
                 }
                 None => (w, None),
             };
-            match keys {
-                [_, word] => Command::NestPick(word.clone(), "8".into(), "ok".into(), region),
-                [_, word, down, ok] => {
-                    Command::NestPick(word.clone(), down.clone(), ok.clone(), region)
-                }
+            let (word, down, ok) = match keys {
+                [_, word] => (word.clone(), "8".to_string(), "ok".to_string()),
+                [_, word, down, ok] => (word.clone(), down.clone(), ok.clone()),
                 _ => return Err(usage.into()),
+            };
+            if menu {
+                Command::MenuPick(word, down, ok, region)
+            } else {
+                Command::NestPick(word, down, ok, region)
             }
         }
         "btc" if w.len() >= 3 => Command::Btc(w[1..].to_vec()),
@@ -1791,6 +1809,31 @@ type NestScreen = (Vec<String>, Option<String>, Vec<String>);
 /// so the inverted line reads like the others and a descender touching the
 /// bar does not join two lines.
 fn nest_screen(d: &Driver, region: Rect) -> Result<NestScreen, String> {
+    let (above, bar, below) = menu_screen(d, region)?;
+    let check = |l: &String| -> Result<(), String> {
+        let t = l.split_whitespace().next().unwrap_or("");
+        let t = t.strip_prefix('>').unwrap_or(t);
+        if t.contains('?') && t.chars().any(|c| c.is_ascii_lowercase()) {
+            return Err(format!("an entry the font cannot read ({l:?})"));
+        }
+        Ok(())
+    };
+    for l in above.iter().chain(&bar).chain(&below) {
+        check(l)?;
+    }
+    Ok((
+        above.iter().filter_map(|l| nest_entry(l)).collect(),
+        bar.iter().find_map(|l| nest_entry(l)),
+        below.iter().filter_map(|l| nest_entry(l)).collect(),
+    ))
+}
+
+/// The lines of a menu whose selection is a lit bar: those above it, the
+/// bar's, those below ([`nest_screen`]).
+type MenuScreen = (Vec<String>, Vec<String>, Vec<String>);
+
+/// [`nest_screen`]'s reading, the lines as read.
+fn menu_screen(d: &Driver, region: Rect) -> Result<MenuScreen, String> {
     let font = d.font().ok_or("no font")?;
     let bm = d.bitmap_in(region);
     // A bar row: most of its right half lit (the entry's text is at the
@@ -1844,22 +1887,74 @@ fn nest_screen(d: &Driver, region: Rect) -> Result<NestScreen, String> {
         below.extend(band(y));
         y += pitch;
     }
-    let check = |l: &String| -> Result<(), String> {
-        let t = l.split_whitespace().next().unwrap_or("");
-        let t = t.strip_prefix('>').unwrap_or(t);
-        if t.contains('?') && t.chars().any(|c| c.is_ascii_lowercase()) {
-            return Err(format!("an entry the font cannot read ({l:?})"));
-        }
-        Ok(())
+    Ok((above, bar, below))
+}
+
+/// A menu entry as compared by [`menu_pick`]: no spaces, no `>` marker,
+/// lower case.
+fn menu_key(line: &str) -> String {
+    line.trim_start_matches('>')
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// [`Command::MenuPick`].
+fn menu_pick(
+    d: &mut Driver,
+    text: &str,
+    down: &str,
+    ok: &str,
+    region: Option<Rect>,
+) -> Result<(), DriveError> {
+    let fail = |seen: String| DriveError::Failed {
+        what: format!("menu-pick {text}"),
+        seen,
     };
-    for l in above.iter().chain(&bar).chain(&below) {
-        check(l)?;
+    let want = menu_key(text);
+    let quiet = super::ms(300);
+    let region = region.unwrap_or_else(|| {
+        let f = d.wallet().frame();
+        Rect {
+            x: 0,
+            y: 0,
+            w: f.width,
+            h: f.height,
+        }
+    });
+    // What the selection was moved onto, read below it the moment before
+    // (the inverted line may not read), and every entry it has been on.
+    let mut moved_onto: Option<String> = None;
+    let mut seen: Vec<String> = Vec::new();
+    for _ in 0..64 {
+        d.settle(quiet, super::ms(5000))?;
+        let (_, bar, below) = menu_screen(d, region).map_err(&fail)?;
+        let sel = bar
+            .first()
+            .map(|l| menu_key(l))
+            .filter(|k| !k.is_empty() && !k.contains('?'))
+            .or_else(|| moved_onto.take());
+        #[cfg(feature = "std")]
+        if std::env::var_os("WLTEMU_NEST").is_some() {
+            std::eprintln!("menu {text}: [{sel:?}] {below:?}");
+        }
+        if sel.as_deref() == Some(want.as_str()) {
+            d.press(ok)?;
+            let _ = d.wait_until(&super::Predicate::Changed, super::ms(5000));
+            return Ok(());
+        }
+        if let Some(s) = sel {
+            if seen.contains(&s) {
+                return Err(fail(format!("not in the menu: went round {seen:?}")));
+            }
+            seen.push(s);
+        }
+        moved_onto = below.first().map(|l| menu_key(l));
+        d.press(down)?;
+        let _ = d.wait_until(&super::Predicate::Changed, super::ms(5000));
     }
-    Ok((
-        above.iter().filter_map(|l| nest_entry(l)).collect(),
-        bar.iter().find_map(|l| nest_entry(l)),
-        below.iter().filter_map(|l| nest_entry(l)).collect(),
-    ))
+    Err(fail(format!("not found in 64 moves: {seen:?}")))
 }
 
 /// [`Command::NestPick`].
@@ -2353,9 +2448,10 @@ fn step(
                 _ => Ok(()),
             }
         }
-        Command::KeyTime(down, gap) => {
+        Command::KeyTime(down, gap, settle) => {
             d.key_down_ns = *down;
             d.key_gap_ns = *gap;
+            d.key_settle_ns = *settle;
             Ok(())
         }
         Command::Snapshot(name) => {
@@ -2620,6 +2716,12 @@ fn step(
             let word = st.expand(word).to_lowercase();
             nest_pick(d, &word, down, ok, *region)?;
             host.log(&format!("nest-pick: {word}"));
+            Ok(())
+        }
+        Command::MenuPick(text, down, ok, region) => {
+            let text = st.expand(text);
+            menu_pick(d, &text, down, ok, *region)?;
+            host.log(&format!("menu-pick: {text}"));
             Ok(())
         }
         Command::Btc(args) => btc_step(args, st, host),
@@ -4806,6 +4908,39 @@ mod tests {
             Command::NestPick(w, d, o, Some(r)) if w == "fever" && d == "8" && o == "ok" && r.h == 58
         ));
         assert!(parse("power usb maybe").is_err());
+    }
+
+    #[test]
+    fn parses_keytime_settle_and_menu_pick() {
+        let s = parse(
+            "keytime 100ms 200ms\n\
+             keytime 100ms 200ms settle 800ms\n\
+             menu-pick \"View Identity\" region 0 0 122 52\n\
+             menu-pick Advanced 2 5\n",
+        )
+        .unwrap();
+        assert_eq!(
+            s.steps[0].command,
+            Command::KeyTime(crate::drive::ms(100), crate::drive::ms(200), 0)
+        );
+        assert_eq!(
+            s.steps[1].command,
+            Command::KeyTime(
+                crate::drive::ms(100),
+                crate::drive::ms(200),
+                crate::drive::ms(800)
+            )
+        );
+        assert!(matches!(
+            &s.steps[2].command,
+            Command::MenuPick(t, d, o, Some(r)) if t == "View Identity" && d == "8" && o == "ok" && r.w == 122
+        ));
+        assert!(matches!(
+            &s.steps[3].command,
+            Command::MenuPick(t, d, o, None) if t == "Advanced" && d == "2" && o == "5"
+        ));
+        assert!(parse("keytime 100ms 200ms wait 800ms").is_err());
+        assert_eq!(menu_key("> View  Identity"), "viewidentity");
     }
 
     #[test]

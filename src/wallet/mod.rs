@@ -250,6 +250,29 @@ pub struct EntropyCount {
     pub internal: u64,
 }
 
+/// How a key is pressed ([`Wallet::key_timing`]), in ns of virtual time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyTiming {
+    /// How long the key is held down.
+    pub down_ns: u64,
+    /// The pause after it is let up.
+    pub gap_ns: u64,
+    /// Then, when not zero: wait until the screen has stayed unchanged
+    /// this long (at most 5 s), as a person waits to see the key taken
+    /// before pressing the next, for a board whose firmware drops keys
+    /// pressed while it is still busy with the last one.
+    pub settle_ns: u64,
+}
+
+impl KeyTiming {
+    /// 80 ms down, 120 ms apart, no waiting for the screen.
+    pub const DEFAULT: KeyTiming = KeyTiming {
+        down_ns: 80_000_000,
+        gap_ns: 120_000_000,
+        settle_ns: 0,
+    };
+}
+
 /// A running wallet.
 pub trait Wallet: Send + core::fmt::Debug {
     /// What is being emulated.
@@ -266,6 +289,13 @@ pub trait Wallet: Send + core::fmt::Debug {
     }
     /// One counter per [`Model::entropy_sources`] entry, in that order.
     fn entropy(&self) -> alloc::vec::Vec<EntropyCount>;
+    /// How a person presses this board's keys when nothing says otherwise
+    /// (the automation driver's `press`; a scenario's `keytime` overrides
+    /// it): [`KeyTiming::DEFAULT`] unless the board's own key handling needs
+    /// more.
+    fn key_timing(&self) -> KeyTiming {
+        KeyTiming::DEFAULT
+    }
     /// Bytes the device sent over USB since the last call (HID/CDC payloads,
     /// framed per the vendor's transport), for the automation driver.
     fn usb_take(&mut self) -> Box<[u8]>;
@@ -439,6 +469,9 @@ impl Wallet for Opened {
     }
     fn run_for(&mut self, ns: u64) -> Result<()> {
         self.board.run_for(ns)
+    }
+    fn key_timing(&self) -> KeyTiming {
+        self.board.key_timing()
     }
     fn frame(&self) -> Frame<'_> {
         self.board.frame()

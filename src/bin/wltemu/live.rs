@@ -34,8 +34,6 @@ use wltemu::wallet::{InputEvent, Wallet};
 
 /// Virtual time per slice.
 const SLICE_NS: u64 = 1_000_000;
-/// How long a key press is held, in virtual time.
-const PRESS_NS: u64 = 80_000_000;
 
 pub struct Options {
     pub bridge: Option<String>,
@@ -281,7 +279,7 @@ pub fn serve(mut w: Box<dyn Wallet>, opts: &Options) -> ExitCode {
                 ["b" | "both"] => {
                     for index in all_buttons(w.as_ref()) {
                         w.input(InputEvent::Button { index, down: true });
-                        releases.push((virt + PRESS_NS, index));
+                        releases.push((virt + w.key_timing().down_ns, index));
                     }
                 }
                 ["hold", k] | ["release", k] => match key_index(w.as_ref(), k) {
@@ -294,7 +292,7 @@ pub fn serve(mut w: Box<dyn Wallet>, opts: &Options) -> ExitCode {
                 [k] => match key_index(w.as_ref(), k) {
                     Some(index) => {
                         w.input(InputEvent::Button { index, down: true });
-                        releases.push((virt + PRESS_NS, index));
+                        releases.push((virt + w.key_timing().down_ns, index));
                     }
                     None => eprintln!("no key {k:?} (a key label, card ..., show, png F, quit)"),
                 },

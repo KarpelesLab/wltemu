@@ -40,7 +40,7 @@ use crate::wallet::state::{
 };
 
 /// The `script` section's layout version.
-const LAYOUT: u32 = 1;
+const LAYOUT: u32 = 2;
 /// The run state's own section.
 const SCRIPT: &str = "script";
 /// The prefix section.
@@ -112,6 +112,7 @@ fn encode_script(d: &Driver, st: &State) -> Vec<u8> {
     put_fields(&mut w, &st.ckcc_last);
     w.u64(d.key_down_ns);
     w.u64(d.key_gap_ns);
+    w.u64(d.key_settle_ns);
     w.u64(d.poll_ns);
     w.bytes(d.marked_screen());
     match d.attachment::<Session>() {
@@ -158,6 +159,7 @@ struct Script {
     ckcc_last: Fields,
     key_down_ns: u64,
     key_gap_ns: u64,
+    key_settle_ns: u64,
     poll_ns: u64,
     mark: Vec<u8>,
     /// Auto-ack, passphrase, clock.
@@ -185,6 +187,7 @@ fn decode_script(b: &[u8]) -> crate::Result<Script> {
     let ckcc_last = get_fields(&mut r, 0)?;
     let key_down_ns = r.u64()?;
     let key_gap_ns = r.u64()?;
+    let key_settle_ns = r.u64()?;
     let poll_ns = r.u64()?;
     let mark = r.bytes()?.to_vec();
     let session = if r.bool()? {
@@ -210,6 +213,7 @@ fn decode_script(b: &[u8]) -> crate::Result<Script> {
         ckcc_last,
         key_down_ns,
         key_gap_ns,
+        key_settle_ns,
         poll_ns,
         mark,
         session,
@@ -269,6 +273,7 @@ pub(super) fn load(
         st.snapshots = s.snapshots;
         d.key_down_ns = s.key_down_ns;
         d.key_gap_ns = s.key_gap_ns;
+        d.key_settle_ns = s.key_settle_ns;
         d.poll_ns = s.poll_ns;
         if !s.mark.is_empty() {
             d.set_marked_screen(s.mark);
@@ -397,9 +402,10 @@ pub(super) fn key(s: &Scenario, upto: usize, d: &Driver, from: Option<u128>) -> 
         t += &format!("from {h:032x}\n");
     }
     t += &format!(
-        "timing {} {} {} {} {}\nclock {}\nsteps {:032x}\n",
+        "timing {} {} {} {} {} {}\nclock {}\nsteps {:032x}\n",
         d.key_down_ns,
         d.key_gap_ns,
+        d.key_settle_ns,
         d.poll_ns,
         d.pump_ns,
         d.watch_ns,
