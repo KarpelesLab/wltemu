@@ -242,7 +242,7 @@ function when(t) {
         <button v-if="storage.prefixes.length" class="ghost clear" title="forget them: the next runs start from the beginning" @click="forgetPrefixes">clear</button>
       </div>
       <div class="sub">files chosen for scenario runs</div>
-      <p v-if="!storage.files.length" class="dim note">none (<code>trezor upload</code> images, resource packages)</p>
+      <p v-if="!storage.files.length" class="dim note">none (images, resource packages, includes, the files steps read)</p>
       <ul class="files">
         <li v-for="f in storage.files" :key="f.key">
           <div class="what">

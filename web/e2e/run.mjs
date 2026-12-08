@@ -658,6 +658,52 @@ const TESTS = [
     },
   ],
   [
+    "scenarios tab: an include, an image path and a step's file, named by a variable",
+    async (t) => {
+      const img = file("e2e-image.bin", fx.trzf());
+      const inc = file("e2e-private.inc", "# kept out of the bundle\nenv     DIR .\nenv     MS $DIR/e2e-ms.txt\nrun     100ms\n");
+      const ms = file("e2e-ms.txt", readFileSync(join(ROOT, "scenarios/coldcard-mk3/multisig.txt")));
+      const addr = "bc1qm43n7nnev58aj3nrznz2xscgv98t7gxycq5pmp20a5vzfp5t0q2s7r6twa";
+      const verdict = (v, what) => t.until(`document.querySelector(".verdict")?.textContent.trim() === "${v}"`, what, 120_000);
+      const failure = `document.querySelector(".failure")?.textContent ?? ""`;
+      if (t.mode === "server") {
+        // The server reads them beside the scenario, as `wltemu script` does.
+        for (const f of [img, inc, ms]) cpSync(f, join(work, "scenarios/e2e", f.slice(f.lastIndexOf("/") + 1)));
+      }
+      await t.open("?view=scenarios&scenario=e2e/synthetic-files.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-files.wlt"`, "it selected");
+      if (t.mode === "wasm") {
+        const box = (n) => `document.querySelector('.needbox[data-need="${n}"]')`;
+        await t.until(`${box("e2e-private.inc")}?.classList.contains("missing")`, "the page to ask for the include");
+        assert(await t.eval(`!!${box("e2e-image.bin")}?.classList.contains("missing")`), "the page asks for the image");
+        await t.until(`${box("$MS")}?.textContent.includes("known only when the step runs")`, "a name the include sets: not known yet");
+        // Without the include, the run fails before it boots, saying why.
+        await t.click(".stage-head .go");
+        await verdict("failed", "the run to fail");
+        let why = await t.eval(failure);
+        assert(why.includes("include e2e-private.inc: not in the page's bundle: choose the file in the scenario's file box"), `the run says why: ${why}`);
+        // Kept, the include's `env` names the step's file.
+        await t.p.setFiles('.needbox[data-need="e2e-private.inc"] input[type=file]', [inc]);
+        await t.until(`${box("e2e-private.inc")}?.querySelector(".ok")?.textContent === "e2e-private.inc"`, "the include kept");
+        await t.until(`${box("./e2e-ms.txt")}?.textContent.includes("btc (line ")`, "the variable expanded as the run will");
+        assert(!(await t.eval(`!!${box("$MS")}`)), "no unknown name left");
+        await t.p.setFiles('.needbox[data-need="e2e-image.bin"] input[type=file]', [img]);
+        await t.until(`${box("e2e-image.bin")}?.querySelector(".ok")?.textContent === "e2e-image.bin"`, "the image kept");
+        // The step's file not chosen: that step fails, saying why.
+        await t.click(".stage-head .go");
+        await verdict("failed", "the run to fail at the step");
+        why = await t.eval(failure);
+        assert(why.includes("multisig-address") && why.includes("./e2e-ms.txt: files are not bundled with the page"), `the step says why: ${why}`);
+        await t.p.setFiles('.needbox[data-need="./e2e-ms.txt"] input[type=file]', [ms]);
+        await t.until(`${box("./e2e-ms.txt")}?.querySelector(".ok")?.textContent === "e2e-ms.txt"`, "the file kept");
+      }
+      await t.click(".stage-head .go");
+      await verdict("passed", "the run to pass");
+      await t.logged(`btc: ${addr} is the 2-of-3`);
+      if (t.mode === "wasm") await t.logged("e2e-image.bin: e2e-image.bin, kept in this browser (");
+    },
+  ],
+  [
     "scenarios tab: `resources auto` names the release's package and checks a chosen one",
     async (t) => {
       if (t.mode !== "wasm") skip("the server fetches it into its firmware cache");

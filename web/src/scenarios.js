@@ -22,12 +22,15 @@
 //   needsFont                 -> whether the page must supply glyph fonts
 //                                (and `state` header files)
 //   needs(path, image)        -> in-tab runs only: the files the run reads
-//                                that the page gathers (`trezor upload`
-//                                images, the `resources` package, a
-//                                OneKey's `bootloader auto`), as the
-//                                library lists them (src/wasm/scenarios.rs
-//                                `needs`); `image` the run's image spec,
-//                                "" for an upload, null for the scenario's
+//                                that the page gathers (includes the bundle
+//                                lacks, an `image`/`bootloader`/`resources`
+//                                header's file, a OneKey's `bootloader
+//                                auto`, what `trezor upload`, `card`,
+//                                `camera`, `ckcc` and `btc` steps read), as
+//                                the library lists them
+//                                (src/wasm/scenarios.rs `needs`); `image`
+//                                the run's image spec, "" for an upload,
+//                                null for the scenario's
 //   chooseFile(need, bytes, label) -> keep a file the user chose for one
 //
 // Both keep a prefix cache for `checkpoint` steps (docs/automation.md,
@@ -43,7 +46,7 @@
 import bundle from "virtual:wltemu-scenarios";
 import { bootCode, download, listVersions } from "./firmware/index.js";
 import { getFont } from "./fonts.js";
-import { getFile, getPrefixes, putFile, putImage, putPrefix, putState } from "./states.js";
+import { allFiles, getFile, getPrefixes, putFile, putImage, putPrefix, putState } from "./states.js";
 
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -161,8 +164,18 @@ export class WasmScenarios {
     this.models = models;
   }
 
+  /** The includes kept in this browser that the bundle lacks, `{path: text}`. */
+  async #keptIncludes() {
+    const out = {};
+    for (const f of await allFiles().catch(() => [])) {
+      if (f.use === "include" && !(f.key in bundle)) out[f.key] = new TextDecoder().decode(f.bytes);
+    }
+    return out;
+  }
+
   async list() {
-    this.#list = this.b.scenarioCall({ call: "list", bundle });
+    // With the includes this browser keeps, so their headers count.
+    this.#list = this.b.scenarioCall({ call: "list", bundle: { ...bundle, ...(await this.#keptIncludes()) } });
     return this.#list;
   }
 
@@ -178,9 +191,32 @@ export class WasmScenarios {
    * of the file this browser keeps for it, if any.
    */
   async needs(path, image = null) {
-    const list = this.b.scenarioCall({ call: "needs", bundle, path, image });
+    const { list } = await this.#needs(path, image);
     for (const n of list) n.stored = (await getFile(n.key).catch(() => null))?.label ?? null;
     return list;
+  }
+
+  /**
+   * The library's `needs` answer, with the includes this browser keeps
+   * read in (`extra`, by path in the bundle): asked again while a kept
+   * include brings in another, as the CLI reads nested includes.
+   */
+  async #needs(path, image) {
+    const extra = {};
+    for (let i = 0; i < 32; i++) {
+      const list = this.b.scenarioCall({ call: "needs", bundle, extra, path, image });
+      let more = false;
+      for (const n of list) {
+        if (n.use !== "include" || n.stored || n.path in extra) continue;
+        const kept = await getFile(n.key).catch(() => null);
+        if (kept) {
+          extra[n.path] = new TextDecoder().decode(kept.bytes);
+          more = true;
+        }
+      }
+      if (!more) return { list, extra };
+    }
+    throw new Error("includes nested too deep");
   }
 
   /** Keep `bytes` as the file `need` names, checked against its pinned SHA-256 if it has one. */
@@ -189,19 +225,34 @@ export class WasmScenarios {
       const got = await sha256(bytes);
       if (got !== need.sha256) throw new Error(`${label}: not ${need.file ?? need.name} (SHA-256 ${got}, expected ${need.sha256})`);
     }
-    await putFile({ key: need.key, name: need.name, label, bytes });
+    if (need.use === "include") {
+      try {
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        throw new Error(`${label}: not a text file (an include is scenario text)`);
+      }
+    }
+    await putFile({ key: need.key, name: need.name, use: need.use, label, bytes });
   }
 
   /**
    * Gather what `needs` lists: a file kept in this browser, else the
    * published one fetched and checked as the firmware panel does it. A
-   * `trezor upload` file that cannot be had is staged as missing (the step
-   * fails saying why); a resource package or bootloader fails the run here.
+   * file a step reads that cannot be had is staged as missing (the step
+   * fails saying why); an include, the image, a resource package or a
+   * bootloader fails the run here. A name known only when its step runs
+   * is left to the step.
    */
   async #gather(model, needs, log) {
-    const out = { inputs: {}, resources: null, boot: null, missing: {} };
+    const out = { inputs: {}, resources: null, boot: null, image: null, missing: {} };
     const box = "choose the file in the scenario's file box (it is kept in this browser)";
     for (const n of needs) {
+      if (n.dynamic) continue;
+      if (n.use === "include") {
+        // Read in by `#needs` when kept.
+        if (!n.stored) throw new Error(`include ${n.name}: not in the page's bundle: ${box}`);
+        continue;
+      }
       let bytes = null;
       let why = null;
       const kept = await getFile(n.key).catch(() => null);
@@ -219,17 +270,18 @@ export class WasmScenarios {
       } else {
         why = `files are not bundled with the page: ${box}`;
       }
-      if (n.use === "resources" || n.use === "bootloader") {
+      if (n.use === "resources" || n.use === "bootloader" || n.use === "image") {
         if (!bytes) throw new Error(`${n.use} ${n.name}${n.file ? ` (${n.file})` : ""}: ${why}`);
-        out[n.use === "resources" ? "resources" : "boot"] = bytes;
+        out[n.use === "bootloader" ? "boot" : n.use] = bytes;
       } else if (bytes) out.inputs[n.name] = bytes;
       else out.missing[n.name] = why;
     }
     return out;
   }
 
-  async #listing(path) {
-    const l = (await (this.#list ?? this.list())).find((x) => x.path === path);
+  async #listing(path, extra = {}) {
+    const all = Object.keys(extra).length ? this.b.scenarioCall({ call: "list", bundle: { ...bundle, ...extra } }) : await (this.#list ?? this.list());
+    const l = all.find((x) => x.path === path);
     if (!l) throw new Error(`${path}: not in this page's bundle`);
     if (l.error) throw new Error(l.error);
     return l;
@@ -262,7 +314,11 @@ export class WasmScenarios {
     this.#urls.clear();
     sink.event({ push: "run", run: id, event: "preparing", path });
     try {
-      const l = await this.#listing(path);
+      // The files the run reads (the library's rules, src/wasm/scenarios.rs
+      // `needs`), includes this browser keeps read in first: the listing is
+      // taken with them, as the CLI parses the scenario with its includes.
+      const { list: needs, extra } = await this.#needs(path, opts.bytes ? "" : opts.image || null);
+      const l = await this.#listing(path, extra);
       if (l.hostSteps) throw new Error("this scenario has host or bridge steps, which need a local `wltemu serve` (or `wltemu script`)");
       const model = this.models().find((m) => m.id === l.model);
       if (!model) throw new Error(`${l.model}: not in this build's catalog`);
@@ -272,31 +328,32 @@ export class WasmScenarios {
         font = getFont(l.font);
         if (font == null) throw new Error(`this scenario reads the screen with the glyph font ${l.font}, which is not in this browser yet: choose the file in the font box (learned with \`wltemu glyphs learn\`; not shipped with the page)`);
       }
+      const log = (line) => sink.event({ push: "run", run: id, event: "log", line });
+      const got = await this.#gather(model, needs, log);
       let image;
       let label;
       let version = null;
+      const spec = opts.image || l.image;
       if (opts.bytes) {
         image = opts.bytes;
         label = "uploaded image";
+      } else if (got.image) {
+        // An image named by a path: the file kept for it.
+        image = got.image;
+        label = spec;
       } else {
-        const spec = opts.image || l.image;
         if (!spec) throw new Error("no image: the scenario names none; give fw:<version> or upload one");
         version = await this.#published(model, spec);
         image = await download(version);
         label = version.label;
       }
-      // The files the steps and the `resources` header read, and a OneKey's
-      // `bootloader auto` (the library's rules, src/wasm/scenarios.rs `needs`).
-      const needs = this.b.scenarioCall({ call: "needs", bundle, path, image: opts.bytes ? "" : opts.image || null });
-      const log = (line) => sink.event({ push: "run", run: id, event: "log", line });
-      const got = await this.#gather(model, needs, log);
       let boot = null;
       const b = l.bootloader;
       if (b === "none" || b === "direct") boot = new Uint8Array(0);
       else if (b === "auto") {
         if (!version) throw new Error("`bootloader auto` needs a published image (fw:<version>), not an upload");
         boot = got.boot ?? (await bootCode(model, version, this.b));
-      } else if (b) throw new Error(`bootloader ${b}: files are not bundled with the page`);
+      } else if (b) boot = got.boot;
       // `state <file>`: the page holds no files; the user picked it.
       const inputs = {};
       if (l.state) {
@@ -308,8 +365,9 @@ export class WasmScenarios {
       // The prefix cache: this build's states in IndexedDB.
       const prefix = this.b.salt && opts.prefix !== false ? this.b.salt : null;
       const req = { id, path, image: label, seed: opts.seed || null, speed: Number(opts.speed) || 0, prefix };
-      const files = {};
-      for (const [p, t] of Object.entries(bundle)) if (p.endsWith(".wlt") || p.endsWith(".inc")) files[p] = t;
+      // The bundle (scenario texts, their includes, the text files beside
+      // them) and the includes gathered.
+      const files = { ...bundle, ...extra };
       const w = new Worker(new URL("./scenario-worker.js", import.meta.url), { type: "module" });
       this.#worker = w;
       let gen = 0;

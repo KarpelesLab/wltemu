@@ -5,9 +5,9 @@
 //
 // The page posts { module, files, inputs, image, boot, font, resources,
 // missing, req }. The worker instantiates its own copy of the module and
-// stages the inputs (`inputs`: files the scenario reads by name, a `state`
-// header's, `trezor upload` images; `resources`: the `resources` header's
-// package; `missing`: {name: why} for files the page could not get, which
+// stages the inputs (`files`: the bundle, with the includes the page
+// gathered; `inputs`: files the scenario reads by name, a `state` header's
+// and the steps'; `resources`: the `resources` header's package; `missing`: {name: why} for files the page could not get, which
 // fail the step that reads them, saying why). With a
 // prefix cache (`req.prefix`, the build's salt) it asks the module which
 // prefix states the run would look up and posts

@@ -16,9 +16,11 @@ const wasmHash = existsSync(wasm)
 // The repository's scenarios/ tree, bundled into the page so the in-browser
 // build can run them (src/scenarios.js, WasmScenarios): `import bundle from
 // "virtual:wltemu-scenarios"` is `{ "trezor-t1b1/onboarding.wlt": "<text>",
-// ... }`, scenario texts and the `.inc` files they include. Only text the
-// repository holds: no firmware, no glyph fonts (those are learned from vendor
-// renders and stay out of the tree; the page asks the user for them).
+// ... }`, scenario texts, the `.inc` files they include and the text files
+// their steps read (`.psbt`, `.txt`: `ckcc sign-psbt unsigned.psbt`). Only
+// text the repository holds: no firmware, no glyph fonts (those are learned
+// from vendor renders and stay out of the tree; the page asks the user for
+// them), no binaries (the page asks for those too).
 const SCENARIOS = resolve(import.meta.dirname, "../scenarios");
 const VIRTUAL = "virtual:wltemu-scenarios";
 
@@ -32,7 +34,7 @@ function scenarioFiles(dir = SCENARIOS, out = {}, root = SCENARIOS, prefix = "")
     if (name.startsWith(".")) continue;
     const p = join(dir, name);
     if (statSync(p).isDirectory()) scenarioFiles(p, out, root, prefix);
-    else if (/\.(wlt|inc)$/.test(name)) out[prefix + relative(root, p).split(sep).join("/")] = readFileSync(p, "utf8");
+    else if (/\.(wlt|inc|psbt|txt)$/.test(name)) out[prefix + relative(root, p).split(sep).join("/")] = readFileSync(p, "utf8");
   }
   return out;
 }

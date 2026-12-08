@@ -37,8 +37,9 @@ const logEl = ref(null);
 const stateFile = shallowRef(null);
 const savedStates = ref([]);
 const stateError = ref("");
-// The files the run reads that the page gathers (in-tab runs: `trezor
-// upload` images, the `resources` package; src/scenarios.js `needs`).
+// The files the run reads that the page gathers (in-tab runs: includes the
+// bundle lacks, headers' files, what the steps read; src/scenarios.js
+// `needs`).
 const needs = ref([]);
 const needsError = ref("");
 const needError = ref("");
@@ -241,16 +242,26 @@ async function pickNeed(n, ev) {
   if (!f) return;
   try {
     await t.chooseFile(n, new Uint8Array(await f.arrayBuffer()), f.name);
-    emit("log", `${n.name}: ${f.name} kept in this browser for ${n.key.slice(0, n.key.indexOf("/"))} runs`);
+    emit("log", `${n.name}: ${f.name} kept in this browser (${n.key})`);
   } catch (e) {
     needError.value = e.message;
   }
+  // An include brings its headers and steps: list again.
+  if (n.use === "include") await refresh();
   await refreshNeeds();
 }
 
 async function forgetNeed(n) {
   await deleteFile(n.key).catch(() => {});
+  if (n.use === "include") await refresh();
   await refreshNeeds();
+}
+
+// What a file box says reads the file.
+function needWhat(n) {
+  if (n.use === "upload") return `trezor upload (line ${n.line})`;
+  if (n.line != null) return `${n.use} (line ${n.line})`;
+  return n.use;
 }
 
 function forgetFont() {
@@ -355,9 +366,12 @@ onBeforeUnmount(() => {
           </template>
           <span v-if="stateError" class="bad">{{ stateError }}</span>
         </div>
-        <div v-for="n in needs" :key="n.key" class="fontbox needbox" :data-need="n.name" :class="{ missing: !n.stored && !n.published && !n.url }">
-          <span>{{ n.use === "upload" ? `trezor upload (line ${n.line})` : n.use }} <code>{{ n.name }}</code><template v-if="n.file"> ({{ n.file }})</template>:</span>
-          <template v-if="n.stored">
+        <div v-for="n in needs" :key="n.key" class="fontbox needbox" :data-need="n.name" :class="{ missing: !n.stored && !n.published && !n.url && !n.dynamic }">
+          <span>{{ needWhat(n) }} <code>{{ n.name }}</code><template v-if="n.file"> ({{ n.file }})</template>:</span>
+          <template v-if="n.dynamic">
+            <span class="dim">named by a variable set while the run goes: known only when the step runs, so the page cannot gather it (the step reads it from the bundle).</span>
+          </template>
+          <template v-else-if="n.stored">
             <span class="ok mono">{{ n.stored }}</span>
             <label class="file">replace…<input type="file" :disabled="active" @change="pickNeed(n, $event)" /></label>
             <button class="mini" title="forget it" :disabled="active" @click="forgetNeed(n)">✕</button>

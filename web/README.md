@@ -24,9 +24,9 @@ rectangles), speed and entropy counters, and the page only renders them
 | `src/scenarios.js` | scenario runs behind a transport (`ServerScenarios` over `wltemu serve`, `WasmScenarios` in the tab), and the fold of their events into what the panel shows |
 | `src/scenario-worker.js` | the Web Worker an in-tab scenario run happens in (its own instance of the module) |
 | `src/fonts.js` | glyph fonts the user picked for in-tab runs, kept in local storage |
-| `virtual:wltemu-scenarios` | the repository's `scenarios/` texts, bundled at build time (`vite.config.js`) |
+| `virtual:wltemu-scenarios` | the repository's `scenarios/` texts (`.wlt`, `.inc`, `.psbt`, `.txt`), bundled at build time (`vite.config.js`) |
 | `src/components/` | `ModelList`, `DeviceFace`, `FirmwarePanel`, `StatePanel` (save states, storage), `CameraPanel` (camera / QR scanner), `TrezorPanel`, `HardwareSheet`, `ScenarioPanel` (the scenarios tab) |
-| `src/states.js` | save states and the images they need, the prefix states of in-tab scenario runs, and the files chosen for them (`trezor upload` images, resource packages), in IndexedDB |
+| `src/states.js` | save states and the images they need, the prefix states of in-tab scenario runs, and the files chosen for them (images, resource packages, includes, the files steps read), in IndexedDB |
 | `e2e/` | the browser tests (below) |
 | `public/wltemu.wasm` | *not committed*: copy the cargo build product in |
 
@@ -73,14 +73,20 @@ KeepKey and OneKey) or an upload. Scenarios that read the screen need their glyp
 learned from vendor renders and so not shipped: the panel asks for the file
 once and keeps it in the browser; a scenario with a `state` header asks for
 its `.wltstate` the same way (a file, or a state this browser keeps).
-The files a run reads (`trezor upload fw:VERSION` images, the OneKey
-Touch's `resources` package, a OneKey's `bootloader auto`) are listed by
-the library, as the CLI resolves them from its firmware cache (the
-`needs` call, src/wasm/scenarios.rs): the panel shows a box per file,
-fetched from the published source when the run starts or chosen once and
-kept in IndexedDB (checked against its pinned SHA-256 where it has one; the
-resource package's host allows no other origin, so it is chosen). A
-`trezor upload` file the page cannot get fails that step, saying why.
+The files a run reads are listed by the library, as the CLI resolves them
+beside the scenario or from its firmware cache (the `needs` call,
+src/wasm/scenarios.rs): an `include` the bundle lacks, an `image`,
+`bootloader` or `resources` header's file (a path, the OneKey Touch's
+`resources auto` package, a OneKey's `bootloader auto`), and what the
+steps read (`trezor upload`, `card insert`/`card put`, `camera`, `ckcc`,
+`btc multisig-address`), their `$` variables expanded as the run will
+where a constant `env` sets them. The panel shows a box per file, fetched
+from the published source when the run starts or chosen once and kept in
+IndexedDB (checked against its pinned SHA-256 where it has one; the
+resource package's host allows no other origin, so it is chosen). Text
+files beside the scenarios (`.psbt`, `.txt`) are bundled and need no box.
+An include, image, bootloader or package the page cannot get fails the
+run before it boots; a step's file fails that step, saying why.
 Prefix states (`checkpoint`) are kept in IndexedDB, under the names the CLI
 uses salted with this `wltemu.wasm`'s hash; the *Save state* panel's
 *storage* view shows them and clears them. `host`/`bridge` steps need the
@@ -150,6 +156,7 @@ screenshot.
 | scenarios tab: `state` header | (tab only) a scenario's `state save` file, kept in the browser, chosen for another scenario's `state` header, which runs from it |
 | scenarios tab: `trezor upload fw:VERSION` | in the tab: the file box lists the image; with none kept and no such version published the step fails saying why; a file chosen is kept (still there on a fresh page, forgotten with its ✕) and the step reads it. Over the server: the step fails saying the cache has no such version |
 | scenarios tab: `resources` | a OneKey Touch stand-in with a tiny synthetic ZIP as its package: in the tab the run first fails asking for it, then runs with the file chosen; the server reads it beside the scenario |
+| scenarios tab: files beside the scenario | an include the bundle lacks, an `image` named by a path and a `btc multisig-address` file named by a variable the include sets: in the tab the page asks for each (the name shown as unknown until the include is kept, then expanded), the run fails before booting without the include, the step fails without its file, and with all three kept it passes; the server reads them beside the scenario |
 | scenarios tab: `resources auto` | (tab only) `onekey-touch/first-screen.wlt` names 4.12.0's package and the pinned bootloader; a chosen file that is not the package is refused (SHA-256); another version names its own; an upload has no version to name one by |
 | `--slow`: a firmware update | `trezor-t1b1/bootloader-update.wlt` on cached 1.14.2 and 1.14.3 (in the tab, 1.14.3 chosen in the file box) |
 | `--slow`: `resources auto` | `onekey-touch/first-screen.wlt` with the cached `touch-res-4.12.0.zip` (chosen in the tab) and the learned font; the image and bootloader are fetched (network) |
