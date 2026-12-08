@@ -32,7 +32,7 @@ use core::cell::RefCell;
 use crate::drive::glyph::Font;
 use crate::drive::library::{Bundle, BundleHost, Prefixes, listings_json};
 use crate::drive::runner::{self, Options, Prepared, Sink};
-use crate::drive::script::{self, Scenario};
+use crate::drive::script;
 use crate::json::{self, Value};
 use crate::wallet::Wallet;
 
@@ -91,7 +91,7 @@ struct Staged {
     image: Option<Vec<u8>>,
     boot: Option<Vec<u8>>,
     font: Option<String>,
-    /// Files the scenario reads by name (a `state` header's).
+    /// Files the scenario reads by name (a `state` header's, and those its steps read).
     inputs: Vec<(String, Vec<u8>)>,
     /// Prefix states the page found, by name.
     prefixes: Vec<(String, Vec<u8>)>,
@@ -108,7 +108,7 @@ std::thread_local! {
 /// Stage an input of the next [`wltemu_scenario_run`]: `kind` 0 = a bundle
 /// file (`name` its path, `data` its text), 1 = the image, 2 = the boot code
 /// (empty: direct boot), 3 = the glyph font's text, 4 = a file the scenario
-/// reads (`name` as it names it: a `state` header's), 5 = a prefix state
+/// reads (`name` as it names it: a `state` header's, a file a step reads), 5 = a prefix state
 /// (`name` as [`wltemu_scenario_keys`] gave it), 6 = the `resources`
 /// header's package, 7 = a file the scenario names that the page could not
 /// supply (`name` as the scenario names it, `data` why: a step that reads
@@ -459,10 +459,11 @@ pub unsafe extern "C" fn wltemu_scenario_run(ptr: *const u8, len: u32) {
 /// The page's scenario questions: `request` is `{"call": ..., ...}`:
 ///
 /// - `list` `{"bundle": {path: text}}`: the listings ([`Bundle::list`]).
-/// - `needs` `{"bundle", "path", "image": "<the run's image spec>"|null}`:
-///   the files the run of the scenario at `path` reads that the page must
-///   gather, as the CLI finds them in its firmware cache or beside the
-///   scenario ([`needs`]).
+/// - `needs` `{"bundle", "extra": {path: text}|null, "path", "image": "<the
+///   run's image spec>"|null}`: the files the run of the scenario at `path`
+///   reads that the page must gather, as the CLI finds them in its firmware
+///   cache or beside the scenario ([`needs`]); `extra` the includes it
+///   gathered so far.
 /// - `bootloader` `{"model": id, "note": "<the release's listing note>"}`:
 ///   the file `bootloader auto` means, as a path in Trezor's data tree
 ///   ([`crate::firmware::sources::trezor_bootloader_auto`]).
@@ -473,8 +474,16 @@ pub fn call(request: &[u8]) -> String {
         "list" => Bundle::from_value(req.get("bundle")).map(|b| listings_json(&b.list())),
         "needs" => {
             let b = Bundle::from_value(req.get("bundle"))?;
-            let s = b.load(req.get("path").str().unwrap_or(""))?;
-            needs(&s, req.get("image").str())
+            let extra = match req.get("extra") {
+                Value::Null => Bundle::new(),
+                v => Bundle::from_value(v)?,
+            };
+            needs(
+                &b,
+                &extra,
+                req.get("path").str().unwrap_or(""),
+                req.get("image").str(),
+            )
         }
         "bootloader" => {
             let id = req.get("model").str().unwrap_or("");
@@ -501,31 +510,75 @@ pub fn call(request: &[u8]) -> String {
     }
 }
 
-/// The files a run of `s` reads that a front end with no firmware cache and
-/// no file system must gather first, as a JSON array; `image` is the run's
-/// image spec (the scenario's `image` when `None`). Each is `{"name": as
-/// the scenario names it, "use": "upload"|"resources"|"bootloader",
-/// "line": n|null,
-/// "key": "<model>/<name>": what the page stores a chosen file under}`,
-/// and what the page may fetch it from: `"published": {"version",
-/// "factory"}` for `fw:VERSION` (the model's published image, as the CLI's
-/// cache resolves it), or `"file", "url", "sha256"` for `resources auto`
+/// The files a run of the scenario at `path` in `bundle` reads that a front
+/// end with no firmware cache and no file system must gather first, as a
+/// JSON array; `extra` holds the `include`d texts it gathered already (by
+/// path in the bundle), `image` is the run's image spec (the scenario's
+/// `image` when `None`, an upload when empty). The CLI reads the same files
+/// from beside the scenario or its firmware cache. Each is `{"name": as the
+/// scenario names it, "use", "line": n|null, "key": what the page stores a
+/// chosen file under}`:
+///
+/// - `include`: a text the bundle does not hold ([`Bundle::load_gathering`];
+///   `"path"` its path in the bundle, which is also its key, and
+///   `"stored"`: whether `extra` held it). Listed first: until they are
+///   gathered, the steps and headers in them are unknown, and without a
+///   model so far the list stops there.
+/// - `image`, `bootloader`, `resources`: a header's file (an `image` that is
+///   not `fw:`, a `bootloader` that is not `none`, `direct` or `auto`).
+/// - `upload`, `card`, `camera`, `ckcc`, `btc`: what the steps read
+///   ([`script::reads`], their `$` variables expanded where known before the
+///   run; one known only when the step runs is listed with `"dynamic":
+///   true`, and cannot be gathered). A name the bundle holds beside the
+///   scenario is left out: the run reads it from there.
+///
+/// Keys other than an include's are `<model>/<name>`. What the page may
+/// fetch a file from: `"published": {"version", "factory"}` for
+/// `fw:VERSION` (the model's published image, as the CLI's cache resolves
+/// it), or `"file", "url", "sha256"` for `resources auto`
 /// ([`crate::firmware::sources::resources_auto`], the CLI's rule) and a
 /// OneKey's `bootloader auto` with a published image
 /// ([`crate::firmware::sources::onekey_bootloader_auto`]). Other names are
 /// files only the user can choose.
-pub fn needs(s: &Scenario, image: Option<&str>) -> Result<String, String> {
+pub fn needs(
+    bundle: &Bundle,
+    extra: &Bundle,
+    path: &str,
+    image: Option<&str>,
+) -> Result<String, String> {
+    use crate::drive::library::{dir_of, join};
     use crate::firmware::sources;
-    let model = s
-        .model
-        .as_deref()
-        .ok_or("no model: the scenario has no `model <id>`")?;
-    let m = crate::catalog::model(model).ok_or_else(|| format!("{model}: unknown model"))?;
+    let g = bundle.load_gathering(path, extra)?;
+    let s = &g.scenario;
     let mut o = String::from("[");
-    let entry = |o: &mut String, name: &str, use_: &str, line: Option<usize>, key: &str| {
+    let sep = |o: &mut String| {
         if o.len() > 1 {
             o.push(',');
         }
+    };
+    let mut lacking = false;
+    for (name, p, stored) in &g.includes {
+        sep(&mut o);
+        o.push_str("{\"name\":");
+        json::string(&mut o, name);
+        o.push_str(",\"use\":\"include\",\"line\":null,\"key\":");
+        json::string(&mut o, p);
+        o.push_str(",\"path\":");
+        json::string(&mut o, p);
+        o.push_str(&format!(",\"stored\":{stored}}}"));
+        lacking |= !stored;
+    }
+    let model = match s.model.as_deref() {
+        Some(m) => m,
+        None if lacking => {
+            o.push(']');
+            return Ok(o);
+        }
+        None => return Err("no model: the scenario has no `model <id>`".into()),
+    };
+    let m = crate::catalog::model(model).ok_or_else(|| format!("{model}: unknown model"))?;
+    let entry = |o: &mut String, name: &str, use_: &str, line: Option<usize>, key: &str| {
+        sep(o);
         o.push_str("{\"name\":");
         json::string(o, name);
         o.push_str(",\"use\":");
@@ -537,6 +590,29 @@ pub fn needs(s: &Scenario, image: Option<&str>) -> Result<String, String> {
         o.push_str(",\"key\":");
         json::string(o, &format!("{model}/{key}"));
     };
+    let published = |o: &mut String, name: &str| {
+        if let Some((v, factory)) = sources::fw_spec(name) {
+            o.push_str(",\"published\":{\"version\":");
+            json::string(o, v);
+            o.push_str(&format!(",\"factory\":{factory}}}"));
+        }
+    };
+    // A header's file named by a path (the CLI reads it beside the scenario).
+    let run_image = match image {
+        Some("") => None,
+        Some(i) => Some(i),
+        None => s.image.as_deref(),
+    };
+    if let Some(spec) = run_image.filter(|i| sources::fw_spec(i).is_none()) {
+        entry(&mut o, spec, "image", None, spec);
+        o.push('}');
+    }
+    if let Some(spec) = s.bootloader.as_deref()
+        && !matches!(spec, "none" | "direct" | "auto")
+    {
+        entry(&mut o, spec, "bootloader", None, spec);
+        o.push('}');
+    }
     if let Some(spec) = s.resources.as_deref() {
         if spec == "auto" {
             let image = image.or(s.image.as_deref());
@@ -581,12 +657,21 @@ pub fn needs(s: &Scenario, image: Option<&str>) -> Result<String, String> {
         }
         o.push('}');
     }
-    for (line, name) in script::uploads(s) {
-        entry(&mut o, &name, "upload", Some(line), &name);
-        if let Some((v, factory)) = sources::fw_spec(&name) {
-            o.push_str(",\"published\":{\"version\":");
-            json::string(&mut o, v);
-            o.push_str(&format!(",\"factory\":{factory}}}"));
+    let dir = dir_of(path);
+    for r in script::reads(s) {
+        let beside = join(dir, &r.name);
+        if r.known
+            && beside
+                .as_deref()
+                .is_some_and(|p| bundle.get(p).is_some() || extra.get(p).is_some())
+        {
+            continue;
+        }
+        entry(&mut o, &r.name, r.step, Some(r.line), &r.name);
+        if r.known {
+            published(&mut o, &r.name);
+        } else {
+            o.push_str(",\"dynamic\":true");
         }
         o.push('}');
     }
@@ -661,14 +746,16 @@ mod tests {
     #[test]
     fn needs_lists_uploads_and_resources() {
         let t = |s: &str, image: Option<&str>| {
-            needs(&script::parse(s).unwrap(), image).unwrap_or_else(|e| format!("error: {e}"))
+            let mut b = Bundle::new();
+            b.insert("x.wlt", s);
+            needs(&b, &Bundle::new(), "x.wlt", image).unwrap_or_else(|e| format!("error: {e}"))
         };
         assert_eq!(
             t(
                 "model trezor-t1b1\ntrezor upload fw:1.14.3\ntrezor upload fw:1.14.3\ntrezor upload x.bin\ntrezor upload $F\n",
                 None
             ),
-            r#"[{"name":"fw:1.14.3","use":"upload","line":2,"key":"trezor-t1b1/fw:1.14.3","published":{"version":"1.14.3","factory":false}},{"name":"x.bin","use":"upload","line":4,"key":"trezor-t1b1/x.bin"}]"#
+            r#"[{"name":"fw:1.14.3","use":"upload","line":2,"key":"trezor-t1b1/fw:1.14.3","published":{"version":"1.14.3","factory":false}},{"name":"x.bin","use":"upload","line":4,"key":"trezor-t1b1/x.bin"},{"name":"$F","use":"upload","line":5,"key":"trezor-t1b1/$F","dynamic":true}]"#
         );
         let touch = "model onekey-touch\nimage fw:4.12.0\nresources auto\nrun 1s\n";
         let r = t(touch, None);
@@ -711,6 +798,135 @@ mod tests {
             br#"{"call":"needs","bundle":{"a/x.wlt":"model trezor-t1b1\ntrezor upload fw:2\n"},"path":"a/x.wlt","image":null}"#,
         );
         assert!(r.starts_with(r#"{"ok":[{"name":"fw:2""#), "{r}");
+    }
+
+    /// Includes the bundle lacks come first (and alone while the model is
+    /// unknown); then headers' files named by paths, and every file a step
+    /// reads, variables expanded as the CLI's run expands them; a file
+    /// bundled beside the scenario is not asked for.
+    #[test]
+    fn needs_lists_includes_headers_and_step_files() {
+        let mut b = Bundle::new();
+        b.insert(
+            "c/x.wlt",
+            "include private.inc\nimage my.bin\nbootloader boot.bin\n\
+             env DIR cards\nenv CARD $DIR/a.img\ncard insert $CARD\ncard insert blank\n\
+             card put t.psbt ../shared/u.psbt\ncard put b.7z ckcc:backup\ncamera seed.png\n\
+             camera qr $NOPE\nckcc sign-psbt bundled.psbt\nckcc enroll ms.txt\nckcc restore\n\
+             ckcc restore b.7z flag 1\nckcc msck ms.txt\ncapture W screen\ncamera $W.png\n\
+             btc multisig-address ${DIR}/ms2.txt 0/0 bc1q\n",
+        );
+        b.insert("c/bundled.psbt", "cHNidP8B");
+        let none = Bundle::new();
+        assert_eq!(
+            needs(&b, &none, "c/x.wlt", None).unwrap(),
+            r#"[{"name":"private.inc","use":"include","line":null,"key":"c/private.inc","path":"c/private.inc","stored":false}]"#
+        );
+        let mut extra = Bundle::new();
+        extra.insert("c/private.inc", "model coldcard-mk4\nrun 1s\n");
+        let r = needs(&b, &extra, "c/x.wlt", None).unwrap();
+        let v = json::parse(r.as_bytes()).unwrap();
+        let Value::Arr(items) = v else { panic!("{r}") };
+        let got: Vec<(String, String, String)> = items
+            .iter()
+            .map(|i| {
+                (
+                    i.get("use").str().unwrap().to_string(),
+                    i.get("name").str().unwrap().to_string(),
+                    i.get("key").str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        let want: Vec<(String, String, String)> = [
+            ("include", "private.inc", "c/private.inc"),
+            ("image", "my.bin", "coldcard-mk4/my.bin"),
+            ("bootloader", "boot.bin", "coldcard-mk4/boot.bin"),
+            ("card", "cards/a.img", "coldcard-mk4/cards/a.img"),
+            ("card", "../shared/u.psbt", "coldcard-mk4/../shared/u.psbt"),
+            ("camera", "seed.png", "coldcard-mk4/seed.png"),
+            ("ckcc", "ms.txt", "coldcard-mk4/ms.txt"),
+            ("ckcc", "b.7z", "coldcard-mk4/b.7z"),
+            ("camera", "$W.png", "coldcard-mk4/$W.png"),
+            ("btc", "cards/ms2.txt", "coldcard-mk4/cards/ms2.txt"),
+        ]
+        .iter()
+        .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
+        .collect();
+        assert_eq!(got, want, "{r}");
+        assert!(r.contains(r#""stored":true"#), "{r}");
+        assert!(
+            r.contains(r#"{"name":"$W.png","use":"camera","line":18,"key":"coldcard-mk4/$W.png","dynamic":true}"#),
+            "{r}"
+        );
+        assert!(
+            r.contains(r#"{"name":"cards/a.img","use":"card","line":6,"#),
+            "{r}"
+        );
+        // The run's image: an upload names none, `fw:` is the published one.
+        let r = needs(&b, &extra, "c/x.wlt", Some("")).unwrap();
+        assert!(!r.contains(r#""use":"image""#), "{r}");
+        let r = needs(&b, &extra, "c/x.wlt", Some("fw:5.4.0")).unwrap();
+        assert!(!r.contains(r#""use":"image""#), "{r}");
+        let r = needs(&b, &extra, "c/x.wlt", Some("other.bin")).unwrap();
+        assert!(r.contains(r#""name":"other.bin","use":"image""#), "{r}");
+        // An include outside the bundle, and no model at all, are errors.
+        b.insert("c/y.wlt", "include ../../z.inc\n");
+        assert!(needs(&b, &none, "c/y.wlt", None).is_err());
+        b.insert("c/z.wlt", "run 1s\n");
+        assert!(
+            needs(&b, &none, "c/z.wlt", None)
+                .unwrap_err()
+                .contains("no model")
+        );
+        // Through the page's call, with the gathered includes as `extra`.
+        let r = call(
+            br#"{"call":"needs","bundle":{"a/x.wlt":"include p.inc\n"},"extra":{"a/p.inc":"model trezor-t1b1\ncamera $F\nenv F pic.png\nenv F pic.png\ncamera $F\n"},"path":"a/x.wlt","image":null}"#,
+        );
+        assert_eq!(
+            r,
+            r#"{"ok":[{"name":"p.inc","use":"include","line":null,"key":"a/p.inc","path":"a/p.inc","stored":true},{"name":"$F","use":"camera","line":1,"key":"trezor-t1b1/$F","dynamic":true},{"name":"pic.png","use":"camera","line":1,"key":"trezor-t1b1/pic.png"}]}"#
+        );
+    }
+
+    /// The repository's scenarios as the page bundles them (web/vite.config.js:
+    /// `.wlt`, `.inc`, `.psbt`, `.txt`): the text files beside them are
+    /// read from the bundle, not asked for; no include is missing.
+    #[test]
+    fn repository_scenarios_need_no_bundled_file() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios");
+        let mut b = Bundle::new();
+        fn walk(root: &std::path::Path, dir: &std::path::Path, b: &mut Bundle) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("");
+                if p.is_dir() {
+                    walk(root, &p, b);
+                } else if ["wlt", "inc", "psbt", "txt"].contains(&ext) {
+                    let rel = p.strip_prefix(root).unwrap().to_string_lossy();
+                    b.insert(
+                        &rel.replace('\\', "/"),
+                        &std::fs::read_to_string(&p).unwrap(),
+                    );
+                }
+            }
+        }
+        walk(&root, &root, &mut b);
+        let none = Bundle::new();
+        let mut checked = 0;
+        for l in b.list() {
+            // `resources auto` on an upload has no release: not this test's.
+            let Ok(r) = needs(&b, &none, &l.path, Some("")) else {
+                continue;
+            };
+            assert!(!r.contains(r#""use":"include""#), "{}: {r}", l.path);
+            for f in ["unsigned.psbt", "multisig.psbt", "multisig.txt"] {
+                assert!(!r.contains(&format!("\"name\":\"{f}\"")), "{}: {r}", l.path);
+            }
+            checked += 1;
+        }
+        assert!(checked > 50, "{checked}");
+        let r = needs(&b, &none, "coldcard-mk3/usb-multisig.wlt", Some("")).unwrap();
+        assert_eq!(r, "[]");
     }
 
     #[test]

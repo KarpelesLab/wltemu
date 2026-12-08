@@ -182,7 +182,7 @@ pub fn join(dir: &str, name: &str) -> Option<String> {
 }
 
 /// The directory part of a `/`-separated path (empty at the root).
-fn dir_of(path: &str) -> &str {
+pub fn dir_of(path: &str) -> &str {
     path.rfind('/').map_or("", |i| &path[..i])
 }
 
@@ -261,17 +261,61 @@ impl Bundle {
         })
     }
 
-    /// Every `.wlt` in the bundle, sorted by path.
+    /// [`Bundle::load`] for a front end that gathers what the bundle lacks:
+    /// an `include` the bundle does not hold is read from `extra` (texts the
+    /// front end gathered, by path in the bundle), else stands in empty.
+    /// Also the includes not in the bundle, in the order read, each once:
+    /// as written, as a path in the bundle, and whether `extra` held it.
+    /// An include outside the bundle is still an error.
+    pub fn load_gathering(&self, path: &str, extra: &Bundle) -> Result<Gathered, String> {
+        let text = self.source(path)?;
+        let dir = dir_of(path);
+        let mut includes: Vec<(String, String, bool)> = Vec::new();
+        let mut read = |f: &str| {
+            let p = join(dir, f).ok_or_else(|| format!("{f}: not a path inside the bundle"))?;
+            if let Some(t) = self.get(&p) {
+                return Ok(t.to_string());
+            }
+            let t = extra.get(&p);
+            if !includes.iter().any(|(_, q, _)| *q == p) {
+                includes.push((f.into(), p, t.is_some()));
+            }
+            Ok(t.unwrap_or("").to_string())
+        };
+        let scenario = script::parse_with(text, &mut read).map_err(|errs| {
+            errs.iter()
+                .map(|e| format!("{path}:{}: {}", e.line, e.msg))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+        Ok(Gathered { scenario, includes })
+    }
+
+    /// Every `.wlt` in the bundle, sorted by path. An `include` the bundle
+    /// does not hold reads empty here ([`Bundle::load_gathering`]): the
+    /// front end gathers it before a run.
     pub fn list(&self) -> Vec<Listing> {
+        let none = Bundle::new();
         self.files
             .iter()
             .filter(|(p, _)| safe_path(p))
             .map(|(p, text)| {
-                let parsed = self.load(p);
+                let parsed = self.load_gathering(p, &none).map(|g| g.scenario);
                 Listing::of(p, text, parsed.as_ref().map_err(Clone::clone))
             })
             .collect()
     }
+}
+
+/// A scenario parsed by [`Bundle::load_gathering`].
+#[derive(Debug, Clone)]
+pub struct Gathered {
+    /// The scenario, includes neither the bundle nor the extra files hold
+    /// read as empty.
+    pub scenario: Scenario,
+    /// The includes the bundle does not hold: as written, as a path in the
+    /// bundle, whether the extra files held it.
+    pub includes: Vec<(String, String, bool)>,
 }
 
 /// Why a `host` step cannot run in a [`BundleHost`].
@@ -359,7 +403,8 @@ impl BundleHost {
     }
 
     /// A file the scenario may read under `name` exactly as it names it
-    /// (a `state` header's file, which the bundle of texts cannot hold).
+    /// (a `state` header's file, a file a step reads: what the bundle of
+    /// texts does not hold).
     pub fn add_input(&mut self, name: &str, bytes: Vec<u8>) {
         self.inputs.retain(|(n, _)| n != name);
         self.inputs.push((name.into(), bytes));
@@ -541,12 +586,33 @@ mod tests {
         assert_eq!(one.steps, 2);
         assert!(!one.host_steps);
         assert!(l[0].error.as_deref().unwrap().contains("not a path inside"));
+        // An include the bundle lacks is for the front end to gather: listed,
+        // read empty; a run's strict load still refuses it.
+        assert_eq!(l[1].error, None);
         assert!(
-            l[1].error
-                .as_deref()
-                .unwrap()
+            b.load("t/missing.wlt")
+                .unwrap_err()
                 .contains("t/nope.inc: not in the bundle")
         );
+        let mut extra = Bundle::new();
+        let g = b.load_gathering("t/missing.wlt", &extra).unwrap();
+        assert_eq!(
+            g.includes,
+            [("nope.inc".into(), "t/nope.inc".into(), false)]
+        );
+        assert!(g.scenario.steps.is_empty());
+        extra.insert("t/nope.inc", "model x\ninclude deeper.inc\nrun 1s\n");
+        let g = b.load_gathering("t/missing.wlt", &extra).unwrap();
+        assert_eq!(
+            g.includes,
+            [
+                ("nope.inc".into(), "t/nope.inc".into(), true),
+                ("deeper.inc".into(), "t/deeper.inc".into(), false)
+            ]
+        );
+        assert_eq!(g.scenario.model.as_deref(), Some("x"));
+        assert_eq!(g.scenario.steps.len(), 1);
+        assert!(b.load_gathering("t/bad.wlt", &extra).is_err());
         let s = b.load("t/one.wlt").unwrap();
         assert_eq!(s.steps[0].source, "common.inc:2: run 2s");
         assert!(b.source("README.md").is_err());

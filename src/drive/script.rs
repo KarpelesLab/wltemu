@@ -2553,10 +2553,19 @@ fn step(
                 _ => Err(card_err(format!("no ckcc field {f} (`ckcc expect` first)"))),
             }
         }
-        Command::Card(slot, op) => card(d, *slot, op, host),
+        Command::Card(slot, op) => {
+            // The file a step reads, as every step that reads one expands it.
+            let op = match op {
+                CardOp::Insert(f) => CardOp::Insert(st.expand(f)),
+                CardOp::Put(n, f) => CardOp::Put(n.clone(), st.expand(f)),
+                other => other.clone(),
+            };
+            card(d, *slot, &op, host)
+        }
         Command::Camera(op) => {
             let op = match op {
                 CameraOp::Qr(t) => CameraOp::Qr(st.expand(t)),
+                CameraOp::Picture(f) => CameraOp::Picture(st.expand(f)),
                 other => other.clone(),
             };
             camera(d, &op, host)
@@ -4713,20 +4722,105 @@ pub fn prefix_keys(
         .collect())
 }
 
-/// The firmware images `s`'s steps read through [`Host::load`] by name
-/// (`trezor upload <file|fw:VERSION>`), with the line of each, in order,
+/// A file a step reads through [`Host::load`] by name ([`reads`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRead {
+    /// The line of the first step that reads it.
+    pub line: usize,
+    /// The step: `upload` (`trezor upload`), `card` (`card insert`,
+    /// `card put`), `camera` (`camera <file.png>`), `ckcc` (`sign-psbt`,
+    /// `enroll`, `restore`, `multisig-addr`, `msck`) or `btc`
+    /// (`btc multisig-address`).
+    pub step: &'static str,
+    /// The name the step reads, its `$` variables expanded as the runner
+    /// expands them where they are known before the run.
+    pub name: String,
+    /// Whether `name` is final: false when a variable in it is known only
+    /// when the step runs (set by `capture` and the like, or not set by a
+    /// constant `env` before the step).
+    pub known: bool,
+}
+
+/// Whether `s` still names a variable [`State::expand`] would replace.
+fn has_variable(s: &str) -> bool {
+    s.match_indices('$').any(|(i, _)| {
+        s[i + 1..]
+            .chars()
+            .next()
+            .is_some_and(|c| c == '{' || c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// The files `s`'s steps read through [`Host::load`] by name, in order,
 /// each name once: for a front end with no file system or firmware cache
-/// (the browser build), which must gather them before the run starts. A
-/// name with a `$` variable is left out: it is known only when the step
-/// runs.
-pub fn uploads(s: &Scenario) -> Vec<(usize, String)> {
-    let mut out: Vec<(usize, String)> = Vec::new();
+/// (the browser build), which must gather them before the run starts.
+/// Names are expanded as the step expands them when the variables in them
+/// are known before the run: set by `env` steps earlier in the file, always
+/// to the same value, from constants, and by no other step (`capture`,
+/// `nth`, `prefix`, `qrparts`, `char`, `bridge`, `bitbox`).
+pub fn reads(s: &Scenario) -> Vec<FileRead> {
+    // Variables a step other than a constant `env` sets.
+    let mut dynamic: Vec<String> = Vec::new();
+    let mut envs: Vec<(&str, &str)> = Vec::new();
+    let mut bitbox = false;
     for st in &s.steps {
-        if let Command::TrezorUpload(f) = &st.command
-            && !f.contains('$')
-            && !out.iter().any(|(_, n)| n == f)
-        {
-            out.push((st.line, f.clone()));
+        match &st.command {
+            Command::Env(n, v) => {
+                if envs.iter().any(|(m, w)| m == n && w != v) {
+                    dynamic.push(n.clone());
+                }
+                envs.push((n, v));
+            }
+            Command::Capture { name, .. }
+            | Command::Nth(name, ..)
+            | Command::Prefix(name, ..)
+            | Command::Char(name, ..) => dynamic.push(name.clone()),
+            Command::QrParts(name, ..) => {
+                dynamic.push(name.clone());
+                dynamic.push(format!("{name}_COUNT"));
+            }
+            Command::Bridge(_) => dynamic.push("BRIDGE".into()),
+            Command::Bitbox(_) => bitbox = true,
+            _ => {}
+        }
+    }
+    let is_dynamic =
+        |n: &str| dynamic.iter().any(|d| d == n) || (bitbox && n.starts_with("BITBOX_"));
+    let mut vars = State::new();
+    let mut out: Vec<FileRead> = Vec::new();
+    for st in &s.steps {
+        let (step, file) = match &st.command {
+            Command::Env(n, v) => {
+                let v = vars.expand(v);
+                if is_dynamic(n) || has_variable(&v) {
+                    vars.vars.retain(|(m, _)| m != n);
+                } else {
+                    vars.set(n, v);
+                }
+                continue;
+            }
+            Command::TrezorUpload(f) => ("upload", f),
+            Command::Card(_, CardOp::Insert(f)) if f != "blank" => ("card", f),
+            Command::Card(_, CardOp::Put(_, f)) if !f.starts_with("ckcc:") => ("card", f),
+            Command::Camera(CameraOp::Picture(f)) => ("camera", f),
+            Command::Ckcc(
+                CkccStep::SignPsbt(f, _)
+                | CkccStep::Enroll(f)
+                | CkccStep::Restore(Some(f), _)
+                | CkccStep::MultisigAddr(f, _)
+                | CkccStep::Msck(f),
+            ) => ("ckcc", f),
+            Command::Btc(a) if a.len() == 4 && a[0] == "multisig-address" => ("btc", &a[1]),
+            _ => continue,
+        };
+        let name = vars.expand(file);
+        if !out.iter().any(|r| r.name == name) {
+            out.push(FileRead {
+                line: st.line,
+                step,
+                known: !has_variable(&name),
+                name,
+            });
         }
     }
     out
