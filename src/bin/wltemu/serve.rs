@@ -200,5 +200,5 @@ pub fn main(mut args: Vec<String>) -> ExitCode {
     // fetcher (`wltemu fw`), so the browser need not reach the internet.
     let firmware: Arc<dyn wltemu::serve::Firmware> = Arc::new(cache);
     let rest: Vec<&str> = args.iter().map(String::as_str).collect();
-    wltemu::serve::main(&rest, lib, Some(firmware))
+    wltemu::serve::main(&rest, lib, Some(firmware), super::engine())
 }

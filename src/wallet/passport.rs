@@ -38,7 +38,7 @@ use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
-use super::{CameraImage, EntropyCount, Frame, InputEvent, Wallet};
+use super::{CameraImage, Engine, EntropyCount, Frame, InputEvent, Wallet};
 use crate::board::Edit;
 use crate::catalog::{Input, Model};
 use crate::firmware::Image;
@@ -123,11 +123,16 @@ const EDITS: &[Edit] = &[
     },
 ];
 
-pub(crate) fn open(model: &'static Model, image: Image, bytes: &[u8]) -> Result<Box<dyn Wallet>> {
+pub(crate) fn open(
+    model: &'static Model,
+    image: Image,
+    bytes: &[u8],
+    engine: Engine,
+) -> Result<Box<dyn Wallet>> {
     let Image::Passport(img) = image else {
         return Err(Error::WrongModel);
     };
-    Ok(Box::new(Passport::build(model, &img, bytes)?))
+    Ok(Box::new(Passport::build(model, &img, bytes, engine)?))
 }
 
 /// [`crate::wallet::open`] for the Passport, keeping the concrete type (for
@@ -137,7 +142,7 @@ pub fn open_board(bytes: &[u8]) -> Result<Passport> {
     let Image::Passport(img) = crate::firmware::identify(bytes)? else {
         return Err(Error::WrongModel);
     };
-    Passport::build(model, &img, bytes)
+    Passport::build(model, &img, bytes, Engine::Interp)
 }
 
 /// The save state's board section (`Wallet::save_board`).
@@ -212,7 +217,12 @@ impl core::fmt::Debug for Passport {
 }
 
 impl Passport {
-    fn build(model: &'static Model, img: &PassportImage, bytes: &[u8]) -> Result<Passport> {
+    fn build(
+        model: &'static Model,
+        img: &PassportImage,
+        bytes: &[u8],
+        engine: Engine,
+    ) -> Result<Passport> {
         let unit = Provision::mint(UNIT_SEED);
         let flash = flash_image(bytes, &unit)?;
         let entry = catalog::machine(MCU).ok_or(Error::Unimplemented(
@@ -226,7 +236,7 @@ impl Passport {
         let registry = catalog::registry().map_err(rs)?;
         let mut bindings = catalog::bindings().map_err(rs)?;
         bindings.replace("cpu.arm.v7m", move |props| {
-            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            let cpu = Arc::new(crate::board::cortex_m(props, engine)?);
             kept.push(&cpu);
             Ok(cpu)
         });
@@ -394,6 +404,7 @@ impl Wallet for Passport {
             s += &alloc::format!(" cfsr={cfsr:#010x} hfsr={hfsr:#010x} bfar={bfar:#010x}");
         }
         s += &alloc::format!(" fw={} boot=DIRECT (no bootloader)", self.image.version);
+        s += &crate::board::jit_diag(&self.cpu);
         s
     }
 

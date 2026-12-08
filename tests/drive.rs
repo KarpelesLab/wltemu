@@ -638,6 +638,7 @@ mod run_states {
                     boot: None,
                     seed: s.seed,
                     resources: None,
+                    ..Default::default()
                 },
             )
             .unwrap();

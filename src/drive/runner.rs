@@ -71,7 +71,10 @@ impl fmt::Debug for Prepared {
 /// Build the wallet a scenario runs on: the model, image and boot code, its
 /// `seed`, its `resources`, the font. Every front end's scenario runs start
 /// here. A `seed` the board cannot take yet is logged to `host` and left
-/// out.
+/// out; so is an `engine` it cannot run (the JIT on a board with no ARMv7-M
+/// core, or in a build without it): the engine is a speed knob and the run
+/// is the same on the interpreter.
+#[allow(clippy::too_many_arguments)]
 pub fn open_driver(
     s: &Scenario,
     model: &str,
@@ -79,26 +82,33 @@ pub fn open_driver(
     boot: Option<&[u8]>,
     resources: Option<&[u8]>,
     font: Option<Font>,
+    engine: crate::wallet::Engine,
     host: &mut dyn Host,
 ) -> Result<Driver, String> {
-    let opts = crate::wallet::OpenOptions {
+    let mut opts = crate::wallet::OpenOptions {
         boot,
         seed: s.seed,
         resources,
+        engine,
     };
-    let w = match crate::wallet::open_opts(model, image, opts) {
-        Err(crate::Error::Unimplemented(why)) if s.seed.is_some() => {
-            host.log(&format!(
-                "note: `seed` is recorded but not applied: no {why}"
-            ));
-            let opts = crate::wallet::OpenOptions {
-                boot,
-                seed: None,
-                resources,
-            };
-            crate::wallet::open_opts(model, image, opts)
+    let w = loop {
+        match crate::wallet::open_opts(model, image, opts) {
+            Err(crate::Error::Unimplemented(why))
+                if opts.engine != crate::wallet::Engine::Interp && why.starts_with("the JIT") =>
+            {
+                host.log(&format!("note: running on the interpreter: no {why}"));
+                opts.engine = crate::wallet::Engine::Interp;
+            }
+            Err(crate::Error::Unimplemented(why))
+                if opts.seed.is_some() && why.starts_with("a machine seed") =>
+            {
+                host.log(&format!(
+                    "note: `seed` is recorded but not applied: no {why}"
+                ));
+                opts.seed = None;
+            }
+            r => break r,
         }
-        r => r,
     }
     .map_err(|e| format!("{model}: {e}"))?;
     let mut d = Driver::new(w);

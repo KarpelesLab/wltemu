@@ -107,6 +107,95 @@ fn find_machine(src: &str) -> Option<usize> {
     None
 }
 
+/// Build a `cpu.arm.v7m` from its machine-file properties, on `engine`: what
+/// every Cortex-M board's binding for the class calls in place of
+/// `ArmV7m::from_props`.
+///
+/// [`Engine::Jit`](crate::wallet::Engine::Jit) sets the core's `engine`
+/// property to `jit-host` (rsemu's lifter with the host code generator) on
+/// an ARMv7-M part — a Cortex-M3, M4 or M7, which is what the lifter
+/// translates — and leaves every other part (the Coldcard Q's Cortex-M0+
+/// co-processor) on the interpreter, where rsemu would refuse it. rsemu
+/// resolves `jit-host` to the interpreter on a host with no code generator
+/// for it (`Engine::effective`).
+#[cfg(any(
+    feature = "coldcard",
+    feature = "trezor",
+    feature = "onekey",
+    feature = "passport",
+    feature = "bitbox",
+    feature = "specter",
+    feature = "keepkey"
+))]
+pub(crate) fn cortex_m(
+    props: &rsemu::core::props::Props,
+    engine: crate::wallet::Engine,
+) -> rsemu::Result<rsemu::cpu::arm::v7m::ArmV7m> {
+    use rsemu::cpu::arm::v7m::ArmV7m;
+    // `cpu.arm.v7m`'s default part is the Cortex-M4.
+    let part = props.get("part").and_then(|v| v.as_str());
+    let armv7m = matches!(
+        part,
+        None | Some(
+            "cortex-m3"
+                | "sc300"
+                | "cortex-m4"
+                | "cortex-m4f"
+                | "cortex-m7"
+                | "cortex-m7f"
+                | "cortex-m7fd"
+        )
+    );
+    if engine == crate::wallet::Engine::Jit && armv7m {
+        let mut props = props.clone();
+        props.insert("engine", "jit-host");
+        return ArmV7m::from_props(&props);
+    }
+    ArmV7m::from_props(props)
+}
+
+/// What a core's translated engine has done, for a board's diagnostics
+/// line: ` jit=<blocks lifted>/<instructions retired in blocks>/<interpreted
+/// in their place>`, or nothing on the interpreter.
+#[cfg(all(
+    feature = "jit",
+    any(
+        feature = "coldcard",
+        feature = "trezor",
+        feature = "onekey",
+        feature = "passport",
+        feature = "bitbox",
+        feature = "specter",
+        feature = "keepkey"
+    )
+))]
+pub(crate) fn jit_diag(cpu: &rsemu::cpu::arm::v7m::ArmV7m) -> String {
+    match cpu.jit_stats() {
+        Some(s) => format!(
+            " jit=lifted:{} compiled:{} retired:{} interpreted:{}",
+            s.lifted, s.compiled, s.retired, s.interpreted
+        ),
+        None => String::new(),
+    }
+}
+
+/// [`jit_diag`] in a build without the JIT: nothing.
+#[cfg(all(
+    not(feature = "jit"),
+    any(
+        feature = "coldcard",
+        feature = "trezor",
+        feature = "onekey",
+        feature = "passport",
+        feature = "bitbox",
+        feature = "specter",
+        feature = "keepkey"
+    )
+))]
+pub(crate) fn jit_diag(_cpu: &rsemu::cpu::arm::v7m::ArmV7m) -> String {
+    String::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

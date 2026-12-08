@@ -263,8 +263,16 @@ pub(crate) fn open(
     img: &TrezorImage,
     bootloader_image: Option<&[u8]>,
     seed: Option<u64>,
+    engine: crate::wallet::Engine,
 ) -> Result<Box<dyn Wallet>> {
-    Ok(Box::new(build(model, bytes, img, bootloader_image, seed)?))
+    Ok(Box::new(build(
+        model,
+        bytes,
+        img,
+        bootloader_image,
+        seed,
+        engine,
+    )?))
 }
 
 fn build(
@@ -273,6 +281,7 @@ fn build(
     img: &TrezorImage,
     bootloader_image: Option<&[u8]>,
     seed: Option<u64>,
+    engine: crate::wallet::Engine,
 ) -> Result<SafeU5> {
     let v = variant(model)?;
     let (flash, how) = match bootloader_image {
@@ -297,6 +306,7 @@ fn build(
         touch: v.touch,
         usb: Some("usb"),
         seed,
+        engine,
         optiga: Some(v.optiga),
         buttons: v.touch.is_none(),
     })?;
@@ -323,7 +333,14 @@ impl SafeU5 {
         if img.model != Some(*variant(model)?.tag) {
             return Err(Error::WrongModel);
         }
-        build(model, image, &img, bootloader, None)
+        build(
+            model,
+            image,
+            &img,
+            bootloader,
+            None,
+            crate::wallet::Engine::Interp,
+        )
     }
 
     /// How it was started.

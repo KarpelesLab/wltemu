@@ -247,6 +247,14 @@ ledger = [
 # only (see the fstool comment below).
 fat = ["dep:fstool"]
 
+# rsemu's translated engine for the Cortex-M3/M4/M7 cores (ARMv7-M): Thumb-2
+# lifted into rsemu's IR and compiled to host code (x86-64 Linux, aarch64
+# Linux and macOS). Opt-in and per run (`wallet::OpenOptions::engine`, the
+# CLI's `--engine jit`); a speed knob, never a semantic one: rsemu holds the
+# engines to the same state hash. Native only: the browser build leaves it
+# out. docs/automation.md ("Engines").
+jit = ["std", "rsemu/cpu-arm-v7m-lift", "rsemu/jit", "rsemu/jit-arm64", "rsemu/jit-x86"]
+
 # The browser boundary (src/wasm.rs): plain C-ABI exports, no wasm-bindgen, so
 # the page's whole JavaScript side is one small class (web/src/wltemu.js).
 wasm = ["std"]

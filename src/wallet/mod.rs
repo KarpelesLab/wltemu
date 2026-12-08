@@ -579,6 +579,85 @@ pub struct OpenOptions<'a> {
     /// board's storage holds none. Boards with no such storage refuse it
     /// with [`Error::Unimplemented`].
     pub resources: Option<&'a [u8]>,
+    /// Which engine the board's Cortex-M3/M4/M7 cores execute on
+    /// ([`Engine`]). A speed knob: the run is the same either way.
+    pub engine: Engine,
+}
+
+/// How a board's ARMv7-M cores (Cortex-M3, M4, M7) execute guest code.
+///
+/// rsemu holds its translated engine to the interpreter's state hash
+/// (registers, memory, cycle counts, SysTick, where every exception is taken,
+/// where each scheduler round ends), so the choice changes the wall time a
+/// run takes and nothing a scenario, a recording or a save state can see:
+/// a session recorded on one replays on the other, and a state saved on one
+/// loads on the other.
+///
+/// Cores of other architectures on the same board (the Coldcard Q's
+/// Cortex-M0+ GPU co-processor) stay on the interpreter; a model with no
+/// ARMv7-M core at all (Trezor Safe 3/5/7's Cortex-M33, the Ledger Nano S,
+/// Krux's K210) refuses [`Engine::Jit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Engine {
+    /// rsemu's interpreter: every build, every host, the browser.
+    #[default]
+    Interp,
+    /// rsemu's lifter and host code generator (its `engine = "jit-host"`).
+    /// Needs the `jit` feature. On a host rsemu has no code generator for
+    /// (anything but x86-64 Linux and aarch64 Linux or macOS) rsemu runs the
+    /// interpreter in its place, which is faster there ([`Engine::native`]
+    /// says which).
+    Jit,
+}
+
+impl Engine {
+    /// The engine's name: `interp`, `jit`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::Interp => "interp",
+            Engine::Jit => "jit",
+        }
+    }
+
+    /// The engine named `name` ([`Engine::name`]).
+    pub fn parse(name: &str) -> Option<Engine> {
+        match name {
+            "interp" => Some(Engine::Interp),
+            "jit" => Some(Engine::Jit),
+            _ => None,
+        }
+    }
+
+    /// Whether this build and host run `self` as asked: always for the
+    /// interpreter; for [`Engine::Jit`], when the build has the `jit`
+    /// feature and rsemu a host code generator for this machine. Where it
+    /// does not, a JIT-asked core is interpreted.
+    pub fn native(self) -> bool {
+        match self {
+            Engine::Interp => true,
+            #[cfg(feature = "jit")]
+            Engine::Jit => {
+                use rsemu::cpu::arm::v7m::Engine as Rs;
+                Rs::JitHost.effective() == Rs::JitHost
+            }
+            #[cfg(not(feature = "jit"))]
+            Engine::Jit => false,
+        }
+    }
+}
+
+impl core::fmt::Display for Engine {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// Whether `model` has a core [`Engine::Jit`] translates: an ARMv7-M one.
+fn translatable(model: &Model) -> bool {
+    !matches!(
+        model.vendor,
+        catalog::Vendor::Krux | catalog::Vendor::Ledger
+    ) && !model.mcu.part.starts_with("STM32U5")
 }
 
 /// [`open`] with [`OpenOptions`].
@@ -587,8 +666,21 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
         boot,
         seed,
         resources,
+        engine,
     } = opts;
     let model = catalog::model(id).ok_or(Error::UnknownModel)?;
+    if engine == Engine::Jit {
+        if !cfg!(feature = "jit") {
+            return Err(Error::Unimplemented(
+                "the JIT in this build (it needs the `jit` feature)",
+            ));
+        }
+        if !translatable(model) {
+            return Err(Error::Unimplemented(
+                "the JIT on this board (it translates ARMv7-M cores only: Cortex-M3, M4, M7)",
+            ));
+        }
+    }
     if resources.is_some() && model.vendor != catalog::Vendor::OneKey {
         return Err(Error::Unimplemented(
             "a resource package on this board (only the OneKey Touch takes one)",
@@ -612,13 +704,13 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
     #[cfg(feature = "specter")]
     if model.vendor == catalog::Vendor::CryptoAdvance {
         let identity = state::Identity::new(model.id, image, None, None);
-        let board = specter::open(model, image)?;
+        let board = specter::open(model, image, engine)?;
         return Ok(Box::new(Opened { board, identity }));
     }
     #[cfg(feature = "bitbox")]
     if model.vendor == catalog::Vendor::BitBox {
         let identity = state::Identity::new(model.id, image, boot, None);
-        let board = bitbox::open(model, image, boot)?;
+        let board = bitbox::open(model, image, boot, engine)?;
         return Ok(Box::new(Opened { board, identity }));
     }
     // A Ledger Nano S runs images the user loads, which have no container:
@@ -643,17 +735,17 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
     let _ = resources;
     let board = match model.vendor {
         #[cfg(feature = "coldcard")]
-        catalog::Vendor::Coinkite => coldcard::open(model, image, boot),
+        catalog::Vendor::Coinkite => coldcard::open(model, image, boot, engine),
         #[cfg(feature = "trezor")]
-        catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot, seed),
+        catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot, seed, engine),
         #[cfg(feature = "onekey")]
-        catalog::Vendor::OneKey => onekey::open(model, image, raw, boot, seed, resources),
+        catalog::Vendor::OneKey => onekey::open(model, image, raw, boot, seed, resources, engine),
         #[cfg(feature = "passport")]
-        catalog::Vendor::Foundation => passport::open(model, image, bytes),
+        catalog::Vendor::Foundation => passport::open(model, image, bytes, engine),
         #[cfg(feature = "krux")]
         catalog::Vendor::Krux => krux::open(model, image, bytes),
         #[cfg(feature = "keepkey")]
-        catalog::Vendor::KeepKey => keepkey::open(model, image, bytes, boot, seed),
+        catalog::Vendor::KeepKey => keepkey::open(model, image, bytes, boot, seed, engine),
         #[allow(unreachable_patterns)]
         _ => {
             let _ = image;
@@ -724,6 +816,18 @@ impl BootMemory {
         image: &[u8],
         boot: Option<&[u8]>,
     ) -> Result<(Box<dyn Wallet>, BootUsed)> {
+        self.open_on(model, image, boot, Engine::Interp)
+    }
+
+    /// [`BootMemory::open`], the cores on `engine` ([`OpenOptions::engine`];
+    /// on the interpreter where the board refuses it).
+    pub fn open_on(
+        &mut self,
+        model: &str,
+        image: &[u8],
+        boot: Option<&[u8]>,
+        engine: Engine,
+    ) -> Result<(Box<dyn Wallet>, BootUsed)> {
         let kept = (boot.is_none() && self.model == model && !self.boot.is_empty())
             .then(|| self.boot.clone());
         let (use_boot, used) = match (boot, &kept) {
@@ -740,7 +844,24 @@ impl BootMemory {
             }
             (None, _) => (None, BootUsed::Image),
         };
-        let w = open_with(model, image, use_boot)?;
+        let opts = OpenOptions {
+            boot: use_boot,
+            engine,
+            ..OpenOptions::default()
+        };
+        // The engine is a speed knob: a board the JIT cannot run runs on
+        // the interpreter.
+        let w = match open_opts(model, image, opts) {
+            Err(Error::Unimplemented(why)) if why.starts_with("the JIT") => open_opts(
+                model,
+                image,
+                OpenOptions {
+                    engine: Engine::Interp,
+                    ..opts
+                },
+            ),
+            r => r,
+        }?;
         match used {
             BootUsed::Supplied => self.set(model, boot.unwrap_or_default()),
             BootUsed::Image if carries_bootloader(model, image) => self.set(model, image),

@@ -102,6 +102,7 @@ fn the_parts_may_come_as_image_and_boot_code() {
             boot: Some(&mcu()),
             seed: Some(7),
             resources: None,
+            ..Default::default()
         },
     );
     assert!(w.is_ok(), "{:?}", w.err());

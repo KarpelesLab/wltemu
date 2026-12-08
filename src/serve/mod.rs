@@ -74,6 +74,9 @@ pub struct Config {
     pub firmware: Option<Arc<dyn Firmware>>,
     /// Where runs keep their files: `<runs_dir>/<run id>/`.
     pub runs_dir: PathBuf,
+    /// The engine the interactive wallets' Cortex-M cores run on
+    /// ([`crate::wallet::Engine`]; the interpreter by default).
+    pub engine: crate::wallet::Engine,
 }
 
 impl Config {
@@ -86,6 +89,7 @@ impl Config {
             scenarios: None,
             firmware: None,
             runs_dir: default_runs_dir(),
+            engine: crate::wallet::Engine::Interp,
         }
     }
 }
@@ -132,11 +136,13 @@ impl Server {
 
 /// `wltemu serve [--listen ADDR] [--web-dir DIR] [--allow-origin ORIGIN]...
 /// [--runs-dir DIR]`, offering `scenarios` (the CLI builds them from
-/// `--scenarios DIR`) and published `firmware` (the CLI's firmware cache).
+/// `--scenarios DIR`) and published `firmware` (the CLI's firmware cache),
+/// its wallets on `engine`.
 pub fn main(
     args: &[&str],
     scenarios: Option<Arc<dyn Scenarios>>,
     firmware: Option<Arc<dyn Firmware>>,
+    engine: crate::wallet::Engine,
 ) -> ExitCode {
     let mut listen = String::from("127.0.0.1:8080");
     let mut web_dir = None;
@@ -175,6 +181,7 @@ pub fn main(
             scenarios,
             firmware,
             runs_dir: runs_dir.unwrap_or_else(default_runs_dir),
+            engine,
         },
     ) {
         Ok(s) => s,

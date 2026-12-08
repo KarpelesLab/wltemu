@@ -150,8 +150,16 @@ pub(crate) fn open(
     img: &TrezorImage,
     bootloader_image: Option<&[u8]>,
     seed: Option<u64>,
+    engine: crate::wallet::Engine,
 ) -> Result<Box<dyn Wallet>> {
-    Ok(Box::new(build(model, bytes, img, bootloader_image, seed)?))
+    Ok(Box::new(build(
+        model,
+        bytes,
+        img,
+        bootloader_image,
+        seed,
+        engine,
+    )?))
 }
 
 fn build(
@@ -160,6 +168,7 @@ fn build(
     img: &TrezorImage,
     bootloader_image: Option<&[u8]>,
     seed: Option<u64>,
+    engine: crate::wallet::Engine,
 ) -> Result<SafeF4> {
     let (flash, how) = match bootloader_image {
         Some(bl) if !bl.is_empty() => {
@@ -184,6 +193,7 @@ fn build(
         touch: None,
         usb: Some("usbhs"),
         seed,
+        engine,
         optiga: Some("i2c2"),
         buttons: true,
     })?;

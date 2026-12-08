@@ -99,7 +99,11 @@ pub fn flash_image(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(flash)
 }
 
-pub(crate) fn open(model: &'static Model, bytes: &[u8]) -> Result<Box<dyn Wallet>> {
+pub(crate) fn open(
+    model: &'static Model,
+    bytes: &[u8],
+    engine: crate::wallet::Engine,
+) -> Result<Box<dyn Wallet>> {
     let board = Board::build(Spec {
         name: model.id,
         mcu: MCU,
@@ -114,6 +118,7 @@ pub(crate) fn open(model: &'static Model, bytes: &[u8]) -> Result<Box<dyn Wallet
         sd_slot: Some("sd0"),
         install: None,
         panel: true,
+        engine,
     })?;
     Ok(Box::new(Specter { model, board }))
 }

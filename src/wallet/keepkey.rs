@@ -266,6 +266,7 @@ pub(crate) fn open(
     bytes: &[u8],
     boot: Option<&[u8]>,
     seed: Option<u64>,
+    engine: crate::wallet::Engine,
 ) -> Result<Box<dyn Wallet>> {
     let Image::KeepKey(img) = image else {
         return Err(Error::WrongModel);
@@ -298,7 +299,7 @@ pub(crate) fn open(
         stock_bootstrap: parts.bootstrap.is_some(),
         variant: parts.variant.is_some(),
     };
-    Ok(Box::new(KeepKey::build(model, flash, how, seed)?))
+    Ok(Box::new(KeepKey::build(model, flash, how, seed, engine)?))
 }
 
 /// A running KeepKey.
@@ -337,6 +338,7 @@ impl KeepKey {
         flash: Vec<u8>,
         boot: Boot,
         seed: Option<u64>,
+        engine: crate::wallet::Engine,
     ) -> Result<KeepKey> {
         let entry = catalog::machine(MCU).ok_or(Error::Unimplemented(
             "the MCU machine is not compiled into rsemu",
@@ -346,7 +348,7 @@ impl KeepKey {
         let kept = Arc::clone(&cores);
         let mut bindings = catalog::bindings().map_err(rs)?;
         bindings.replace("cpu.arm.v7m", move |props| {
-            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            let cpu = Arc::new(crate::board::cortex_m(props, engine)?);
             kept.push(&cpu);
             Ok(cpu)
         });
@@ -488,6 +490,7 @@ impl Wallet for KeepKey {
             s += " (no variant)";
         }
         s += &self.usb.describe();
+        s += &crate::board::jit_diag(&self.cpu);
         s
     }
 

@@ -687,7 +687,7 @@ impl Session {
         }
         self.wallet = None;
         self.bridge = None;
-        match self.flash.open(model, img, boot) {
+        match self.flash.open_on(model, img, boot, self.cfg.engine) {
             Ok((w, used)) => {
                 self.wallet = Some(Driver::new(w));
                 self.wire_sent = 0;

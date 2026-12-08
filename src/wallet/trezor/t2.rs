@@ -243,6 +243,7 @@ pub(crate) fn open(
     img: &TrezorImage,
     bootloader_image: Option<&[u8]>,
     seed: Option<u64>,
+    engine: crate::wallet::Engine,
 ) -> Result<Box<dyn Wallet>> {
     let (flash, how) = match bootloader_image {
         Some(bl) if !bl.is_empty() => {
@@ -262,6 +263,7 @@ pub(crate) fn open(
         touch: Some(TOUCH),
         usb: Some("usbhs"),
         seed,
+        engine,
         optiga: None,
         buttons: false,
     })?;

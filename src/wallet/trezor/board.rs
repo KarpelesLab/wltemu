@@ -50,6 +50,8 @@ pub(crate) struct Spec<'a> {
     /// The machine seed (rsemu's `seed` parameter of the MCU file: the
     /// TRNG's stream and the UID derive from it); `None` keeps the default.
     pub seed: Option<u64>,
+    /// Which engine the board's Cortex-M cores run on ([`crate::wallet::Engine`]).
+    pub engine: crate::wallet::Engine,
     /// The I²C bus the fragment's OPTIGA (`object optiga`) sits on: the part
     /// is reached through [`super::tap`] (its trace, `WLTEMU_OPTIGA=1`).
     pub optiga: Option<&'a str>,
@@ -102,13 +104,14 @@ impl Board {
         };
         let source = crate::board::compose_with(entry.source, spec.edits, spec.name, &fragment)?;
 
+        let engine = spec.engine;
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
         let kept = Arc::clone(&cores);
         let registry = rsemu::machine::catalog::registry().map_err(rs)?;
         let mut bindings = rsemu::machine::catalog::bindings().map_err(rs)?;
         let classes = rsemu::machine::catalog::classes();
         bindings.replace("cpu.arm.v7m", move |props| {
-            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            let cpu = Arc::new(crate::board::cortex_m(props, engine)?);
             kept.push(&cpu);
             Ok(cpu)
         });
@@ -379,6 +382,7 @@ impl Board {
                 }
             }
         }
+        s += &crate::board::jit_diag(&self.cpu);
         s
     }
 }

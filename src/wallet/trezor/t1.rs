@@ -228,6 +228,7 @@ pub(crate) fn open(
     img: &TrezorImage,
     bootloader: Option<&[u8]>,
     seed: Option<u64>,
+    engine: crate::wallet::Engine,
 ) -> Result<Box<dyn Wallet>> {
     let (parts, vectors) = layout(image, img)?;
     let mut flash = vec![0xFFu8; FLASH_SIZE];
@@ -265,7 +266,7 @@ pub(crate) fn open(
             Boot::Direct
         }
     };
-    Ok(Box::new(TrezorOne::build(model, flash, how, seed)?))
+    Ok(Box::new(TrezorOne::build(model, flash, how, seed, engine)?))
 }
 
 /// A running Model One.
@@ -304,6 +305,7 @@ impl TrezorOne {
         flash: Vec<u8>,
         boot: Boot,
         seed: Option<u64>,
+        engine: crate::wallet::Engine,
     ) -> Result<TrezorOne> {
         let entry = catalog::machine(MCU).ok_or(Error::Unimplemented(
             "the MCU machine is not compiled into rsemu",
@@ -313,7 +315,7 @@ impl TrezorOne {
         let kept = Arc::clone(&cores);
         let mut bindings = catalog::bindings().map_err(rs)?;
         bindings.replace("cpu.arm.v7m", move |props| {
-            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            let cpu = Arc::new(crate::board::cortex_m(props, engine)?);
             kept.push(&cpu);
             Ok(cpu)
         });
@@ -456,6 +458,7 @@ impl Wallet for TrezorOne {
             Boot::Direct => s += " boot=DIRECT (no bootloader: lower fidelity)",
         }
         s += &self.usb.describe();
+        s += &crate::board::jit_diag(&self.cpu);
         s
     }
 

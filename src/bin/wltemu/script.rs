@@ -681,7 +681,16 @@ pub fn open_driver(
         _ => None,
     };
     let resources = resources.or(env_res.as_deref());
-    wltemu::drive::runner::open_driver(s, model, image, boot, resources, font, host)
+    wltemu::drive::runner::open_driver(
+        s,
+        model,
+        image,
+        boot,
+        resources,
+        font,
+        super::engine(),
+        host,
+    )
 }
 
 /// MMIO accesses by region since tracing was enabled, busiest first.

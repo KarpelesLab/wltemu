@@ -23,6 +23,10 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets
       - run: cargo test
+      # The translated engine (`--features jit`): runs on it are the
+      # interpreter's, byte for byte (tests/jit.rs; x86-64 Linux has a host
+      # code generator).
+      - run: cargo test --features jit --test jit
       # The page against `wltemu serve` (target/debug/wltemu, which the
       # tests just built), in a headless Chrome: web/README.md, "Browser tests".
       - uses: actions/setup-node@v4
@@ -37,7 +41,7 @@ jobs:
       # Each wallet family alone, so a feature never leans on another; and
       # the Bitcoin checks, which must stay no_std.
       - run: |
-          for f in coldcard trezor onekey btc passport krux bitbox specter keepkey ledger; do
+          for f in coldcard trezor onekey btc passport krux bitbox specter keepkey ledger jit; do
             cargo build --no-default-features --features "$f"
           done
 

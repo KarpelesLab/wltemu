@@ -538,6 +538,7 @@ pub(crate) fn open(
     boot: Option<&[u8]>,
     seed: Option<u64>,
     resources: Option<&[u8]>,
+    engine: crate::wallet::Engine,
 ) -> Result<Box<dyn Wallet>> {
     let Image::Trezor(img) = image else {
         return Err(Error::WrongModel);
@@ -548,7 +549,7 @@ pub(crate) fn open(
         None => None,
     };
     Ok(Box::new(OneKey::build(
-        model, board, &img, raw, boot, seed, resources,
+        model, board, &img, raw, boot, seed, resources, engine,
     )?))
 }
 
@@ -620,6 +621,7 @@ fn rs(e: rsemu::Error) -> Error {
 }
 
 impl OneKey {
+    #[allow(clippy::too_many_arguments)]
     fn build(
         model: &'static Model,
         board: &Board,
@@ -628,6 +630,7 @@ impl OneKey {
         bootloader: Option<&[u8]>,
         seed: Option<u64>,
         resources: Option<&[u8]>,
+        engine: crate::wallet::Engine,
     ) -> Result<OneKey> {
         let edits: Vec<Edit>;
         let edits = match bootloader {
@@ -703,7 +706,7 @@ impl OneKey {
         let kept = Arc::clone(&cores);
         let mut bindings = catalog::bindings().map_err(rs)?;
         bindings.replace("cpu.arm.v7m", move |props| {
-            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            let cpu = Arc::new(crate::board::cortex_m(props, engine)?);
             kept.push(&cpu);
             Ok(cpu)
         });
@@ -881,6 +884,7 @@ impl OneKey {
             None,
             None,
             None,
+            crate::wallet::Engine::Interp,
         )
     }
 
@@ -899,7 +903,16 @@ impl OneKey {
         };
         let board = board_for(model, &img)?;
         let boot = bootloader_for(board, bootloader)?;
-        OneKey::build(model, board, &img, image, Some(boot), None, None)
+        OneKey::build(
+            model,
+            board,
+            &img,
+            image,
+            Some(boot),
+            None,
+            None,
+            crate::wallet::Engine::Interp,
+        )
     }
 
     /// [`OneKey::open_with_bootloader`], with the Touch's resource package
@@ -920,7 +933,16 @@ impl OneKey {
         };
         let board = board_for(model, &img)?;
         let boot = bootloader_for(board, bootloader)?;
-        OneKey::build(model, board, &img, image, Some(boot), None, Some(resources))
+        OneKey::build(
+            model,
+            board,
+            &img,
+            image,
+            Some(boot),
+            None,
+            Some(resources),
+            crate::wallet::Engine::Interp,
+        )
     }
 
     /// The Touch's eMMC, where the board has that one.
@@ -1126,6 +1148,7 @@ impl Wallet for OneKey {
             s += &alloc::format!(" (last at {addr:#010x})");
         }
         s += &self.usb.describe();
+        s += &crate::board::jit_diag(&self.cpu);
         s
     }
 

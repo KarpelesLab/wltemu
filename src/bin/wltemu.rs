@@ -24,6 +24,11 @@
 //! wltemu glyphs show|learn ...     glyph templates for reading the screen
 //! ```
 //!
+//! Any command that runs a wallet takes `--engine interp|jit` (or
+//! `WLTEMU_ENGINE`): `jit` runs the Cortex-M3/M4/M7 cores on rsemu's
+//! translated engine, in a build with the `jit` feature (docs/automation.md,
+//! "Engines").
+//!
 //! The automation commands live in `wltemu/` beside this file
 //! (docs/automation.md).
 //!
@@ -51,7 +56,7 @@ use wltemu::catalog::MODELS;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]|udp:PORT] [--seed N] [--load-state FILE] [--save-state FILE]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]... [--scenarios DIR] [--runs-dir DIR]\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
+        "usage: wltemu [--engine interp|jit] <command> ...\n  wltemu models [--json]\n  wltemu inspect <image>\n  wltemu run <model> <image> [ms] [--card FILE|blank] [--bridge ckcc[:PATH]|udp:PORT] [--seed N] [--load-state FILE] [--save-state FILE]\n  wltemu serve [--listen 127.0.0.1:8080] [--web-dir web/dist] [--allow-origin ORIGIN]... [--scenarios DIR] [--runs-dir DIR]\n  wltemu fw list|fetch ...\n  wltemu script <file.wlt> ...\n  wltemu matrix --scenario <file.wlt> ...\n  wltemu glyphs show|learn ..."
     );
     ExitCode::from(2)
 }
@@ -70,6 +75,11 @@ fn done(r: Result<bool, String>) -> ExitCode {
 
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `--engine interp|jit`, for every subcommand that runs a wallet.
+    if let Err(e) = cmd::take_engine(&mut args) {
+        eprintln!("{e}");
+        return ExitCode::from(2);
+    }
     // `run`'s save-state options, for both of its forms.
     let states = if args.first().is_some_and(|a| a == "run") {
         live::States {
@@ -229,6 +239,7 @@ fn open_cli(
         boot: boot.as_deref(),
         seed,
         resources: resources.as_deref(),
+        engine: cmd::engine(),
     };
     wltemu::wallet::open_opts(model, &bytes, opts).map_err(|e| {
         eprintln!("{model}: {e}");

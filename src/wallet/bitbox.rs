@@ -382,6 +382,7 @@ pub(crate) fn open(
     model: &'static Model,
     image: &[u8],
     bootloader: Option<&[u8]>,
+    engine: crate::wallet::Engine,
 ) -> Result<Box<dyn Wallet>> {
     let nova = model.id == "bitbox02-nova";
     let optiga = nova || model.id == "bitbox02-optiga";
@@ -417,6 +418,7 @@ pub(crate) fn open(
         sd_slot: Some(SD_SLOT),
         install: nova.then_some(da14531::install as super::specter_board::Install),
         panel: true,
+        engine,
     })?;
     Ok(Box::new(BitBox02 { model, board, how }))
 }

@@ -157,6 +157,8 @@ pub(crate) struct Spec<'a> {
     /// The machine has a panel to capture (a board still being brought up
     /// may not know its display yet).
     pub panel: bool,
+    /// Which engine the board's Cortex-M cores run on ([`crate::wallet::Engine`]).
+    pub engine: crate::wallet::Engine,
 }
 
 /// Adds device classes to a build.
@@ -208,6 +210,7 @@ impl Board {
         let source =
             crate::board::compose_with(entry.source, spec.edits, spec.name, spec.fragment)?;
 
+        let engine = spec.engine;
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
         let kept = Arc::clone(&cores);
         let mut registry = catalog::registry().map_err(rs)?;
@@ -217,7 +220,7 @@ impl Board {
             install(&mut registry, &mut classes, &mut bindings).map_err(rs)?;
         }
         bindings.replace("cpu.arm.v7m", move |props| {
-            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            let cpu = Arc::new(crate::board::cortex_m(props, engine)?);
             kept.push(&cpu);
             Ok(cpu)
         });
@@ -591,6 +594,7 @@ impl Board {
                 _ => "",
             };
         }
+        s += &crate::board::jit_diag(&self.cpu);
         s
     }
 }

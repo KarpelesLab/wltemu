@@ -320,6 +320,7 @@ fn prepare(
         boot.as_deref(),
         resources.as_deref(),
         font,
+        crate::wallet::Engine::Interp,
         &mut host,
     )?;
     Ok(Prepared {

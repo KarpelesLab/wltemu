@@ -335,6 +335,7 @@ pub(crate) fn open(
     model: &'static Model,
     image: Image,
     boot: Option<&[u8]>,
+    engine: super::Engine,
 ) -> Result<Box<dyn Wallet>> {
     let dfu = expect_dfuse(image)?;
     if !dfu.elements().any(|e| e.address == app_base(model)) {
@@ -363,7 +364,8 @@ pub(crate) fn open(
                 params: &[],
                 entropy: MK3_ENTROPY,
             };
-            let mut cc = Coldcard::build_with(model, board, flash, Some(vec![0xFFu8; MK3_NOR]))?;
+            let mut cc =
+                Coldcard::build_with(model, board, flash, Some(vec![0xFFu8; MK3_NOR]), engine)?;
             cc.auto_replug = true;
             Ok(Box::new(cc))
         }
@@ -392,6 +394,7 @@ pub(crate) fn open(
                 },
                 flash,
                 None,
+                engine,
             )?;
             cc.auto_replug = true;
             Ok(Box::new(cc))
@@ -414,6 +417,7 @@ pub(crate) fn open(
                 },
                 flash,
                 None,
+                engine,
             )?;
             cc.auto_replug = true;
             Ok(Box::new(cc))
@@ -572,6 +576,7 @@ impl Coldcard {
         board: Board<'_>,
         flash: Vec<u8>,
         nor: Option<Vec<u8>>,
+        engine: super::Engine,
     ) -> Result<Coldcard> {
         let Board {
             mcu,
@@ -622,7 +627,7 @@ impl Coldcard {
         )
         .map_err(rs)?;
         bindings.replace("cpu.arm.v7m", move |props| {
-            let cpu = Arc::new(ArmV7m::from_props(props)?);
+            let cpu = Arc::new(crate::board::cortex_m(props, engine)?);
             // The main MCU's core, not the Q's GPU (a Cortex-M0+).
             let part = props.get("part").and_then(|v| v.as_str());
             if part == Some("cortex-m0plus") {
@@ -1132,6 +1137,7 @@ impl Wallet for Coldcard {
         if let Some(camera) = &self.camera {
             s += &camera.describe();
         }
+        s += &crate::board::jit_diag(&self.cpu);
         s
     }
 
