@@ -7,6 +7,7 @@ import FirmwarePanel from "./components/FirmwarePanel.vue";
 import HardwareSheet from "./components/HardwareSheet.vue";
 import EntropyLeds from "./components/EntropyLeds.vue";
 import ScenarioPanel from "./components/ScenarioPanel.vue";
+import { ENGINE_NAMES } from "./scenarios.js";
 import TrezorPanel from "./components/TrezorPanel.vue";
 import StatePanel from "./components/StatePanel.vue";
 import CameraPanel from "./components/CameraPanel.vue";
@@ -43,7 +44,6 @@ const engines = ref(null);
 const engine = ref("interp");
 const engineNow = ref(null);
 const engineNote = ref("");
-const ENGINE_NAMES = { interp: "interpreter", jit: "JIT" };
 const IN_TAB_ENGINE = "the in-browser build runs rsemu's interpreter: its JIT generates host code, which needs `wltemu serve` built with --features jit";
 
 // One animation frame's worth of emulation: run in 1 ms slices of virtual
@@ -262,7 +262,7 @@ function onInput(ev) {
       <p class="dim">Building locally? <code>wltemu.wasm</code> goes in <code>web/public/</code> — see web/README.md.</p>
     </div>
 
-    <ScenarioPanel v-else-if="view === 'scenarios' && backend" :backend="backend" :models="models" @log="say" />
+    <ScenarioPanel v-else-if="view === 'scenarios' && backend" v-model:engine="engine" :backend="backend" :models="models" :engines="engines" @log="say" />
 
     <main v-else class="grid">
       <ModelList class="rail" :models="models" v-model="selectedId" />

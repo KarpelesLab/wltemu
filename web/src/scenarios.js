@@ -13,7 +13,9 @@
 //                                  state, steps, hostSteps, error}]
 //   source(path)              -> the scenario's text
 //   start(path, opts, sink)   -> the run id; opts {image, bytes, seed, speed,
-//                                state}; `state` {name, bytes}: the file a
+//                                engine, state}; `engine` ("interp"|"jit"):
+//                                server runs only (in-tab runs interpret);
+//                                `state` {name, bytes}: the file a
 //                                `state` header names (in-tab runs only);
 //                                then sink.event(msg) for each run message
 //                                and sink.frame(f) for each screen
@@ -47,6 +49,9 @@ import bundle from "virtual:wltemu-scenarios";
 import { bootCode, download, listVersions, pickVersion } from "./firmware/index.js";
 import { getFont } from "./fonts.js";
 import { allFiles, getFile, getPrefixes, putFile, putImage, putPrefix, putState } from "./states.js";
+
+/** The engines' names, as the page shows them (docs/automation.md, "Engines"). */
+export const ENGINE_NAMES = { interp: "interpreter", jit: "JIT" };
 
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 
@@ -490,6 +495,7 @@ export function newRun(path) {
     model: null,
     image: null,
     seed: null,
+    engine: null, // {running, asked, note}: the engine the run's cores ran on
     steps: [], // {index, line, source, state, atMs, error, passes}
     current: -1,
     log: [], // {kind: log|output|proc|error, text, proc?, atMs?}
@@ -505,6 +511,11 @@ export function newRun(path) {
   };
 }
 
+/** A `started` or `done` message's engine, `{running, asked, note}`, if it says. */
+function engineOf(m) {
+  return m.engine ? { running: m.engine, asked: m.engineAsked ?? m.engine, note: m.engineNote ?? "" } : null;
+}
+
 /** Fold one run message into `run` (mutates it; returns it). */
 export function applyEvent(run, m) {
   run.id ??= m.run;
@@ -517,6 +528,7 @@ export function applyEvent(run, m) {
       run.model = m.model;
       run.image = m.image;
       run.seed = m.seed;
+      run.engine = engineOf(m);
       run.steps = m.steps.map((s) => ({ ...s, state: "pending", atMs: null, error: null, passes: 0 }));
       break;
     case "step": {
@@ -577,6 +589,7 @@ export function applyEvent(run, m) {
     case "done":
       run.phase = "done";
       run.done = m;
+      run.engine = engineOf(m) ?? run.engine;
       if (m.virtualMs !== undefined) run.virtualMs = m.virtualMs;
       if (m.error) run.log.push({ kind: "error", text: m.error, atMs: run.virtualMs });
       // A step that was under way when the run was stopped.

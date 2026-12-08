@@ -596,6 +596,52 @@ const TESTS = [
     },
   ],
   [
+    "scenarios tab: a run goes on the engine chosen, and says which ran",
+    async (t) => {
+      const img = file("synthetic-t1b1.bin", fx.trzf());
+      await t.open("?view=scenarios&scenario=e2e/synthetic-checkpoint.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-checkpoint.wlt"`, "it selected");
+      await t.p.setFiles(".opts input[type=file]", [img]);
+      await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
+      const go = async () => {
+        await t.click(".stage-head .go");
+        await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", 60_000);
+        return t.eval(`({
+          hash: document.querySelector(".verdict-line .dim.mono")?.textContent ?? "",
+          resumed: document.querySelector(".progress .resumed")?.textContent ?? null,
+          engine: document.querySelector(".progress .engine-ran")?.dataset.engine ?? null,
+          fallback: document.querySelector(".progress .engine-ran")?.classList.contains("fallback") ?? null,
+        })`);
+      };
+      if (t.mode === "wasm") {
+        // No choice in the tab: the run interprets, and says so.
+        assert(!(await t.eval(`!!document.querySelector(".opts .engine-pick")`)), "no engine choice in the tab");
+        const r = await go();
+        assert(r.engine === "interp" && !r.fallback, `the run interpreted: ${JSON.stringify(r)}`);
+        return;
+      }
+      await t.until(`!!document.querySelector(".opts .engine-pick")`, "the engine choice");
+      const jit = await t.eval(`!document.querySelector(".opts .engine-pick option[value=jit]").disabled`);
+      if (!jit) skip("this wltemu serve was built without the `jit` feature (cargo build --release --features jit)");
+      // On the JIT (a prefix state the earlier run kept on the interpreter
+      // resumes here, if this server kept one) ...
+      await t.fill(".opts .engine-pick", "jit");
+      const onJit = await go();
+      assert(onJit.engine === "jit" && !onJit.fallback, `the run went on the JIT: ${JSON.stringify(onJit)}`);
+      // ... then on the interpreter: it resumes from the prefix state a run
+      // kept (on either engine) and ends on the same screen.
+      await t.fill(".opts .engine-pick", "interp");
+      const onInterp = await go();
+      assert(onInterp.engine === "interp" && !onInterp.fallback, `the run interpreted: ${JSON.stringify(onInterp)}`);
+      assert(onInterp.resumed?.includes("resumed from checkpoint booted"), `it resumed: ${JSON.stringify(onInterp)}`);
+      assert(onInterp.hash === onJit.hash, `the same final screen: ${onInterp.hash} vs ${onJit.hash}`);
+      // The choice is the device view's too.
+      await t.click(".views button", "device");
+      await t.until(`document.querySelector(".stage-head .engine-pick")?.value === "interp"`, "the device view's engine follows");
+      await t.noErrors();
+    },
+  ],
+  [
     "scenarios tab: a `state` header from a state saved in the browser",
     async (t) => {
       if (t.mode !== "wasm") skip("the server reads a `state` header's file from its disk");

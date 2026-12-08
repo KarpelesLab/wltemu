@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import DeviceFace from "./DeviceFace.vue";
 import EntropyLeds from "./EntropyLeds.vue";
 import WireLog from "./WireLog.vue";
-import { applyEvent, newRun, scenarioTransport } from "../scenarios.js";
+import { ENGINE_NAMES, applyEvent, newRun, scenarioTransport } from "../scenarios.js";
 import { getFont, putFont, removeFont } from "../fonts.js";
 import { deleteFile, getState, listStates } from "../states.js";
 
@@ -11,8 +11,14 @@ import { deleteFile, getState, listStates } from "../states.js";
 // one, start it, and watch the screen, each step, the log and what it
 // collects. Where it runs is the transport's business (src/scenarios.js).
 
-const props = defineProps({ backend: Object, models: Array });
-const emit = defineEmits(["log"]);
+// `engine`: the device view's engine choice, shared (v-model:engine); a
+// server run goes on it. `engines`: `{default, available, native}`.
+const props = defineProps({ backend: Object, models: Array, engine: String, engines: Object });
+const emit = defineEmits(["log", "update:engine"]);
+const enginePick = computed({
+  get: () => props.engine ?? "interp",
+  set: (v) => emit("update:engine", v),
+});
 
 const t = scenarioTransport(props.backend, () => props.models);
 const list = ref([]);
@@ -122,6 +128,7 @@ async function start() {
   run.value = r;
   frame.value = null;
   const opts = { speed: Number(pace.value), seed: seed.value.trim() };
+  if (t.kind === "server" && props.engines) opts.engine = enginePick.value;
   if (upload.value) opts.bytes = new Uint8Array(await upload.value.arrayBuffer());
   else if (image.value.trim()) opts.image = image.value.trim();
   if (stateFile.value) opts.state = { bytes: stateFile.value.bytes };
@@ -327,6 +334,18 @@ onBeforeUnmount(() => {
           </label>
           <button v-if="upload" class="mini" title="use the scenario's image" @click="clearUpload">✕</button>
           <label>seed <input v-model="seed" class="mono seed" placeholder="scenario's" :disabled="active" spellcheck="false" /></label>
+          <label v-if="t.kind === 'server' && engines">engine
+            <select
+              v-model="enginePick"
+              class="engine-pick"
+              :disabled="active"
+              title="the engine the run's Cortex-M cores run on (the run is the same on both; the JIT is faster). The device view's choice too"
+            >
+              <option v-for="(label, id) in ENGINE_NAMES" :key="id" :value="id" :disabled="!engines.available.includes(id)">
+                {{ label }}{{ engines.available.includes(id) ? "" : " (not in this build)" }}
+              </option>
+            </select>
+          </label>
           <label>pace
             <select v-model="pace" :disabled="active">
               <option value="0">flat out</option>
@@ -401,6 +420,13 @@ onBeforeUnmount(() => {
           <span v-if="run.resumed" class="resumed" :title="`the steps up to line ${run.resumed.line} were not run: their results are the ones the run that kept the prefix state had`">resumed from checkpoint {{ run.resumed.checkpoint }} at {{ (run.resumed.atMs / 1000).toFixed(2) }} s</span>
           <span v-if="run.image">image {{ run.image }}</span>
           <span v-if="run.seed">seed {{ run.seed }}</span>
+          <span
+            v-if="run.engine"
+            class="engine-ran"
+            :class="{ fallback: run.engine.note }"
+            :data-engine="run.engine.running"
+            :title="run.engine.note ? `the ${ENGINE_NAMES[run.engine.asked]} was asked for; not available: ${run.engine.note}` : 'the engine the run\'s cores ran on'"
+          >on {{ ENGINE_NAMES[run.engine.running] }}</span>
           <span v-if="run.done?.wallMs !== undefined">{{ (run.done.wallMs / 1000).toFixed(1) }} s wall</span>
         </div>
 
@@ -524,6 +550,8 @@ onBeforeUnmount(() => {
 
 .watch :deep(.keypad), .watch :deep(.buttons), .watch :deep(.keyboard) { pointer-events: none; opacity: .55; }
 .progress .resumed { color: var(--accent); }
+.progress .engine-ran[data-engine="jit"] { color: var(--accent); }
+.progress .engine-ran.fallback { color: var(--warn); }
 .steps li.kept .src { opacity: .7; }
 .steps li.kept .mark { opacity: .55; }
 .statebox select { background: var(--raise); border: 1px solid var(--line); border-radius: 4px; color: var(--fg); padding: 3px 6px; font-size: 12px; }

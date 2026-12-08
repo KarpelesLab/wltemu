@@ -70,6 +70,14 @@ log and the tooltip. *JIT* is disabled when the server was built without
 the `jit` feature (`cargo build --release --features jit`). The tab has no
 choice: the browser build runs the interpreter, and its header says so.
 
+The scenarios tab has the same choice among a run's options (one choice:
+changing it there changes the device view's too), and a server run goes on
+it (`runScenario`'s `engine`, which wins over a scenario's `engine` header).
+Beside the run's progress, *on JIT* / *on interpreter* is the engine its
+cores actually ran on, amber with the reason in the tooltip when the JIT was
+asked for and could not run; the run's log opens with the same. In-tab runs
+show *on interpreter*.
+
 The **scenarios** tab (`?view=scenarios`) runs the end-to-end scenarios
 under `--scenarios DIR` (default `scenarios/`) on the server and shows them
 live: the screen, the steps, host output, captured variables, screenshots and
@@ -167,6 +175,7 @@ screenshot.
 | camera | on a Passport: a QR code of text, a PNG, nothing |
 | scenarios tab | a scenario on an uploaded image runs to *passed* |
 | scenarios tab: resumed | a scenario with a `checkpoint` run twice: the second resumes there (*resumed from checkpoint*, the kept steps marked) and ends on the same screen; in the tab, the storage view lists the prefix state and *clear* makes the next run start over (`wltemu serve` keeps its states in the test's work directory) |
+| scenarios tab: engine | over the server: a scenario with a `checkpoint` run on the JIT shows *on JIT*, then on the interpreter *on interpreter*, resumes from the prefix state and ends on the same screen; the device view's choice follows (skipped when the server lacks the `jit` feature). In the tab: no choice, *on interpreter* |
 | scenarios tab: `state` header | (tab only) a scenario's `state save` file, kept in the browser, chosen for another scenario's `state` header, which runs from it |
 | scenarios tab: `trezor upload fw:VERSION` | in the tab: the file box lists the image; with none kept and no such version published the step fails saying why; a file chosen is kept (still there on a fresh page, forgotten with its ✕) and the step reads it. Over the server: the step fails saying the cache has no such version |
 | scenarios tab: `resources` | a OneKey Touch stand-in with a tiny synthetic ZIP as its package: in the tab the run first fails asking for it, then runs with the file chosen; the server reads it beside the scenario |

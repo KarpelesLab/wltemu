@@ -338,11 +338,14 @@ export class WsBackend {
   /**
    * Start a run: `{run: id}`. Options: `image` ("fw:<version>"), `bytes`
    * (an image to upload instead), `seed` (a decimal string), `speed`
-   * (0 = flat out, 1 = the device's own pace). Progress arrives as `run`
-   * pushes, the screen as `frame` pushes.
+   * (0 = flat out, 1 = the device's own pace), `engine` ("interp" | "jit";
+   * absent: the server's `--engine`, else the scenario's `engine` header).
+   * Progress arrives as `run` pushes (`started` and `done` say which engine
+   * ran: `engine`, `engineAsked`, `engineNote`), the screen as `frame`
+   * pushes.
    */
-  runScenario(path, { image, bytes, seed, speed } = {}) {
-    const args = { path, speed: speed ?? 0 };
+  runScenario(path, { image, bytes, seed, speed, engine } = {}) {
+    const args = { path, speed: speed ?? 0, ...(engine && { engine }) };
     if (bytes) args.upload = true;
     else if (image) args.image = image;
     if (seed !== undefined && seed !== "") args.seed = String(seed);
