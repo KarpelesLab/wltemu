@@ -55,7 +55,7 @@
   # Not fitted yet: the co-processor on UART4 (docs/wallets/onekey.md,
   # *Touch*).
 
-  # -- STOP-GAP: MDMA and the JPEG codec as plain RAM ------------------------
+  # -- STOP-GAP (rsemu#216): MDMA and the JPEG codec as plain RAM -----------
   #
   # The application initialises the hardware JPEG codec (0x52003000) and
   # MDMA channels 6 and 7 for its FIFOs (requests 19 and 17) as it builds its

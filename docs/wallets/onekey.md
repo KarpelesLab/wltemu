@@ -541,7 +541,7 @@ in its HardFault handler's "System problem detected. Internal error
 RAM (`machines/onekey-touch.board`), which lets the init through and
 decodes nothing. The JPEG wallpapers (`res/wallpaper-*.jpg`) go through
 the codec, so a screen that shows one needs both parts modelled: an
-rsemu gap, drafted as an issue (*rsemu issues*).
+rsemu gap, [rsemu#216](https://github.com/rsemu/rsemu/issues/216).
 
 ### Touch: onboarding
 
@@ -778,7 +778,7 @@ ignores the Summary CRC: the Touch bootloader provisions its ATECC),
 Mode on USB) and **#201** (GPIO edges reach a lazy ATECC where the core
 wrote them: the Touch application talks to its ATECC).
 
-Open, to file (2026-12-08): **MDMA and the JPEG codec** on
+Open, [rsemu#216](https://github.com/rsemu/rsemu/issues/216): **MDMA and the JPEG codec** on
 `stm32h747`/`stm32h743` (no class: a BusFault). The Touch application
 initialises both before its first screen and decodes its JPEG wallpapers
 with them; `machines/onekey-touch.board` maps the two register blocks as

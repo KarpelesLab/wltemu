@@ -765,7 +765,7 @@ pub static MODELS: &[Model] = &[
             },
             Chip {
                 part: "MDMA and JPEG codec (in the MCU)",
-                role: "the application's JPEG decoding; a stop-gap: plain RAM until rsemu models them",
+                role: "the application's JPEG decoding; a stop-gap: plain RAM until rsemu models them (rsemu#216)",
                 trng: false,
             },
         ],
