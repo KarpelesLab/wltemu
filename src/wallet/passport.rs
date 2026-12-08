@@ -13,10 +13,13 @@
 //! programmed where it is linked — its 2 KiB header at `0x08020000`, the
 //! vector table at `0x08020800` — and the core comes out of reset with VTOR
 //! there, as if a bootloader had checked the image and jumped to it. The
-//! bootloader's 128 KiB at `0x08000000` stay erased. What a real boot does
+//! bootloader's 128 KiB at `0x08000000` stay erased but for the secrets page
+//! a bootloader leaves at their end, and the secure element comes up
+//! configured and locked, as a bootloader leaves it on first boot: both
+//! minted here ([`provision`], a declared stand-in). What a real boot does
 //! and this does not: verify the signatures, show the bootloader's screens,
-//! provision the secure element, and anything else the bootloader leaves for
-//! the firmware (open question: docs/wallets/passport.md).
+//! and anything else the bootloader leaves for the firmware (open question:
+//! docs/wallets/passport.md).
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -41,6 +44,9 @@ use crate::catalog::{Input, Model};
 use crate::firmware::Image;
 use crate::firmware::passport::{self as fw, PassportImage};
 use crate::{Error, Result};
+
+pub mod provision;
+use provision::Provision;
 
 /// rsemu's MCU.
 const MCU: &str = "stm32h753";
@@ -96,6 +102,25 @@ const EDITS: &[Edit] = &[
         replace: "object spi4 \"stm32.spi-h7\" { clock = pclk2, link = \"wired\", fifo = 8 }",
         why: "the SPI NOR on SPI4 with a GPIO chip select",
     },
+    // The analog side (schematic SCH_FD-JL-PCB-MB_E1, and the ODB++ data
+    // for which resistor is where): VREF+ is the MCP1501-25's 2.5 V (U20,
+    // "2.5V VREF+"); PWRMON_V on PC4 (ADC12_INP4) is the supply through
+    // R6 22k over R34 47.5k, so 2 x AAA at 3.0 V reads 2050 mV; PWRMON_I on
+    // PC5 (ADC12_INP8) is 5 ohm x the load current (R28 50 mohm, U14 at
+    // R39/R36 = 100), here 50 mA [?]; BDREV_ADC on PC3_C (ADC3_INP1) is the
+    // revision ladder's 1.4 V for D1/E1. The rest read mid-scale. With the
+    // supply at mid-scale the firmware takes the battery for flat and
+    // powers itself off (PWR_SHDN) a couple of seconds in.
+    Edit {
+        find: "object adc12 \"st.adc\" { variant = \"h7\", adcs = 2 }",
+        replace: "object adc12 \"st.adc\" { variant = \"h7\", adcs = 2, vdda-mv = 2500, adc1-mv = [0, 0, 0, 0, 2050, 0, 0, 0, 250], adc2-mv = [0, 0, 0, 0, 2050, 0, 0, 0, 250] }",
+        why: "the supply monitor on PC4/PC5 against the 2.5 V reference",
+    },
+    Edit {
+        find: "object adc3  \"st.adc\" { variant = \"h7\", first = 3 }",
+        replace: "object adc3  \"st.adc\" { variant = \"h7\", first = 3, vdda-mv = 2500, adc3-mv = [1250, 1400] }",
+        why: "the board revision ladder on PC3_C against the 2.5 V reference",
+    },
 ];
 
 pub(crate) fn open(model: &'static Model, image: Image, bytes: &[u8]) -> Result<Box<dyn Wallet>> {
@@ -123,16 +148,41 @@ fn rs(e: rsemu::Error) -> Error {
 }
 
 /// The flash a Founder's Edition starts from with `bytes` installed and
-/// direct boot: the image at [`fw::BASE`], the rest erased.
-pub fn flash_image(bytes: &[u8]) -> Result<Vec<u8>> {
+/// direct boot: the image at [`fw::BASE`], the secrets page of `unit` at
+/// [`provision::PAGE`], the rest erased.
+pub fn flash_image(bytes: &[u8], unit: &Provision) -> Result<Vec<u8>> {
     let mut flash = vec![0xFFu8; FLASH_SIZE];
     let at = (fw::BASE - FLASH_BASE) as usize;
     flash
         .get_mut(at..at + bytes.len())
         .ok_or(Error::BadImage("Passport image does not fit the flash"))?
         .copy_from_slice(bytes);
+    unit.write_page(&mut flash, FLASH_BASE);
     Ok(flash)
 }
+
+/// What the bootloader leaves set up that the firmware does not set itself,
+/// as `(address, clear, set)` read-modify-writes by bus before the first
+/// instruction (a declared stand-in, like the secrets page):
+///
+/// The LCD's `DISP` on PE15. The firmware never configures that pin (from
+/// a run: `GPIOE_MODER` still has PE15 at its reset mode, analog, once the
+/// UI is up), and the net has nothing else on it but a 560 pF capacitor to
+/// ground (schematic and ODB++ data: C21, the LCD connector J2), so with
+/// the bootloader's output high gone the panel shows white whatever the
+/// firmware writes into it (LS018B7DH02 spec: `DISP` low shows white and
+/// keeps the memory). RM0433 for the registers: `RCC_AHB4ENR.GPIOEEN`,
+/// `GPIOE_BSRR`, `GPIOE_MODER`.
+const BOOT_LEFTOVERS: &[(u32, u32, u32)] = &[
+    (0x5802_44E0, 0, 1 << 4),        // RCC_AHB4ENR: GPIOE's clock
+    (0x5802_1018, 0, 1 << 15),       // GPIOE_BSRR: PE15 high
+    (0x5802_1000, 3 << 30, 1 << 30), // GPIOE_MODER: PE15 an output
+];
+
+/// The board's seed for the minted unit (one emulated unit).
+const UNIT_SEED: u64 = 0;
+/// Where the fragment takes the SE's minted serial number.
+const SERIAL_SLOT: &str = "@SE_SERIAL@";
 
 /// A running Passport.
 pub struct Passport {
@@ -163,11 +213,13 @@ impl core::fmt::Debug for Passport {
 
 impl Passport {
     fn build(model: &'static Model, img: &PassportImage, bytes: &[u8]) -> Result<Passport> {
-        let flash = flash_image(bytes)?;
+        let unit = Provision::mint(UNIT_SEED);
+        let flash = flash_image(bytes, &unit)?;
         let entry = catalog::machine(MCU).ok_or(Error::Unimplemented(
             "rsemu was built without the STM32H753",
         ))?;
-        let source = crate::board::compose_with(entry.source, EDITS, model.id, FRAGMENT)?;
+        let fragment = FRAGMENT.replace(SERIAL_SLOT, &unit.serial_hex());
+        let source = crate::board::compose_with(entry.source, EDITS, model.id, &fragment)?;
 
         let cores: Arc<Captured<ArmV7m>> = Arc::new(Captured::new());
         let kept = Arc::clone(&cores);
@@ -182,6 +234,8 @@ impl Passport {
             .with_classes(catalog::classes())
             .with_bindings(bindings);
         options.realize.media.insert("firmware", flash);
+        options.realize.media.insert("se-config", unit.config());
+        options.realize.media.insert("se-data", unit.data());
         capture::install(&mut options).map_err(rs)?;
         let keys = [
             keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?,
@@ -197,6 +251,17 @@ impl Passport {
         }
 
         let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
+        if let Some(mem) = machine.space("mem") {
+            use rsemu::core::space::MemAttrs;
+            use rsemu::core::value::Width;
+            for &(addr, clear, set) in BOOT_LEFTOVERS {
+                let a = u64::from(addr);
+                let v = mem.read(a, Width::U32, MemAttrs::DEBUG).unwrap_or(0);
+                let v = (v & !u64::from(clear)) | u64::from(set);
+                mem.write(a, Width::U32, v, MemAttrs::DEFAULT)
+                    .map_err(|_| Error::Emulator(alloc::format!("stand-in write at {addr:#x}")))?;
+            }
+        }
         let cpu = cores
             .last()
             .ok_or(Error::Unimplemented("the board has no Cortex-M core"))?;
@@ -253,6 +318,13 @@ impl Passport {
     /// this is the debug pads' view.
     pub fn uart_log(&self) -> &[u8] {
         &self.log
+    }
+
+    /// The core's interrupt state, a debugger's look: per exception number
+    /// (16 + IRQ), enabled and pending, as words of 32; and SysTick's CSR.
+    pub fn interrupts(&self) -> (Vec<u32>, Vec<u32>, u32) {
+        self.cpu
+            .with_sys(|sys| (sys.enable.to_vec(), sys.pending.to_vec(), sys.syst_csr))
     }
 
     /// A debugger's read of a word of the MCU's address space.

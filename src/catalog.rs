@@ -886,8 +886,8 @@ pub static MODELS: &[Model] = &[
             repo: "Foundation-Devices/passport2",
             prefix: "v*-founders-passport.bin",
         }],
-        // The firmware runs (direct boot) and stops on its first SPI NOR read
-        // (rsemu#169); docs/wallets/passport.md.
+        // The firmware runs (direct boot, a bootloader stand-in) to its UI,
+        // which does not reach the panel model yet; docs/wallets/passport.md.
         status: Status::Boots,
     },
     // ---- Krux (selfcustody) ------------------------------------------------

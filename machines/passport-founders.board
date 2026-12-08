@@ -43,15 +43,38 @@
   # SE_SWD to U10 pin 5, 4.7 k pull-up to +2V8. Its GPIO drives the red and
   # blue LEDs, not the MCU. PA0 is UART4_TX (AF8): the MCU file's UART4 is
   # made the host end of the `se` single-wire link (src/wallet/passport.rs),
-  # which is how the line is driven [?] (the schematic groups PA0 under
-  # "USART"; whether the firmware bit-bangs it instead is not known). The
-  # part starts blank and unlocked.
+  # which is how the line is driven (from the image's code: UART4 at 230.4k,
+  # 7 data bits, half-duplex, a receiver timeout of 24 bits; the wake is a
+  # 0x00 at 115.2k). The part comes up configured and locked with the data a
+  # bootloader leaves on first boot, all minted by
+  # src/wallet/passport/provision.rs (a declared stand-in: no bootloader is
+  # published): the configuration and data zones are its media, the serial
+  # number its own and also in the secrets page.
+  #
+  # STOP-GAP (see the draft rsemu issue in docs/wallets/passport.md): the
+  # part's clock is its own oscillator at 1 GHz where the model assumes a
+  # 1 MHz domain, so every command finishes in a thousandth of the data
+  # sheet's maximum, under one token frame (39 us). The firmware polls for
+  # an answer with the transmit flag right after a command, up to 101 times
+  # without a wake in between; with the maximum times the command ends in
+  # the middle of a flag, the part (which ignores the wire while busy)
+  # takes the flag's tail for the start of a byte and never realigns, and
+  # the firmware gives up (`pin_setup_attempt() ERROR: 1`). The watchdog and
+  # the I/O timeout are given in this clock's ticks, so they keep the data
+  # sheet's 1.3 s and 65 ms.
+  osc se-osc = 1000000000 Hz
   object se "atmel.atecc" {
-    clock     = hse / 8
+    clock     = se-osc
+    watchdog-ticks    = 1300000000
+    swi-timeout-ticks = 65000000
     part      = "atecc608a"
     interface = "swi"
     swi       = "se"
     seed      = seed
+    serial    = "@SE_SERIAL@"
+    config    = "se-config"
+    data      = "se-data"
+    lock      = "data"
   }
 
   # -- keypad: ADP5587 on I2C2 (SCL PB10, SDA PB11), INT PB12, at 0x34 [?] ----

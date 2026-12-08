@@ -8,6 +8,10 @@
 //! `WLTEMU_PASSPORT_BIN`; `WLTEMU_PASSPORT_MS` sets how long it runs
 //! (default 2 s of virtual time), `WLTEMU_PASSPORT_PNG` where its last
 //! screen goes, and `WLTEMU_PASSPORT_PEEK=0xADDR+0xLEN,...` words to dump.
+//! Bring-up aids: `WLTEMU_PASSPORT_STATE` continues from a save state of the
+//! release, `WLTEMU_PASSPORT_SAVE` writes one at the end,
+//! `WLTEMU_PASSPORT_KEYS=<ms>:<label>,...` presses keys (150 ms) that many ms
+//! into the run, and `WLTEMU_PASSPORT_FRAMES=<dir>` saves every new screen.
 
 #![cfg(feature = "passport")]
 
@@ -72,13 +76,57 @@ fn a_release_runs() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(2_000);
     let mut w = open_board(&bytes).expect("board builds");
+    if let Some(state) = std::env::var_os("WLTEMU_PASSPORT_STATE") {
+        let file = std::fs::read(state).expect("WLTEMU_PASSPORT_STATE");
+        wltemu::wallet::state::load(&mut w, &file).expect("loads");
+    }
+    let labels = [
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "up", "down", "left", "right", "back",
+        "select", "fn", "power",
+    ];
+    let keys: Vec<(u64, u8)> = std::env::var("WLTEMU_PASSPORT_KEYS")
+        .ok()
+        .map(|v| {
+            v.split(',')
+                .map(|k| {
+                    let (at, key) = k.split_once(':').expect("<ms>:<label>");
+                    let index = labels.iter().position(|l| *l == key).expect("a key label");
+                    (at.parse().expect("ms"), index as u8)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let mut done = 0;
+    let mut shown = u64::MAX;
     while done < ms {
+        for &(at, index) in &keys {
+            if at == done {
+                w.input(InputEvent::Button { index, down: true });
+                w.run_for(150_000_000).expect("runs");
+                w.input(InputEvent::Button { index, down: false });
+            }
+        }
         w.run_for(50_000_000).expect("runs");
         done += 50;
         if std::env::var_os("WLTEMU_PASSPORT_TRACE").is_some() {
-            eprintln!("{done:>6} ms {}", w.diag());
+            eprintln!("{done:>6} ms gen={} {}", w.frame().generation, w.diag());
         }
+        if let Some(dir) = std::env::var_os("WLTEMU_PASSPORT_FRAMES") {
+            let f = w.frame();
+            if f.generation != shown {
+                shown = f.generation;
+                let png = wltemu::drive::png::encode(f.width.into(), f.height.into(), f.rgba);
+                std::fs::write(
+                    std::path::Path::new(&dir).join(format!("{done:06}.png")),
+                    png,
+                )
+                .expect("write PNG");
+            }
+        }
+    }
+    if let Some(out) = std::env::var_os("WLTEMU_PASSPORT_SAVE") {
+        let state = wltemu::wallet::state::save(&w, &[]).expect("a save state");
+        std::fs::write(out, state).expect("write the save state");
     }
     if let Ok(list) = std::env::var("WLTEMU_PASSPORT_PEEK") {
         for item in list.split(',') {
@@ -90,8 +138,13 @@ fn a_release_runs() {
             }
         }
     }
+    let (enabled, pending, systick) = w.interrupts();
+    eprintln!("exceptions enabled {enabled:08x?} pending {pending:08x?} SysTick CSR {systick:#x}");
     eprintln!("{}", String::from_utf8_lossy(w.uart_log()));
     eprintln!("{}", w.diag());
+    // The MCU's RNG, then the SE: a random `Nonce` counts a draw, so the
+    // SE's count says whether the firmware's commands reach the part.
+    eprintln!("entropy (rng, se): {:?}", w.entropy());
     if let Some(out) = std::env::var_os("WLTEMU_PASSPORT_PNG") {
         let f = w.frame();
         let png = wltemu::drive::png::encode(f.width.into(), f.height.into(), f.rgba);
