@@ -147,6 +147,17 @@ too, for the `bootloader_version` values their manifests name:
 | `t3t1` | 2.1.16 | 2.1.6, 2.1.8, 2.1.9, 2.1.10 |
 | `t3b1` | 2.1.10, 2.1.16, 2.1.18 | 2.1.8 |
 
+A release whose bootloader is in the 404 column still runs: every firmware
+from 2.6 carries its bootloader and installs it at its first start over the
+one it finds (docs/wallets/trezor.md, *Firmware that installs its own
+bootloader*). So for the Safe 3's 2.1.8 (`TREZOR_UNPUBLISHED_BOOTLOADERS` in
+`src/firmware/sources.rs`, and the page's copy) `bootloader auto` takes the
+bootloader the nearest earlier release names (`t2b1` 2.8.7–2.10.0: 2.8.0's
+2.1.4, as on a device updated from 2.8.0), or with none the nearest later
+one's (`t3b1` 2.8.3–2.8.9: 2.8.10's 2.1.10); the listing's note says so
+(`bootloader 2.1.4 (as 2.8.0 names; 2.1.8 is not published)`). The Model
+T's and the Safe 5's unpublished ones are not borrowed for yet.
+
 Each starts with a `TRZB` header: its length at +4 (0x400; the vector table
 follows), the version at +16 and, from 2.1.x, the model tag at +24 (`T2T1`).
 **Not verified against a manifest hash**: the `t2t1`, `t3t1` and `t3b1`

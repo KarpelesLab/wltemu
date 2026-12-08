@@ -169,17 +169,34 @@ export async function listVersions(model, src) {
     );
     // A release that names no bootloader (on the Model T, 2.1.1 to 2.5.3)
     // runs on the one the nearest later release names: the manifest is
-    // newest first. The same rule as the library's
-    // (src/firmware/sources.rs `trezor_releases`), and the same note, which
-    // `bootloader auto` reads back.
+    // newest first. One that names an unpublished bootloader runs on the
+    // one the nearest earlier release names (or, with none, the nearest
+    // later): the firmware installs its own over it. The same rule as the
+    // library's (src/firmware/sources.rs `trezor_releases`,
+    // `TREZOR_UNPUBLISHED_BOOTLOADERS`), and the same note, which `bootloader
+    // auto` reads back.
+    const unpublished = (b) => (TREZOR_UNPUBLISHED_BOOTLOADERS[src.slug] ?? []).includes(b);
+    const listed = rel.map((r) => ({
+      label: r.version.join("."),
+      named: r.bootloader_version?.join(".") ?? "",
+    }));
+    const usable = (x) => x.named && !unpublished(x.named);
     let later = null;
-    return rel.map((r) => {
-      const label = r.version.join(".");
-      const named = r.bootloader_version?.join(".") ?? "";
-      if (named) later = { boot: named, from: label };
-      const note = named
-        ? `bootloader ${named}`
-        : later ? `bootloader ${later.boot} (as ${later.from} names)` : "bootloader ?";
+    return rel.map((r, i) => {
+      const { label, named } = listed[i];
+      let note;
+      if (named && unpublished(named)) {
+        const by =
+          listed.slice(i + 1).find(usable) ?? listed.slice(0, i).reverse().find(usable);
+        note = by
+          ? `bootloader ${by.named} (as ${by.label} names; ${named} is not published)`
+          : `bootloader ${named}`;
+      } else if (named) {
+        later = { boot: named, from: label };
+        note = `bootloader ${named}`;
+      } else {
+        note = later ? `bootloader ${later.boot} (as ${later.from} names)` : "bootloader ?";
+      }
       return {
         label,
         date: "",
@@ -193,6 +210,10 @@ export async function listVersions(model, src) {
   if (src.source === "keepkey-releases") return keepkeyList(src.repo);
   return [];
 }
+
+// Bootloaders a Trezor manifest names that are not published, by model slug
+// (src/firmware/sources.rs `TREZOR_UNPUBLISHED_BOOTLOADERS`, the same list).
+const TREZOR_UNPUBLISHED_BOOTLOADERS = { t2b1: ["2.1.8"], t3b1: ["2.1.8"] };
 
 // ---- KeepKey --------------------------------------------------------------
 

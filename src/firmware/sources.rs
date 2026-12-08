@@ -128,6 +128,15 @@ pub fn trezor_bootloader_auto(internal: &str, note: &str) -> Result<String, Stri
     Ok(trezor_bootloader_path(&internal.to_ascii_lowercase(), v))
 }
 
+/// Bootloaders a Trezor manifest names that Trezor does not publish
+/// (docs/firmware.md, *Model T, Safe 5 and Safe 3 rev. B bootloaders*), by
+/// model slug, where a release naming one is known to run on another
+/// (docs/wallets/trezor.md): the firmware carries the bootloader it names and
+/// installs it at its first start over the one it finds, as a device does
+/// that was updated to it from an earlier release (or, with no earlier
+/// release, downgraded to it from a later one).
+pub const TREZOR_UNPUBLISHED_BOOTLOADERS: &[(&str, &str)] = &[("t2b1", "2.1.8"), ("t3b1", "2.1.8")];
+
 /// One release of Trezor's manifest (`releases.json`), with the bootloader
 /// it runs on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,26 +147,40 @@ pub struct TrezorRelease {
     pub url: String,
     /// The bootloader version it names, or for a release naming none (on
     /// the Model T, 2.1.1 to 2.5.3) the one the nearest later release
-    /// names; empty when there is none.
+    /// names; for one naming an unpublished bootloader
+    /// ([`TREZOR_UNPUBLISHED_BOOTLOADERS`]), the one the nearest earlier
+    /// release names, or with none the nearest later; empty when there is
+    /// none.
     pub bootloader: String,
-    /// The later release `bootloader` was borrowed from, if it was.
+    /// The release `bootloader` was borrowed from, if it was.
     pub bootloader_from: Option<String>,
+    /// The unpublished bootloader the release names, when `bootloader` is
+    /// borrowed in its place.
+    pub unpublished: Option<String>,
 }
 
 impl TrezorRelease {
     /// The listing note: `bootloader 2.1.16` or `bootloader 2.1.16 (as 2.6.0
     /// names)`, which [`note_bootloader`] reads back.
     pub fn note(&self) -> String {
-        match &self.bootloader_from {
+        match (&self.bootloader_from, &self.unpublished) {
             _ if self.bootloader.is_empty() => String::from("bootloader ?"),
-            Some(from) => format!("bootloader {} (as {from} names)", self.bootloader),
-            None => format!("bootloader {}", self.bootloader),
+            (Some(from), Some(named)) => format!(
+                "bootloader {} (as {from} names; {named} is not published)",
+                self.bootloader
+            ),
+            (Some(from), None) => format!("bootloader {} (as {from} names)", self.bootloader),
+            (None, _) => format!("bootloader {}", self.bootloader),
         }
     }
 }
 
-/// The releases of a Trezor manifest, newest first as it lists them.
-pub fn trezor_releases(manifest: &crate::json::Value) -> alloc::vec::Vec<TrezorRelease> {
+/// The releases of the Trezor manifest of the model `slug` (`t2b1`), newest
+/// first as it lists them.
+pub fn trezor_releases(
+    slug: &str,
+    manifest: &crate::json::Value,
+) -> alloc::vec::Vec<TrezorRelease> {
     let ver = |v: &crate::json::Value| {
         v.arr()
             .iter()
@@ -166,29 +189,60 @@ pub fn trezor_releases(manifest: &crate::json::Value) -> alloc::vec::Vec<TrezorR
             .collect::<alloc::vec::Vec<_>>()
             .join(".")
     };
-    let mut later: Option<(String, String)> = None;
-    manifest
+    let unpublished = |b: &str| {
+        TREZOR_UNPUBLISHED_BOOTLOADERS
+            .iter()
+            .any(|&(s, v)| s == slug && v == b)
+    };
+    // (version, url, the bootloader it names)
+    let listed: alloc::vec::Vec<(String, &str, String)> = manifest
         .arr()
         .iter()
         .filter_map(|r| {
             let url = r.get("url").str()?;
-            let version = ver(r.get("version"));
-            let named = ver(r.get("bootloader_version"));
+            Some((ver(r.get("version")), url, ver(r.get("bootloader_version"))))
+        })
+        .collect();
+    // The nearest release to the `i`th naming a published bootloader:
+    // among the earlier ones (`older`) or the later ones.
+    let usable = |i: usize, older: bool| -> Option<(String, String)> {
+        let pick = |(v, _, b): &(String, &str, String)| {
+            (!b.is_empty() && !unpublished(b)).then(|| (b.clone(), v.clone()))
+        };
+        if older {
+            listed[i + 1..].iter().find_map(pick)
+        } else {
+            listed[..i].iter().rev().find_map(pick)
+        }
+    };
+    let mut later: Option<(String, String)> = None;
+    listed
+        .iter()
+        .enumerate()
+        .map(|(i, (version, url, named))| {
+            let mut unpub = None;
             let (bootloader, bootloader_from) = if named.is_empty() {
                 match &later {
                     Some((b, from)) => (b.clone(), Some(from.clone())),
                     None => (String::new(), None),
                 }
+            } else if unpublished(named) {
+                unpub = Some(named.clone());
+                match usable(i, true).or_else(|| usable(i, false)) {
+                    Some((b, from)) => (b, Some(from)),
+                    None => (named.clone(), None),
+                }
             } else {
                 later = Some((named.clone(), version.clone()));
-                (named, None)
+                (named.clone(), None)
             };
-            Some(TrezorRelease {
-                version,
-                url: url.into(),
+            TrezorRelease {
+                version: version.clone(),
+                url: String::from(*url),
                 bootloader,
+                unpublished: unpub.filter(|_| bootloader_from.is_some()),
                 bootloader_from,
-            })
+            }
         })
         .collect()
 }
@@ -567,7 +621,7 @@ mod tests {
                  {"version":[1,0,0]}]"#,
         )
         .unwrap();
-        let r = trezor_releases(&m);
+        let r = trezor_releases("t2t1", &m);
         assert_eq!(r.len(), 3);
         assert_eq!(r[0].note(), "bootloader 2.1.0");
         assert_eq!(r[1].note(), "bootloader 2.1.0 (as 2.6.0 names)");
@@ -583,6 +637,28 @@ mod tests {
             "bootloader/t2t1/bootloader-t2t1-2.1.0.bin"
         );
         assert!(trezor_bootloader_auto("T2T1", "bootloader ?").is_err());
+        // An unpublished bootloader: the nearest earlier release's, else the
+        // nearest later one's.
+        let m = crate::json::parse(
+            br#"[{"version":[2,11,0],"bootloader_version":[2,1,16],"url":"a"},
+                 {"version":[2,8,7],"bootloader_version":[2,1,8],"url":"b"},
+                 {"version":[2,8,0],"bootloader_version":[2,1,4],"url":"c"}]"#,
+        )
+        .unwrap();
+        let r = trezor_releases("t2b1", &m);
+        assert_eq!(
+            r[1].note(),
+            "bootloader 2.1.4 (as 2.8.0 names; 2.1.8 is not published)"
+        );
+        assert_eq!(note_bootloader(&r[1].note()), Some("2.1.4"));
+        let m2 = crate::json::parse(
+            br#"[{"version":[2,11,0],"bootloader_version":[2,1,16],"url":"a"},
+                 {"version":[2,8,7],"bootloader_version":[2,1,8],"url":"b"}]"#,
+        )
+        .unwrap();
+        assert_eq!(trezor_releases("t2b1", &m2)[1].bootloader, "2.1.16");
+        // Elsewhere 2.1.8 is published, and named as it is.
+        assert_eq!(trezor_releases("t2t1", &m)[1].note(), "bootloader 2.1.8");
         assert_eq!(fw_spec("fw:1.14.3"), Some(("1.14.3", false)));
         assert_eq!(fw_spec("fw:5.4.5:factory"), Some(("5.4.5", true)));
         assert_eq!(fw_spec("x.bin"), None);

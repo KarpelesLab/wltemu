@@ -316,9 +316,11 @@ fn trezor_list(cache: &Cache, slug: &str, warn: &mut Vec<String>) -> Result<Vec<
     )?;
     let rel = jsonv::parse(&raw)?;
     // A release that names no bootloader (on the Model T, 2.1.1 to 2.5.3)
-    // gets the one the nearest later release names (the library's rule, the
-    // page's too). `bootloader auto` reads it back from the note.
-    Ok(sources::trezor_releases(&rel)
+    // gets the one the nearest later release names, one that names an
+    // unpublished one the nearest earlier (or later) release's (the
+    // library's rule, the page's too). `bootloader auto` reads it back from
+    // the note.
+    Ok(sources::trezor_releases(slug, &rel)
         .into_iter()
         .map(|r| {
             // GitHub's LFS host first, data.trezor.io as the fallback.
