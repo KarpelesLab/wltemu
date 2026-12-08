@@ -323,24 +323,32 @@ passing, some needed the scenarios or the font, not the emulation:
 - **2.9.4's sign-btc** stopped on "INTERNAL ERROR / UF @ 0x081A9C2C": a
   UsageFault (`CFSR.UNDEFINSTR`) on a `udf #254`, when the CONFIRM on the
   amount landed 300 ms after that screen settled (not 50, 150, 300, 500 or
-  700 ms later). The scenario now waits 100 ms before that tap; all 22
-  releases from 2.6.0 pass it. **An emulator fault, not the firmware's**
-  (2026-12-08, from the image's code): the `udf` is the trap of the check
-  at `0x081a9ba8` (`s0 < 0` or `s0 > 45.0`; a NaN passes it), whose only
+  700 ms later). **An emulator fault, not the firmware's** (2026-12-08,
+  from the image's code): the `udf` is the trap of the check at
+  `0x081a9ba8` (`s0 < 0` or `s0 > 45.0`; a NaN passes it), whose only
   caller is the arc rasteriser at `0x081a9910` (eight octants of 45°, the
   angles normalised by `fmodf(fmodf(x, 360) + 360, 360)`). Every value it
   checks is 0, 45, or an angle minus the octant's start that compares
-  (`vcmp`, `vmrs`, branch) have put strictly inside the octant, an exact
-  subtraction; the NaN cases all branch around the subtractions. So no
-  input reaches the `udf` on an IEEE-754 FPU with the architecture's
-  compare flags: the core must have handed that code a flag or register it
-  did not compute, at one instant, with USB interrupts arriving (the tap
-  starts "Loading transaction" while the host's `TxAck`s come in): most
-  likely `FPSCR`'s flags or `S0`-`S15` across an exception:
-  [rsemu#206](https://github.com/rsemu/rsemu/issues/206). Since the
-  stand-in leaves SysTick running, the instant has moved: a sweep of that
-  tap from 0 to 400 ms after the settle in 10 ms steps (host live, 41
-  runs) never trapped, so there is no reproducer today.
+  (`vcmp`, `vmrs`, branch) have put strictly inside the octant, so no
+  input reaches the `udf` on a real FPU: the core handed that code
+  compare flags it did not compute, with USB interrupts arriving (the tap
+  starts "Loading transaction" while the host's `TxAck`s come in).
+  [rsemu#206](https://github.com/rsemu/rsemu/issues/206), fixed in rsemu
+  0.0.29 (d1018399): on exception entry with `FPCCR.ASPEN` set the v7-M
+  core loaded `FPSCR` from `FPDSCR` at once, where the architecture loads
+  it at the handler's first FP instruction, after the lazy push (DDI 0403E
+  B1.5.7). With lazy stacking an ISR that used no FP (the USB one) returned
+  to the interrupted code with `FPDSCR`'s `FPSCR`, NZCV `0000`, between its
+  `vcmp` and its `vmrs`; `bls` taken, the trap reached. The scenario's
+  100 ms wait before that tap is gone with it. On 0.0.29, 2026-12-08:
+  `sign-btc.wlt` on 2.9.4 as it stands and with the tap moved 0 to 400 ms
+  after the settle in 10 ms steps (the original instant, 0 ms, among them),
+  **42 of 42 pass** (`wltemu matrix --versions 2.9.4`, the prefix cache
+  on). The instant had already moved with the stand-in's SysTick (a 41-run
+  sweep on 0.0.28 never trapped either), so the sweep shows nothing
+  regressed rather than reproducing the old fault; the fix itself is
+  checked by rsemu's own conformance program, which takes an interrupt
+  exactly between a `vcmp` and its `vmrs`.
 
 Earlier, on rsemu 0.0.27: re-run 2026-12-06 (later the same day) on 2.1.8, 2.3.6, 2.4.3, 2.5.3, 2.6.4,
 2.8.10 and 2.13.1: all five scenarios pass on all seven, onboarding before
@@ -481,6 +489,18 @@ dumps, the PC and fault registers, and what the firmware draws):
 
 - Direct boot of 2.4+ (above). With a bootloader these boot.
 - No backlight model; the FT6x06's reset line and PC5's function are unknown.
+- The bootloader's USB (checked 2026-12-08, rsemu 0.0.29, 2.13.1 on
+  bootloader 2.1.16): `RebootToBootloader`, confirmed on the touch screen
+  (RESTART), answers `Success "Rebooting"` and the device comes up on
+  "BOOTLOADER 2.1.16.0 / Firmware version 2.13.1.0 / INSTALL FIRMWARE";
+  but the bootloader then answers no `Initialize`, and neither does it
+  when entered by a touch held through power-on, so the failure is not the
+  reset's. Not looked into yet; no scenario needs bootloader mode. Since
+  rsemu 0.0.29 (574e0fe9, rsemu#188) the `stm32f427` file wires
+  `SYSRESETREQ` to `RCC_CSR.SFTRSTF` and the core's reset; that reset is of
+  the core alone, the peripherals keep their state, where the part resets
+  them all (RM0090 §6.1.2). Nothing the Model T scenarios do depends on it;
+  the Specter DIY's QR scanner does (docs/wallets/specter.md, *Stop-gaps*).
 
 ### Stop-gaps in wltemu
 
@@ -879,6 +899,9 @@ everything, above.
   transactional link; 2.6.3–2.8.0 were blocked), in 0.0.28. Model T and
   Safe 3 rev. A: rsemu#153 (the F427's core re-rated to the 180 MHz the
   firmware programs), in 0.0.28.
+- Model T 2.9.4: rsemu#206 (the v7-M core loaded `FPSCR` from `FPDSCR` on
+  exception entry, not at the handler's first FP instruction), in 0.0.29;
+  `sign-btc.wlt`'s wait before CONFIRM removed.
 - Done, in 0.0.25: Model One rsemu#94, #96, #98, #107; Model T #101, #102,
   #99 (TE), #116; the TrustZone-enabled U585 #117.
 - OPTIGA Trust M (Infineon's public protocol and command docs), TROPIC01
@@ -887,9 +910,6 @@ everything, above.
 ## Open questions
 
 - Every `[?]` above, and the Model One's MCU marking from a board photo.
-- Model T 2.9.4: which floating-point state the core got wrong to reach
-  the arc drawing's trap (*Model T scenarios*, rsemu#206); no reproducer
-  since the boardloader stand-in leaves SysTick running.
 - Model One 1.3.6–1.4.2 leave `GCCFG = 0` (`PWRDWN` clear: "Power down
   active", RM0033) after their USB init, yet work on the device: whether
   they write `GCCFG` before their core reset and it survives one on the
