@@ -1,4 +1,4 @@
-# A shipped Q's first use, after factory.inc: the terms, "NOT BAGGED", the
+# A shipped Q's first use, after factory.inc: the terms, the bag number, the
 # PIN 12-3456 and the Empty Wallet menu (hw-reference
 # menu-map-mk4-mk5-q1-v5.6.2.md, A and B2). The Q asks for both halves of
 # the PIN on one screen, "Enter first part of PIN" then "Enter second part
@@ -15,15 +15,20 @@ repeat  3
   end
   break if not region 0 16 310 22 ~ "By using this"
 end
-wait    region 0 16 310 22 ~ "NOT BAGGED"            within 10s
+# The bag number story (factory.inc bagged the unit): its title is the
+# number, in type the font does not read, over "... moment to confirm the
+# number and look for any signs of tampering."
+wait    region 0 16 310 224 ~ "confirm the number"   within 10s
+run     500ms
+png     pin-bag.png
 run     500ms
 repeat  3
   press enter
   repeat 25
     run 100ms
-    break if not region 0 16 310 22 ~ "NOT BAGGED"
+    break if not region 0 16 310 224 ~ "confirm the number"
   end
-  break if not region 0 16 310 22 ~ "NOT BAGGED"
+  break if not region 0 16 310 224 ~ "confirm the number"
 end
 # Virgin System: Choose PIN Code (first), its story, then the warning,
 # which takes 6 once it has been read to the end.

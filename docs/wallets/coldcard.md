@@ -564,11 +564,14 @@ the end:
   QR, ... seen; a key other than the one asked is ignored; the QR key was
   not taken when pressed straight after another), the lights ("^^--
   Red?", "<-- SD A is ON?" ...), "USB light is on?", and the microSD test:
-  slot A passes (card out, in, out), then "MicroSD Card B: Insert", and
-  slot B is not modelled, so the test ends "FAIL / MicroSD test aborted".
-  The scenarios leave the factory with "Ship W/O Bag" and a power
-  cycle, and then the unit runs the
-  normal firmware: the terms, "NOT BAGGED", Choose PIN (the Q enters both
+  slot A (card out, in, out), then "MicroSD Card B: Insert" and slot B the
+  same way (in, out, in, out; slot B since 2026-12-08, "Slot B" below):
+  **"PASS / Selftest complete"**. The Factory Menu then offers "Bag Me
+  Now": "Scan barcode on new bag.", the bag's number held up to the QR
+  scanner (`qr 1234567890`), "Put into bag and seal now." with the number,
+  and after the power cycle the unit runs the normal firmware: the terms,
+  the bag number story (titled 1234567890: "Your new Coldcard should have
+  arrived SEALED in a bag with the above number"), Choose PIN (the Q enters both
   halves on one screen, its anti-phishing words under them), and the Empty
   Wallet menu.
 - **The QR scanner** (hw-reference qr.md; `src/wallet/coldcard/qr.rs`,
@@ -611,8 +614,8 @@ the end:
 - **On rsemu 0.0.28 (2026-12-08) the Q's scenarios run**
   (`scenarios/coldcard-q1/`, read with a learned Q font, README there):
   factory.inc (battery test, colours, then on 0.0.28 the GPU step's
-  failure, on 0.0.29 the GPU, NFC, keyboard, lights and slot A steps,
-  failing at slot B; Ship W/O Bag), pin.inc (the one-screen PIN entry, the anti-phishing words checked
+  failure, on 0.0.29 the GPU, NFC, keyboard, lights and both microSD
+  slots, PASS, Bag Me Now), pin.inc (the one-screen PIN entry, the anti-phishing words checked
   on the confirm) and `restore-qr.wlt` pass on 1.5.3Q: the 12 words
   scanned, "Applying...", "Welcome! Your COLDCARD has been configured for
   best security" (USB, NFC, VirtDisk disabled), the main menu, and View
@@ -623,8 +626,19 @@ the end:
   story titled "[B4E3F5ED]" ("... adding passphrase to master seed
   [73C5DA0A]"), checked against the derivation, then the main menu headed
   by that fingerprint.
+- **Slot B** (2026-12-08). storage.md (Q1 [C]): two slots on SDMMC1
+  through an analog mux, select SD_MUX (PC13; 0 = slot A, top; 1 = slot B,
+  bottom), detects SD_DETECT (PD3) and SD_DETECT2 (PD4), active low. The
+  board has two `sd.card` sockets, each in a card slot of its own, and
+  `wltemu.coldcard-q-sd-mux` (src/wallet/coldcard/sdmux.rs; the mux part
+  is not named in the clean-room material, so it is modelled at the level
+  the firmware sees) keeps SDMMC1's slot holding the selected socket's
+  card, or none. A card switched away stays powered and keeps its state.
+  The net's pull-down while PC13 is an input is an assumption [?]. Slot B
+  is card slot 1 (`Wallet::card_slots` is 2; `card slot 1 ...` in a
+  script). The factory self-test passes both slots.
 - Not modelled: PWR_BTN and TURN_OFF, a battery that charges or drains,
-  the second SD slot (SD_MUX), the backlight and the activity LEDs.
+  the backlight and the activity LEDs (SD_ACTIVE PC7, SD_ACTIVE2 PD0).
 - `tests/coldcard_q1.rs` builds and runs the board on a synthetic image in
   CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock factory flow to
   the replug and checks the second boot's screen and its colours.
@@ -690,24 +704,41 @@ the end:
   GPU's test pattern and asks "GPU Test okay?", and host time is no
   worse. A follow-up rsemu issue is drafted for this (the bridge cannot
   bring the target chip up to date while a stretch holds the bus).
-- **What it draws is not right yet** (0.0.29 with the 20 us quantum,
-  2026-12-08, not explained). With the GPU running, the panel picks up
-  runs of striped pixels in the brand orange and in purple (the same
-  RGB565 colour with its bytes swapped, `0x60FD` against `0xFD60`): inside
-  the first PIN box while the second half is entered, over words of the
-  first-seed story, over the last digit of the status bar's fingerprint,
-  over the top of a letter of a typed passphrase. They look like the busy
-  bar's stripes and the cursor written into windows the main MCU set, or
-  a byte off. The handover itself reads as gpu.md describes it: while the
-  GPU owns the bus, G_CTRL (PE5) is low and the main MCU has SCK and MOSI
-  as inputs and CS (PA4) and D/C (PA8) as open-drain outputs left high,
-  that is released (`GPIOA_MODER`/`OTYPER`/`ODR` read back). The frame is
-  the same with a 2 us quantum, so it is not the turn length. Not traced
-  yet: whether the C011's D/C changes (PA3, a GPIO) and its SPI bytes
-  (`st.spi` half-duplex transmitter, `spi1-link = "wired"`) reach the
-  panel in the order the GPU firmware issues them. `passphrase.wlt` stops
-  on this: "TREZOR" is typed, but a stray run over the Z makes the line
-  read "TRE?OR".
+- **Stray pixels, traced** (2026-12-08). With the GPU running on 0.0.29
+  the panel picked up runs of orange and purple stripes (the GPU's colours,
+  `0xFD60` and the same bytes swapped) over text the main MCU drew: the
+  PIN box, the first-seed story, the status bar, a typed passphrase
+  (`passphrase.wlt` read "TRE?OR"). Not the handover (G_CTRL, G_BUSY and
+  the pins read as gpu.md describes) and not the quantum (2 us draws the
+  same). A probe on the ST7789's pins (a local rsemu build that printed a
+  chip select rising mid-byte and every command) showed every GPU
+  transaction cut: CS rose 5 bits into the command byte, 7 into the last
+  parameter, 6 into the last pixel byte, and the ST7789 rejects a byte a
+  CS break cuts short (ST7789VW §8.5), so the GPU's CASET, RASET and RAMWR
+  were lost and its pixels (a byte out of step) went into the window the
+  main MCU had set last. The cause is in the GPU image's code: its send
+  routines wait for the SPI Tx FIFO to read empty (`FTLVL` = 00), not for
+  `BSY`, then raise CS and D/C at once, so the last byte is still shifting
+  (RM0490's FIFO: a frame leaves the FIFO when it starts). On silicon the
+  margin is the core's own time to see `FTLVL` and store to the GPIO port,
+  which includes its APB accesses: the C011's peripherals are behind an
+  AHB-to-APB bridge (RM0490 §2.1), an APB transfer is two PCLK cycles at
+  the least (AMBA APB, ARM IHI 0024 §3), and a Cortex-M0+ has no write
+  buffer, so its store to `SPI_DR` waits too. rsemu's `stm32c011`
+  template maps every peripheral straight into the core's space (a load of
+  `SPI_SR` costs what an SRAM load does). With the template's APB
+  peripherals behind rsemu's `amba.apb-bridge` and writes held (a local
+  rsemu change) no byte is cut in a whole `passphrase.wlt` and the screens
+  are clean; 0.0.29's bridge posts writes (a Cortex-M3/M4 write buffer),
+  and posted it needs 4 cycles (3 still cut some). So wltemu derives the
+  template with a 4-cycle posted bridge on the APB range
+  (0x4000_0000-0x4001_FFFF; RCC, EXTI, flash and CRC are AHB, the GPIO
+  ports the IOPORT), `gpu_template` in src/wallet/coldcard.rs, a
+  **STOP-GAP (rsemu#?)**. The bridge's name inside the template has to be
+  written with the instance's prefix (`gpu.apb`): a `map`'s `bridge` is
+  not resolved in the template's scope. Since then the PIN boxes, the
+  stories, the status bar and the passphrase are clean, and the GPU's
+  cursor sits where the firmware asks (`passphrase.wlt` passes).
 - **The rest of the bench behaviour** (gpu.md) is not checked yet: `b` +
   G_RESET to re-enter the ROM bootloader (Reflash GPU).
 - Diagnostics: `gpu=blank|rom|app gpu-pc=...`; `WLTEMU_GPU_PEEK=<hex>,...`
@@ -726,10 +757,11 @@ on every Coldcard board (`src/wallet/coldcard.rs`):
   instruction, so a unit starts empty. The card-detect pin follows the
   socket: SD_SW (PA9, Mk3) and SD_DETECT (PC13, Mk4/Mk5) read high with a
   card, through a `wire.not`; SD_DETECT (PD3, Q) reads low (hw-reference
-  storage.md). A card stays in across a replug. `wltemu::fat` puts files on
+  storage.md; slot B's SD_DETECT2 is PD4, card slot 1, behind the Q's SD
+  mux). A card stays in across a replug. `wltemu::fat` puts files on
   an image and takes them off; the scenario steps are `card insert|eject|
   put|get|expect|save` and the CLI's `wltemu run --card` (docs/automation.md,
-  "Cards"). Not modelled: the activity LED (SD_ACTIVE, PC7), the Q's slot B.
+  "Cards"). Not modelled: the activity LED (SD_ACTIVE, PC7).
 - **USB.** The MCU file's OTG FS core (`usb.dwc2` on bus `usb`) has
   wltemu's USB host at the other end of the cable, the one the Trezor boards
   use (`src/wallet/usb.rs`), preferring the endpoints of the HID interface.
@@ -962,8 +994,12 @@ Open:
   quantum (`GPU_QUANTUM_NS`). A follow-up for rsemu is drafted (the
   bridge, or the scheduler, could bring the target chip up to the
   initiator's time while a stretch holds the bus), not filed.
-- The Q's GPU draws stray striped runs (above, "The Q's GPU"); not traced
-  to rsemu or the board yet.
+- The C011 template has no APB bridge, and `amba.apb-bridge` posts every
+  write where a Cortex-M0+ has no write buffer: the Q's GPU cut its own SPI
+  bytes (above, "The Q's GPU"). wltemu's STOP-GAP (rsemu#?) derives the
+  template with a 4-cycle posted bridge. An issue is drafted (the
+  template's bridge, a held-write mode for M0+ masters, and a template's
+  `bridge` resolved in its own scope), not filed.
 - ST25DV: check the -64K variant's memory size.
 - USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
   I/O above); not filed until the cause is traced to the model or the
@@ -1043,4 +1079,5 @@ the local #91 fix (both in 0.0.25 since):
   chosen from the window the image accepts) and why it needs 200 ms
   presses.
 - Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
-- The Q's two microSD slots share SDMMC1 through SD_MUX (PC13); the board models slot A only.
+- The Q's SD_MUX (PC13): what holds the select while the pin is an input
+  (the board assumes a pull-down [?]), and the mux part.

@@ -26,14 +26,14 @@
 #  * the lights ("^^-- Red?", "<-- SD A is ON?" ...; the operator's word),
 #    ENTER to each; the USB light.
 #  * "MicroSD Card A: Remove", in, out, as on the Mk4; then "MicroSD Card
-#    B: Insert". The board models slot A only (SD_MUX and slot B are not
-#    modelled), so ENTER there aborts the test: "FAIL / Test failed:
-#    MicroSD test aborted", and the Factory Menu.
+#    B: Insert", and slot B the same way (`card slot 1 ...`: the second
+#    socket, which the SD mux puts on SDMMC1). "PASS / Selftest complete".
 #
-# So the unit leaves the factory by "Ship W/O Bag" (pin.inc expects the
-# "NOT BAGGED" story): "Are you SURE ?!?", ENTER, "No Bag. DONE", and the
-# unplug and POWER press (`power usb on`, `power cycle`). The next boot is
-# a shipped unit's: the terms of sale.
+# So the unit is bagged as at the factory: "Bag Me Now" on the Factory
+# Menu, the bag's barcode held up to the scanner (`qr 1234567890`), "Put
+# into bag and seal now.", and the unplug and POWER press (`power cycle`).
+# The next boot is a shipped unit's: the terms of sale, then the bag number
+# (pin.inc).
 #
 # The Q's screens are read with `coldcard-q1.glyphs` in 22-pixel bands below
 # the status bar: `region 0 Y 310 22` with Y = 16 + 22 k (the scroll bar is
@@ -255,26 +255,37 @@ repeat  4
   end
   break if region 0 16 310 224 ~ "Test failed"
 end
-# Slot B ("Insert": not modelled) and the FAIL that follows, ENTER to each,
-# up to the Factory Menu.
-repeat  8
+# Slot B, behind the SD mux: "MicroSD Card B: Insert", the card in
+# (tested), out, in, out, as slot A.
+wait    region 0 16 310 224 ~ "Card B"               within 15s
+repeat  4
+  card    slot 1 insert blank
+  repeat  60
+    run   500ms
+    break if region 0 16 310 224 ~ "Remove"
+    break if region 0 16 310 224 ~ "Test failed"
+  end
+  break if region 0 16 310 224 ~ "Test failed"
+  card    slot 1 eject
   run     1500ms
-  break if region 0 16 310 224 ~ "Ship W/O Bag"
-  png     factory-end-$N.png
-  press   enter
-  wait    screen changed                             within 30s
+  break if region 0 16 310 224 !~ "Insert"
 end
-wait    region 0 16 310 224 ~ "Ship W/O Bag"         within 30s
-run     500ms
-press   down
-press   down
-press   down
+# "PASS / Selftest complete", ENTER, and the Factory Menu with "Bag Me
+# Now" first: the Q scans the number off a new bag with its QR scanner
+# ("Scan barcode on new bag."), shows it ("Put into bag and seal now."),
+# and the unit is bagged.
+# (Its large type is not in the font: read as "not slot B any more".)
+wait    region 0 16 310 224 !~ "Card B"              within 30s
+run     1s
+png     factory-selftest.png
+press   enter
+wait    region 0 16 310 224 ~ "Bag Me Now"           within 30s
 run     500ms
 press   enter
-wait    region 0 16 310 22 ~ "Are you SURE"          within 20s
-run     500ms
-press   enter
-wait    region 0 16 310 224 ~ "No Bag. DONE"         within 20s
+wait    region 0 16 310 224 ~ "Scan barcode"         within 20s
+qr      1234567890
+wait    region 0 16 310 224 ~ "seal now"             within 20s
+png     factory-bagged.png
 run     1s
 power   cycle
 wait    region 0 16 310 22 ~ "By using this"         within 60s
