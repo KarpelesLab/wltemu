@@ -20,6 +20,7 @@ and deterministic.
 | `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device ("TURN ON"); an address with passphrase `TREZOR`, sent from the host; "CONFIRM PASSPHRASE: TREZOR" read and confirmed | derived from BIP-39's seed for that passphrase |
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend; "RECIPIENT #1", the amount, the total and the fee read off the OLED; HOLD TO CONFIRM | the input verifies against the spent output (BIP-143, Bitcoin Core's script rules); outputs compared |
 | `sign-message.wlt` | `SignMessage`: "SIGNING ADDRESS" and "CONFIRM MESSAGE" read | the signature recovers to the address |
+| `bootloader-update.wlt` | 2.12.5; the left button held through power-on keeps the bootloader (2.1.16); INSTALL FW (left) starts its USB; `trezor upload fw:2.13.1`; INSTALL, the middle choice, taken with both buttons; 2.13.1 then installs the bootloader it carries (2.1.18) at its first start | `Features` from the bootloader (firmware 2.12.5), its `Success`, then `Features` 2.13.1 from the restarted device. No font needed |
 
 `recover-abandon.inc` is the restore the last four share (`include`). It
 ends with `checkpoint restored`: with a prefix cache (`wltemu matrix` by
@@ -41,7 +42,10 @@ wltemu matrix --model trezor-t2b1 --versions 2.11.1,2.12.5,2.13.1 --jobs 4 \
 1. A release build: `cargo build --release`.
 2. The firmware: `image fw:2.13.1` and `bootloader auto` fetch both from
    data.trezor.io into wltemu's cache. 2.8.7–2.10.0 name bootloader 2.1.8,
-   which is not published.
+   which is not published: `bootloader auto` gives them 2.8.0's 2.1.4, and
+   each installs the 2.1.8 it carries at its first start, as on a device
+   updated from 2.8.0 (docs/wallets/trezor.md, *Firmware that installs its
+   own bootloader*).
 3. The glyph font `trezor-t2b1.glyphs` (a copy of `trezor-t3b1.glyphs`;
    not in the repository; beside the
    scenarios or in `~/.local/share/wltemu/glyphs/`), learned with

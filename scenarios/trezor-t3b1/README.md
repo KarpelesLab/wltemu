@@ -15,7 +15,7 @@ and deterministic.
 | `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device ("TURN ON"); an address with passphrase `TREZOR`, sent from the host; "CONFIRM PASSPHRASE: TREZOR" read and confirmed | derived from BIP-39's seed for that passphrase |
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend; "RECIPIENT #1", the amount, the total and the fee read off the OLED; HOLD TO CONFIRM | the input verifies against the spent output (BIP-143, Bitcoin Core's script rules); outputs compared |
 | `sign-message.wlt` | `SignMessage`: "SIGNING ADDRESS" and "CONFIRM MESSAGE" read | the signature recovers to the address |
-| `bootloader-update.wlt` | 2.12.5; the left button held through power-on keeps the bootloader (2.1.16); INSTALL FW (left) starts its USB; `trezor upload fw:2.13.0`; INSTALL, the middle choice, taken with both buttons | `Features` from the bootloader (firmware 2.12.5), its `Success`, then `Features` 2.13.0 from the restarted device. No font needed |
+| `bootloader-update.wlt` | 2.12.5; the left button held through power-on keeps the bootloader (2.1.16); INSTALL FW (left) starts its USB; `trezor upload fw:2.13.1`; INSTALL, the middle choice, taken with both buttons; 2.13.1 then installs the bootloader it carries (2.1.18) at its first start. Seed 2: with seeds 1 and 7 that first start runs out of the firmware's kernel stack ("SO @ 0x0C06AA74", the firmware's own timing race) | `Features` from the bootloader (firmware 2.12.5), its `Success`, then `Features` 2.13.1 from the restarted device. No font needed |
 
 `recover-abandon.inc` is the restore the last four share (`include`). It
 ends with `checkpoint restored`: with a prefix cache (`wltemu matrix` by
@@ -37,7 +37,10 @@ wltemu matrix --model trezor-t3b1 --versions 2.8.10,2.10.0,2.12.5,2.13.1 --jobs 
 1. A release build: `cargo build --release`.
 2. The firmware: `image fw:2.13.1` and `bootloader auto` fetch both from
    data.trezor.io into wltemu's cache. 2.8.3–2.8.9 name bootloader 2.1.8,
-   which is not published.
+   which is not published: `bootloader auto` gives them 2.8.10's 2.1.10,
+   over which they install the 2.1.8 they carry (docs/wallets/trezor.md,
+   *Firmware that installs its own bootloader*). 2.8.9 runs; 2.8.3 and
+   2.8.7 stop on "Cannot initialize optiga.".
 3. The glyph font `trezor-t3b1.glyphs` (not in the repository; beside the
    scenarios or in `~/.local/share/wltemu/glyphs/`), learned with
    `wltemu glyphs learn` from emulator renders. The OLED is 1-bit, so a
