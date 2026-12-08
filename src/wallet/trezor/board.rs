@@ -250,6 +250,10 @@ impl Board {
     }
 
     pub fn run_for(&mut self, ns: u64) -> Result<()> {
+        #[cfg(feature = "std")]
+        if let Some(r) = self.step_trace(ns) {
+            return r;
+        }
         // A guest fault or a halted core is the firmware's business and shows
         // on its screen; only a framework error ends the run. With a USB host,
         // in frames, so it looks at the bus once a millisecond.
@@ -273,6 +277,66 @@ impl Board {
         }
         self.refresh();
         r
+    }
+
+    /// `WLTEMU_STEP=<µs>`: from that instant of virtual time on, run the
+    /// core one instruction at a time, keep the last 64 (PC, xPSR, SP, LR,
+    /// r0–r3 and the four words at SP), and when a fault status bit rises
+    /// (`CFSR`/`HFSR`) print them and exit: the instruction a fault comes
+    /// from, before its handler runs over the evidence. A bring-up aid, and
+    /// not timing-faithful: while the core steps, the rest of the machine
+    /// stands still but for a nanosecond every 256 instructions or while the
+    /// core sleeps (the core runs on in it, unrecorded), so a firmware that
+    /// waits on a device may take another path than without.
+    #[cfg(feature = "std")]
+    fn step_trace(&mut self, ns: u64) -> Option<Result<()>> {
+        let from: u64 = std::env::var("WLTEMU_STEP").ok()?.parse().ok()?;
+        let from = from * 1_000;
+        let start = self.machine.now().as_nanos();
+        if start + ns <= from {
+            return None;
+        }
+        if start < from
+            && let Err(e) = self.machine.run_for(GlobalTime::from_nanos(from - start))
+        {
+            return Some(Err(rs(e)));
+        }
+        let end = start + ns;
+        let mut ring = std::collections::VecDeque::new();
+        let mut n = 0u32;
+        while self.machine.now().as_nanos() < end {
+            n += 1;
+            if self.cpu.is_asleep() || n.is_multiple_of(256) {
+                ring.push_back(alloc::string::String::from("(the machine runs 1 ns)"));
+                if let Err(e) = self.machine.run_for(GlobalTime::from_nanos(1)) {
+                    return Some(Err(rs(e)));
+                }
+                continue;
+            }
+            let c = &self.cpu;
+            let sp = c.reg(13);
+            let w = |a: u32| self.peek32(a).unwrap_or(0);
+            ring.push_back(alloc::format!(
+                "pc={:08x} xpsr={:08x} sp={sp:08x} lr={:08x} r0-r3={:08x} {:08x} {:08x} {:08x} [sp]={:08x} {:08x} {:08x} {:08x}",
+                c.pc(), c.xpsr(), c.reg(14), c.reg(0), c.reg(1), c.reg(2), c.reg(3),
+                w(sp), w(sp + 4), w(sp + 8), w(sp + 12)
+            ));
+            if ring.len() > 64 {
+                ring.pop_front();
+            }
+            c.step();
+            let (cfsr, hfsr) = c.with_sys(|sys| (sys.cfsr, sys.hfsr));
+            if cfsr | hfsr != 0 {
+                std::eprintln!("WLTEMU_STEP: the last instructions before the fault:");
+                for l in &ring {
+                    std::eprintln!("  {l}");
+                }
+                std::eprintln!("then {}", self.diag());
+                std::process::exit(3);
+            }
+        }
+        self.refresh();
+        Some(Ok(()))
     }
 
     /// [`ResetPin`]: while the pin is an output driven low, keep the OPTIGA
