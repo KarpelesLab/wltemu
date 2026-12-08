@@ -27,8 +27,9 @@
 #   wltemu script scenarios/coldcard-mk4/usb-restore.wlt --out /tmp/mk4-ur \
 #       [--prefix-state ~/.cache/wltemu/prefix]
 #
-# Runs on rsemu 0.0.28 (README.md), with wltemu's rsemu#190 STOP-GAP, on
-# all seven factory releases (5.4.5 to 5.6.3).
+# Ran on rsemu 0.0.28 (with wltemu's rsemu#190 STOP-GAP) on all seven
+# factory releases (5.4.5 to 5.6.3); on 0.0.29, without it, on the Mk5
+# with 5.6.3 (README.md).
 
 model   coldcard-mk4
 image   fw:5.6.3:factory

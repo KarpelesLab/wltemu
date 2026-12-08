@@ -30,7 +30,7 @@ once.
 
 ## What runs, and on what
 
-**rsemu 0.0.28** (wltemu's `Cargo.toml`), 2026-12-07/08, stock factory
+**rsemu 0.0.28**, 2026-12-07/08, stock factory
 images on the Mk4 board, `wltemu matrix --factory --versions
 5.6.3,5.6.2,5.6.1,5.6.0,5.5.1,5.5.0,5.4.5` (44 of 49 pass, rerun
 2026-12-08). `--versions all` lists 23 factory images; the 16 before 5.4.5
@@ -66,24 +66,31 @@ passes, so the unit is bagged), the AES coprocessor the bootloader uses to
 store the seed (#179), and RF_ACTIVITY on the tag's GPO (#176: `nfc tap`
 needs no write-back any more).
 
-One STOP-GAP in wltemu: **rsemu#190**. The firmware switches USB off after
-its first seed, which closes the HID endpoints; rsemu's `usb.dwc2`
-completes the OUT endpoint disable inside the `DOEPCTL` store and raises
-`EPDISD` before the firmware masks the endpoint, and the firmware's handler
-does not acknowledge it, so the OTG interrupt was re-taken forever
-("Applying..." for good). `Coldcard::drop_early_epdisd` acknowledges such
-an `EPDISD` between USB frames.
+**rsemu 0.0.29** (2026-12-08): wltemu's one STOP-GAP for these runs is
+gone. The firmware switches USB off after its first seed, which closes the
+HID endpoints; rsemu 0.0.28's `usb.dwc2` completed the OUT endpoint
+disable inside the `DOEPCTL` store and raised `EPDISD` before the firmware
+masked the endpoint, and the firmware's handler does not acknowledge it,
+so the OTG interrupt was re-taken forever ("Applying..." for good), and
+`Coldcard::drop_early_epdisd` acknowledged it between USB frames
+(**rsemu#190**). 0.0.29 completes the disable only under Global OUT NAK,
+as RM0432 says, and `restore.wlt` passes on the Mk4 with 5.6.3 without the
+stop-gap. The rest of the Mk4 matrix above has not been rerun on 0.0.29.
 
-The Mk5 board (`model coldcard-mk5`, same 5.6.3 image) passes factory.inc
-(bagged) and pin.inc on 0.0.28, and every scenario then stops on a line it
-cannot read (`wltemu matrix --model coldcard-mk5`, 0 of 6, 2026-12-08).
-It is not the font, because the glyphs are the Mk4's. From the PIN prefix
-on, every frame is the Mk4's frame rotated down one row: the bootloader
-sends the Mk5 panel an SSD1309-style `29h` with seven parameters, rsemu
-parses five, and the leftover `7Fh` sets the display start line to 63
-(**rsemu#200**; docs/wallets/coldcard.md has the details). The Mk5 runs
-these scenarios unchanged once the board's panel is an `ssd1309` with
-that fixed.
+**The Mk5** (`model coldcard-mk5`, the same 5.6.3 image) runs every
+scenario on 0.0.29: `wltemu matrix --model coldcard-mk5 --versions 5.6.3
+--factory`, 7 of 7 (onboarding, restore, passphrase, sign-psbt, usb,
+usb-v1, usb-restore), 2026-12-08, with the Mk4's font and regions. On
+0.0.28 it passed only factory.inc and pin.inc: its bootloader sends the
+panel an SSD1309-style `29h` with seven parameters, rsemu parsed five, and
+the leftover `7Fh` set the display start line to 63, so every frame from
+the PIN prefix on sat one row low (**rsemu#200**). The board's OLED is now
+`variant = "ssd1309"`, which 0.0.29 parses with seven
+(docs/wallets/coldcard.md has the details).
+
+| release | onboarding | restore | passphrase | sign-psbt | usb (v3) | usb-v1 | usb-restore |
+|---|---|---|---|---|---|---|---|
+| Mk5, 5.6.3 | pass | pass | pass | pass | pass | pass | pass |
 
 ## The font
 

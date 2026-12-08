@@ -17,7 +17,7 @@
 #
 #   wltemu script scenarios/coldcard-mk4/onboarding.wlt --out /tmp/mk4-onboarding
 #
-# Runs on rsemu 0.0.28 (README.md), with wltemu's rsemu#190 STOP-GAP.
+# Runs on rsemu 0.0.29 (README.md; passes on the Mk5 with 5.6.3).
 # The Mk5 runs the same image: `model coldcard-mk5`.
 
 model   coldcard-mk4

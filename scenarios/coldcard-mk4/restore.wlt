@@ -3,7 +3,7 @@
 # key fingerprint it shows: 73C5DA0A, the published one, derived again by
 # wltemu (outscript).
 #
-# Runs on rsemu 0.0.28 (README.md), with wltemu's rsemu#190 STOP-GAP.
+# Runs on rsemu 0.0.29 (README.md).
 #
 #   wltemu script scenarios/coldcard-mk4/restore.wlt --out /tmp/mk4-restore
 
