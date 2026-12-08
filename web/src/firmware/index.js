@@ -223,7 +223,12 @@ export async function listVersions(model, src) {
 
 // Bootloaders a Trezor manifest names that are not published, by model slug
 // (src/firmware/sources.rs `TREZOR_UNPUBLISHED_BOOTLOADERS`, the same list).
-const TREZOR_UNPUBLISHED_BOOTLOADERS = { t2b1: ["2.1.8"], t3b1: ["2.1.8"] };
+const TREZOR_UNPUBLISHED_BOOTLOADERS = {
+  t2t1: ["2.0.0", "2.1.6"],
+  t2b1: ["2.1.8"],
+  t3b1: ["2.1.8"],
+  t3t1: ["2.1.6", "2.1.8", "2.1.9", "2.1.10"],
+};
 
 // ---- KeepKey --------------------------------------------------------------
 

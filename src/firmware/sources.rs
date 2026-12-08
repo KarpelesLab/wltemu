@@ -130,12 +130,22 @@ pub fn trezor_bootloader_auto(internal: &str, note: &str) -> Result<String, Stri
 
 /// Bootloaders a Trezor manifest names that Trezor does not publish
 /// (docs/firmware.md, *Model T, Safe 5 and Safe 3 rev. B bootloaders*), by
-/// model slug, where a release naming one is known to run on another
-/// (docs/wallets/trezor.md): the firmware carries the bootloader it names and
-/// installs it at its first start over the one it finds, as a device does
-/// that was updated to it from an earlier release (or, with no earlier
-/// release, downgraded to it from a later one).
-pub const TREZOR_UNPUBLISHED_BOOTLOADERS: &[(&str, &str)] = &[("t2b1", "2.1.8"), ("t3b1", "2.1.8")];
+/// model slug. A release naming one runs on the bootloader of the nearest
+/// earlier release, as a device does that was updated to it from that
+/// release (or, with no earlier release, of the nearest later one, as on a
+/// device downgraded to it); from 2.6 the firmware carries the bootloader it
+/// names and installs it at its first start over the one it finds
+/// (docs/wallets/trezor.md, *Firmware that installs its own bootloader*).
+pub const TREZOR_UNPUBLISHED_BOOTLOADERS: &[(&str, &str)] = &[
+    ("t2t1", "2.0.0"),
+    ("t2t1", "2.1.6"),
+    ("t2b1", "2.1.8"),
+    ("t3b1", "2.1.8"),
+    ("t3t1", "2.1.6"),
+    ("t3t1", "2.1.8"),
+    ("t3t1", "2.1.9"),
+    ("t3t1", "2.1.10"),
+];
 
 /// One release of Trezor's manifest (`releases.json`), with the bootloader
 /// it runs on.
@@ -693,7 +703,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(trezor_releases("t2b1", &m2)[1].bootloader, "2.1.16");
-        // Elsewhere 2.1.8 is published, and named as it is.
+        // A run of unpublished ones (the Safe 5's 2.1.6–2.1.10) is passed
+        // over to the nearest release naming a published one.
+        let m3 = crate::json::parse(
+            br#"[{"version":[2,11,0],"bootloader_version":[2,1,16],"url":"a"},
+                 {"version":[2,10,0],"bootloader_version":[2,1,10],"url":"b"},
+                 {"version":[2,8,1],"bootloader_version":[2,1,6],"url":"c"}]"#,
+        )
+        .unwrap();
+        let r3 = trezor_releases("t3t1", &m3);
+        assert_eq!(
+            r3[2].note(),
+            "bootloader 2.1.16 (as 2.11.0 names; 2.1.6 is not published)"
+        );
+        assert_eq!(r3[1].bootloader, "2.1.16");
+        // Elsewhere 2.1.8 is published, and named as it is (on the Model T,
+        // 2.1.6 is not).
         assert_eq!(trezor_releases("t2t1", &m)[1].note(), "bootloader 2.1.8");
         assert_eq!(fw_spec("fw:1.14.3"), Some(("1.14.3", false)));
         assert_eq!(fw_spec("fw:5.4.5:factory"), Some(("5.4.5", true)));
