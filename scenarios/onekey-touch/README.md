@@ -84,3 +84,17 @@ time; the application's first screen comes 5 s after the reboot.
 The import to `checkpoint touch-restored` is another 52 s of virtual time
 and three minutes of host time; from that state the signing and passphrase
 scenarios take 15-35 s of host time each.
+
+Across releases (docs/wallets/onekey.md, *Touch: across releases*): all six
+pass on every published application from 4.0.0 to 4.12.0, each with the
+resource package OneKey pairs with it (`resources auto`); the releases
+before 4.11.0 are unverified (no GitHub digest). Two passes keep the
+shared prefixes busy:
+
+```sh
+cd scenarios/onekey-touch
+wltemu matrix --versions all --jobs 3 --out /tmp/okt-matrix \
+    --scenario first-screen.wlt,restore.wlt,onboarding.wlt
+wltemu matrix --versions all --jobs 3 --out /tmp/okt-matrix2 \
+    --scenario sign-btc.wlt,sign-message.wlt,passphrase.wlt
+```

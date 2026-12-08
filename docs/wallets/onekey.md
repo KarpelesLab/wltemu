@@ -21,7 +21,7 @@ code* below; no source).
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
 | Classic 1S | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader the 3.21.0 application carries**, then the 3.21.0 application: its SE handshake, its **BLE co-processor's** check (version, the public key it pins in OTP, its lock, a signature over a challenge, the hardware version: *BLE co-processor*), then its **SE session** (an ECDH key agreement with the SE key it pins in OTP, SHA-256-derived keys, an HMAC confirmation) and every wallet operation through the **encrypted, MAC'd envelope**, answered by `onekey.thd89`'s protocol-level stand-in for OneKey's encrypted applet: settings storage, PIN, mnemonic, the BIP-39 seed (with a passphrase), BIP-32 derivation, ECDSA signing (*Classic 1S: the SE protocol*). The Classic's five scenarios run, adapted to its screens (`scenarios/onekey-classic1s/`) | — (the applet's commands the scenarios do not use, see *Classic 1S: the SE protocol*) |
 | Pro | **bootloader reaches its UI** | the published **bootloader 2.8.4** on the *boardloader stand-in* (below), on rsemu's **`stm32h747`**, with 4.21.0's tail as `data/fw_p2.bin` on the FAT-formatted eMMC: it restarts the DSI host, configures its GT911, mounts the eMMC, asks its four SEs for their state and draws its **"Update Mode"** screen ("SE 1st 2nd 3rd 4th in boot, please install se firmware", "SafeOS 4.21.0") | its SEs are rsemu's `tmc.thd89` stand-ins, which answer only `GET DATA`, with "in boot" (`00`). Told `55` (wltemu's THD89 model), it goes on to `00 F5 00 05 01 01` and refuses a 64-byte answer ("se 0x10 receive buffer too small"): the Pro's SE protocol is not modelled, so neither the application nor a scenario runs: a secure channel to each of four SEs, whose application (seed, PIN, derivation and signing) runs in the SE (*Pro: the SE protocol*, below) |
-| Touch | **scenarios run** (onboarding, restore; from a blank board, through the bootloader's factory flow) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out (*Touch: onboarding*, below) | its JPEG codec and MDMA are not in rsemu (a RAM stop-gap lets their initialisation through and nothing is decoded: *Touch: MDMA and JPEG*); signing is not tried yet |
+| Touch | **scenarios run** (onboarding, restore, passphrase, signing; from a blank board, through the bootloader's factory flow; every release from 4.0.0 to 4.12.0) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out; it signs a transaction (reviewed on its screen, "Slide to Sign") and a message, and takes a passphrase typed on its keyboard (*Touch: onboarding*, *Touch: signing and the passphrase*, *Touch: across releases*, below) | its JPEG codec and MDMA are not in rsemu (a RAM stop-gap lets their initialisation through and nothing is decoded: *Touch: MDMA and JPEG*); 3.4.0, the one release of the first UI, has no fonts in the package OneKey pairs with it |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
 classic.3.12.0…, classic-boot.2.0.0…)`, 16 s; 128 x 64, two pixel rows per
@@ -588,8 +588,114 @@ BIP-84 and BIP-44 addresses are that mnemonic's), `restore.wlt` passes
 `first-screen.wlt` passes. The factory flow up to `checkpoint
 touch-language` is 33.6 s of virtual time and about three minutes of host
 time; from the cached state (8.7 MiB) onboarding takes 3.5 minutes,
-restore 4. Not tried yet: signing, passphrase, the settings, and every
-release but 4.12.0.
+restore 4. Not tried yet: the settings (signing, the passphrase and the
+other releases: below).
+
+### Touch: signing and the passphrase
+
+(4.12.0, rsemu 0.0.29, 2026-12-08; `scenarios/onekey-touch/`.) The
+vector's import (`recover-abandon.inc`) ends with `checkpoint
+touch-restored` (52 s of virtual time after the first screen; the state
+is 13 MiB), from which each of these takes 15-35 s of host time.
+
+- **A transaction** (`sign-btc.wlt`, `trezor sign-tx`: one P2WPKH input
+  of 100000 sat, 90000 to another address, 9000 of change, a 1000 sat
+  fee). The device asks for the input and the first output, then shows
+  **View Transaction**: "SEND 0.0009 BTC TO" and the address, Reject /
+  Continue. Continued, it streams the previous transaction and shows
+  **Sign Bitcoin Transaction**: *Amount* 0.0009 BTC, *Fee* 0.00001 BTC,
+  *Total Amount* 0.00091 BTC, Reject / Continue. Continued, it asks for
+  the rest of the transaction, serialising it as it goes, and shows
+  **Confirm Transaction** ("Do you want to sign this Bitcoin
+  transaction?") over a **Slide to Sign** slider; a swipe along it (a
+  touch drawn from its left end to its right, 600 ms) signs, and
+  `TXFINISHED` carries the signature. The change output is not shown.
+  The signed transaction verifies against the spent output under Bitcoin
+  Core's script rules (outscript: BIP-143 sighash, ECDSA).
+- **A message** (`sign-message.wlt`): **Sign Bitcoin Message**, *Address*
+  and *Message* on one page, Cancel / Sign; the signature recovers to the
+  address.
+- **The passphrase** (`passphrase.wlt`): `ApplySettings use_passphrase`
+  puts up **Enable Passphrase** ("Do you want to enable passphrase
+  encryption?", Cancel / Confirm). Asked for an address, the device sends
+  `PassphraseRequest` and shows "Processing..." over its home screen
+  until the host answers; `PassphraseAck on_device=true` (what a wallet
+  app sends when the user picks the device) brings up **Enter
+  Passphrase**: a QWERTY keyboard whose *ABC* key switches to capitals
+  until *abc* switches back, *123* to digits, a field counting "6/50"; a
+  text cursor blinks in it, so the page never settles. `TREZOR` typed and
+  the tick: **Use This Passphrase?** shows it back ("Remember your
+  passphrase: Irrecoverable if lost."), Confirm; the address is the one
+  BIP-39's seed for `TREZOR` derives
+  (`bc1qv5rmq0kt9yz3pm36wvzct7p3x6mtgehjul0feu` at m/84'/0'/0'/0/0).
+  `Features` reports `passphrase_always_on_device: false` and the
+  `PassphraseEntry` capability.
+
+The wire messages are the Trezor protocol's (the device reports itself as
+vendor "trezor.io", version 2.99.99, model "T", plus OneKey's own fields
+from 500 up: the serial number, the bootloader's and the application's
+versions).
+
+### Touch: across releases
+
+(rsemu 0.0.29, 2026-12-09.) Every published Touch application, 3.4.0 to
+4.12.0, on the stock bootloader 2.5.2 (`bootloader auto`: the last
+published, which OneKey's update service pairs with the current
+releases), each with the resource package OneKey's update service pairs
+with it (docs/firmware.md, *Touch bootloader and resources*; 4.1.0-4.3.0
+and 4.5.x, which it names none for, with the one before them [?]). The
+releases before 4.11.0 carry no GitHub digest, so they run
+**unverified** (their first-seen SHA-256 pinned). `wltemu matrix --versions
+all` in two passes (`first-screen`, `restore`, `onboarding`; then
+`sign-btc`, `sign-message`, `passphrase`, resuming from `touch-restored`),
+3 jobs, one build and one glyph font throughout: **84 of 84** pass on the
+fourteen releases from 4.0.0 on; 3.4.0 stops at its first screen.
+
+| release | resources | first-screen | onboarding | restore | sign-btc | sign-message | passphrase |
+|---|---|---|---|---|---|---|---|
+| 4.12.0 | res-4.12.0 | pass | pass | pass | pass | pass | pass |
+| 4.11.0 | res-4.11.0 | pass | pass | pass | pass | pass | pass |
+| 4.10.0 | res-4.10.0 | pass | pass | pass | pass | pass | pass |
+| 4.9.1 | res-4.9.1 | pass | pass | pass | pass | pass | pass |
+| 4.9.0 | res-4.9.0 | pass | pass | pass | pass | pass | pass |
+| 4.7.0 | res-4.7.0 | pass | pass | pass | pass | pass | pass |
+| 4.6.0 | res-4.6.0 | pass | pass | pass | pass | pass | pass |
+| 4.5.1 | res-4.4.0 [?] | pass | pass | pass | pass | pass | pass |
+| 4.5.0 | res-4.4.0 [?] | pass | pass | pass | pass | pass | pass |
+| 4.4.0 | res-4.4.0 | pass | pass | pass | pass | pass | pass |
+| 4.3.0 | res-v1.1.0 [?] | pass | pass | pass | pass | pass | pass |
+| 4.2.0 | res-v1.1.0 [?] | pass | pass | pass | pass | pass | pass |
+| 4.1.0 | res-v1.1.0 [?] | pass | pass | pass | pass | pass | pass |
+| 4.0.0 | res-v1.1.0 | pass | pass | pass | pass | pass | pass |
+| 3.4.0 | res-v1.0.0-without-font | fail | fail | fail | — | — | — |
+
+Host time per run (the prefix states cached as the matrix goes): the
+factory flow and first screen 2.6 minutes, onboarding 3.1 and restore 3.7
+from `touch-language`, sign-btc 30 s, sign-message 16-19 s, passphrase
+35-39 s from `touch-restored`. The first pass took 48 minutes, the
+second 7.
+
+What differs between releases, as the scenarios see it:
+
+- **Before 4.6.0** the review pages put each field in a grey box with a
+  colon ("Amount:", "Fee:", "Total Amount:", "Address:", "Message:"),
+  the address on "View Transaction" is set in from the edge (and on
+  4.2.0-4.5.1 wrapped a character earlier), and that page's right-hand
+  button reads
+  **View** (Continue from 4.6.0). The flow is the same; the scenarios
+  read the values (amounts, the address, the message), which both
+  layouts carry, on the whole screen.
+- **3.4.0** is a release of the first UI: its language list ("English",
+  "简体中文", "Français", "Deutsch", "Italiano", ...) comes up after
+  the factory flow, but its title and its green button draw only
+  missing-glyph boxes. The package OneKey pairs with it is the only one
+  without fonts (`res-v1.0.0-without-font.zip`: wallpapers and icons,
+  no `lv_font_*.bin`): an update for devices whose factory image already
+  had them [?]. Given 4.0.0's package instead (`resources` naming the
+  file), 3.4.0 draws its page whole: an icon, **Select Language**, the
+  list, a green **Continue**. Which fonts the factory put beside 3.4.0 is
+  not published; the scenarios, written for 4.x's set-up, do not drive
+  it.
 
 
 **Touch application, direct-booted** (no bootloader): it waits in `WFI` with
@@ -810,8 +916,10 @@ the boardloader stand-in.
 - Header version reads `2.99.99` in every application seen; the release version
   is in the asset name.
 - Assets carry a GitHub `digest` from mid-2025 on; older ones (classic-boot
-  2.0.0, bootloader 2.5.2, mini) have none, and the web UI does not list an
-  asset it cannot check.
+  2.0.0, bootloader 2.5.2, mini, the Touch's applications before 4.11.0)
+  have none: `wltemu fw list` and the matrix offer them **unverified**
+  (their first-seen SHA-256 pinned, as Trezor's), and the web UI does not
+  list an asset it cannot check.
   Tags with a slash (`classic/v3.12.0`) are served by the
   `gh-release.tibane.net` mirror both raw and URL-encoded (checked
   2026-12-05).
@@ -961,7 +1069,9 @@ framing differ, so this model does not carry the Pro as it is.
   before the date of manufacture) and what follows the date, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),
   its eMMC's capacity and partition split (`plist`) and the file
-  attributes the factory leaves, what OTP blocks 13 and 15 hold; what its
+  attributes the factory leaves, which resource package a factory put
+  beside 3.4.0 (the one OneKey pairs with it has no fonts) and whether
+  4.1.0-4.3.0 and 4.5.x shipped their own, what OTP blocks 13 and 15 hold; what its
   factory touch test's pass records; the Touch's real core clock.
 - The exact MCU part numbers (H747 vs H757); the H7 boards' displays and
   touch controllers (the Touch's: CST3xx-class at 0x1A [?]); the QUADSPI
