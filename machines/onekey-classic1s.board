@@ -34,7 +34,7 @@
   # SE application names); `onekey.thd89` answers that address and records
   # the traffic (src/wallet/onekey/thd89.rs). I2C2 (PB10/PB11, AF4) is
   # initialised but not addressed during boot.
-  object se1 "onekey.thd89" { bus = "i2c1", address = 0x10 }
+  object se1 "onekey.thd89" { bus = "i2c1", address = 0x10, seed = seed }
 
   # -- Buttons, switches to ground (docs/wallets/onekey.md, *Buttons*):
   # `ok` PC2, `up` PC3, `down` PC5, `back` PA1: the Classic application

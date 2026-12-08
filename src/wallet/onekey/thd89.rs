@@ -33,7 +33,9 @@
 //! | `80 E1 P1 01 20 +32` | Classic app, P1 = 80, 81 | stored, `90 00` | each after a challenge [?] |
 //! | `00 FA 00 00 00`, `00 FA 01 00 50 +80` | Classic app | `90 00` | [?] |
 //! | `00 F8 04 00 01` | Classic app | `90 00` | [?] |
-//! | `00 F5 00 05 00` | 1S app | 64 bytes: the secp256k1 generator | "se_get_ecdh_pubke…" without it; 65 bytes are refused; the real key [?] |
+//! | `00 F5 00 05 00` | 1S app | 64 bytes: the SE's ECDH key (secp256k1, X ‖ Y), minted from `seed` | "se_get_ecdh_pubke…" without it; 65 bytes are refused; pinned in OTP, the session's key |
+//! | `00 F8 00 00 00` | 1S app | `55` once a mnemonic is stored | cached by the application |
+//! | `00 84 00 00 02 00 10`, `00 FA 01 00 60`, `A4 84`, `84 ..` | 1S app | the session and its envelope | [`super::se1s`] |
 //! | `00 F5 00 06 00` | 1S app | `90 00` | any data is refused as too long |
 //!
 //! Anything else is answered `6D 00` (ISO 7816-4: instruction not
@@ -41,7 +43,8 @@
 //! on the firmware's own error path rather than as a fabricated success.
 //!
 //! **Not modelled**: the SE's processing time (it answers at once), what it
-//! does while busy (a real part presumably NACKs), any secure channel, and
+//! does while busy (a real part presumably NACKs), the Classic's secure
+//! channel (`E1`/`FA`), and
 //! every command not in the table.
 
 use alloc::boxed::Box;
@@ -69,13 +72,6 @@ const SW_INS_UNKNOWN: [u8; 2] = [0x6D, 0x00];
 
 /// `80 CA 00 00`'s answer in application state.
 const STATE_APP: u8 = 0x55;
-/// The secp256k1 generator, uncompressed without its `04` (SEC 2 §2.4.1).
-const SECP256K1_G: [u8; 64] = [
-    0x79, 0xBE, 0x66, 0x7E, 0xF9, 0xDC, 0xBB, 0xAC, 0x55, 0xA0, 0x62, 0x95, 0xCE, 0x87, 0x0B, 0x07,
-    0x02, 0x9B, 0xFC, 0xDB, 0x2D, 0xCE, 0x28, 0xD9, 0x59, 0xF2, 0x81, 0x5B, 0x16, 0xF8, 0x17, 0x98,
-    0x48, 0x3A, 0xDA, 0x77, 0x26, 0xA3, 0xC4, 0x65, 0x5D, 0xA4, 0xFB, 0xFC, 0x0E, 0x11, 0x08, 0xA8,
-    0xFD, 0x17, 0xB4, 0x48, 0xA6, 0x85, 0x54, 0x19, 0x9C, 0x47, 0xD0, 0x8F, 0xFB, 0x10, 0xD4, 0xB8,
-];
 /// The applet version this model reports [?].
 const VERSION: &[u8] = b"1.3.2";
 
@@ -98,6 +94,8 @@ struct Applet {
     rng: u64,
     /// What `80 E1 P1 ..` stored, by `P1`.
     keys: BTreeMap<u8, Vec<u8>>,
+    /// The Classic 1S's session and the application behind it.
+    secure: super::se1s::Secure,
 }
 
 impl Applet {
@@ -105,6 +103,7 @@ impl Applet {
         Applet {
             rng: seed,
             keys: BTreeMap::new(),
+            secure: super::se1s::Secure::new(seed),
         }
     }
 
@@ -131,6 +130,16 @@ impl Applet {
             Some((&lc, rest)) if body.len() > 1 && rest.len() == usize::from(lc) => rest,
             _ => &[],
         };
+        // The Classic 1S's session and its envelope (`se1s`).
+        match (cla, ins, p1, p2) {
+            (0x84, ..) => return self.secure.command(apdu),
+            (0xA4, 0x84, 0x00, 0x00) => return self.secure.nonce(apdu),
+            (0x00, 0x84, 0x00, 0x00) if data.len() == 2 => return self.secure.challenge(),
+            (0x00, 0xFA, 0x01, 0x00) if data.len() == 96 => {
+                return self.secure.open_session(data);
+            }
+            _ => {}
+        }
         let mut out = match (cla, ins, p1, p2) {
             // The applet's state: 0x55 runs the application [?]. The 1S
             // bootloader boots its firmware on 0x33 or 0x55, shows "SE in
@@ -157,12 +166,17 @@ impl Applet {
                 Vec::new()
             }
             (0x00, 0xFA, 0x00 | 0x01, 0x00) | (0x00, 0xF8, 0x04, 0x00) => Vec::new(),
-            // 1S: a 64-byte public key (X || Y), then `P2` = 06 with no data.
-            // Which key, on which curve, is open: the model answers the
-            // secp256k1 generator (the public key of private key 1), which
-            // the firmware takes; so does P-256's [?].
-            (0x00, 0xF5, 0x00, 0x05) => SECP256K1_G.to_vec(),
-            (0x00, 0xF5, 0x00, 0x06) => Vec::new(),
+            // 1S: whether the wallet holds a seed, `55` for yes (the
+            // application caches it; *from the image's code*, 0x0803AF04).
+            (0x00, 0xF8, 0x00, 0x00) => vec![self.secure.app.initialized()],
+            // 1S: the SE's ECDH public key (secp256k1, X || Y), which the
+            // application pins in its OTP on first boot, then its lock
+            // (`P2` = 06, no data) (`se1s`).
+            (0x00, 0xF5, 0x00, 0x05) => self.secure.public_key().to_vec(),
+            (0x00, 0xF5, 0x00, 0x06) => {
+                self.secure.locked = true;
+                Vec::new()
+            }
             _ => return SW_INS_UNKNOWN.to_vec(),
         };
         out.extend_from_slice(&SW_OK);
@@ -315,6 +329,13 @@ impl Thd89 {
         self.target.state.lock().scripted.push_back(frame(answer));
     }
 
+    /// The Classic 1S application commands seen inside the session so far
+    /// (plaintext `INS P1 P2 data`, and `SW data` answered), oldest first,
+    /// and forget them (bring-up).
+    pub fn take_trace(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
+        core::mem::take(&mut self.target.state.lock().applet.secure.trace)
+    }
+
     /// The transfers recorded so far, oldest first, and forget them.
     pub fn take_log(&self) -> Vec<Transfer> {
         let mut s = self.target.state.lock();
@@ -326,7 +347,7 @@ impl Thd89 {
 
 static CLASS: DeviceClass = DeviceClass {
     name: CLASS_NAME,
-    version: 1,
+    version: 2,
     summary: "OneKey's THD89 secure element at its I2C protocol (protocol-level model)",
     properties: &[
         PropertySpec {
@@ -345,7 +366,7 @@ static CLASS: DeviceClass = DeviceClass {
             name: "seed",
             kind: ValueKind::Uint,
             required: false,
-            summary: "seeds its challenge generator (minted by the emulator, per device)",
+            summary: "seeds its random numbers and the 1S applet's ECDH key (minted by the emulator, per device)",
         },
     ],
     construct: |props| Ok(Box::new(Thd89::new(props)?)),
@@ -368,7 +389,12 @@ impl Device for Thd89 {
         s.at = 0;
         if kind.is_power_on() {
             s.log.clear();
-            s.applet = Applet::new(self.seed);
+            // The 1S applet's wallet is non-volatile: only its session and
+            // what it keeps in RAM go.
+            let mut fresh = Applet::new(self.seed);
+            core::mem::swap(&mut fresh.secure, &mut s.applet.secure);
+            fresh.secure.power_cycle();
+            s.applet = fresh;
         }
     }
 
@@ -381,7 +407,8 @@ impl Device for Thd89 {
             w.write_bytes(key)?;
         }
         w.write_bytes(&s.answer)?;
-        w.write_u64(s.at as u64)
+        w.write_u64(s.at as u64)?;
+        s.applet.secure.save(w)
     }
 
     fn load(&self, r: &mut ChunkReader<'_>) -> rsemu::Result<()> {
@@ -392,6 +419,7 @@ impl Device for Thd89 {
         }
         let answer = r.read_bytes()?.to_vec();
         let at = r.read_u64()? as usize;
+        applet.secure.load(r)?;
         let mut s = self.target.state.lock();
         s.applet = applet;
         s.answer = answer;

@@ -144,10 +144,14 @@ onekey = [
     # Touch / Pro: the QUADSPI NOR that holds the image's tail.
     "rsemu/dev-flash-spinor",
     # The 1S's BLE co-processor signs the application's challenge with a
-    # secp256k1 key the emulator mints (src/wallet/onekey/ble.rs).
+    # secp256k1 key the emulator mints (src/wallet/onekey/ble.rs); the 1S's
+    # SE session is secp256k1 ECDH, SHA-256 and AES-128, its wallet BIP-39 and
+    # BIP-32 (src/wallet/onekey/se1s*.rs).
     "dep:purecrypto",
     "purecrypto/hash",
     "purecrypto/hazmat-secp256k1",
+    "purecrypto/cipher",
+    "purecrypto/kdf",
 ]
 
 # Foundation Passport, Founder's Edition: the STM32H753VIT6 (Cortex-M7) with

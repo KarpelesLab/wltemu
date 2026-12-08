@@ -37,6 +37,9 @@
 
 pub mod ble;
 pub mod emmc;
+pub mod se1s;
+pub mod se1s_app;
+pub mod se1s_keys;
 pub mod thd89;
 
 // The boardloader stand-in's stub: the Trezor boards' direct-boot stub (MIT,
@@ -1145,7 +1148,7 @@ impl Wallet for OneKey {
     /// ([`OneKey::se_log`], [`OneKey::ble_log`]) and the free USARTs' host
     /// buffers are not state.
     fn save_board(&self) -> Result<Vec<u8>> {
-        crate::wallet::state::board_section("onekey/4", &self.machine, |w| {
+        crate::wallet::state::board_section("onekey/5", &self.machine, |w| {
             self.usb.save(w)?;
             w.bool(self.emmc.is_some());
             if let Some(e) = &self.emmc {
@@ -1158,7 +1161,7 @@ impl Wallet for OneKey {
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
         let usb = &mut self.usb;
         let emmc = &self.emmc;
-        crate::wallet::state::load_board_section("onekey/4", bytes, &mut self.machine, |r| {
+        crate::wallet::state::load_board_section("onekey/5", bytes, &mut self.machine, |r| {
             usb.load(r)?;
             match (r.bool()?, emmc) {
                 (true, Some(e)) => e.load(r),

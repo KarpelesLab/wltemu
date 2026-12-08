@@ -230,21 +230,26 @@ fn a_stock_classic_takes_its_keys() {
 /// receive ring whole by DMA since rsemu 0.0.29, rsemu#189), the public key
 /// it pins in its flash OTP on first boot, the key's lock, a signature over
 /// its challenge that it checks against that key, and the hardware version.
-/// Then it goes on to its SE session (`00 84`, a challenge), where the model
-/// stops (docs/wallets/onekey.md, *Classic 1S*).
+/// Then it opens its SE session (`00 84` a challenge, `00 FA 01 00 60` the
+/// key agreement, whose confirmation it checks) and talks to the SE's
+/// application through the envelope, every answer's MAC checked: it reads
+/// and initialises its settings in the SE's storage (`E3`/`E4`, the
+/// language at 0x20) and asks whether a PIN is set (`E5 00 00`)
+/// (docs/wallets/onekey.md, *Classic 1S: the SE protocol*).
 #[test]
-fn a_stock_classic1s_application_passes_its_coprocessor_check() {
+fn a_stock_classic1s_application_opens_its_se_session() {
     let Some(path) = std::env::var_os("WLTEMU_ONEKEY_CLASSIC1S") else {
         return;
     };
     let mut w = OneKey::open("onekey-classic1s", &std::fs::read(path).unwrap()).unwrap();
     w.run_for(3_000_000_000).unwrap();
     assert!(lit(&w) > 100, "its logo: {}", w.diag());
-    let (mut se, mut ble) = (Vec::new(), Vec::new());
-    for _ in 0..7 {
+    let (mut se, mut ble, mut app) = (Vec::new(), Vec::new(), Vec::new());
+    for _ in 0..9 {
         w.run_for(1_000_000_000).unwrap();
         se.extend(w.se_log());
         ble.extend(w.ble_log());
+        app.extend(w.ses().iter().flat_map(|s| s.take_trace()));
     }
     assert!(
         se.iter().any(|l| l.starts_with("W 10: 00 05 00 f5 00 06")),
@@ -254,11 +259,25 @@ fn a_stock_classic1s_application_passes_its_coprocessor_check() {
         assert!(ble.iter().any(|l| l == req), "{req}: {ble:?}");
     }
     assert!(ble.iter().any(|l| l.starts_with("0c ")), "{ble:?}");
-    // Past the co-processor: the SE session's challenge.
+    // Past the co-processor: the SE session's challenge, the key agreement.
     assert!(
         se.iter().any(|l| l.starts_with("W 10: 00 07 00 84")),
         "{se:?}"
     );
+    assert!(
+        se.iter()
+            .any(|l| l.starts_with("W 10: 00 65 00 fa 01 00 60")),
+        "{se:?}"
+    );
+    // Through the envelope, each answered `90 00`.
+    let seen = |cmd: &[u8]| {
+        app.iter()
+            .any(|(c, a)| c.starts_with(cmd) && a.starts_with(&[0x90, 0x00]))
+    };
+    assert!(seen(&[0xE3, 0x00, 0x00]), "{app:02x?}");
+    assert!(seen(&[0xE4, 0x00, 0x00, 0x00, 0x20]), "{app:02x?}");
+    assert!(seen(&[0xE5, 0x00, 0x00]), "{app:02x?}");
+    assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
 }
 
 /// A stock Classic 1S release runs the bootloader it carries.

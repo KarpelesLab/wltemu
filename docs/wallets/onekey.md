@@ -9,7 +9,7 @@ scan of the 32-bit constants they hold (peripheral base addresses, compared
 against the ST reference manuals' memory maps), what the firmware does when
 it runs in the emulator (which registers and pins it programs, which buses
 it drives, what it draws), and, for the Classic's keys, the 1S's
-co-processor protocol, the Touch bootloader's delay and the Pro bootloader's
+co-processor and SE protocols, the Touch bootloader's delay and the Pro bootloader's
 board identity and tail, a disassembly of a few
 routines of the published image's machine code (marked *from the image's
 code* below; no source).
@@ -19,7 +19,7 @@ code* below; no source).
 | model | status | what runs | where it stops |
 |---|---|---|---|
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
-| Classic 1S | **bootloader and application run, to its SE session** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo, walks the SE handshake (state, version, two `F5` reads), then its **BLE co-processor's**: the version (whole by DMA since rsemu 0.0.29, rsemu#189), the co-processor's public key, which it pins in its flash OTP on first boot, the key's lock, a signature over a 16-byte challenge that it verifies against that key, and the hardware version (*BLE co-processor*, below) | it then opens a **secure session with its SE** (`se_sync_session_key`: `00 84` asks for a 16-byte challenge, then an ECDH and SHA-256-derived `THD89 SESSION ENC` / `MAC` / `CONFIRM` keys, *from the image's strings and code*), which the THD89 model does not speak: "FATAL ERROR, Expr: se_sync_session_key()", and a restart. As on the Pro, the wallet lives behind that session (*Classic 1S: the SE session*, below) |
+| Classic 1S | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader the 3.21.0 application carries**, then the 3.21.0 application: its SE handshake, its **BLE co-processor's** check (version, the public key it pins in OTP, its lock, a signature over a challenge, the hardware version: *BLE co-processor*), then its **SE session** (an ECDH key agreement with the SE key it pins in OTP, SHA-256-derived keys, an HMAC confirmation) and every wallet operation through the **encrypted, MAC'd envelope**, answered by `onekey.thd89`'s protocol-level stand-in for OneKey's encrypted applet: settings storage, PIN, mnemonic, the BIP-39 seed (with a passphrase), BIP-32 derivation, ECDSA signing (*Classic 1S: the SE protocol*). The Classic's five scenarios run, adapted to its screens (`scenarios/onekey-classic1s/`) | — (the applet's commands the scenarios do not use, see *Classic 1S: the SE protocol*) |
 | Pro | **bootloader reaches its UI** | the published **bootloader 2.8.4** on the *boardloader stand-in* (below), on rsemu's **`stm32h747`**, with 4.21.0's tail as `data/fw_p2.bin` on the FAT-formatted eMMC: it restarts the DSI host, configures its GT911, mounts the eMMC, asks its four SEs for their state and draws its **"Update Mode"** screen ("SE 1st 2nd 3rd 4th in boot, please install se firmware", "SafeOS 4.21.0") | its SEs are rsemu's `tmc.thd89` stand-ins, which answer only `GET DATA`, with "in boot" (`00`). Told `55` (wltemu's THD89 model), it goes on to `00 F5 00 05 01 01` and refuses a 64-byte answer ("se 0x10 receive buffer too small"): the Pro's SE protocol is not modelled, so neither the application nor a scenario runs: a secure channel to each of four SEs, whose application (seed, PIN, derivation and signing) runs in the SE (*Pro: the SE protocol*, below) |
 | Touch | **scenarios run** (onboarding, restore; from a blank board, through the bootloader's factory flow) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out (*Touch: onboarding*, below) | its JPEG codec and MDMA are not in rsemu (a RAM stop-gap lets their initialisation through and nothing is decoded: *Touch: MDMA and JPEG*); signing is not tried yet |
 
@@ -56,8 +56,8 @@ line):
 Tests: `tests/onekey_boards.rs` (synthetic images in CI, a save/load round
 trip, SysTick left as programmed, the H7 stand-in and image split; real
 releases, which check the Classic application's first SE command and its
-keys, the 1S's logo, its co-processor check passed and its SE session's
-challenge, the Pro bootloader's Update Mode screen with no fault, the Touch
+keys, the 1S's logo, its co-processor check passed, its SE session opened
+and its first commands through the envelope answered, the Pro bootloader's Update Mode screen with no fault, the Touch
 bootloader's first-boot record, colour bars, touch test, factory tests,
 Factory Mode `Features` over USB and a serial number set, and with the
 resource package the certificate, the reboot and the application's first
@@ -66,7 +66,10 @@ screen, with `WLTEMU_ONEKEY_CLASSIC1S`,
 `WLTEMU_ONEKEY_PRO_BOOT`, `WLTEMU_ONEKEY_TOUCH` + `WLTEMU_ONEKEY_TOUCH_BOOT`
 (+ `WLTEMU_ONEKEY_TOUCH_RES`)). The eMMC's factory image and its save and
 load are unit tests of `src/wallet/onekey/emmc.rs`. The Touch's scenarios
-are in `scenarios/onekey-touch/` (*Touch: onboarding*).
+are in `scenarios/onekey-touch/` (*Touch: onboarding*). The 1S's SE
+session and envelope, played from the MCU's side, and its BIP-39/32 are
+unit tests of `src/wallet/onekey/se1s.rs` and `se1s_keys.rs`; its
+scenarios are in `scenarios/onekey-classic1s/`.
 
 ## Classic: scenarios
 
@@ -684,8 +687,10 @@ in the log and on the firmware's own error path, never as a made-up success.
 | `80 E1 P1 01 20` + 32 bytes | Classic application, `P1` = 80 then 81, each after a challenge | stored; `90 00` [?] | the application goes on |
 | `00 FA 00 00 00`; `00 FA 01 00 50` + 80 bytes | Classic application | `90 00` [?] | the application goes on |
 | `00 F8 04 00 01` | Classic application | `90 00` [?] | the application goes on, to its language screen |
-| `00 F5 00 05 00` | 1S application | 64 bytes: the secp256k1 generator (the public key of private key 1) [?] | `6D 00`: "FATAL ERROR, Expr: se_get_ecdh_pubke…". A 64-byte answer (X ‖ Y of a point) is taken; 65 bytes (with the `04` prefix) are refused ("i2c recv error"). Which curve, and whether the firmware checks it later, is open |
-| `00 F5 00 06 00` | 1S application, next | `90 00` | any answer with data (1, 16, 32, 33, 64 bytes tried) is refused as too long; a bare `90 00` is taken and the application goes on to the co-processor (below) |
+| `00 F5 00 05 00` | 1S application | 64 bytes: the SE's ECDH public key (secp256k1, X ‖ Y), minted from the board's seed | `6D 00`: "FATAL ERROR, Expr: se_get_ecdh_pubke…". 65 bytes (with the `04` prefix) are refused ("i2c recv error"). The application pins it in its OTP blocks 12 and 13 on first boot and opens its session with it (*Classic 1S: the SE protocol*) |
+| `00 F5 00 06 00` | 1S application, next | `90 00` (the key locked) | any answer with data (1, 16, 32, 33, 64 bytes tried) is refused as too long |
+| `00 F8 00 00 00` | 1S application | `55` once a mnemonic is stored, else `00` [?] | *from the image's code* (0x0803AF04): only `55` counts, and the answer is cached |
+| `00 84 00 00 02 00 10`, `00 FA 01 00 60`, `A4 84 …`, `84 …` | 1S application | the session and its envelope | *Classic 1S: the SE protocol*, below |
 
 The SE's challenge generator is splitmix64 seeded per device (`seed`,
 minted by the emulator), so a run replays bit for bit.
@@ -695,7 +700,9 @@ while busy (a real part presumably NACKs), whatever secure channel the
 Classic's `E1`/`FA` exchange sets up, and every command not in the table.
 
 `OneKey::se_log` returns the traffic; `Thd89::script_answer` lets a bring-up
-tool answer the next command by hand, which is how the table was learned.
+tool answer the next command by hand, which is how the table was learned;
+`Thd89::take_trace` gives the 1S's application commands in the clear, as
+the model saw them inside the envelope.
 
 ## BLE co-processor
 
@@ -809,33 +816,136 @@ the boardloader stand-in.
   `gh-release.tibane.net` mirror both raw and URL-encoded (checked
   2026-12-05).
 
-## Classic 1S: the SE session
+## Classic 1S: the SE protocol
 
-Past its co-processor, the 1S application (3.21.0) asks its SE for a
-challenge, `00 84 00 00 02 00 10` (Lc 2, data `00 10`: 16 bytes [?]; the
-model answers its own GET CHALLENGE, 8 bytes, as it reads `Le` from the
-last byte), and stops on "FATAL ERROR, Expr: se_sync_session_key()", then
-restarts. *From the image's strings and code*: the routine at 0x0803A8F4
-sets the session up, and 0x0803D544 derives three keys with SHA-256 from
-a shared secret under the labels "THD89 SESSION ENC", "THD89 SESSION
-MAC" and "THD89 SESSION CONFIRM" (a "THD89 SESSION RESPONSE V2" string
-sits beside them). The shared secret presumably comes from the ECDH key
-the SE gave on `00 F5 00 05` (the model's: the secp256k1 generator) and
-the pairing secret the application keeps in OTP blocks 12 and 13
-("set_thd89_session_key"). Every later SE exchange, and with it the
-wallet (the 1S keeps its seed in the SE [?]), goes through that session:
-a model that lets the 1S run its scenarios has to be the SE's application
-behind it, as for the Pro. Not started.
+The 1S keeps its wallet in its SE, behind an encrypted session: the MCU
+makes a new mnemonic from the SE's random bytes and shows it, then stores
+it there; the PIN is checked there; the BIP-39 seed (with any passphrase),
+BIP-32 derivation and every signature are computed there, and only public
+nodes come back. OneKey's applet is published only encrypted
+(`thd89_app_PROD_*_1.3.2_*.enc.signed.bin` beside each 1S release), so it
+cannot run: `onekey.thd89` answers it at protocol level
+(src/wallet/onekey/se1s.rs, se1s_app.rs, se1s_keys.rs), a declared
+stand-in. Everything below was learned *from the image's code* (the 1S
+application 3.21.0, routines named by address) and checked by the
+application itself: it verifies every MAC and the session's confirmation,
+so an answer it takes is one it computes the same way.
+
+**Factory provisioning, stood in.** On first boot (OTP blocks 12 and 13
+blank) the application reads the SE's ECDH public key (`00 F5 00 05 00`,
+X ‖ Y, secp256k1), locks it in the SE (`00 F5 00 06 00`) and writes and
+locks it in its flash OTP blocks 12 and 13; from then on that key is the
+SE's identity. The model's key is **minted** from the board's `seed`
+(SHA-256 of a label and the seed), never a real device's.
+
+**Session** (`se_sync_session_key`, 0x0803A5AC; keys 0x0803D544,
+confirmation 0x0803D5E0):
+
+1. `00 84 00 00 02 00 10`: a 16-byte challenge `cs` from the SE.
+2. The MCU draws a 16-byte challenge `ch` and an ephemeral secp256k1 key
+   (the curve is the image's secp256k1 table, 0x08170CA0), and takes the
+   ECDH point `S` (X ‖ Y) with the SE's key from OTP.
+3. `ENC` = SHA-256(`S` ‖ `cs` ‖ `ch` ‖ "THD89 SESSION ENC")[0..16],
+   `MAC` likewise with "THD89 SESSION MAC" [0..16], `CONFIRM` with "THD89
+   SESSION CONFIRM" (32 bytes).
+4. `00 FA 01 00 60` + `ch` ‖ AES-128-ECB(`ENC`, `cs`) ‖ the ephemeral
+   public key (X ‖ Y): 96 bytes. The SE answers 32 bytes, which must equal
+   HMAC-SHA256(`CONFIRM`, "THD89 SESSION RESPONSE V2" ‖ `00 FA 01 00 60` ‖
+   `cs` ‖ the 96 bytes), else "se_sync_session_key()" is fatal.
+
+**Envelope** (0x08039F10): every application command takes two
+exchanges. `A4 84 00 00 02 00 10` asks a fresh nonce `n`, answered as
+AES-128-ECB(`ENC`, pad(`n`)) (32 bytes) and a MAC. The command follows as
+`84 INS P1 P2 Lc` (`84 INS P1 P2 00 Lc Lc` past 255), AES-128-CBC(`ENC`,
+iv `n`, pad(data)), then a 4-byte MAC: the first four bytes of an AES-CBC-MAC
+under `MAC` over `n` ‖ header ‖ ciphertext, padded (0x0803D64C); `Lc`
+counts the ciphertext only. An answer is AES-128-CBC(`ENC`, iv `n`,
+pad(data)) (or nothing), a 4-byte MAC, and the status words; the MAC is
+over "THD89-RSP-MAC-V1" ‖ `n` (zeros for the nonce's own answer) ‖ `CLA
+INS P1 P2` ‖ the ciphertext's length (BE16) ‖ `80` (one block) ‖ the
+ciphertext ‖ `SW1 SW2 80` (one block) (0x0803D724). `pad` is ISO/IEC 9797-1
+method 2. A data length that is not a multiple of 16 plus 4 is refused
+(0x0803D904); an empty answer with `6C xx` asks the MCU to poll `80 CA 00 08`
+for a long operation's progress (the model always answers at once). `66 01`
+and `6F 01` raise "Secure element authentication failed" / "SE
+configuration error".
+
+**Commands** (inside the envelope unless marked raw), what the
+application sends them for, and what the model does. The names in quotes
+are the Pro image's function names for what look like the same calls
+(`se_hasPin`, ...), for orientation only [?].
+
+| command | data → answer | the model |
+|---|---|---|
+| raw `00 F8 00 00 00` | → `55` once a seed is stored | from its mnemonic |
+| `84 00 00` | count (BE16) → that many random bytes (0x0803A528) | a new wallet's entropy comes from here ("Create New Wallet" asks 32); the model's are splitmix64's, seeded per device |
+| `E3 00 P2` | offset, length (BE16 each) → bytes | two 2 KiB storage areas (`P2` 0, 1), blank (zeros [?]); the application keeps its settings there (language at 0x20, flags, a UUID at 0x11 ...) |
+| `E4 00 P2` | offset, length, bytes | written there |
+| `E5 00 00` | → `55` if a PIN is set ("se_hasPin") | |
+| `E5 00 01` | `len PIN` | sets the PIN |
+| `E5 00 02` | `len old len new` ("se_changePin") | |
+| `E5 00 03` | `len PIN mode` → which PIN (`1` the user's) ("se_verifyPin") | a wrong PIN answers `69 85` [?]; ten in a row wipe [?] |
+| `E5 00 04` | → `55` if the PIN was verified | |
+| `E5 00 05` | → attempts left ("se_getRetryTimes") [?] | |
+| `E5 00 06` | lock ("se_clearSecsta") [?] | forgets the verification |
+| `E2 00 00` | the mnemonic, words and spaces ("se_import_mnemonic") | stored |
+| `E2 00 01` | a mnemonic → `55` if it is the stored one | |
+| `E6 00 00` | → a new 32-byte session id | |
+| `E6 00 01` | id → id: open that session | |
+| `E6 00 02`, `03` | end the session | |
+| `E6 00 04` | → the session's state, bit 7 its seed computed [?] | |
+| `E6 00 05` | passphrase → (BIP-39 seed computed, "Generate master seed...") | PBKDF2-HMAC-SHA512, 2048 rounds |
+| `E7 00 00` | `len curve` ‖ path (u32 LE each) → parent fingerprint ‖ node | BIP-32 from the session's seed; the node is the MCU's `HDNode` less its curve pointer, its private key left zero [?] |
+| `E8 00 01` | curve (1 secp256k1, 0 nist256p1), canonical (1 when the MCU wants one), 32-byte digest → recovery id ‖ r ‖ s | ECDSA (RFC 6979, low s) with the node derived last |
+
+Everything else is answered `6D 00` (instruction not supported) inside the
+envelope, MAC'd, so it shows up on the firmware's own error path; three
+such are asked during the scenarios and taken as "no" (`E5 00 07`,
+`E5 00 0C`, `E6 00 07`). The SE's own state survives a power cycle
+(storage, PIN and attempts, mnemonic); the session, the PIN's
+verification, the sessions' seeds and the last node do not. Not
+modelled: the SE's timing and its progress polling, the passphrase-PIN
+("attach to PIN") and wipe-code results of `E5 00 03`, the Cardano seed
+(`E6 00 06`), the other families the image holds wrappers for (`E2 00 01`
+aside: `E7 xx 09` chunked, `E8 00 02`-`09`, `E9`-`EE`, `F9 00 xx`; ed25519,
+SLIP-21, FIDO and the like), and the applet's own storage layout.
+
+**Scenarios** (`scenarios/onekey-classic1s/`, README there): the
+Classic's five, adapted to the 1S's screens. `wltemu matrix --model
+onekey-classic1s --versions 3.21.0 --jobs 3 --no-prefix-state` passes 5 of
+5 in 161 s (2026-12-08): onboarding (the 12 words made from the SE's
+random bytes, read off the OLED, the quiz, PIN 1234, then the BIP-44 and
+BIP-84 addresses), restore (typed on the letter wheel; the vector's
+addresses and BIP-84 xpub), passphrase (`TREZOR`, the seed computed in the
+SE), sign-btc (a P2WPKH spend verified under Core's rules) and
+sign-message (by public-key recovery), each checked by the `btc` steps
+(outscript's BIP-39/32 and script interpreter; the model has its own
+BIP-39/32, on the same purecrypto primitives). 3.21.0 is the
+only 1S release run (the fetcher lists the others; not tried).
+
+**The Pro** (pro 4.21.0, bootloader 2.8.4, strings only): its
+`se_thd89.c` has the same shape (an ECDH key read and locked in OTP at
+first boot, `se_sync_session_key`, `se_random_encrypted_ex`, answers with
+a MAC and padding, `se_transmit_mac_ex(…, SE_INS_PIN, 0x00, 0x00, …,
+&hasPin, …)`), but none of the 1S's "THD89 SESSION …" labels, and its
+transport refuses the 1S's 64-byte key answer: the session's KDF and the
+framing differ, so this model does not carry the Pro as it is.
 
 ## Open questions
 
 - Licence.
 - The power-sense pin, the pull-down input PC11, the outputs PA0/PB13/PC4/PC9.
-- The SE: the 1S's `00 F5 00 06 00`, its session (`00 84` with data,
-  then `se_sync_session_key`) and everything after it; what the
-  Classic's `80 E1` / `00 FA` / `00 F8` exchange is (a pairing or a secure
-  channel: if the firmware later checks a MAC or signature made with what it
-  sent, the model has to reproduce it); the SE's real version and state byte.
+- The SE: what the Classic's `80 E1` / `00 FA` / `00 F8` exchange is (a
+  pairing or a secure channel: if the firmware later checks a MAC or
+  signature made with what it sent, the model has to reproduce it); the
+  SE's real version and state byte. The 1S applet: what a blank storage
+  area holds (zeros here); the status word of a wrong PIN (`69 85` here)
+  and the retry limit (ten here); what `E5 00 07`, `E5 00 0C` and
+  `E6 00 07` ask (answered `6D 00`, which the application takes as no);
+  the bytes 8..44 of the node `E7` returns, and whether the real SE gives
+  the private key out (the model does not); the SE's busy and progress
+  behaviour (`6C xx`, `80 CA 00 08`); its other command families
+  (*Classic 1S: the SE protocol*).
 - The BLE co-processor (USART2 frames `5A A5 …`): its version, key,
   signature and hardware version are answered; its real version, key
   provisioning and hardware version are not known; the Classic's

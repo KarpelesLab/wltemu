@@ -677,9 +677,14 @@ pub static MODELS: &[Model] = &[
             role: "Cortex-M4F",
             trng: true,
         },
+        // The SE's application (OneKey's, encrypted) cannot run: `onekey.thd89`
+        // is a protocol-level stand-in for it (src/wallet/onekey/se1s.rs):
+        // its ECDH session, the encrypted and MAC'd envelope, and the wallet
+        // commands the application uses (storage, PIN, mnemonic, BIP-32
+        // derivation, signing), with keys the emulator mints.
         secure: &[Chip {
-            part: "THD89 [?]",
-            role: "secure element: seed and PIN",
+            part: "THD89 [?] (application: protocol-level stand-in)",
+            role: "secure element: seed, PIN, derivation and signing",
             trng: true,
         }],
         other: &[Chip {
@@ -699,7 +704,7 @@ pub static MODELS: &[Model] = &[
             repo: "OneKeyHQ/firmware-classic1s",
             prefix: "classic1s.",
         }],
-        status: Status::Boots,
+        status: Status::Runs,
     },
     Model {
         id: "onekey-classic",
