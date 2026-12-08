@@ -215,9 +215,20 @@ fn open_cli(
         }
         None => None,
     };
+    // `WLTEMU_RESOURCES=<file>`: the OneKey Touch's resource package
+    // (`res-<version>.zip`), on its eMMC as from the factory.
+    let resources = match std::env::var_os("WLTEMU_RESOURCES").map(std::fs::read) {
+        Some(Ok(r)) => Some(r),
+        Some(Err(e)) => {
+            eprintln!("WLTEMU_RESOURCES: {e}");
+            return Err(ExitCode::FAILURE);
+        }
+        None => None,
+    };
     let opts = wltemu::wallet::OpenOptions {
         boot: boot.as_deref(),
         seed,
+        resources: resources.as_deref(),
     };
     wltemu::wallet::open_opts(model, &bytes, opts).map_err(|e| {
         eprintln!("{model}: {e}");

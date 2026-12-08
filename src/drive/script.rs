@@ -581,6 +581,12 @@ pub struct Scenario {
     /// manifest names for the image (`auto`), or none (direct boot). The
     /// front end resolves it.
     pub bootloader: Option<String>,
+    /// `resources <path | auto>`: files the device carries beside its
+    /// firmware, as its factory leaves them (the OneKey Touch's resource
+    /// package on its eMMC, [`crate::wallet::OpenOptions::resources`]): a
+    /// file, or the package the vendor publishes for the image's version
+    /// (`auto`). The front end resolves it.
+    pub resources: Option<String>,
     /// `state <file>`: start from this save state (a `state save` file, or
     /// any `.wltstate` of the same model and image) instead of power-on.
     /// The runner reads it through [`Host::load`].
@@ -1390,6 +1396,7 @@ fn parse_depth(
             "image" => header(&mut s.image, &mut err),
             "font" => header(&mut s.font, &mut err),
             "bootloader" => header(&mut s.bootloader, &mut err),
+            "resources" => header(&mut s.resources, &mut err),
             "state" => match &w[..] {
                 [_, save, f] if save == "save" => s.steps.push(Step {
                     line,
@@ -1411,6 +1418,7 @@ fn parse_depth(
                             s.image = s.image.take().or(inner.image);
                             s.font = s.font.take().or(inner.font);
                             s.bootloader = s.bootloader.take().or(inner.bootloader);
+                            s.resources = s.resources.take().or(inner.resources);
                             s.state = s.state.take().or(inner.state);
                             s.seed = s.seed.or(inner.seed);
                             for st in inner.steps {

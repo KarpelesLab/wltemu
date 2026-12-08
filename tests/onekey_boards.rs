@@ -10,6 +10,7 @@
 //! | `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT` | `classic.*.signed.bin` + `classic-boot.*.signed.bin` |
 //! | `WLTEMU_ONEKEY_PRO` + `WLTEMU_ONEKEY_PRO_BOOT` | `pro.*.signed.bin` + `pro.bootloader.*.signed.bin` |
 //! | `WLTEMU_ONEKEY_TOUCH` + `WLTEMU_ONEKEY_TOUCH_BOOT` | `touch.*.signed.bin` + the Touch's `bootloader.*.signed.bin` |
+//! | `WLTEMU_ONEKEY_TOUCH_RES` (with the two above) | the Touch's resource package, `res-<version>.zip` (docs/wallets/onekey.md, *Touch: the eMMC*) |
 
 #![cfg(feature = "onekey")]
 
@@ -312,6 +313,12 @@ fn a_stock_pro_bootloader_reaches_its_update_mode() {
 /// *Yes*), and shows "Factory Mode" on USB: the OTG_HS on its ULPI PHY
 /// attaches (rsemu#199) and it answers `Initialize` with its factory
 /// `Features` and takes a serial number (docs/wallets/onekey.md, *Touch*).
+///
+/// With the resource package too (`WLTEMU_ONEKEY_TOUCH_RES`), on the eMMC
+/// as the factory leaves it, it takes a certificate and reboots into the
+/// application, which mounts both FAT volumes, reads its fonts off the
+/// first and draws its first screen ("Language", a list of grey rows) with
+/// no fault (*Touch: the eMMC*).
 #[test]
 fn a_stock_touch_bootloader_runs_its_touch_test() {
     let (Some(app), Some(boot)) = (
@@ -321,7 +328,11 @@ fn a_stock_touch_bootloader_runs_its_touch_test() {
         return;
     };
     let (app, boot) = (std::fs::read(app).unwrap(), std::fs::read(boot).unwrap());
-    let mut w = OneKey::open_with_bootloader("onekey-touch", &app, &boot).unwrap();
+    let res = std::env::var_os("WLTEMU_ONEKEY_TOUCH_RES").map(|p| std::fs::read(p).unwrap());
+    let mut w = match &res {
+        Some(r) => OneKey::open_with_resources("onekey-touch", &app, &boot, r).unwrap(),
+        None => OneKey::open_with_bootloader("onekey-touch", &app, &boot).unwrap(),
+    };
     assert_eq!(w.peek32(0x081E_01E0), Some(0xFFFF_FFFF));
     w.run_for(1_500_000_000).unwrap();
     assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
@@ -379,13 +390,35 @@ fn a_stock_touch_bootloader_runs_its_touch_test() {
     assert_eq!(id, 17, "Features");
     let has = |b: &[u8], n: &[u8]| b.windows(n.len()).any(|x| x == n);
     assert!(has(&features, b"onekey.so") && has(&features, b"factory"));
-    let mut serial = vec![0x0a, 16];
-    serial.extend_from_slice(b"WLTEMU0000000001");
+    // Seven characters and a date of manufacture: the application tells
+    // the board revision by it (the touch controller on I2C1 from
+    // 2022-09-10 on), the bootloader whether to run its burn-in test
+    // (from 2023-02-01 on; its JPEG decoding is not modelled yet).
+    let mut serial = vec![0x0a, 20];
+    serial.extend_from_slice(b"WLTEMU-20221201-0001");
     let (id, ok) = ask(&mut w, 10001, &serial);
     assert_eq!(id, 2, "Success");
     assert!(has(&ok, b"Set applied"));
     // OTP block 12 holds it now.
     assert_eq!(w.peek32(0x081E_01A0), Some(u32::from_le_bytes(*b"WLTE")));
+    if res.is_none() {
+        return;
+    }
+    // A stand-in certificate (OneKey's is signed by its CA [?]).
+    let mut cert = vec![0x0a, 0xac, 0x02];
+    cert.extend((0..300u32).map(|i| i as u8));
+    let (id, ok) = ask(&mut w, 10006, &cert);
+    assert_eq!(id, 2, "Success");
+    assert!(has(&ok, b"Write certificate success"));
+    w.usb_send(&frame(30000, &[0x08, 0x00]));
+    w.run_for(8_000_000_000).unwrap();
+    assert!(w.diag().contains("bus-faults=0"), "{}", w.diag());
+    assert!(w.diag().contains("1209:53c1 configured"), "{}", w.diag());
+    // The firmware wrote to its eMMC.
+    assert!(w.emmc().unwrap().held().1 > 0);
+    // "Language": rows of the list in grey, the background black.
+    assert_eq!(px(&w, 240, 330), (49, 48, 49), "a row of the list");
+    assert_eq!(px(&w, 240, 250), (0, 0, 0), "the background");
 }
 
 /// A board's state (the SE and co-processor models included) survives a

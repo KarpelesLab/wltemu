@@ -519,26 +519,61 @@ pub fn bootloader_auto(
 }
 
 /// `bootloader auto` on a OneKey: the Classic's stock bootloader, from the
-/// one updater that carries it ([`sources::ONEKEY_CLASSIC_BOOT`], checked
-/// against its pinned SHA-256). The 1S's image carries its own; the Touch
-/// and Pro bootloaders are separate releases with no rule yet.
+/// one updater that carries it ([`sources::ONEKEY_CLASSIC_BOOT`]), or the
+/// Touch's last published one ([`sources::ONEKEY_TOUCH_BOOT`]), each checked
+/// against its pinned SHA-256. The 1S's image carries its own; the Pro's
+/// bootloaders have no rule yet.
 fn onekey_bootloader_auto(cache: &Cache, model: &Model) -> Result<(Entry, Vec<u8>), String> {
-    if model.internal != "classic" {
-        return Err(format!(
-            "{}: no `bootloader auto` rule for this model",
-            model.id
-        ));
-    }
-    let (repo, tag, asset, sha) = sources::ONEKEY_CLASSIC_BOOT;
+    let ((repo, tag, asset, sha), version) = match model.internal {
+        "classic" => (sources::ONEKEY_CLASSIC_BOOT, "2.0.0"),
+        "touch" => (sources::ONEKEY_TOUCH_BOOT, "2.5.2"),
+        _ => {
+            return Err(format!(
+                "{}: no `bootloader auto` rule for this model",
+                model.id
+            ));
+        }
+    };
     let e = Entry {
         source: "onekey".into(),
-        version: "2.0.0".into(),
+        version: version.into(),
         factory: false,
         file: asset.into(),
         date: String::new(),
         url: sources::github_asset_url(repo, tag, asset),
         mirrors: Vec::new(),
         sha256: Some(sha.into()),
+        note: String::new(),
+    };
+    let (_, b) = fetch(cache, &e)?;
+    Ok((e, b))
+}
+
+/// `resources auto`: the OneKey Touch's resource package for the image's
+/// version ([`sources::onekey_touch_resources`]), fetched from OneKey's
+/// asset host and cached like an image (checked against the pinned SHA-256
+/// where there is one, otherwise the first-seen one).
+pub fn resources_auto(
+    cache: &Cache,
+    model: &Model,
+    image: &Entry,
+) -> Result<(Entry, Vec<u8>), String> {
+    if model.vendor != catalog::Vendor::OneKey || model.internal != "touch" {
+        return Err(format!(
+            "{}: no `resources auto` rule for this model (only the OneKey Touch has resources)",
+            model.id
+        ));
+    }
+    let (url, sha) = sources::onekey_touch_resources(&image.version);
+    let e = Entry {
+        source: "onekey".into(),
+        version: image.version.clone(),
+        factory: false,
+        file: format!("touch-res-{}.zip", image.version),
+        date: String::new(),
+        url,
+        mirrors: Vec::new(),
+        sha256: sha.map(String::from),
         note: String::new(),
     };
     let (_, b) = fetch(cache, &e)?;

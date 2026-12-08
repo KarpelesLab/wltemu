@@ -115,6 +115,7 @@ impl Scenarios for DirScenarios {
             Some(ImageChoice::Bytes(b)) => ("uploaded image".into(), b, None),
         };
         let boot = script::bootloader(&l, &model, &self.cache, entry.as_ref())?;
+        let res = script::resources(&l, &model, &self.cache, entry.as_ref())?;
         let font = script::font(&l, None)?;
         if req.seed.is_some() {
             l.scenario.seed = req.seed;
@@ -122,8 +123,15 @@ impl Scenarios for DirScenarios {
         let mut host = DirHost::new(req.out_dir, false, l.dir.clone());
         host.prefix = self.prefix.clone();
         host.firmware = Some((model.clone(), self.cache.clone()));
-        let driver =
-            script::open_driver(&l.scenario, &model, &img, boot.as_deref(), font, &mut host)?;
+        let driver = script::open_driver(
+            &l.scenario,
+            &model,
+            &img,
+            boot.as_deref(),
+            res.as_deref(),
+            font,
+            &mut host,
+        )?;
         Ok(Prepared {
             scenario: l.scenario,
             model,

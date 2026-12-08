@@ -290,7 +290,17 @@ fn prepare(
             }),
         });
     }
-    let driver = runner::open_driver(&scenario, &model, &image, boot.as_deref(), font, &mut host)?;
+    // No resource packages in the browser yet: a `resources` header is
+    // not resolved here (docs/automation.md).
+    let driver = runner::open_driver(
+        &scenario,
+        &model,
+        &image,
+        boot.as_deref(),
+        None,
+        font,
+        &mut host,
+    )?;
     Ok(Prepared {
         scenario,
         model,

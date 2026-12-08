@@ -637,6 +637,7 @@ mod run_states {
                 wltemu::wallet::OpenOptions {
                     boot: None,
                     seed: s.seed,
+                    resources: None,
                 },
             )
             .unwrap();

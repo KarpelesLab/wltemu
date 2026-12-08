@@ -105,6 +105,14 @@ impl Identity {
             image: s,
         }
     }
+
+    /// The identity of a board built with `resources` too
+    /// ([`super::OpenOptions::resources`]).
+    #[must_use]
+    pub fn with_resources(mut self, resources: &[u8]) -> Identity {
+        self.image += &format!(" resources {:032x}/{}", fnv128(resources), resources.len());
+        self
+    }
 }
 
 /// 128-bit FNV-1a: an identity check, not a cryptographic hash (a state file

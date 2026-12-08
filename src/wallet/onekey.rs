@@ -36,6 +36,7 @@
 //! co-processor on USART2 ([`ble`]), on the Classic and the Classic 1S.
 
 pub mod ble;
+pub mod emmc;
 pub mod thd89;
 
 // The boardloader stand-in's stub: the Trezor boards' direct-boot stub (MIT,
@@ -120,9 +121,8 @@ struct Board {
     /// The USB bus the MCU's OTG controller wired to the host connector
     /// plugs into (rsemu's `bus` property), where the host end is opened.
     usb_bus: &'static str,
-    /// The size of the eMMC's user area, which the board gets FAT-formatted
-    /// as from the factory (0: no eMMC, or the MCU file's own left blank).
-    emmc: usize,
+    /// The eMMC's user area as it leaves the factory.
+    emmc: EmmcKind,
     /// The touch controller the panel's fingers go to, if the board has one.
     touch: Option<TouchCtl>,
 }
@@ -141,6 +141,17 @@ enum TouchCtl {
 enum TouchPort {
     Gt911(Arc<rsemu::dev::gt911::Panel>),
     Cst3xx(Arc<rsemu::dev::cst3xx::Panel>),
+}
+
+/// What a board's eMMC holds as it leaves the factory.
+#[derive(Debug, Clone, Copy)]
+enum EmmcKind {
+    /// None fitted, or the MCU file's own left blank.
+    Blank,
+    /// One FAT volume of this many bytes, in RAM (the Pro [?]).
+    Fat(usize),
+    /// The Touch's two FAT volumes and its resource package ([`emmc`]).
+    Touch,
 }
 
 /// Where a Touch or Pro image's tail lives (docs/wallets/onekey.md, *The
@@ -225,7 +236,7 @@ const CLASSIC1S: Board = Board {
     entropy: &[Some("rng"), None],
     // OTG FS on PA11/PA12 (docs/wallets/onekey.md, *Board wiring*).
     usb_bus: "usb",
-    emmc: 0,
+    emmc: EmmcKind::Blank,
     touch: None,
 };
 
@@ -277,7 +288,7 @@ const CLASSIC: Board = Board {
     entropy: &[Some("rng"), None],
     // OTG FS on PA11/PA12 (docs/wallets/onekey.md, *Board wiring*).
     usb_bus: "usb",
-    emmc: 0,
+    emmc: EmmcKind::Blank,
     touch: None,
 };
 
@@ -347,7 +358,7 @@ const PRO: Board = Board {
     // The eMMC's user area, FAT-formatted [?]: the bootloader stops on
     // "emmc_fs_mount" over a blank one. The real part's size is not known;
     // 16 MiB holds the image's tail.
-    emmc: 16 << 20,
+    emmc: EmmcKind::Fat(16 << 20),
     touch: Some(TouchCtl::Gt911),
 };
 
@@ -386,10 +397,12 @@ const TOUCH: Board = Board {
     // Which of the two OTG controllers reaches the connector is open [?].
     usb_bus: "usb1",
     // The Touch has an eMMC too: its bootloader runs an "EMMC test" in the
-    // factory and, on a normal start, mounts its FAT volume and stops on
-    // "emmc_fs_mount(true, false)" over a blank one (docs/wallets/onekey.md,
-    // *Touch*). The Pro's size and format [?]; the tail stays in the NOR.
-    emmc: 16 << 20,
+    // factory and, on a normal start, mounts its first FAT volume and stops
+    // on "emmc_fs_mount(true, false)" over a blank one; the application
+    // mounts both, and reads its fonts and pictures off the first
+    // ([`emmc`], docs/wallets/onekey.md, *Touch: the eMMC*). The tail stays
+    // in the NOR.
+    emmc: EmmcKind::Touch,
     touch: Some(TouchCtl::Cst3xx),
 };
 
@@ -513,12 +526,15 @@ const H7_BOARDLOADER: &[direct::Step] = &[
 /// `boot`: a published bootloader (Touch, Pro) or the `classic-boot` updater
 /// that carries one (Classic), as [`OneKey::open_with_bootloader`] takes it;
 /// `None` or empty: the board's default (the 1S's own, otherwise direct boot).
+/// `resources`: the Touch's resource package, installed on its eMMC
+/// ([`emmc`]); refused on the other models.
 pub(crate) fn open(
     model: &'static Model,
     image: Image,
     raw: &[u8],
     boot: Option<&[u8]>,
     seed: Option<u64>,
+    resources: Option<&[u8]>,
 ) -> Result<Box<dyn Wallet>> {
     let Image::Trezor(img) = image else {
         return Err(Error::WrongModel);
@@ -529,7 +545,7 @@ pub(crate) fn open(
         None => None,
     };
     Ok(Box::new(OneKey::build(
-        model, board, &img, raw, boot, seed,
+        model, board, &img, raw, boot, seed, resources,
     )?))
 }
 
@@ -583,6 +599,8 @@ pub struct OneKey {
     usb: UsbHost,
     /// The host end of the touch controller, where the board has one.
     touch: Option<TouchPort>,
+    /// The Touch's eMMC medium, whose writes the board's save state carries.
+    emmc: Option<Arc<emmc::Emmc>>,
 }
 
 impl core::fmt::Debug for OneKey {
@@ -606,6 +624,7 @@ impl OneKey {
         raw: &[u8],
         bootloader: Option<&[u8]>,
         seed: Option<u64>,
+        resources: Option<&[u8]>,
     ) -> Result<OneKey> {
         let edits: Vec<Edit>;
         let edits = match bootloader {
@@ -710,9 +729,28 @@ impl OneKey {
         {
             options.realize.media.insert("qspi", external.to_vec());
         }
-        if board.emmc > 0 {
+        let mut emmc_medium = None;
+        if resources.is_some() && !matches!(board.emmc, EmmcKind::Touch) {
+            return Err(Error::Unimplemented(
+                "a resource package on this board (only the Touch takes one)",
+            ));
+        }
+        if let EmmcKind::Touch = board.emmc {
+            let origin = match resources {
+                Some(r) => alloc::format!(
+                    "resources {:032x}/{}",
+                    crate::wallet::state::fnv128(r),
+                    r.len()
+                ),
+                None => alloc::string::String::from("no resources"),
+            };
+            let m = Arc::new(emmc::Emmc::new(emmc::build(resources)?, origin));
+            rsemu::dev::medium::install(&options.realize.hosts, "emmc", m.clone()).map_err(rs)?;
+            emmc_medium = Some(m);
+        }
+        if let EmmcKind::Fat(size) = board.emmc {
             let fat = |e: crate::fat::FatErr| Error::Emulator(alloc::format!("the eMMC: {e}"));
-            let mut fs = crate::fat::format(board.emmc, "ONEKEY").map_err(fat)?;
+            let mut fs = crate::fat::format(size, "ONEKEY").map_err(fat)?;
             if let Tail::EmmcFile { dir, path, .. } = board.tail {
                 crate::fat::mkdir(&mut fs, dir).map_err(fat)?;
                 crate::fat::write(&mut fs, path, external).map_err(fat)?;
@@ -720,7 +758,7 @@ impl OneKey {
             options.realize.media.insert("emmc", fs);
             options.resolve.params.push((
                 alloc::string::String::from("emmc-size"),
-                alloc::format!("{}", board.emmc),
+                alloc::format!("{size}"),
             ));
         }
         // The machine seed (rsemu's `seed` parameter of the MCU file): the
@@ -815,6 +853,7 @@ impl OneKey {
             labels,
             usb: UsbHost::new(bus),
             touch,
+            emmc: emmc_medium,
         };
         ok.refresh();
         Ok(ok)
@@ -831,7 +870,15 @@ impl OneKey {
         let Image::Trezor(img) = crate::firmware::identify(image)? else {
             return Err(Error::WrongModel);
         };
-        OneKey::build(model, board_for(model, &img)?, &img, image, None, None)
+        OneKey::build(
+            model,
+            board_for(model, &img)?,
+            &img,
+            image,
+            None,
+            None,
+            None,
+        )
     }
 
     /// [`OneKey::open`] with a published bootloader image (`TC2B`/`OKTB`,
@@ -849,7 +896,33 @@ impl OneKey {
         };
         let board = board_for(model, &img)?;
         let boot = bootloader_for(board, bootloader)?;
-        OneKey::build(model, board, &img, image, Some(boot), None)
+        OneKey::build(model, board, &img, image, Some(boot), None, None)
+    }
+
+    /// [`OneKey::open_with_bootloader`], with the Touch's resource package
+    /// (`res-<version>.zip`) on its eMMC as the factory leaves it
+    /// ([`emmc`]).
+    pub fn open_with_resources(
+        id: &str,
+        image: &[u8],
+        bootloader: &[u8],
+        resources: &[u8],
+    ) -> Result<OneKey> {
+        let model = crate::catalog::model(id).ok_or(Error::UnknownModel)?;
+        if model.vendor != crate::catalog::Vendor::OneKey {
+            return Err(Error::WrongModel);
+        }
+        let Image::Trezor(img) = crate::firmware::identify(image)? else {
+            return Err(Error::WrongModel);
+        };
+        let board = board_for(model, &img)?;
+        let boot = bootloader_for(board, bootloader)?;
+        OneKey::build(model, board, &img, image, Some(boot), None, Some(resources))
+    }
+
+    /// The Touch's eMMC, where the board has that one.
+    pub fn emmc(&self) -> Option<&Arc<emmc::Emmc>> {
+        self.emmc.as_ref()
     }
 
     /// A debugger's read of a 32-bit word of the MCU's address space: no
@@ -1072,13 +1145,28 @@ impl Wallet for OneKey {
     /// ([`OneKey::se_log`], [`OneKey::ble_log`]) and the free USARTs' host
     /// buffers are not state.
     fn save_board(&self) -> Result<Vec<u8>> {
-        crate::wallet::state::board_section("onekey/3", &self.machine, |w| self.usb.save(w))
+        crate::wallet::state::board_section("onekey/4", &self.machine, |w| {
+            self.usb.save(w)?;
+            w.bool(self.emmc.is_some());
+            if let Some(e) = &self.emmc {
+                e.save(w);
+            }
+            Ok(())
+        })
     }
 
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
         let usb = &mut self.usb;
-        crate::wallet::state::load_board_section("onekey/3", bytes, &mut self.machine, |r| {
-            usb.load(r)
+        let emmc = &self.emmc;
+        crate::wallet::state::load_board_section("onekey/4", bytes, &mut self.machine, |r| {
+            usb.load(r)?;
+            match (r.bool()?, emmc) {
+                (true, Some(e)) => e.load(r),
+                (false, None) => Ok(()),
+                _ => Err(Error::State(alloc::string::String::from(
+                    "the save state's eMMC is not this board's",
+                ))),
+            }
         })?;
         self.seen = u64::MAX;
         self.refresh();

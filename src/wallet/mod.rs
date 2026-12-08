@@ -520,7 +520,14 @@ pub fn open(id: &str, image: &[u8]) -> Result<Box<dyn Wallet>> {
 /// choose (the image's own, or a documented fallback); an empty slice asks
 /// for no bootloader at all, where the board has a direct-boot mode.
 pub fn open_with(id: &str, image: &[u8], boot: Option<&[u8]>) -> Result<Box<dyn Wallet>> {
-    open_opts(id, image, OpenOptions { boot, seed: None })
+    open_opts(
+        id,
+        image,
+        OpenOptions {
+            boot,
+            ..OpenOptions::default()
+        },
+    )
 }
 
 /// How to build a wallet, beyond its model and image.
@@ -533,12 +540,27 @@ pub struct OpenOptions<'a> {
     /// machine parameter. `None` keeps the board's default. Boards that do
     /// not take one yet refuse it with [`Error::Unimplemented`].
     pub seed: Option<u64>,
+    /// Files the device carries beside its firmware, as its factory leaves
+    /// them: the OneKey Touch's resource package (`res-<version>.zip`, the
+    /// fonts and pictures on its eMMC; docs/wallets/onekey.md). `None`: the
+    /// board's storage holds none. Boards with no such storage refuse it
+    /// with [`Error::Unimplemented`].
+    pub resources: Option<&'a [u8]>,
 }
 
 /// [`open`] with [`OpenOptions`].
 pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dyn Wallet>> {
-    let OpenOptions { boot, seed } = opts;
+    let OpenOptions {
+        boot,
+        seed,
+        resources,
+    } = opts;
     let model = catalog::model(id).ok_or(Error::UnknownModel)?;
+    if resources.is_some() && model.vendor != catalog::Vendor::OneKey {
+        return Err(Error::Unimplemented(
+            "a resource package on this board (only the OneKey Touch takes one)",
+        ));
+    }
     if seed.is_some()
         && !matches!(
             model.vendor,
@@ -580,14 +602,19 @@ pub fn open_opts(id: &str, image: &[u8], opts: OpenOptions<'_>) -> Result<Box<dy
     let image = firmware::identify(image)?;
     #[cfg(not(feature = "trezor"))]
     let _ = (boot, seed);
-    let identity = state::Identity::new(model.id, bytes, boot, seed);
+    let mut identity = state::Identity::new(model.id, bytes, boot, seed);
+    if let Some(r) = resources {
+        identity = identity.with_resources(r);
+    }
+    #[cfg(not(feature = "onekey"))]
+    let _ = resources;
     let board = match model.vendor {
         #[cfg(feature = "coldcard")]
         catalog::Vendor::Coinkite => coldcard::open(model, image, boot),
         #[cfg(feature = "trezor")]
         catalog::Vendor::SatoshiLabs => trezor::open(model, image, bytes, boot, seed),
         #[cfg(feature = "onekey")]
-        catalog::Vendor::OneKey => onekey::open(model, image, raw, boot, seed),
+        catalog::Vendor::OneKey => onekey::open(model, image, raw, boot, seed, resources),
         #[cfg(feature = "passport")]
         catalog::Vendor::Foundation => passport::open(model, image, bytes),
         #[cfg(feature = "krux")]

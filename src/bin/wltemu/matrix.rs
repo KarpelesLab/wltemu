@@ -195,15 +195,21 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
 
     // Fetch first, sequentially: the network is the slow, flaky part, and a
     // failed fetch is a reported result, not a crash.
-    // Per version: the image; per scenario and version, the boot code the
-    // scenario asks for.
-    type Fetched = Result<(Vec<u8>, Vec<Option<Vec<u8>>>), String>;
+    // Per version: the image; per scenario and version, the boot code and
+    // the resources the scenario asks for.
+    type Extras = (Option<Vec<u8>>, Option<Vec<u8>>);
+    type Fetched = Result<(Vec<u8>, Vec<Extras>), String>;
     let mut images: Vec<(fw::Entry, Fetched)> = Vec::new();
     for e in chosen {
         let r = fw::fetch(&cache, &e).and_then(|(_, b)| {
             ls.iter()
-                .map(|l| cli_script::bootloader(l, &model, &cache, Some(&e)))
-                .collect::<Result<Vec<_>, _>>()
+                .map(|l| {
+                    Ok((
+                        cli_script::bootloader(l, &model, &cache, Some(&e))?,
+                        cli_script::resources(l, &model, &cache, Some(&e))?,
+                    ))
+                })
+                .collect::<Result<Vec<_>, String>>()
                 .map(|boots| (b, boots))
         });
         if let Err(err) = &r {
@@ -295,7 +301,8 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                             &l.scenario,
                             &model,
                             b,
-                            boots[job.scenario].as_deref(),
+                            boots[job.scenario].0.as_deref(),
+                            boots[job.scenario].1.as_deref(),
                             fonts[job.scenario].clone(),
                             &mut host,
                             &mut (),

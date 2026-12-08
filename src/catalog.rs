@@ -752,18 +752,32 @@ pub static MODELS: &[Model] = &[
             role: "secure element",
             trng: true,
         }],
-        other: &[Chip {
-            part: "nRF52 [?]",
-            role: "Bluetooth LE",
-            trng: true,
-        }],
+        other: &[
+            Chip {
+                part: "nRF52 [?]",
+                role: "Bluetooth LE",
+                trng: true,
+            },
+            Chip {
+                part: "eMMC, 8 GiB [?]",
+                role: "two FAT32 volumes: OneKey's resource package (fonts, pictures) and the user's data; the factory image is a stand-in, built from the published package",
+                trng: false,
+            },
+            Chip {
+                part: "MDMA and JPEG codec (in the MCU)",
+                role: "the application's JPEG decoding; a stop-gap: plain RAM until rsemu models them",
+                trng: false,
+            },
+        ],
         display: Display {
             controller: "TFT [?]",
             width: 480,
             height: 800,
             format: PixelFormat::Rgb565,
         },
-        input: &[Input::Touch("CST3xx-class capacitive, I2C 0x1A [?]")],
+        input: &[Input::Touch(
+            "CST3xx-class capacitive, I2C 0x1A [?] (I2C1 from 2022-09-10 on, I2C2 before)",
+        )],
         firmware: &[FirmwareSource::GithubReleases {
             label: "OneKey",
             repo: "OneKeyHQ/firmware",

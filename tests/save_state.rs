@@ -183,6 +183,7 @@ mod trezor {
         let opts = wltemu::wallet::OpenOptions {
             boot: None,
             seed: Some(5),
+            resources: None,
         };
         let mut s = open_opts("trezor-t1b1", &img, opts).unwrap();
         let e = s.load_state(&state).unwrap_err().to_string();

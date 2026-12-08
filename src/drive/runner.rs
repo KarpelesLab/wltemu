@@ -69,23 +69,34 @@ impl fmt::Debug for Prepared {
 }
 
 /// Build the wallet a scenario runs on: the model, image and boot code, its
-/// `seed`, the font. Every front end's scenario runs start here. A `seed`
-/// the board cannot take yet is logged to `host` and left out.
+/// `seed`, its `resources`, the font. Every front end's scenario runs start
+/// here. A `seed` the board cannot take yet is logged to `host` and left
+/// out.
 pub fn open_driver(
     s: &Scenario,
     model: &str,
     image: &[u8],
     boot: Option<&[u8]>,
+    resources: Option<&[u8]>,
     font: Option<Font>,
     host: &mut dyn Host,
 ) -> Result<Driver, String> {
-    let opts = crate::wallet::OpenOptions { boot, seed: s.seed };
+    let opts = crate::wallet::OpenOptions {
+        boot,
+        seed: s.seed,
+        resources,
+    };
     let w = match crate::wallet::open_opts(model, image, opts) {
         Err(crate::Error::Unimplemented(why)) if s.seed.is_some() => {
             host.log(&format!(
                 "note: `seed` is recorded but not applied: no {why}"
             ));
-            crate::wallet::open_with(model, image, boot)
+            let opts = crate::wallet::OpenOptions {
+                boot,
+                seed: None,
+                resources,
+            };
+            crate::wallet::open_opts(model, image, opts)
         }
         r => r,
     }

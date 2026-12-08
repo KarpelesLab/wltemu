@@ -9,8 +9,11 @@
   # gives its touch controller; no THD89s on I2C4. The DSI host and its
   # panel, DMA2D, the LTDC and the SDRAM (32 MiB on SDNE1 [?], initialised by
   # the boardloader stand-in) are the machine's, and so is the eMMC on
-  # SDMMC1, which src/wallet/onekey.rs fills with a FAT volume as for the
-  # Pro (the bootloader mounts one). Observed so far, black-box:
+  # SDMMC1, whose medium src/wallet/onekey/emmc.rs supplies: two FAT32
+  # volumes and OneKey's resource package, as the factory leaves them.
+  # The touch controller is on I2C1 on boards made from 2022-09-10 on, the
+  # date in the serial number (on I2C2 before; the application picks).
+  # Observed so far, black-box:
   # the images use GPIOK (so a 176-pin or larger package [?]); the
   # bootloader drives UART4 (PA0/PA1, AF8) and TIM1 CH1 as a PWM (the
   # backlight [?]) (docs/wallets/onekey.md).
@@ -51,3 +54,20 @@
 
   # Not fitted yet: the co-processor on UART4 (docs/wallets/onekey.md,
   # *Touch*).
+
+  # -- STOP-GAP: MDMA and the JPEG codec as plain RAM ------------------------
+  #
+  # The application initialises the hardware JPEG codec (0x52003000) and
+  # MDMA channels 6 and 7 for its FIFOs (requests 19 and 17) as it builds its
+  # LVGL image decoders, before its first screen (from the image's code: the
+  # routine at 0x080A8964). rsemu's stm32h747 has neither, and the first
+  # write (MDMA_C7CR, 0x5200020C) is a BusFault, then the firmware's
+  # HardFault screen. Mapped as RAM, the initialisation goes through and
+  # nothing is decoded: a screen with a JPEG on it (the wallpapers) needs
+  # both parts modelled. An rsemu gap (MDMA, RM0399 section 14; JPEG codec,
+  # section 36), to be filed upstream; remove this when rsemu models them
+  # (docs/wallets/onekey.md, *Touch: MDMA and JPEG*).
+  object mdmaram "ram" { size = 4K }
+  object jpegram "ram" { size = 4K }
+  map mem 0x52000000 size 4K = mdmaram
+  map mem 0x52003000 size 4K = jpegram

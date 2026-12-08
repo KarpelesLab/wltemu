@@ -175,6 +175,37 @@ pub fn bootloader(
     }
 }
 
+/// The files a scenario's `resources` line asks for: `None`, a file
+/// (relative to the scenario), or `auto`: the package the vendor publishes
+/// for the image's version ([`fw::resources_auto`], docs/firmware.md).
+pub fn resources(
+    l: &Loaded,
+    model: &str,
+    cache: &Cache,
+    entry: Option<&fw::Entry>,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(spec) = l.scenario.resources.as_deref() else {
+        return Ok(None);
+    };
+    match spec {
+        "auto" => {
+            let e = entry.ok_or("`resources auto` needs a published image (`image fw:...`)")?;
+            let m = wltemu::catalog::model(model).ok_or("unknown model")?;
+            fw::resources_auto(cache, m, e).map(|(_, bytes)| Some(bytes))
+        }
+        path => {
+            let p = if Path::new(path).is_absolute() {
+                PathBuf::from(path)
+            } else {
+                l.dir.join(path)
+            };
+            std::fs::read(&p)
+                .map(Some)
+                .map_err(|e| format!("{}: {e}", p.display()))
+        }
+    }
+}
+
 /// A prefix cache on disk (`--prefix-state DIR`, docs/automation.md
 /// "Prefix states"): one `.wltstate` per key, named by
 /// [`script::prefix_name`] with the hash of the running executable as the
@@ -607,16 +638,18 @@ impl Host for DirHost {
 }
 
 /// Build the wallet and run the steps, telling `obs` as they go.
+#[allow(clippy::too_many_arguments)]
 pub fn run_one(
     s: &Scenario,
     model: &str,
     image: &[u8],
     boot: Option<&[u8]>,
+    resources: Option<&[u8]>,
     font: Option<Font>,
     host: &mut dyn Host,
     obs: &mut dyn Observer,
 ) -> Result<(Outcome, Driver), String> {
-    let mut d = open_driver(s, model, image, boot, font, host)?;
+    let mut d = open_driver(s, model, image, boot, resources, font, host)?;
     let o = script::run_observed(s, &mut d, host, obs);
     Ok((o, d))
 }
@@ -629,6 +662,7 @@ pub fn open_driver(
     model: &str,
     image: &[u8],
     boot: Option<&[u8]>,
+    resources: Option<&[u8]>,
     font: Option<Font>,
     host: &mut dyn Host,
 ) -> Result<Driver, String> {
@@ -640,7 +674,14 @@ pub fn open_driver(
         _ => None,
     };
     let boot = boot.or(env_boot.as_deref());
-    wltemu::drive::runner::open_driver(s, model, image, boot, font, host)
+    // `WLTEMU_RESOURCES=<file>`, likewise: the OneKey Touch's resource
+    // package, when the scenario names none.
+    let env_res = match (resources, std::env::var_os("WLTEMU_RESOURCES")) {
+        (None, Some(p)) => Some(std::fs::read(&p).map_err(|e| format!("WLTEMU_RESOURCES: {e}"))?),
+        _ => None,
+    };
+    let resources = resources.or(env_res.as_deref());
+    wltemu::drive::runner::open_driver(s, model, image, boot, resources, font, host)
 }
 
 /// MMIO accesses by region since tracing was enabled, busiest first.
@@ -726,6 +767,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
         .ok_or("no model: give `model <id>` in the scenario or --model")?;
     let (label, img, entry) = image_entry(&l, &model, &cache, image_over.as_deref())?;
     let boot = bootloader(&l, &model, &cache, entry.as_ref())?;
+    let res = resources(&l, &model, &cache, entry.as_ref())?;
     let f = font(&l, font_over.as_deref())?;
     let mut host = DirHost::new(PathBuf::from(out), !quiet, l.dir.clone());
     host.firmware = Some((model.clone(), cache.clone()));
@@ -746,6 +788,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
         &model,
         &img,
         boot.as_deref(),
+        res.as_deref(),
         f,
         &mut host,
         &mut Progress::default(),

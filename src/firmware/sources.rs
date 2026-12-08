@@ -210,6 +210,35 @@ pub const ONEKEY_CLASSIC_BOOT: (&str, &str, &str, &str) = (
     "37992ee62eb67166ae53255fdd0fde0fdc4c210b2245ae7a66924246cc44a11b",
 );
 
+/// The OneKey Touch's last published bootloader, 2.5.2, which OneKey's
+/// update service pairs with every Touch release since 4.10.0 (its
+/// `config.json`, `touch.firmware-v8[].bootloaderResource`), published in
+/// release `touch/v4.10.0` only. `(repo, tag, asset, sha256)`: the SHA-256
+/// recorded when it was first fetched (2026-12-08).
+pub const ONEKEY_TOUCH_BOOT: (&str, &str, &str, &str) = (
+    "OneKeyHQ/firmware",
+    "touch/v4.10.0",
+    "bootloader.2.5.2-Stable-0310-0fd4e6b.signed.bin",
+    "61f5c6025252b137267c3a4f6890349ee94033a480954288d2e9ac873c7cef6b",
+);
+
+/// The OneKey Touch's resource package for a release: the fonts and
+/// pictures its application reads off its eMMC (docs/wallets/onekey.md,
+/// *Touch: the eMMC*). OneKey's update service names it in its
+/// `config.json` (`touch.firmware-v8[].fullResource`) and serves it from
+/// its asset host, not from GitHub. `(url, sha256)`: the SHA-256 is the one
+/// recorded at the first fetch, where there is one (no digest is
+/// published).
+pub fn onekey_touch_resources(version: &str) -> (String, Option<&'static str>) {
+    let url = format!("https://web.onekey-asset.com/hardware/touch/resource/res-{version}.zip");
+    let sha = match version {
+        // 2026-12-08, 59 922 559 bytes, 339 files.
+        "4.12.0" => Some("0a8647cdd49dc4e4b2b3d8d8616aed6e2907f4193f494ac0fed581c5ddda1012"),
+        _ => None,
+    };
+    (url, sha)
+}
+
 /// One release asset, through [`GH_RELEASE_PROXY`]. Check it against the
 /// release list's digest before use.
 pub fn github_asset_url(repo: &str, tag: &str, asset: &str) -> String {
