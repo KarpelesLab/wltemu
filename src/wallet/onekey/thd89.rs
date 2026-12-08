@@ -362,7 +362,7 @@ impl Thd89 {
     pub fn take_trace(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
         let mut s = self.target.state.lock();
         match &mut s.applet.pro {
-            Some(p) => core::mem::take(&mut p.trace),
+            Some(p) => core::mem::take(&mut p.secure.trace),
             None => core::mem::take(&mut s.applet.secure.trace),
         }
     }

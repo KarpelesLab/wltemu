@@ -57,23 +57,24 @@
 //! all when there is no data), then the status words. Every MAC is the first
 //! four bytes of an AES-CBC-MAC under `K`, zero IV, over the bytes padded
 //! (0x0804373C). `pad` is ISO/IEC 9797-1 method 2.
+//!
+//! This session and envelope are, byte for byte, the Classic 1S's before
+//! 3.21.0 (`00 FA 00 00 60`), so the model is [`super::se1s::Secure`]'s with
+//! a key minted per SE, and so is the wallet behind it (the Pro sends the
+//! 1S applet's instructions: `se_hasPin` is `E5 00 00`, ...). What is the
+//! Pro's own is here: its raw commands, the factory's attestation key and
+//! certificate, and GET CHALLENGE of any length.
 
-use alloc::vec;
 use alloc::vec::Vec;
 
-use purecrypto::cipher::{Aes128, BlockCipher, Cbc};
 use purecrypto::ec::secp256k1::{AffinePoint, ProjectivePoint, Scalar};
 use purecrypto::ec::secp256k1_ecdsa::Secp256k1EcdsaPrivateKey;
 use purecrypto::hash::{Sha256, sha256};
 
 use rsemu::core::state::{ChunkReader, ChunkWriter, Sink, Source};
 
-use super::se1s::pad;
-
 /// ISO 7816-4 status words.
 const SW_OK: u16 = 0x9000;
-const SW_SECURITY: u16 = 0x6982;
-const SW_CONDITIONS: u16 = 0x6985;
 const SW_WRONG_DATA: u16 = 0x6A80;
 const SW_WRONG_LENGTH: u16 = 0x6700;
 const SW_INS_UNKNOWN: u16 = 0x6D00;
@@ -82,43 +83,32 @@ const SW_NOT_FOUND: u16 = 0x6A88;
 /// The applet's state byte in application mode.
 const STATE_APP: u8 = 0x55;
 
-/// What `00 F7 00 P2` answers, by `P2` [?]: the applet's version, build id
-/// and hash, then its boot's. The values are ours.
-const VERSION: &[u8] = b"1.1.6";
+/// What `00 F7 00 P2` answers, by `P2`: the applet's version, build id and
+/// hash, then its boot's. The version is the one OneKey ships with 4.21.0
+/// (`thd89_app_PROD_20250813_1.1.7` for 0x10 and the fingerprint SE, in
+/// its update service's file name); the boot's version, the build ids and
+/// the hashes are ours [?].
+const VERSION: &[u8] = b"1.1.7";
 const BOOT_VERSION: &[u8] = b"1.0.0";
 
-/// One SE: its key, its session and, on the master, the wallet.
+/// One SE: its session and wallet (the 1S's), and what is the Pro's own.
 #[derive(Debug)]
 pub struct Pro {
     /// Its seven-bit address: 0x10 master, 0x11, 0x12, 0x13 fingerprint.
     address: u8,
-    /// The static ECDH key (secp256k1, big-endian), minted.
-    key: [u8; 32],
-    /// splitmix64 state for its random numbers.
+    /// The session, the envelope and the wallet behind them.
+    pub secure: super::se1s::Secure,
+    /// splitmix64 state for GET CHALLENGE of other lengths.
     rng: u64,
-    /// The challenge of a session being set up.
-    challenge: Option<[u8; 16]>,
-    /// The session key.
-    session: Option<[u8; 16]>,
-    /// The next command's nonce.
-    nonce: Option<[u8; 16]>,
-    /// Whether `00 F5 00 05 01 02` locked the public key.
-    pub locked: bool,
     /// The device's attestation key (secp256k1 [?]), minted, whose public
     /// half the factory reads (`00 F5 00 01`) and certifies.
     attest: [u8; 32],
     /// The factory's certificate (`00 F6 00 01`), non-volatile.
     cert: Option<Vec<u8>>,
-    /// The wallet behind the session (the Classic 1S's applet: the Pro's
-    /// firmware sends the same instructions, `se_hasPin` = `E5 00 00` ...).
-    pub app: super::se1s_app::App,
-    /// Bring-up: the plaintext of every application command (`INS P1 P2
-    /// data`) and its answer (`SW data`).
-    pub trace: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
-/// An SE's ECDH key from the board's seed and its address: SHA-256 of a
-/// label, the address and the seed, re-hashed until it is a valid scalar.
+/// An SE's key from the board's seed and its address: SHA-256 of a label,
+/// the address and the seed, re-hashed until it is a valid scalar.
 fn mint_key(seed: u64, address: u8, label: &[u8]) -> [u8; 32] {
     let mut m = label.to_vec();
     m.push(address);
@@ -130,19 +120,16 @@ fn mint_key(seed: u64, address: u8, label: &[u8]) -> [u8; 32] {
     k
 }
 
-fn xy(p: &AffinePoint) -> [u8; 64] {
+/// A key's public half, X ‖ Y.
+fn public(key: &[u8; 32]) -> [u8; 64] {
+    let s = Scalar::from_bytes_be(key).expect("minted in range");
+    let p: AffinePoint = ProjectivePoint::mul_generator(&s)
+        .to_affine()
+        .expect("a nonzero key");
     let mut o = [0u8; 64];
     o[..32].copy_from_slice(&p.x_bytes());
     o[32..].copy_from_slice(&p.y_bytes());
     o
-}
-
-/// A key's public half, X ‖ Y.
-fn public(key: &[u8; 32]) -> [u8; 64] {
-    let s = Scalar::from_bytes_be(key).expect("minted in range");
-    xy(&ProjectivePoint::mul_generator(&s)
-        .to_affine()
-        .expect("a nonzero key"))
 }
 
 /// An ECDSA signature `r ‖ s` (RFC 6979, low s) over a digest.
@@ -150,35 +137,6 @@ fn sign(key: &[u8; 32], digest: &[u8]) -> Option<[u8; 64]> {
     let key = Secp256k1EcdsaPrivateKey::from_bytes(key).ok()?;
     let (sig, _) = key.sign_prehash_recoverable::<Sha256>(digest).ok()?;
     Some(sig.to_bytes())
-}
-
-/// Undo [`pad`] (at most 16 bytes of it, as the firmware checks).
-fn unpad(data: &[u8]) -> Option<&[u8]> {
-    if data.is_empty() || !data.len().is_multiple_of(16) {
-        return None;
-    }
-    for i in (data.len().saturating_sub(16)..data.len()).rev() {
-        match data[i] {
-            0x80 => return Some(&data[..i]),
-            0 => continue,
-            _ => return None,
-        }
-    }
-    None
-}
-
-/// The firmware's MAC (0x0804373C): AES-CBC-MAC under `key`, zero IV, over
-/// `data` padded; the first four bytes.
-pub fn mac(key: &[u8; 16], data: &[u8]) -> [u8; 4] {
-    let aes = Aes128::new(key);
-    let mut state = [0u8; 16];
-    for b in pad(data).chunks(16) {
-        for (s, x) in state.iter_mut().zip(b) {
-            *s ^= x;
-        }
-        aes.encrypt_block(&mut state);
-    }
-    [state[0], state[1], state[2], state[3]]
 }
 
 /// Data and status words, as the transport frames them.
@@ -191,28 +149,20 @@ fn answer(data: &[u8], sw: u16) -> Vec<u8> {
 impl Pro {
     pub fn new(seed: u64, address: u8) -> Pro {
         let per = seed ^ (u64::from(address) << 56);
+        let key = mint_key(seed, address, b"wltemu onekey pro thd89 ecdh key");
         Pro {
             address,
-            key: mint_key(seed, address, b"wltemu onekey pro thd89 ecdh key"),
+            secure: super::se1s::Secure::with_key(per, key),
+            rng: per ^ 0x5052_4F53_4553_5300,
             attest: mint_key(seed, address, b"wltemu onekey pro thd89 attestation key"),
             cert: None,
-            rng: per ^ 0x5052_4F53_4553_5300,
-            challenge: None,
-            session: None,
-            nonce: None,
-            locked: false,
-            app: super::se1s_app::App::new(per),
-            trace: Vec::new(),
         }
     }
 
-    /// A power cycle: no session survives, nor what the applet keeps in RAM.
+    /// A power cycle: no session survives, nor what the applet keeps in RAM;
+    /// the keys, the certificate and the wallet do.
     pub fn power_cycle(&mut self) {
-        // The certificate and the keys are non-volatile.
-        self.challenge = None;
-        self.session = None;
-        self.nonce = None;
-        self.app.power_cycle();
+        self.secure.power_cycle();
     }
 
     fn next(&mut self) -> u64 {
@@ -223,16 +173,9 @@ impl Pro {
         z ^ (z >> 31)
     }
 
-    fn random16(&mut self) -> [u8; 16] {
-        let mut o = [0u8; 16];
-        o[..8].copy_from_slice(&self.next().to_le_bytes());
-        o[8..].copy_from_slice(&self.next().to_le_bytes());
-        o
-    }
-
     /// The SE's ECDH public key, X ‖ Y.
     pub fn public_key(&self) -> [u8; 64] {
-        public(&self.key)
+        self.secure.public_key()
     }
 
     /// One APDU in, data and status words out.
@@ -243,27 +186,24 @@ impl Pro {
         };
         let body = &apdu[4..];
         match (cla, ins, p1, p2, body) {
-            (0x84, ..) => self.command(apdu),
-            (0xA4, 0x84, 0x00, 0x00, [0x02, 0x00, 0x10]) => self.nonce(),
-            // GET CHALLENGE, `Le` as two bytes: random bytes, the last 16 of
-            // which a session's key agreement answers (the factory's "SE
-            // test" asks 32).
+            // The session and the envelope: the 1S's (module docs).
+            (0x84, ..) => self.secure.command(apdu),
+            (0xA4, 0x84, 0x00, 0x00, [0x02, 0x00, 0x10]) => self.secure.nonce(apdu),
+            (0x00, 0x84, 0x00, 0x00, [0x02, 0x00, 0x10]) => self.secure.challenge(),
+            (0x00, 0xFA, 0x00, 0x00, [0x60, data @ ..]) => self.secure.open_session(0, data),
+            // GET CHALLENGE of another length (the application's factory
+            // "SE test" asks 32): random bytes, no session's challenge.
             (0x00, 0x84, 0x00, 0x00, [0x02, hi, lo]) => {
                 let n = usize::from(u16::from_be_bytes([*hi, *lo]));
                 if n == 0 || n > 0x400 {
                     return answer(&[], SW_WRONG_LENGTH);
                 }
-                let mut c = Vec::with_capacity(n + 16);
-                while c.len() < n {
-                    c.extend_from_slice(&self.random16());
-                }
-                c.truncate(n);
-                if n == 16 {
-                    self.challenge = Some(c[..].try_into().expect("16 bytes"));
-                }
+                let c: Vec<u8> = (0..n.div_ceil(8))
+                    .flat_map(|_| self.next().to_le_bytes())
+                    .take(n)
+                    .collect();
                 answer(&c, SW_OK)
             }
-            (0x00, 0xFA, 0x00, 0x00, [0x60, data @ ..]) => self.open_session(data),
             (0x80, 0xCA, 0x00, 0x00, _) => answer(&[STATE_APP], SW_OK),
             (0x00, 0xF7, 0x00, p2, _) => {
                 let v = match p2 {
@@ -277,13 +217,13 @@ impl Pro {
                 answer(&v, SW_OK)
             }
             (0x00, 0xF5, 0x00, 0x05, [0x01, 0x01]) => answer(&self.public_key(), SW_OK),
-            // Whether the wallet holds a seed, `55` for yes (raw, as the
-            // 1S's).
-            (0x00, 0xF8, 0x00, 0x00, _) => answer(&[self.app.initialized()], SW_OK),
             (0x00, 0xF5, 0x00, 0x05, [0x01, 0x02]) => {
-                self.locked = true;
+                self.secure.locked = true;
                 answer(&[], SW_OK)
             }
+            // Whether the wallet holds a seed, `55` for yes (raw, as the
+            // 1S's).
+            (0x00, 0xF8, 0x00, 0x00, _) => answer(&[self.secure.app.initialized()], SW_OK),
             // The factory's commands (the bootloader's Factory Mode,
             // 0x08044318-0x08044444): the attestation key's public half,
             // the certificate written and read back, and a signature over a
@@ -316,164 +256,66 @@ impl Pro {
         }
     }
 
-    /// `00 FA 00 00 60` + 96 bytes: the MCU's half of the key agreement.
-    fn open_session(&mut self, data: &[u8]) -> Vec<u8> {
-        let Some(cs) = self.challenge.take() else {
-            return answer(&[], SW_CONDITIONS);
-        };
-        if data.len() != 96 {
-            return answer(&[], SW_WRONG_LENGTH);
-        }
-        let ch = &data[..16];
-        let mut sec1 = [4u8; 65];
-        sec1[1..].copy_from_slice(&data[32..96]);
-        let Ok(q) = AffinePoint::from_sec1(&sec1) else {
-            return answer(&[], SW_WRONG_DATA);
-        };
-        let s = Scalar::from_bytes_be(&self.key).expect("minted in range");
-        let Some(shared) = q.to_projective().mul(&s).to_affine() else {
-            return answer(&[], SW_WRONG_DATA);
-        };
-        let mut k = [0u8; 16];
-        k.copy_from_slice(&shared.x_bytes()[..16]);
-        // The MCU proves it holds K: its encryption of our challenge.
-        let mut proof = cs;
-        Aes128::new(&k).encrypt_block(&mut proof);
-        if proof[..] != data[16..32] {
-            return answer(&[], SW_SECURITY);
-        }
-        let Some(sig) = sign(&self.key, &sha256(ch)) else {
-            return answer(&[], SW_WRONG_DATA);
-        };
-        self.session = Some(k);
-        self.nonce = None;
-        answer(&sig, SW_OK)
-    }
-
-    /// `A4 84 00 00 02 00 10`: the next command's nonce, encrypted.
-    fn nonce(&mut self) -> Vec<u8> {
-        let n = self.random16();
-        let Some(k) = self.session else {
-            return answer(&[], SW_CONDITIONS);
-        };
-        self.nonce = Some(n);
-        let mut ct = pad(&n);
-        let aes = Aes128::new(&k);
-        for b in ct.chunks_mut(16) {
-            aes.encrypt_block(b.try_into().unwrap());
-        }
-        let m = mac(&k, &ct);
-        ct.extend_from_slice(&m);
-        answer(&ct, SW_OK)
-    }
-
-    /// `84 INS P1 P2 ..`: an application command in its envelope.
-    fn command(&mut self, apdu: &[u8]) -> Vec<u8> {
-        let (Some(k), Some(nonce)) = (self.session, self.nonce.take()) else {
-            return answer(&[], SW_CONDITIONS);
-        };
-        let reply = |data: &[u8], sw: u16| {
-            if data.is_empty() {
-                return answer(&[], sw);
-            }
-            let mut ct = pad(data);
-            Cbc::new(Aes128::new(&k), &nonce)
-                .encrypt(&mut ct)
-                .expect("whole blocks");
-            let m = mac(&k, &ct);
-            ct.extend_from_slice(&m);
-            answer(&ct, sw)
-        };
-        let data = if apdu.len() == 5 && apdu[4] == 0 {
-            Vec::new()
-        } else {
-            // Short (`Lc` one byte) or extended (`00 Lc_hi Lc_lo`) length.
-            let (hdr_len, lc) = if apdu.len() > 7 && apdu[4] == 0 {
-                (7, usize::from(u16::from_be_bytes([apdu[5], apdu[6]])))
-            } else if apdu.len() > 5 {
-                (5, usize::from(apdu[4]))
-            } else {
-                return reply(&[], SW_WRONG_LENGTH);
-            };
-            if apdu.len() != hdr_len + lc + 4 || lc % 16 != 0 || lc == 0 {
-                return reply(&[], SW_WRONG_LENGTH);
-            }
-            let (body, tag) = apdu.split_at(hdr_len + lc);
-            if mac(&k, body) != tag {
-                return reply(&[], SW_SECURITY);
-            }
-            let mut pt = body[hdr_len..].to_vec();
-            Cbc::new(Aes128::new(&k), &nonce)
-                .decrypt(&mut pt)
-                .expect("whole blocks");
-            match unpad(&pt) {
-                Some(d) => d.to_vec(),
-                None => return reply(&[], SW_WRONG_DATA),
-            }
-        };
-        let (ins, p1, p2) = (apdu[1], apdu[2], apdu[3]);
-        let (sw, out) = self.app.command(ins, p1, p2, &data);
-        if self.trace.len() < 4096 {
-            let mut c = vec![ins, p1, p2];
-            c.extend_from_slice(&data);
-            let mut a = sw.to_be_bytes().to_vec();
-            a.extend_from_slice(&out);
-            self.trace.push((c, a));
-        }
-        reply(&out, sw)
-    }
-
     pub fn save(&self, w: &mut ChunkWriter<'_>) -> rsemu::Result<()> {
-        let opt = |o: &Option<[u8; 16]>| o.map_or(Vec::new(), |c| c.to_vec());
         w.write_u32(u32::from(self.address))?;
         w.write_u64(self.rng)?;
-        w.write_bytes(&opt(&self.challenge))?;
-        w.write_bytes(&opt(&self.session))?;
-        w.write_bytes(&opt(&self.nonce))?;
-        w.write_u32(u32::from(self.locked))?;
         w.write_bytes(self.cert.as_deref().unwrap_or(&[]))?;
-        self.app.save(w)
+        self.secure.save(w)
     }
 
     pub fn load(&mut self, r: &mut ChunkReader<'_>) -> rsemu::Result<()> {
-        let b16 = |b: &[u8]| -> Option<[u8; 16]> { b.try_into().ok() };
         let _address = r.read_u32()?;
         self.rng = r.read_u64()?;
-        self.challenge = b16(r.read_bytes()?);
-        self.session = b16(r.read_bytes()?);
-        self.nonce = b16(r.read_bytes()?);
-        self.locked = r.read_u32()? != 0;
         let cert = r.read_bytes()?;
         self.cert = (!cert.is_empty()).then(|| cert.to_vec());
-        self.app.load(r)
-    }
-
-    /// Its address.
-    pub fn address(&self) -> u8 {
-        self.address
+        self.secure.load(r)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::vec;
+    use purecrypto::cipher::{Aes128, BlockCipher, Cbc};
     use purecrypto::ec::secp256k1_ecdsa::Secp256k1EcdsaPublicKey;
 
+    use super::super::se1s::pad;
+
+    /// The firmware's MAC (0x0804373C): AES-CBC-MAC, zero IV, over the
+    /// bytes padded; the first four bytes.
+    fn mac(key: &[u8; 16], data: &[u8]) -> [u8; 4] {
+        let aes = Aes128::new(key);
+        let mut state = [0u8; 16];
+        for b in pad(data).chunks(16) {
+            for (s, x) in state.iter_mut().zip(b) {
+                *s ^= x;
+            }
+            aes.encrypt_block(&mut state);
+        }
+        [state[0], state[1], state[2], state[3]]
+    }
+
+    fn unpad(d: &[u8]) -> &[u8] {
+        let i = d.iter().rposition(|&b| b == 0x80).unwrap();
+        &d[..i]
+    }
+
     /// The MCU's side of the protocol, as the Pro's firmware does it
-    /// (module docs), against the model: a session, then a command in its
-    /// envelope and its answer checked and decrypted.
+    /// (module docs), against the model: the key read, a session, then a
+    /// command in its envelope and its answer checked and decrypted; the
+    /// factory's certificate written and read back.
     #[test]
     fn a_session_and_an_enveloped_command_round_trip() {
         let mut se = Pro::new(7, 0x10);
         let pk = se.apdu(&[0x00, 0xF5, 0x00, 0x05, 0x01, 0x01]);
         assert_eq!((pk.len(), &pk[64..]), (66, &[0x90, 0x00][..]));
-        let pk: [u8; 64] = pk[..64].try_into().unwrap();
+        let other = Pro::new(7, 0x11).apdu(&[0x00, 0xF5, 0x00, 0x05, 0x01, 0x01]);
+        assert_ne!(pk, other, "one key per SE");
+        let mut sec1 = [4u8; 65];
+        sec1[1..].copy_from_slice(&pk[..64]);
         let a = se.apdu(&[0x00, 0x84, 0x00, 0x00, 0x02, 0x00, 0x10]);
         let cs: [u8; 16] = a[..16].try_into().unwrap();
         let eph = Scalar::from_bytes_be(&[0x11; 32]).unwrap();
-        let q = xy(&ProjectivePoint::mul_generator(&eph).to_affine().unwrap());
-        let mut sec1 = [4u8; 65];
-        sec1[1..].copy_from_slice(&pk);
         let shared = AffinePoint::from_sec1(&sec1)
             .unwrap()
             .to_projective()
@@ -487,7 +329,7 @@ mod tests {
         let mut apdu = vec![0x00, 0xFA, 0x00, 0x00, 0x60];
         apdu.extend_from_slice(&ch);
         apdu.extend_from_slice(&proof);
-        apdu.extend_from_slice(&q);
+        apdu.extend_from_slice(&public(&[0x11; 32]));
         let a = se.apdu(&apdu);
         assert_eq!(a.len(), 66);
         let sig = purecrypto::ec::secp256k1_ecdsa::Secp256k1EcdsaSignature::from_bytes(
@@ -498,7 +340,8 @@ mod tests {
             .verify_prehash(&sha256(&ch), &sig)
             .unwrap();
         // A nonce, then E3 (read storage) 00 00, 4 bytes.
-        let a = se.apdu(&[0xA4, 0x84, 0x00, 0x00, 0x02, 0x00, 0x10]);
+        let nonce_apdu = [0xA4, 0x84, 0x00, 0x00, 0x02, 0x00, 0x10];
+        let a = se.apdu(&nonce_apdu);
         assert_eq!(a.len(), 32 + 4 + 2);
         assert_eq!(mac(&k, &a[..32]), a[32..36]);
         let mut n = a[..32].to_vec();
@@ -506,7 +349,7 @@ mod tests {
         for b in n.chunks_mut(16) {
             aes.decrypt_block(b.try_into().unwrap());
         }
-        let nonce: [u8; 16] = unpad(&n).unwrap().try_into().unwrap();
+        let nonce: [u8; 16] = unpad(&n).try_into().unwrap();
         let mut ct = pad(&[0x00, 0x10, 0x00, 0x04]);
         Cbc::new(Aes128::new(&k), &nonce).encrypt(&mut ct).unwrap();
         let mut apdu = vec![0x84, 0xE3, 0x00, 0x00, ct.len() as u8];
@@ -520,9 +363,12 @@ mod tests {
         assert_eq!(mac(&k, ct), tag);
         let mut pt = ct.to_vec();
         Cbc::new(Aes128::new(&k), &nonce).decrypt(&mut pt).unwrap();
-        assert_eq!(unpad(&pt), Some(&[0u8; 4][..]), "a blank storage area");
-        // The nonce is spent.
-        let a = se.apdu(&apdu);
-        assert_eq!(&a[a.len() - 2..], &[0x69, 0x85]);
+        assert_eq!(unpad(&pt), &[0u8; 4][..], "a blank storage area");
+        // The factory's certificate goes in and comes back.
+        assert_eq!(se.apdu(&[0x00, 0xF5, 0x00, 0x02, 0x00]), [0x6A, 0x88]);
+        let w = se.apdu(&[0x00, 0xF6, 0x00, 0x01, 0x02, 0xAB, 0xCD]);
+        assert_eq!(w, [0x90, 0x00]);
+        let r = se.apdu(&[0x00, 0xF5, 0x00, 0x02, 0x00]);
+        assert_eq!(r, [0xAB, 0xCD, 0x90, 0x00]);
     }
 }

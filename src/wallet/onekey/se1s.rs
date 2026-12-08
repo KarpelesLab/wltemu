@@ -220,6 +220,16 @@ impl Secure {
         }
     }
 
+    /// [`Secure::new`] with a static key the caller minted: the OneKey Pro's
+    /// SEs, one per address ([`super::sepro`]), which speak the session and
+    /// envelope of the 1S releases before 3.21.0.
+    pub fn with_key(seed: u64, key: [u8; 32]) -> Secure {
+        Secure {
+            key,
+            ..Secure::new(seed)
+        }
+    }
+
     /// A power cycle: no session survives, nor what the applet keeps in RAM;
     /// the wallet (storage, PIN, mnemonic, keys) does.
     pub fn power_cycle(&mut self) {
