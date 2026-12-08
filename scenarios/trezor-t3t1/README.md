@@ -37,16 +37,22 @@ wltemu matrix --model trezor-t3t1 --versions 2.11.1,2.12.5,2.13.1 --jobs 4 \
 1. A release build: `cargo build --release`.
 2. The firmware: `image fw:2.13.1` and `bootloader auto` fetch both from
    data.trezor.io into wltemu's cache. Releases before 2.11 name bootloaders
-   that are not published (2.1.6–2.1.10 answer 404), and with 2.1.16 in
-   their place they stop on "Incompatible embedded bootloader": they run
-   only on the bootloader they shipped with.
+   that are not published (2.1.6–2.1.10 answer 404); `bootloader auto`
+   runs them on 2.11.0's 2.1.16, over which they install the one they
+   carry, as on a device downgraded from 2.11.0. All five scenarios pass
+   on 2.8.9, 2.8.10, 2.9.1, 2.9.4 and 2.10.0; 2.9.0 crashes on first boot
+   (the release's own bug), 2.8.7 draws an older UI the scenarios do not
+   follow, and 2.7.2–2.8.3 wait on a SysTick that 2.1.16 stopped
+   (docs/wallets/trezor.md, *Safe 5, What runs*).
 3. The glyph font `trezor-t3t1.glyphs`, learned from emulator renders of
    the vendor's fonts, so not in the repository; looked up beside the
    scenarios, then in `~/.local/share/wltemu/glyphs/`. Learn it as for the
    Model T (`scenarios/trezor-t2t1/README.md`, *Learning the font*). The
    text is anti-aliased, so a letter is a slightly different bitmap on each
    screen: a run that meets a new screen or a new word reads `?` and needs
-   that screen learned.
+   that screen learned. 2.8.9 draws nearly every glyph (digits included)
+   slightly apart from 2.8.10's and later: its screens are learned on
+   their own.
 
 ## Running
 

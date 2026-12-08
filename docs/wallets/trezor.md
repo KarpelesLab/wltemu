@@ -267,7 +267,8 @@ re-measured since.
 `scenarios/trezor-t2t1/` (README there). Native, as the Model One's: wltemu
 is the host (`trezor` steps), the stock bootloader each release names
 (`bootloader auto`; for 2.1.1–2.5.3, which name none, the one 2.6.0 names,
-2.1.0), the touch screen tapped, swiped and held, the TFT read with a
+2.1.0; for 2.8.1 and 2.0.5–2.0.9, which name the unpublished 2.1.6 and
+2.0.0, 2.7.2's 2.1.4 and 2.0.10's 2.0.2), the touch screen tapped, swiped and held, the TFT read with a
 learned font, and every result checked by code that is not Trezor's
 (`btc` steps: BIP-39/32, addresses, Bitcoin Core's script rules with the
 BIP-143 sighash, and secp256k1, from the outscript crate; offline).
@@ -295,7 +296,21 @@ boardloader stand-in started leaving SysTick running):
 | 2.1.4 – 2.5.3 (19) | 2.1.0 (2.6.0's) | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.1.1 | 2.1.0 (2.6.0's) | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.0.10, 2.1.0 | 2.0.2, 2.0.3 | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.0.5 – 2.0.9, 2.8.1 | 2.0.0, 2.1.6: not published (404) | not runnable | | | | |
+| 2.8.1 | 2.1.4 (2.7.2's; 2.1.6 is not published) | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.0.8, 2.0.9 | 2.0.2 (2.0.10's; 2.0.0 is not published) | **pass** | **pass** | **pass** | **pass** | **pass** |
+| 2.0.5 – 2.0.7 | the same | **pass** | asks for a 13th word (below) | | | |
+
+**2026-12-09** (rsemu 0.0.29, `bootloader auto` now borrowing for the
+unpublished 2.0.0 and 2.1.6, docs/firmware.md): 2.8.1, 5 of 5; 2.0.5 –
+2.0.9, 13 of 25, the onboarding passing on all five and everything on
+2.0.8 and 2.0.9. 2.0.5 – 2.0.7 never ask for the number of words (no
+"Select number of words": the keyboard and "Type the 1st word:" come up
+at once; the restore no longer taps "12" on it) and after twelve words
+ask "Type the 13th word:", so the 12-word restore the other four share
+does not finish there; whether they take `RecoveryDevice.word_count` at
+all is not known [?]. A re-run of the restore and the three after it on
+2.0.10, 2.1.1 and 2.13.1 with that change: 12 of 12. 2.8.1 left 2.1.4 in
+place (*Firmware that installs its own bootloader*).
 
 **220 of the 220 runs on the 44 runnable releases pass** in one run of
 all 250 (2026-12-08, 2997 s of wall time on a shared host, `--jobs 4`;
@@ -607,15 +622,37 @@ With both, checked 2026-12-09:
 | Safe 3 rev. A | 2.8.7 – 2.10.0 | 2.1.4 (2.8.0's) | each runs (`Features`; the five scenarios, *Safe 3 rev. A, What runs*); 2.8.7 and 2.10.0 seen writing their 2.1.8 (`0x08020010`) |
 | Safe 3 rev. B | 2.8.9 | 2.1.10 (2.8.10's) | writes its 2.1.8 (same byte at +29) and runs |
 | Safe 3 rev. B | 2.8.3, 2.8.7 | 2.1.10 | stop on "Cannot initialize optiga." without touching I2C1 (2.8.7 after writing its 2.1.8, 2.8.3 leaving 2.1.10); before the stand-in turned the FPU on, a NOCP UsageFault and a lockup. Not looked into further |
-| Safe 5 | 2.10.0 | 2.1.16 | writes its 2.1.10 (`0x0C010010`) and enumerates on USB; the scenarios not run |
+| Safe 5 | 2.8.9 – 2.10.0 | 2.1.16 (2.11.0's) | each runs (`Features`; the five scenarios, *Safe 5, What runs*); 2.8.9 and 2.10.0 seen writing their 2.1.10 (`0x0C010010`) |
+| Safe 5 | 2.7.2 – 2.8.3 | 2.1.16 | never start their SysTick and wait on it (below) |
+| Model T | 2.8.1 | 2.1.4 (2.7.2's) | runs (the five scenarios, *Model T scenarios*); 2.1.4 left in place after 15 s, where 2.8.7 on 2.1.4 writes its 2.1.8 (`0x08020010`) within 6 s. Not looked into |
 
 So a release naming an unpublished bootloader runs as it does on a device
 that was updated to it from an earlier release: on that release's
 bootloader, replaced at the first start by the one it carries. `bootloader
-auto` does exactly that for the Safe 3's 2.1.8 (docs/firmware.md, *Model T,
-Safe 5 and Safe 3 rev. B bootloaders*): the nearest earlier release's
-bootloader (rev. A: 2.8.0's 2.1.4), or with none, the nearest later one's
-(rev. B: 2.8.10's 2.1.10, as on a device downgraded from 2.8.10).
+auto` does exactly that for every unpublished bootloader a manifest names
+(docs/firmware.md, *Model T, Safe 5 and Safe 3 rev. B bootloaders*): the
+nearest earlier release's bootloader (Safe 3 rev. A: 2.8.0's 2.1.4; Model
+T 2.8.1: 2.7.2's 2.1.4), or with none, the nearest later one's (rev. B:
+2.8.10's 2.1.10, as on a device downgraded from 2.8.10; Safe 5 2.7.2 –
+2.10.0, which name 2.1.6 – 2.1.10, none published: 2.11.0's 2.1.16; Model
+T 2.0.5 – 2.0.9, which name 2.0.0 and carry no bootloader: 2.0.10's
+2.0.2, kept).
+
+**Safe 5 2.7.2 – 2.8.3 on 2.1.16: SysTick.** From the image's code
+(2026-12-09): bootloader 2.1.16 writes 0 to `SYST_CSR` before it starts the
+firmware (`0x0C01D40A`), and these releases never start SysTick again
+before they first wait on it: 2.7.2 (and 2.8.0, the same blank screen) in
+`HAL_Delay`-like code (`0x0C082F98`: `WFI` until the tick counter at
+`0x30009AFC`, which only the SysTick handler increments, has moved on),
+called for the 10 ms low pulse on PB1 at `0x0C0AD1E4`; 2.8.1 (and 2.8.3,
+the same lock screen) in a microsecond delay built from the tick and
+SysTick's current value (`0x0C0A0712`). Both leave the screen as it is,
+USB never enumerates. The firmware seems to count on the bootloader
+leaving SysTick running, as the 2.1.6 – 2.1.9 these releases name
+presumably did [?]; 2.8.7 and later start it themselves. So these
+releases are not runnable without the bootloader they name, which is
+not published; this is the stock pair's behaviour, not the emulator's
+(whether a device on 2.1.16 accepts them at all is not known [?]).
 
 **"INTERNAL ERROR / SO @ 0x0C06AA74"** (Safe 3 rev. B, 2.13.1 installed
 through 2.1.16, `bootloader-update.wlt` with seeds 1 and 7 of 1–7): a
@@ -759,14 +796,24 @@ was shared with other work):
 | model | firmware | bootloader | onboarding | restore | passphrase | sign-message | sign-btc |
 |---|---|---|---|---|---|---|---|
 | Safe 5 | 2.11.0 – 2.13.1 (10 releases) | 2.1.16 | **pass** (up to 3.5 min) | **pass** (about 4 min) | **pass** | **pass** | **pass** |
-| Safe 5 | 2.7.2 – 2.10.0 (11) | 2.1.6 – 2.1.10, not published (404) | not runnable | | | | |
+| Safe 5 | 2.8.9 – 2.10.0 but 2.9.0 (5) | 2.1.16 (2.11.0's; 2.1.10 is not published), replaced by its own 2.1.10 | **pass** (2–2.5 min) | **pass** (2.5–3 min) | **pass** | **pass** | **pass** |
+| Safe 5 | 2.9.0 | the same | stops on first boot, as the Safe 3's (below) | | | | |
+| Safe 5 | 2.8.7 | 2.1.16 (2.1.9 is not published) | runs; the older UI ("Swipe up"), which the scenarios do not follow | | | | |
+| Safe 5 | 2.7.2 – 2.8.3 (4) | 2.1.16 (2.1.6, 2.1.8 are not published) | wait on a SysTick the bootloader stopped (*Firmware that installs its own bootloader*) | | | | |
 | Safe 3 | 2.11.0 – 2.13.1 (10) | 2.1.16, 2.1.18 | **pass** (1–2 min) | **pass** (6.5–9.5 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.10, 2.9.1, 2.9.4, 2.10.0 | 2.1.10 | **pass** (1–1.5 min) | **pass** (6.5–8 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.9.0 | 2.1.10 | stops on first boot (below) | | | | |
 | Safe 3 | 2.8.9 | 2.1.10 (2.8.10's; 2.1.8 is not published), replaced by its own 2.1.8 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.3, 2.8.7 | the same | stop on "Cannot initialize optiga." | | | | |
 
-Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time). Safe 3: 74
+Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time); the
+2.8.9 – 2.10.0 rows are of 2026-12-09 (rsemu 0.0.29, `--jobs 3`, the
+prefix cache on: 25 of 25, 2.8.10 – 2.10.0 in 723 s of wall time), once
+the font had learned what these releases draw differently (2.8.9 draws
+nearly every glyph a pixel apart from 2.8.10's). A full run of all 21 releases then
+(`--versions all --jobs 2`, the prefix cache on, 3752 s of wall time on a
+shared host): 75 of 75 on the 15 runnable ones, the 30 others the six
+releases above that stop. Safe 3: 74
 of 75 (2275 s of wall time); 2.8.10's onboarding first failed on an `x` the font lacked (its
 words included "express") and passes with it learned. The scenarios
 passing from a prefix state took 1–2 min each. The Safe 3's 2.8.x rows
@@ -808,10 +855,17 @@ Older releases:
 - **Safe 5 before 2.11** name bootloaders 2.1.6–2.1.10, none published
   (404). On 2.1.16 instead, 2.8.10 and 2.10.0 stopped on "Internal error /
   Incompatible embedded bootloader": our stand-in left no
-  board-capabilities block. With one (2026-12-09) 2.10.0 installs the
-  2.1.10 it carries over 2.1.16 and enumerates on USB (*Firmware that
-  installs its own bootloader*); `bootloader auto` does not borrow for
-  the Safe 5 yet and the scenarios were not run.
+  board-capabilities block. With one (2026-12-09) they install the 2.1.10
+  they carry over 2.1.16 (*Firmware that installs its own bootloader*),
+  and `bootloader auto` runs them on 2.11.0's 2.1.16: all five scenarios
+  pass on 2.8.9, 2.8.10, 2.9.1, 2.9.4 and 2.10.0. 2.9.0 stops on
+  "INTERNAL ERROR / MM @ 0x0C05F924", the Safe 3 2.9.0's fault (from the
+  image's code: the same flash-status poll through the Non-secure alias),
+  taken as the release's own first-boot crash. 2.8.7 runs, on the older
+  UI ("Create wallet" with "Swipe up"), which the scenarios do not follow
+  yet. 2.7.2 – 2.8.3 wait on a SysTick bootloader 2.1.16 stopped (*Firmware
+  that installs its own bootloader*): not runnable without their own
+  bootloader.
 - **Safe 3 2.8.10–2.10.0** run on their bootloader 2.1.10, which reads the
   RNG first thing without setting it up (it spins on `RNG_SR.DRDY` at
   `0x520C0804`): the boardloader must leave it clocked and enabled, and our
