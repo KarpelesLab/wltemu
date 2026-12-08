@@ -199,7 +199,11 @@ fn volume(
 /// `extra`: more files on the first volume, by path (`/data/x`; the
 /// directories are made): what else the factory leaves there (the Pro's
 /// image tail and its factory records, src/wallet/onekey.rs).
-pub(crate) fn build_with(resources: Option<&[u8]>, extra: &[(&str, &[u8])]) -> Result<Pages> {
+pub(crate) fn build_with(
+    resources: Option<&[u8]>,
+    extra: &[(&str, &[u8])],
+    omit: &[&str],
+) -> Result<Pages> {
     let mut pages = Pages::default();
     let p2_start = P1_START + P1_SECTORS;
     let p2_sectors = CAPACITY / SECTOR as u64 - p2_start;
@@ -249,7 +253,12 @@ pub(crate) fn build_with(resources: Option<&[u8]>, extra: &[(&str, &[u8])]) -> R
                 .members
                 .iter()
                 .filter(|m| !m.name.ends_with('/'))
-                .filter(|m| !m.name.split('/').any(|c| c == "__MACOSX"));
+                .filter(|m| !m.name.split('/').any(|c| c == "__MACOSX"))
+                .filter(|m| {
+                    !omit
+                        .iter()
+                        .any(|o| m.name.to_ascii_lowercase().ends_with(o))
+                });
             for m in files {
                 let name = m.name.rsplit('/').next().unwrap_or(&m.name);
                 let data = zip.read_capped(bytes, m, MEMBER_MAX)?;
@@ -418,7 +427,7 @@ mod tests {
 
     #[test]
     fn the_factory_image_has_both_volumes() {
-        let pages = build_with(None, &[]).unwrap();
+        let pages = build_with(None, &[], &[]).unwrap();
         let e = Emmc::new(pages, String::from("none"));
         let mut mbr = [0u8; SECTOR];
         e.peek(0, &mut mbr);
@@ -442,7 +451,7 @@ mod tests {
         let mut w = Writer::new();
         e.save(&mut w);
         let saved = w.into_vec();
-        let f = Emmc::new(build_with(None, &[]).unwrap(), String::from("none"));
+        let f = Emmc::new(build_with(None, &[], &[]).unwrap(), String::from("none"));
         f.load(&mut Reader::new(&saved)).unwrap();
         let mut c = [0u8; 5];
         f.read_at(4096 * 3 + 5, &mut c).unwrap();
@@ -493,7 +502,7 @@ mod tests {
             (".ONEKEY_RESOURCE", b"flag"),
             ("lv_font_test.bin", &[7u8; 10_000]),
         ]);
-        let mut pages = build_with(Some(&pkg), &[]).unwrap();
+        let mut pages = build_with(Some(&pkg), &[], &[]).unwrap();
         let mut v = Volume::<Build<'_>, SECTOR>::mount_partition(Build(&mut pages), 1).unwrap();
         let mut f = v.open_file("/res/lv_font_test.bin").unwrap();
         let mut got = alloc::vec![0u8; f.len() as usize];
@@ -516,7 +525,7 @@ mod tests {
             ("res/lv_font_test.bin", b"font"),
             ("__MACOSX/res/._lv_font_test.bin", b"apple"),
         ]);
-        let mut pages = build_with(Some(&pkg), &[]).unwrap();
+        let mut pages = build_with(Some(&pkg), &[], &[]).unwrap();
         let mut v = Volume::<Build<'_>, SECTOR>::mount_partition(Build(&mut pages), 1).unwrap();
         assert_eq!(v.open_file("/res/lv_font_test.bin").unwrap().len(), 4);
         assert!(v.open_file("/res/._lv_font_test.bin").is_err());

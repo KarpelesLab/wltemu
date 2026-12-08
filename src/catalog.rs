@@ -832,6 +832,14 @@ pub static MODELS: &[Model] = &[
                 role: "Li-ion, wireless charging",
                 trng: false,
             },
+            // The application reads its USB Interrupt Status through
+            // OTG_HS_GPVNDCTL before it connects (docs/wallets/onekey.md,
+            // *Pro: USB*); the board's stop-gap answers for it.
+            Chip {
+                part: "ULPI USB PHY, USB3300-class [?] (OTG_HS)",
+                role: "USB high-speed transceiver; cable detection (SessValid)",
+                trng: false,
+            },
         ],
         display: Display {
             controller: "TFT [?]",

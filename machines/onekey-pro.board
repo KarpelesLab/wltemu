@@ -52,3 +52,14 @@
   object jpegram "ram" { size = 4K }
   map mem 0x52000000 size 4K = mdmaram
   map mem 0x52003000 size 4K = jpegram
+
+  # -- STOP-GAP (rsemu, GPVNDCTL): the ULPI PHY's registers -----------------
+  # The application reads its ULPI PHY's USB Interrupt Status (0x13) through
+  # OTG_HS_GPVNDCTL (0x40040034) and connects USB (clears DCTL.SDIS) only
+  # while SessValid says a cable is in (*from the image's code*: 0x0811913C,
+  # 0x08117BF0; docs/wallets/onekey.md, *Pro: USB*). rsemu's dwc2 reads 0
+  # there, so the device stayed soft-disconnected. This register, over the
+  # core's window, answers for a ULPI PHY with the cable in
+  # (src/wallet/onekey/ulpi.rs). Remove when rsemu models GPVNDCTL.
+  object ulpi "wltemu.ulpi-vndctl" { }
+  map mem 0x40040034 size 4 = ulpi { priority = 1 }
