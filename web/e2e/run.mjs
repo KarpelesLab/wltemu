@@ -578,6 +578,161 @@ const TESTS = [
       await t.noErrors();
     },
   ],
+  [
+    "scenarios tab: `trezor upload fw:VERSION` from a file kept in the browser",
+    async (t) => {
+      const img = file("synthetic-t1b1.bin", fx.trzf());
+      const up = file("synthetic-upload.bin", fx.trzf(2));
+      await t.open("?view=scenarios&scenario=e2e/synthetic-upload.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-upload.wlt"`, "it selected");
+      await t.p.setFiles(".opts input[type=file]", [img]);
+      await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
+      const failure = `document.querySelector(".failure")?.textContent ?? ""`;
+      const ended = (v, what) => t.until(`document.querySelector(".verdict")?.textContent.trim() === "${v}"`, what, 120_000);
+      if (t.mode === "server") {
+        // Natively, `fw:` comes from the server's firmware cache, as for
+        // `wltemu script`: no such version is published.
+        await t.click(".stage-head .go");
+        await ended("failed", "the run to fail");
+        const why = await t.eval(failure);
+        assert(why.includes("upload fw:0.0.1-e2e") && why.includes("the firmware image fw:0.0.1-e2e"), `the step says why: ${why}`);
+        return;
+      }
+      const box = `document.querySelector('.needbox[data-need="fw:0.0.1-e2e"]')`;
+      await t.until(`${box}?.textContent.includes("fetched when the run starts")`, "the page to list the image the step reads");
+      // Nothing kept, and no such version is published: the step fails, saying why.
+      await t.click(".stage-head .go");
+      await ended("failed", "the run to fail");
+      const why = await t.eval(failure);
+      assert(
+        why.includes("upload fw:0.0.1-e2e") && why.includes("fw:0.0.1-e2e: not in this browser, and fetching it failed") && why.includes("choose the file in the scenario's file box"),
+        `the step says why: ${why}`,
+      );
+      // Chosen once, kept: the run reads it.
+      await t.p.setFiles('.needbox[data-need="fw:0.0.1-e2e"] input[type=file]', [up]);
+      await t.until(`${box}?.querySelector(".ok")?.textContent === "synthetic-upload.bin"`, "the file kept");
+      await t.click(".stage-head .go");
+      await ended("passed", "the run to pass");
+      await t.logged("fw:0.0.1-e2e: synthetic-upload.bin, kept in this browser (1284 bytes)");
+      await t.logged("trezor upload: fw:0.0.1-e2e, 1284 bytes");
+      // Still kept on a fresh page; forgotten with its ✕.
+      await t.open("?view=scenarios&scenario=e2e/synthetic-upload.wlt");
+      await t.until(`${box}?.querySelector(".ok")?.textContent === "synthetic-upload.bin"`, "the file still kept");
+      await t.eval(`${box}.querySelector("button.mini").click()`);
+      await t.until(`${box}?.textContent.includes("fetched when the run starts")`, "the file forgotten");
+      // The storage view lists what is kept, and forgets it too.
+      await t.p.setFiles('.needbox[data-need="fw:0.0.1-e2e"] input[type=file]', [up]);
+      await t.until(`${box}?.querySelector(".ok")?.textContent === "synthetic-upload.bin"`, "the file kept again");
+      await t.open("?model=trezor-t1b1");
+      await t.click(".states button", "storage");
+      await t.until(`document.querySelector(".storage .files")?.textContent.includes("trezor-t1b1/fw:0.0.1-e2e")`, "the kept file listed");
+      await t.click(".storage .files button.del");
+      await t.until(`!document.querySelector(".storage .files li")`, "the kept file deleted");
+    },
+  ],
+  [
+    "scenarios tab: a `resources` package (OneKey Touch)",
+    async (t) => {
+      const img = file("synthetic-touch.bin", fx.oktf());
+      const res = file("e2e-res.zip", fx.zip([["res/hello.txt", new TextEncoder().encode("hello from the e2e package\n")], ["res/fonts/a.bin", new Uint8Array([1, 2, 3])]]));
+      // The server reads it beside the scenario, as `wltemu script` does.
+      if (t.mode === "server") cpSync(res, join(work, "scenarios/e2e/e2e-res.zip"));
+      await t.open("?view=scenarios&scenario=e2e/synthetic-resources.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-resources.wlt"`, "it selected");
+      await t.p.setFiles(".opts input[type=file]", [img]);
+      await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-touch.bin"`, "the upload chosen");
+      const verdict = (v, what) => t.until(`document.querySelector(".verdict")?.textContent.trim() === "${v}"`, what, 120_000);
+      if (t.mode === "wasm") {
+        const box = `document.querySelector('.needbox[data-need="e2e-res.zip"]')`;
+        await t.until(`${box}?.classList.contains("missing")`, "the page to ask for the package");
+        await t.click(".stage-head .go");
+        await verdict("failed", "the run to fail");
+        const why = await t.eval(`document.querySelector(".failure")?.textContent ?? ""`);
+        assert(why.includes("resources e2e-res.zip: files are not bundled with the page: choose the file in the scenario's file box"), `the run says why: ${why}`);
+        await t.p.setFiles('.needbox[data-need="e2e-res.zip"] input[type=file]', [res]);
+        await t.until(`${box}?.querySelector(".ok")?.textContent === "e2e-res.zip"`, "the package kept");
+      }
+      await t.click(".stage-head .go");
+      await verdict("passed", "the run to pass");
+      if (t.mode === "wasm") await t.logged("e2e-res.zip: e2e-res.zip, kept in this browser (");
+    },
+  ],
+  [
+    "scenarios tab: `resources auto` names the release's package and checks a chosen one",
+    async (t) => {
+      if (t.mode !== "wasm") skip("the server fetches it into its firmware cache");
+      await t.open("?view=scenarios&scenario=onekey-touch/first-screen.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "onekey-touch/first-screen.wlt"`, "it selected");
+      const res = `[...document.querySelectorAll(".needbox")].find((b) => b.textContent.startsWith("resources"))`;
+      await t.until(`${res}?.textContent.includes("(touch-res-4.12.0.zip)")`, "the package of 4.12.0 named");
+      const boot = `[...document.querySelectorAll(".needbox")].find((b) => b.textContent.startsWith("bootloader"))`;
+      assert(await t.eval(`!!${boot}?.textContent.includes("bootloader.2.5.2-Stable-0310-0fd4e6b.signed.bin")`), "the Touch's pinned bootloader named");
+      // A file that is not the package is refused against its pinned SHA-256.
+      await t.eval(`${res}.querySelector("input[type=file]").id = "res-pick"`);
+      await t.p.setFiles("#res-pick", [file("not-touch-res.zip", fx.zip([["x", new Uint8Array([1])]]))]);
+      await t.until(`__t.all(".bad").some((e) => e.textContent.includes("not-touch-res.zip: not touch-res-4.12.0.zip (SHA-256"))`, "the file refused");
+      // Another release's is named for it; an upload has no release.
+      await t.fill(".opts input.mono", "fw:4.13.0");
+      await t.until(`${res}?.textContent.includes("(touch-res-4.13.0.zip)")`, "4.13.0's package named");
+      await t.p.setFiles(".opts input[type=file]", [file("synthetic-touch.bin", fx.oktf())]);
+      await t.until(`document.querySelector(".needs-error")?.textContent.includes("\`resources auto\` needs a published image")`, "the page to say why");
+    },
+  ],
+  [
+    "scenarios tab: a firmware update through the bootloader (--slow; cached Model One 1.14.2, 1.14.3)",
+    async (t) => {
+      // trezor-t1b1/bootloader-update.wlt: `trezor upload fw:1.14.3`. In the
+      // tab the image to install is chosen in the file box (the upload
+      // stands in for the scenario's fw:1.14.2), natively it comes from the
+      // server's firmware cache.
+      if (!SLOW) skip("a real scenario takes minutes; run with --slow");
+      const from = cached("trezor", "trezor-t1b1-1.14.2.bin");
+      const to = cached("trezor", "trezor-t1b1-1.14.3.bin");
+      if (!from || !to) skip("no cached trezor-t1b1-1.14.2.bin and 1.14.3.bin (`wltemu fw get trezor-t1b1 1.14.2`)");
+      await t.open("?view=scenarios&scenario=trezor-t1b1/bootloader-update.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "trezor-t1b1/bootloader-update.wlt"`, "it selected");
+      if (t.mode === "wasm") {
+        await t.p.setFiles(".opts input[type=file]", [from]);
+        await t.p.setFiles('.needbox[data-need="fw:1.14.3"] input[type=file]', [to]);
+        await t.until(`document.querySelector('.needbox[data-need="fw:1.14.3"] .ok')?.textContent === "trezor-t1b1-1.14.3.bin"`, "the image kept");
+      }
+      await t.click(".stage-head .go");
+      await t.until(`["passed", "failed", "stopped"].includes(document.querySelector(".verdict")?.textContent.trim())`, "the run to end", 900_000);
+      const v = await t.eval(`document.querySelector(".verdict").textContent.trim()`);
+      const why = await t.eval(`[...document.querySelectorAll(".bad, .err")].map((e) => e.textContent).join(" | ")`);
+      assert(v === "passed", `the run ${v}: ${why}`);
+    },
+  ],
+  [
+    "scenarios tab: OneKey Touch to its first screen on `resources auto` (--slow; network, cached package)",
+    async (t) => {
+      // onekey-touch/first-screen.wlt: the image and the bootloader fetched
+      // as the page fetches published files (GitHub, through the proxy);
+      // the resource package's host allows no other origin (no CORS), so
+      // in the tab it is the cached one, chosen in the file box.
+      if (!SLOW) skip("a real scenario takes minutes; run with --slow");
+      const res = cached("onekey", "touch-res-4.12.0.zip");
+      if (!res) skip("no cached touch-res-4.12.0.zip (`wltemu script scenarios/onekey-touch/first-screen.wlt` fetches it)");
+      const font = join(process.env.WLTEMU_GLYPHS ?? join(homedir(), ".local/share/wltemu/glyphs"), "onekey-touch.glyphs");
+      if (!existsSync(font)) skip(`no ${font} (docs/automation.md, "Reading text")`);
+      await t.open("?view=scenarios&scenario=onekey-touch/first-screen.wlt");
+      await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "onekey-touch/first-screen.wlt"`, "it selected");
+      if (t.mode === "wasm") {
+        await t.p.setFiles(".fontbox input[type=file]", [font]);
+        await t.until(`!!document.querySelector(".fontbox .ok")`, "the font stored");
+        const box = `[...document.querySelectorAll(".needbox")].find((b) => b.textContent.startsWith("resources"))`;
+        await t.until(`!!${box}`, "the package box");
+        await t.eval(`${box}.querySelector("input[type=file]").id = "res-pick"`);
+        await t.p.setFiles("#res-pick", [res]);
+        await t.until(`${box}.querySelector(".ok")?.textContent === "touch-res-4.12.0.zip"`, "the package kept", 60_000);
+      }
+      await t.click(".stage-head .go");
+      await t.until(`["passed", "failed", "stopped"].includes(document.querySelector(".verdict")?.textContent.trim())`, "the run to end", 900_000);
+      const v = await t.eval(`document.querySelector(".verdict").textContent.trim()`);
+      const why = await t.eval(`[...document.querySelectorAll(".bad, .err")].map((e) => e.textContent).join(" | ")`);
+      assert(v === "passed", `the run ${v}: ${why}`);
+    },
+  ],
 ];
 
 // -- runner ---------------------------------------------------------------------

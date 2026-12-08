@@ -5,7 +5,7 @@ import EntropyLeds from "./EntropyLeds.vue";
 import WireLog from "./WireLog.vue";
 import { applyEvent, newRun, scenarioTransport } from "../scenarios.js";
 import { getFont, putFont, removeFont } from "../fonts.js";
-import { getState, listStates } from "../states.js";
+import { deleteFile, getState, listStates } from "../states.js";
 
 // End-to-end scenarios (`.wlt`, docs/automation.md) run from the page: pick
 // one, start it, and watch the screen, each step, the log and what it
@@ -37,6 +37,11 @@ const logEl = ref(null);
 const stateFile = shallowRef(null);
 const savedStates = ref([]);
 const stateError = ref("");
+// The files the run reads that the page gathers (in-tab runs: `trezor
+// upload` images, the `resources` package; src/scenarios.js `needs`).
+const needs = ref([]);
+const needsError = ref("");
+const needError = ref("");
 
 const item = computed(() => list.value.find((s) => s.path === selected.value) ?? null);
 const groups = computed(() => {
@@ -213,6 +218,41 @@ async function chooseSaved(ev) {
   }
 }
 
+// What the selected scenario's run would read, for the image chosen.
+async function refreshNeeds() {
+  needsError.value = "";
+  if (!t.needs || !item.value || item.value.error) {
+    needs.value = [];
+    return;
+  }
+  try {
+    needs.value = await t.needs(item.value.path, upload.value ? "" : image.value.trim() || null);
+  } catch (e) {
+    needs.value = [];
+    needsError.value = e.message;
+  }
+}
+watch([() => item.value?.path, image, upload], refreshNeeds, { immediate: true });
+
+async function pickNeed(n, ev) {
+  const f = ev.target.files?.[0];
+  ev.target.value = "";
+  needError.value = "";
+  if (!f) return;
+  try {
+    await t.chooseFile(n, new Uint8Array(await f.arrayBuffer()), f.name);
+    emit("log", `${n.name}: ${f.name} kept in this browser for ${n.key.slice(0, n.key.indexOf("/"))} runs`);
+  } catch (e) {
+    needError.value = e.message;
+  }
+  await refreshNeeds();
+}
+
+async function forgetNeed(n) {
+  await deleteFile(n.key).catch(() => {});
+  await refreshNeeds();
+}
+
 function forgetFont() {
   removeFont(fontName.value);
   fontsTick.value += 1;
@@ -315,6 +355,22 @@ onBeforeUnmount(() => {
           </template>
           <span v-if="stateError" class="bad">{{ stateError }}</span>
         </div>
+        <div v-for="n in needs" :key="n.key" class="fontbox needbox" :data-need="n.name" :class="{ missing: !n.stored && !n.published && !n.url }">
+          <span>{{ n.use === "upload" ? `trezor upload (line ${n.line})` : n.use }} <code>{{ n.name }}</code><template v-if="n.file"> ({{ n.file }})</template>:</span>
+          <template v-if="n.stored">
+            <span class="ok mono">{{ n.stored }}</span>
+            <label class="file">replace…<input type="file" :disabled="active" @change="pickNeed(n, $event)" /></label>
+            <button class="mini" title="forget it" :disabled="active" @click="forgetNeed(n)">✕</button>
+          </template>
+          <template v-else>
+            <span v-if="n.published || n.url">fetched when the run starts</span>
+            <span v-else class="bad">needed, not in this browser</span>
+            <label class="file pick">{{ n.published || n.url ? "or choose the file…" : "choose the file…" }}<input type="file" :disabled="active" @change="pickNeed(n, $event)" /></label>
+            <span class="dim">{{ n.published ? "The model's published image, fetched and checked as the firmware panel does it." : n.url ? `Fetched from ${n.url}${n.sha256 ? " and checked against its pinned SHA-256" : ""}; a host that does not allow this page (CORS) needs the file chosen instead.` : "The page has no files: choose it." }} A file chosen stays in this browser.</span>
+          </template>
+        </div>
+        <span v-if="needError" class="bad">{{ needError }}</span>
+        <p v-if="needsError" class="note bad needs-error">{{ needsError }}</p>
         <p v-if="t.kind === 'wasm' && item.hostSteps" class="note bad">This scenario starts host tools or opens a bridge: run it with a local <code>wltemu serve</code> or <code>wltemu script</code>.</p>
 
         <p v-if="item.error" class="note bad mono">{{ item.error }}</p>

@@ -3,9 +3,12 @@
 // is synchronous, so it gets a thread where blocking is fine and the page
 // stays responsive.
 //
-// The page posts { module, files, inputs, image, boot, font, req }. The
-// worker instantiates its own copy of the module and stages the inputs
-// (`inputs`: files the scenario reads by name, a `state` header's). With a
+// The page posts { module, files, inputs, image, boot, font, resources,
+// missing, req }. The worker instantiates its own copy of the module and
+// stages the inputs (`inputs`: files the scenario reads by name, a `state`
+// header's, `trezor upload` images; `resources`: the `resources` header's
+// package; `missing`: {name: why} for files the page could not get, which
+// fail the step that reads them, saying why). With a
 // prefix cache (`req.prefix`, the build's salt) it asks the module which
 // prefix states the run would look up and posts
 //
@@ -37,7 +40,7 @@ self.onmessage = async ({ data }) => {
     answer = null;
     return;
   }
-  const { module, files, inputs, image, boot, font, req } = data;
+  const { module, files, inputs, image, boot, font, resources, missing, req } = data;
   let e = null;
   let pending = new Uint8Array(0);
   const bytes = (p, n) => new Uint8Array(e.memory.buffer, p, n);
@@ -100,6 +103,8 @@ self.onmessage = async ({ data }) => {
     if (boot) stage(2, "", boot);
     if (font != null) stage(3, "", enc.encode(font));
     for (const [name, b] of Object.entries(inputs ?? {})) stage(4, name, b);
+    if (resources) stage(6, "", resources);
+    for (const [name, why] of Object.entries(missing ?? {})) stage(7, name, enc.encode(why));
     const r = enc.encode(JSON.stringify(req));
     const rp = e.wltemu_alloc(r.length);
     bytes(rp, r.length).set(r);

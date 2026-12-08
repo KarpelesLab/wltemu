@@ -21,6 +21,14 @@
 //   fileUrl(file)             -> a URL to show a run file (`file` message)
 //   needsFont                 -> whether the page must supply glyph fonts
 //                                (and `state` header files)
+//   needs(path, image)        -> in-tab runs only: the files the run reads
+//                                that the page gathers (`trezor upload`
+//                                images, the `resources` package, a
+//                                OneKey's `bootloader auto`), as the
+//                                library lists them (src/wasm/scenarios.rs
+//                                `needs`); `image` the run's image spec,
+//                                "" for an upload, null for the scenario's
+//   chooseFile(need, bytes, label) -> keep a file the user chose for one
 //
 // Both keep a prefix cache for `checkpoint` steps (docs/automation.md,
 // "Prefix states"): the server on its disk (`wltemu serve --prefix-state`),
@@ -35,7 +43,14 @@
 import bundle from "virtual:wltemu-scenarios";
 import { bootCode, download, listVersions } from "./firmware/index.js";
 import { getFont } from "./fonts.js";
-import { getPrefixes, putImage, putPrefix, putState } from "./states.js";
+import { getFile, getPrefixes, putFile, putImage, putPrefix, putState } from "./states.js";
+
+const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+
+/** The SHA-256 of `bytes`, hex. */
+async function sha256(bytes) {
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
 
 /**
  * The model and image identity a `.wltstate` names (its header,
@@ -125,8 +140,10 @@ export class ServerScenarios {
  * what the CLI would find on disk: the image (`fw:<version>` from the same
  * published sources and checks as the firmware panel, or an upload), the
  * bootloader (`bootloader auto`: the file the library names for the
- * release, from Trezor's data tree), and the glyph font (stored in this
- * browser, src/fonts.js).
+ * release, from Trezor's data tree), the glyph font (stored in this
+ * browser, src/fonts.js), and the files the steps and the `resources`
+ * header read (`needs`: a file the user chose, kept in this browser, else
+ * fetched from where the CLI's firmware cache would fetch it from).
  */
 export class WasmScenarios {
   kind = "wasm";
@@ -153,6 +170,62 @@ export class WasmScenarios {
     const t = bundle[path];
     if (t === undefined) throw new Error(`${path}: not in this page's bundle`);
     return t;
+  }
+
+  /**
+   * The files a run of `path` reads that the page gathers: the library's
+   * answer (src/wasm/scenarios.rs `needs`), each with `stored`, the label
+   * of the file this browser keeps for it, if any.
+   */
+  async needs(path, image = null) {
+    const list = this.b.scenarioCall({ call: "needs", bundle, path, image });
+    for (const n of list) n.stored = (await getFile(n.key).catch(() => null))?.label ?? null;
+    return list;
+  }
+
+  /** Keep `bytes` as the file `need` names, checked against its pinned SHA-256 if it has one. */
+  async chooseFile(need, bytes, label) {
+    if (need.sha256) {
+      const got = await sha256(bytes);
+      if (got !== need.sha256) throw new Error(`${label}: not ${need.file ?? need.name} (SHA-256 ${got}, expected ${need.sha256})`);
+    }
+    await putFile({ key: need.key, name: need.name, label, bytes });
+  }
+
+  /**
+   * Gather what `needs` lists: a file kept in this browser, else the
+   * published one fetched and checked as the firmware panel does it. A
+   * `trezor upload` file that cannot be had is staged as missing (the step
+   * fails saying why); a resource package or bootloader fails the run here.
+   */
+  async #gather(model, needs, log) {
+    const out = { inputs: {}, resources: null, boot: null, missing: {} };
+    const box = "choose the file in the scenario's file box (it is kept in this browser)";
+    for (const n of needs) {
+      let bytes = null;
+      let why = null;
+      const kept = await getFile(n.key).catch(() => null);
+      if (kept) {
+        bytes = kept.bytes;
+        log(`${n.name}: ${kept.label}, kept in this browser (${bytes.length} bytes)`);
+      } else if (n.published || n.url) {
+        try {
+          const v = n.published ? await this.#published(model, n.name) : { label: n.file, url: n.url, sha256: n.sha256 };
+          bytes = await download(v);
+          log(`${n.name}: ${v.label}, ${v.sha256 ? "SHA-256 verified" : "no published checksum, unverified"} (${bytes.length} bytes)`);
+        } catch (e) {
+          why = `not in this browser, and fetching it failed (${e.message}): ${box}`;
+        }
+      } else {
+        why = `files are not bundled with the page: ${box}`;
+      }
+      if (n.use === "resources" || n.use === "bootloader") {
+        if (!bytes) throw new Error(`${n.use} ${n.name}${n.file ? ` (${n.file})` : ""}: ${why}`);
+        out[n.use === "resources" ? "resources" : "boot"] = bytes;
+      } else if (bytes) out.inputs[n.name] = bytes;
+      else out.missing[n.name] = why;
+    }
+    return out;
   }
 
   async #listing(path) {
@@ -212,12 +285,17 @@ export class WasmScenarios {
         image = await download(version);
         label = version.label;
       }
+      // The files the steps and the `resources` header read, and a OneKey's
+      // `bootloader auto` (the library's rules, src/wasm/scenarios.rs `needs`).
+      const needs = this.b.scenarioCall({ call: "needs", bundle, path, image: opts.bytes ? "" : opts.image || null });
+      const log = (line) => sink.event({ push: "run", run: id, event: "log", line });
+      const got = await this.#gather(model, needs, log);
       let boot = null;
       const b = l.bootloader;
       if (b === "none" || b === "direct") boot = new Uint8Array(0);
       else if (b === "auto") {
         if (!version) throw new Error("`bootloader auto` needs a published image (fw:<version>), not an upload");
-        boot = await bootCode(model, version, this.b);
+        boot = got.boot ?? (await bootCode(model, version, this.b));
       } else if (b) throw new Error(`bootloader ${b}: files are not bundled with the page`);
       // `state <file>`: the page holds no files; the user picked it.
       const inputs = {};
@@ -225,6 +303,7 @@ export class WasmScenarios {
         if (!opts.state?.bytes) throw new Error(`this scenario starts from the state ${l.state}: choose the file, or a state saved in this browser, in the state box`);
         inputs[l.state] = opts.state.bytes;
       }
+      Object.assign(inputs, got.inputs);
       if (this.#id !== id) return id; // stopped while fetching
       // The prefix cache: this build's states in IndexedDB.
       const prefix = this.b.salt && opts.prefix !== false ? this.b.salt : null;
@@ -269,7 +348,7 @@ export class WasmScenarios {
         }
       };
       w.onerror = (ev) => this.#done(id, { error: `the run's worker failed: ${ev.message}` });
-      w.postMessage({ module: this.b.module, files, inputs, image, boot, font, req });
+      w.postMessage({ module: this.b.module, files, inputs, image, boot, font, resources: got.resources, missing: got.missing, req });
     } catch (e) {
       this.#done(id, { error: e.message });
     }

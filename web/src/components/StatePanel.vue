@@ -5,7 +5,7 @@
 // it anywhere else, and this panel re-opens the image first when the
 // browser kept it.
 import { onMounted, ref, watch } from "vue";
-import { allImages, allPrefixes, allStates, clearPrefixes, deleteImage, deleteState, downloadBytes, estimate, getImage, getState, listStates, pruneImages, putImage, putState } from "../states.js";
+import { allFiles, allImages, allPrefixes, allStates, clearPrefixes, deleteFile, deleteImage, deleteState, downloadBytes, estimate, getImage, getState, listStates, pruneImages, putImage, putState } from "../states.js";
 
 const props = defineProps({
   model: Object,
@@ -47,15 +47,15 @@ const storage = ref(null);
 async function refreshStorage() {
   if (!storage.value) return;
   try {
-    const [states, images, prefixes, est] = await Promise.all([allStates(), allImages(), allPrefixes(), estimate()]);
-    storage.value = { states, images, prefixes, est };
+    const [states, images, prefixes, files, est] = await Promise.all([allStates(), allImages(), allPrefixes(), allFiles(), estimate()]);
+    storage.value = { states, images, prefixes, files, est };
   } catch (e) {
     emit("log", `storage: ${e.message}`, "warn");
   }
 }
 
 async function toggleStorage() {
-  storage.value = storage.value ? null : { states: [], images: [], prefixes: [], est: null };
+  storage.value = storage.value ? null : { states: [], images: [], prefixes: [], files: [], est: null };
   await refreshStorage();
 }
 
@@ -68,6 +68,11 @@ async function forgetPrefixes() {
   const n = storage.value?.prefixes.length ?? 0;
   await clearPrefixes();
   emit("log", `dropped ${n} prefix state(s): scenario runs start from the beginning again`);
+  await refreshStorage();
+}
+
+async function forgetFile(f) {
+  await deleteFile(f.key);
   await refreshStorage();
 }
 
@@ -236,6 +241,17 @@ function when(t) {
         </p>
         <button v-if="storage.prefixes.length" class="ghost clear" title="forget them: the next runs start from the beginning" @click="forgetPrefixes">clear</button>
       </div>
+      <div class="sub">files chosen for scenario runs</div>
+      <p v-if="!storage.files.length" class="dim note">none (<code>trezor upload</code> images, resource packages)</p>
+      <ul class="files">
+        <li v-for="f in storage.files" :key="f.key">
+          <div class="what">
+            <span class="n">{{ f.label }}</span>
+            <span class="dim mono">{{ f.key }} · {{ kib(f.size) }}</span>
+          </div>
+          <button class="ghost del" title="forget it: the run fetches it, or asks for it again" @click="forgetFile(f)">×</button>
+        </li>
+      </ul>
     </div>
   </section>
 </template>

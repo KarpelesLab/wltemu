@@ -2,7 +2,7 @@
 // images they were taken on, so a saved state can be loaded even after
 // another image was opened. Nothing leaves the browser.
 //
-// Three stores:
+// Four stores:
 //   states    {id, name, model, image, created, size, bytes}   image: the
 //             state's image identity (src/wallet/state.rs, Identity::image)
 //   images    {image, name, bytes, boot}                       keyed by identity
@@ -11,13 +11,17 @@
 //             docs/automation.md "Prefix states"), keyed by the name the
 //             library gives a key (src/drive/script.rs, prefix_name): the
 //             CLI's file name, salted with this build's wltemu.wasm hash
+//   files     {key, name, label, created, size, bytes}             files a
+//             scenario run reads that the user chose (a `trezor upload`
+//             image, a `resources` package: src/wasm/scenarios.rs `needs`),
+//             keyed `<model>/<name>` as the library gives the key
 //
 // An image is stored only when the page itself holds its bytes (a file or
 // a download in the tab); one the local server fetched stays on the server,
 // and its states load while that image is open.
 
 const DB = "wltemu";
-const VERSION = 2;
+const VERSION = 3;
 
 let db = null;
 
@@ -33,6 +37,7 @@ function open() {
       }
       if (!d.objectStoreNames.contains("images")) d.createObjectStore("images", { keyPath: "image" });
       if (!d.objectStoreNames.contains("prefixes")) d.createObjectStore("prefixes", { keyPath: "name" });
+      if (!d.objectStoreNames.contains("files")) d.createObjectStore("files", { keyPath: "key" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error("IndexedDB unavailable"));
@@ -203,4 +208,38 @@ export async function prunePrefixes(salt, cap = PREFIX_CAP) {
 /** Forget every prefix state. */
 export function clearPrefixes() {
   return tx("prefixes", "readwrite", (st) => st.clear());
+}
+
+// -- files scenario runs read (in-tab runs) ----------------------------------
+
+/** Keep a file the user chose for a scenario run: `{key, name, label, bytes}`. */
+export function putFile(f) {
+  return tx("files", "readwrite", (st) => st.put({ ...f, created: Date.now(), size: f.bytes.length }));
+}
+
+/** The file kept under `key`, with its bytes, or undefined. */
+export function getFile(key) {
+  return tx("files", "readonly", (st) => st.get(key));
+}
+
+/** Every file kept, without its bytes. */
+export async function allFiles() {
+  const out = [];
+  await tx("files", "readonly", (st) => {
+    const r = st.openCursor();
+    r.onsuccess = () => {
+      const c = r.result;
+      if (!c) return;
+      const { bytes, ...rest } = c.value;
+      out.push(rest);
+      c.continue();
+    };
+    return null;
+  });
+  return out.sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/** Forget the file kept under `key`. */
+export function deleteFile(key) {
+  return tx("files", "readwrite", (st) => st.delete(key));
 }

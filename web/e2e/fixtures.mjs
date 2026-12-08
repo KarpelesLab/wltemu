@@ -118,3 +118,72 @@ export function specter() {
   f.set([0xfe, 0xe7], 0x40);
   return f;
 }
+
+/**
+ * tests/onekey_boards.rs's OneKey Touch release stand-in (direct boot):
+ * the `OKTV` vendor header, the `OKTF` image header, then code with its
+ * vector table at +0x200 and `b .` at 0x08060e00, padded to 2 MiB.
+ */
+export function oktf() {
+  const code = new Uint8Array(0x20_0000).fill(0xab);
+  code.fill(0, 0, 0x400);
+  le32(code, 0x200, 0x2002_0000);
+  for (let i = 0; i < 16; i++) le32(code, 0x204 + 4 * i, 0x0806_0e00 | 1);
+  code.set([0xfe, 0xe7], 0x400);
+  const f = new Uint8Array(0x600 + 1024 + code.length);
+  f.set(new TextEncoder().encode("OKTV"), 0);
+  le32(f, 4, 0x600);
+  f.set(new TextEncoder().encode("OKTF"), 0x600);
+  le32(f, 0x600 + 12, code.length);
+  f.set(code, 0x600 + 1024);
+  return f;
+}
+
+/** A ZIP of `[name, bytes]` files, stored (no compression): APPNOTE.TXT 4.3. */
+export function zip(entries) {
+  const enc = new TextEncoder();
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const [name, data] of entries) {
+    const n = enc.encode(name);
+    const crc = (crc32(data) ^ 0xffffffff) >>> 0; // crc32() is DfuSe's, uninverted
+    const l = new Uint8Array(30 + n.length + data.length);
+    le32(l, 0, 0x04034b50);
+    l[4] = 20;
+    le32(l, 14, crc);
+    le32(l, 18, data.length);
+    le32(l, 22, data.length);
+    l[26] = n.length & 0xff;
+    l[27] = n.length >> 8;
+    l.set(n, 30);
+    l.set(data, 30 + n.length);
+    const c = new Uint8Array(46 + n.length);
+    le32(c, 0, 0x02014b50);
+    c[4] = 20;
+    c[6] = 20;
+    le32(c, 16, crc);
+    le32(c, 20, data.length);
+    le32(c, 24, data.length);
+    c[28] = n.length & 0xff;
+    c[29] = n.length >> 8;
+    le32(c, 42, offset);
+    c.set(n, 46);
+    locals.push(l);
+    centrals.push(c);
+    offset += l.length;
+  }
+  const cdLen = centrals.reduce((s, c) => s + c.length, 0);
+  const end = new Uint8Array(22);
+  le32(end, 0, 0x06054b50);
+  end[8] = end[10] = entries.length;
+  le32(end, 12, cdLen);
+  le32(end, 16, offset);
+  const out = new Uint8Array(offset + cdLen + 22);
+  let o = 0;
+  for (const p of [...locals, ...centrals, end]) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
