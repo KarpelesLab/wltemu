@@ -17,15 +17,15 @@ repeat  3
   break if not region 0 1 122 13 ~ "By using this"
 end
 # The bag number story, titled with the number.
-wait    region 0 0 122 16 ~ "1234567890"        within 10s
+wait    region 0 0 122 16 ~ "C0123456"        within 10s
 run     500ms
 repeat  3
   press ok
   repeat 25
     run 100ms
-    break if not region 0 0 122 16 ~ "1234567890"
+    break if not region 0 0 122 16 ~ "C0123456"
   end
-  break if not region 0 0 122 16 ~ "1234567890"
+  break if not region 0 0 122 16 ~ "C0123456"
 end
 # Virgin System -> Choose PIN Code, its story, then the warning, which takes
 # 6 only once it has been read to the end.
@@ -51,7 +51,10 @@ press   6
 # again to confirm.
 wait    region 0 0 128 17 ~ "Enter PIN Prefix"  within 20s
 run     500ms
-type    12
+press   1
+settle  800ms within 5s
+press   2
+settle  800ms within 5s
 press   ok
 wait    region 0 0 128 17 ~ "Write these down"  within 30s
 run     2s
@@ -66,11 +69,21 @@ repeat  3
 end
 wait    region 0 0 128 17 ~ "Enter rest of PIN" within 20s
 run     500ms
-type    3456
+press   3
+settle  800ms within 5s
+press   4
+settle  800ms within 5s
+press   5
+settle  800ms within 5s
+press   6
+settle  800ms within 5s
 press   ok
 wait    region 0 0 128 17 ~ "Enter PIN Prefix"  within 30s
 run     500ms
-type    12
+press   1
+settle  800ms within 5s
+press   2
+settle  800ms within 5s
 press   ok
 wait    region 0 0 128 17 ~ "Recognize these"   within 30s
 run     2s
@@ -84,7 +97,14 @@ repeat  3
 end
 wait    region 0 0 128 17 ~ "Enter rest of PIN" within 20s
 run     500ms
-type    3456
+press   3
+settle  800ms within 5s
+press   4
+settle  800ms within 5s
+press   5
+settle  800ms within 5s
+press   6
+settle  800ms within 5s
 press   ok
 # "Saving..." (SE1 work), then the Empty Wallet menu.
 wait    region 0 0 122 64 ~ "Import Existing"   within 60s

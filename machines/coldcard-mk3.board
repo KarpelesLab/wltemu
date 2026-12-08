@@ -74,6 +74,22 @@
   wire gpioa.p2    -> keypad.col2 { pull = "up" }
   wire keypad.col2 -> gpioa.in2
 
+  # -- MARK2 (PA10), the board-revision strap: tied low [?]. hw-reference
+  # gpio.md names it in the Mk3 pin map (`MARK2=PA10`) and finds no use of
+  # it in current firmware. v3.0.6, the last build that also runs on a Mk1,
+  # reads it once at boot (from the image's code: version.py's
+  # `probe_system`, `Pin('MARK2', Pin.IN, pull=Pin.PULL_UP).value() == 0`,
+  # and the image's pin table puts MARK2 on PA10): low is a Mk2 or later,
+  # which has the membrane numpad; high, the pin left to its pull-up, is a
+  # Mk1, whose numpad is sensed by the TSC. The Mk3 has the membrane
+  # (input.md), and Coinkite shipped Mk3 units on 3.0.x, so its PA10 reads
+  # low. Whether by a resistor or a hard tie is not in the clean-room
+  # material; a pull-down here outweighs the internal pull-up, as the Mk5's
+  # STRAP_MK5 does. Later builds do not read it. The `wire.not` is only a
+  # sink to hang the net on.
+  object mark2 "wire.not" { }
+  wire gpioa.p10 -> mark2.in { pull = "down" }
+
   # -- SE1: ATECC608A, single-wire, on the `se1` SWI link. UART4 (PA0,
   # half-duplex) drives `se1-host`, and wltemu's SE1 tap
   # (src/wallet/coldcard/se.rs) passes every token between the two. It

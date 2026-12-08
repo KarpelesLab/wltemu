@@ -69,7 +69,7 @@ mod sdmux;
 mod se;
 
 use super::usb::{FRAME_NS, UsbHost};
-use super::{EntropyCount, Frame, InputEvent, Wallet, expect_dfuse};
+use super::{EntropyCount, Frame, InputEvent, KeyTiming, Wallet, expect_dfuse};
 use crate::catalog::{Input, Model};
 use crate::firmware::Image;
 use crate::{Error, Result};
@@ -86,45 +86,43 @@ const MK3_BOARD: &str = include_str!("../../machines/coldcard-mk3.board");
 /// The UART drives `se1-host` and the part listens on `se1`: wltemu's
 /// [`se::Se1Tap`] joins the two and decodes what crosses.
 ///
-/// And the TSC's `touch-delta`, how far a finger lowers a channel's count
-/// below its idle 1000: 300 [?]. No source gives the real pad's counts.
-/// Stock v3.0.6, the one build that senses the numpad with the TSC
-/// ([`MK3_PARAMS`]), takes no key at rsemu's default 200 and takes every
-/// key at 300 and 400 (black-box, 2026-12-08); at 600 it took the first
-/// press and no other.
-const MK3_EDITS: &[crate::board::Edit] = &[
-    crate::board::Edit {
-        find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"f7\", port = \"uart4\" }",
-        replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"f7\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 80000000 }",
-        why: "SE1 is on UART4, single-wire",
-    },
-    crate::board::Edit {
-        find: "object tsc \"st.tsc\" { clock = hclk, port = \"tsc\", keys = tsc-keys }",
-        replace: "object tsc \"st.tsc\" { clock = hclk, port = \"tsc\", keys = tsc-keys, touch-delta = 300 }",
-        why: "a touch on the Mk3 numpad's electrodes",
-    },
-];
-/// The Mk3's numpad as the MCU's touch sensing controller sees it
-/// (`stm32l496`'s `tsc-keys`, rsemu's `st.tsc`, RM0351 §26). Stock v3.0.6
-/// is the one Mk3 build that senses the pad with the TSC rather than scanning
-/// it as a GPIO matrix (docs/wallets/coldcard.md). The electrodes are the
-/// seven channel I/Os that build acquires (coldcard-emu OPEN-ITEMS.md, "mk3:
-/// the TSC address"): `G1_IO1..3` and `G4_IO1` are the rows (PB12, PB13,
-/// PB14 and PC6 in the STM32L496 datasheet's AF9 column, the membrane's row
-/// pins), `G2_IO1..3` the columns, in the matrix's order. A key is its row's
-/// and its column's electrode, laid out as the membrane's "y0x987654321".
-/// The column order is the one the factory self-test accepts (it asks for
-/// all twelve keys by name).
-const MK3_PARAMS: &[(&str, &str)] = &[(
-    "tsc-keys",
-    "ok=G1_IO1+G2_IO1, 0=G1_IO1+G2_IO2, x=G1_IO1+G2_IO3, \
-     9=G1_IO2+G2_IO1, 8=G1_IO2+G2_IO2, 7=G1_IO2+G2_IO3, \
-     6=G1_IO3+G2_IO1, 5=G1_IO3+G2_IO2, 4=G1_IO3+G2_IO3, \
-     3=G4_IO1+G2_IO1, 2=G4_IO1+G2_IO2, 1=G4_IO1+G2_IO3",
-)];
-/// The host port of the MCU's touch sensing controller (the L4 machine
-/// files' `st.tsc` `port`).
-const TSC_PORT: &str = "tsc";
+/// The MCU file's touch sensing controller stays as it is, with no
+/// electrodes: the Mk3's numpad is a membrane matrix. v3.0.6 also carries a
+/// TSC driver, for the Mk1's touch pad, and takes it only when its board
+/// strap MARK2 (PA10) reads high, which it does not on a Mk3
+/// (machines/coldcard-mk3.board).
+const MK3_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
+    find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"f7\", port = \"uart4\" }",
+    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"f7\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 80000000 }",
+    why: "SE1 is on UART4, single-wire",
+}];
+/// How a person presses the Mk3's numpad ([`Wallet::key_timing`]): held
+/// 100 ms, 200 ms apart, and the next key only once the screen has stayed
+/// still for 800 ms. Both of the Mk3's numpad drivers wake on a column edge
+/// and only then scan; what they need, from the images' code:
+///
+/// * v3.0.6 (`mempad.py`) samples the matrix ten times at 200 Hz (TIM7)
+///   and takes a key only when all ten saw it, then judges the scan from an
+///   asyncio callback 60 ms after it began, and scans again for as long as
+///   anything is down. The column interrupt is re-armed only by a scan that
+///   finds the pad empty, so a key pressed before then raises no interrupt
+///   and is lost. So a press must cover a whole scan (45 ms), and the next
+///   press must wait out the scan that sees the release: two 60 ms rounds
+///   of the asyncio loop, and the loop is late by however long the UI takes
+///   to act on the key. 80 ms down and 120 ms apart loses the third key of
+///   the self-test's numpad step; 80/200, 100/200 and 120/200 take every
+///   key. Its PIN entry redraws in two steps about 650 ms apart (most of it
+///   MicroPython's garbage collector), and a key pressed before the second
+///   is lost, at any spacing below a second; hence the wait for the screen
+///   (black-box, 2026-12-08).
+/// * v3.2.1 and later scan at 60 Hz and debounce over three samples
+///   (hw-reference input.md), which 80/120 already satisfies; the rest
+///   costs them only time.
+const MK3_KEY_TIMING: KeyTiming = KeyTiming {
+    down_ns: 100_000_000,
+    gap_ns: 200_000_000,
+    settle_ns: 800_000_000,
+};
 /// The link the MCU's UART drives; the tap forwards it to the part's (`se1`).
 const SE1_HOST_LINK: &str = "se1-host";
 /// How long a unit that has just provisioned SE1 is left on its "Replug"
@@ -362,7 +360,7 @@ pub(crate) fn open(
                 mcu: MK3_MCU,
                 edits: MK3_EDITS,
                 wiring: MK3_BOARD,
-                params: MK3_PARAMS,
+                params: &[],
                 entropy: MK3_ENTROPY,
             };
             let mut cc = Coldcard::build_with(model, board, flash, Some(vec![0xFFu8; MK3_NOR]))?;
@@ -507,9 +505,6 @@ pub struct Coldcard {
     cpu: Arc<ArmV7m>,
     panel: PanelScanout,
     keys: Arc<Keys>,
-    /// The electrodes of the MCU's touch sensing controller: the Mk3's
-    /// numpad as v3.0.6 senses it ([`MK3_PARAMS`]); no keys elsewhere.
-    tsc: Arc<rsemu::dev::stm32::tsc::Electrodes>,
     /// The Q's power-path switch: its one key held is external power off
     /// (NOT_BATTERY low). Unwired on the other boards.
     power_path: Arc<Keys>,
@@ -673,8 +668,6 @@ impl Coldcard {
             .map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
         let power_path = keys::open(&options.realize.hosts, POWER_PATH).map_err(rs)?;
-        let tsc =
-            rsemu::dev::stm32::tsc::touch::open(&options.realize.hosts, TSC_PORT).map_err(rs)?;
         // Both ends of the USB cable and of the card slot meet on these
         // names; open them first so they are ours too.
         let usb = UsbHost::with_class(
@@ -756,7 +749,6 @@ impl Coldcard {
             gpu: gpus.last(),
             panel,
             keys,
-            tsc,
             power_path,
             surface,
             seen: u64::MAX,
@@ -984,7 +976,6 @@ impl Wallet for Coldcard {
             InputEvent::Button { index, down } => {
                 if let Some(name) = self.labels.get(usize::from(index)) {
                     self.keys.press(name, down);
-                    self.tsc.press(name, down);
                 }
             }
             InputEvent::Key { code, down } if self.model.internal == "q1" => {
@@ -1008,6 +999,13 @@ impl Wallet for Coldcard {
                     })
             })
             .collect()
+    }
+
+    fn key_timing(&self) -> KeyTiming {
+        match self.model.internal {
+            "mk3" => MK3_KEY_TIMING,
+            _ => KeyTiming::DEFAULT,
+        }
     }
 
     fn diag(&self) -> alloc::string::String {

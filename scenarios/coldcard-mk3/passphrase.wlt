@@ -29,9 +29,7 @@ checkpoint mk3-abandon
 
 # Passphrase (second item), its story, then the Passphrase Menu.
 run     500ms
-press   8
-settle  300ms within 5s
-press   ok
+menu-pick Passphrase               region 0 0 122 52
 wait    region 0 1 122 13 ~ "You may add"       within 10s
 run     500ms
 press   ok
@@ -67,10 +65,7 @@ press   ok
 settle  500ms within 10s
 png     passphrase-menu.png
 # APPLY: the fifth item (Edit Phrase, Add Word, Add Numbers, Clear All).
-type    8888
-settle  300ms within 5s
-png     passphrase-apply.png
-press   ok
+menu-pick APPLY                    region 0 0 122 52
 # "Working..." while the firmware derives the new wallet, then a story
 # titled with the new wallet's fingerprint in brackets: "Above is the master
 # key fingerprint of the current wallet".
@@ -83,14 +78,11 @@ run     500ms
 press   ok
 wait    region 0 0 122 64 ~ "To Sign"           within 30s
 
-# Advanced (fifth) -> View Identity (first).
+# Advanced -> View Identity (picked by name: 3.0.6 orders the menu otherwise).
 run     500ms
-type    8888
-settle  300ms within 5s
-press   ok
+menu-pick Advanced                 region 0 0 122 52
 wait    region 0 0 122 17 ~ "View Identity"     within 10s
-run     300ms
-press   ok
+menu-pick "View Identity"          region 0 0 122 52
 wait    region 0 14 122 13 ~ "Fingerprint:"     within 30s
 settle  500ms within 10s
 expect  region 0 40 122 13 !~ "73C5DA0A"

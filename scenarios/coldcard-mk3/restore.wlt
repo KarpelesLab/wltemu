@@ -23,14 +23,11 @@ include restore-abandon.inc
 checkpoint mk3-abandon
 png     restore-main-menu.png
 
-# Advanced (fifth) -> View Identity (first).
+# Advanced -> View Identity (picked by name: 3.0.6 orders the menu otherwise).
 run     500ms
-type    8888
-settle  300ms within 5s
-press   ok
+menu-pick Advanced                 region 0 0 122 52
 wait    region 0 0 122 17 ~ "View Identity"     within 10s
-run     300ms
-press   ok
+menu-pick "View Identity"          region 0 0 122 52
 wait    region 0 14 122 13 ~ "Fingerprint:"     within 30s
 settle  500ms within 10s
 expect  region 0 40 122 13 ~ "73C5DA0A"

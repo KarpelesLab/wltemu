@@ -6,15 +6,9 @@
 # fourth entry of the "ab-" list. Ends on the main menu (B3).
 
 run     500ms
-press   8
-settle  300ms within 5s
-press   ok
+menu-pick "Import Existing"        region 0 0 122 52
 wait    region 0 0 122 64 ~ "12 Words"          within 10s
-run     300ms
-press   8
-press   8
-settle  300ms within 5s
-press   ok
+menu-pick "12 Words"               region 0 0 122 52
 repeat  11
   wait    region 0 0 80 17 ~ "a-"               within 10s
   settle  200ms within 5s
@@ -35,7 +29,9 @@ press   ok
 wait    region 0 0 80 17 ~ "abandon"            within 10s
 settle  200ms within 5s
 press   8
+settle  500ms within 5s
 press   8
+settle  500ms within 5s
 press   8
 wait    region 0 0 80 64 ~ ">abo-"              within 10s
 press   ok

@@ -20,10 +20,27 @@
 # on one screen, which is how the font learns them.
 
 card    insert blank
+# Each question takes its OK only once it is listening: the first OK on
+# "All on?" is not taken, and how soon the next one is depends on the key
+# timing. So OK is pressed again after 2.5 s if the screen did not move.
 wait    screen ~ "All on?"                      within 40s
-press   ok
+repeat  4
+  press ok
+  repeat 25
+    run 100ms
+    break if not screen ~ "All on?"
+  end
+  break if not screen ~ "All on?"
+end
 wait    screen ~ "All off?"                     within 5s
-press   ok
+repeat  4
+  press ok
+  repeat 25
+    run 100ms
+    break if not screen ~ "All off?"
+  end
+  break if not screen ~ "All off?"
+end
 # The card test: it asks for the card out, then in, tests it, and asks for
 # it out once more.
 wait    screen ~ "Remove"                       within 15s
@@ -40,21 +57,27 @@ type    123456789
 press   x
 press   0
 press   ok
+# The light questions, each answered yes: "Red ON?", "Green ON?", and on
+# 3.2.1 and later "<-- Green ON?" and "Green off?". An OK that comes before
+# the question listens is pressed again.
 wait    screen ~ "Red ON?"                      within 30s
-press   ok
-wait    screen ~ "Green ON?"                    within 30s
-press   ok
-wait    screen ~ "<-- Green ON?"                within 30s
-press   ok
-wait    screen ~ "Green off?"                   within 30s
-press   ok
+repeat  12
+  settle  500ms within 10s
+  break if region 0 0 122 64 ~ "Selftest complete"
+  mark
+  press   ok
+  repeat  25
+    run   100ms
+    break if screen changed
+  end
+end
 wait    region 0 0 122 64 ~ "Selftest complete"  within 30s
 press   ok
 # The Factory Menu. The jig's bag number, over USB.
 wait    region 0 0 122 64 ~ "DFU Upgrade"       within 30s
-usb     send 8e626167693132333435363738393000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
-usb     expect 8e61736369 within 20s             # "asci", then the number
-wait    screen ~ "1234567890"                   within 20s
+usb     send 8c626167694330313233343536000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+usb     expect 8c61736369 within 20s             # "asci", then the number
+wait    screen ~ "C0123456"                   within 20s
 run     1s
 power   cycle
 wait    region 0 1 122 13 ~ "By using this"     within 30s

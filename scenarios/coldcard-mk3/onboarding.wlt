@@ -65,14 +65,11 @@ end
 wait    region 0 0 122 64 ~ "To Sign"           within 90s
 png     onboarding-main-menu.png
 
-# Advanced (fifth) -> View Identity (first): the master key fingerprint.
+# Advanced -> View Identity (picked by name: 3.0.6 orders the menu otherwise): the master key fingerprint.
 run     500ms
-type    8888
-settle  300ms within 5s
-press   ok
+menu-pick Advanced                 region 0 0 122 52
 wait    region 0 0 122 17 ~ "View Identity"     within 10s
-run     300ms
-press   ok
+menu-pick "View Identity"          region 0 0 122 52
 wait    region 0 14 122 13 ~ "Fingerprint:"     within 30s
 settle  500ms within 10s
 capture FP region 0 40 122 13 nospace
