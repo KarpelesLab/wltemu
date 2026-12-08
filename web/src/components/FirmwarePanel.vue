@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { bootCode, download, listVersions, needsBootCode, sourceLabel } from "../firmware/index.js";
+import { bootCode, download, listVersions, needsBootCode, pickVersion, sourceLabel } from "../firmware/index.js";
 
 const props = defineProps({ model: Object, backend: Object, onImage: Function });
 const emit = defineEmits(["log"]);
@@ -60,7 +60,7 @@ onMounted(async () => {
   const want = new URLSearchParams(location.search).get("version");
   if (!want) return;
   for (const s of sources.value) {
-    const v = s.versions.find((x) => x.label === want);
+    const v = pickVersion(s.versions, want);
     if (v) return fetchVersion(s, v);
   }
   emit("log", `version ${want} is not published for ${props.model.name}`, "warn");

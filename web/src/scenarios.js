@@ -44,7 +44,7 @@
 // panel shows, whichever transport produced them.
 
 import bundle from "virtual:wltemu-scenarios";
-import { bootCode, download, listVersions } from "./firmware/index.js";
+import { bootCode, download, listVersions, pickVersion } from "./firmware/index.js";
 import { getFont } from "./fonts.js";
 import { allFiles, getFile, getPrefixes, putFile, putImage, putPrefix, putState } from "./states.js";
 
@@ -297,7 +297,7 @@ export class WasmScenarios {
     const errors = [];
     for (const src of model.firmware) {
       try {
-        const v = (await listVersions(model, src)).find((x) => x.label === label);
+        const v = pickVersion(await listVersions(model, src), label);
         if (v) return v;
       } catch (e) {
         errors.push(e.message);

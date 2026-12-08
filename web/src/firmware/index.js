@@ -104,6 +104,16 @@ async function coldcardList() {
 
 // ---- public API -----------------------------------------------------------
 
+/**
+ * The build a version names among a source's listing: the release's full
+ * build, a Bitcoin-only one (OneKey lists `pro.4.21.0-Stable-btc-…` first)
+ * only when it is the one there is, as the CLI's `fw::find` takes it.
+ */
+export function pickVersion(versions, label) {
+  const same = versions.filter((x) => x.label === label);
+  return same.find((x) => !(x.note ?? "").split(/[\s·]+/).includes("btc")) ?? same[0];
+}
+
 /** A short name for a source, for the version list's headings. */
 export function sourceLabel(src) {
   return { "coldcard-archive": "Coinkite (signed)", "trezor-data": "Trezor" }[src.source] ?? src.label ?? src.repo;
