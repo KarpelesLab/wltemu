@@ -433,10 +433,20 @@ pub fn find<'a>(
         .filter(ok_src)
         .find(|e| e.file == want)
         .or_else(|| {
-            entries.iter().filter(ok_src).find(|e| {
+            let same = |e: &&Entry| {
                 e.version.trim_start_matches('v') == want.trim_start_matches('v')
                     && e.factory == factory
-            })
+            };
+            // A version names the release's full build: a Bitcoin-only one
+            // (OneKey lists `pro.4.21.0-Stable-btc-…` first) only when it is
+            // the one there is; it is asked for by its file name.
+            let plain = |e: &&Entry| !e.note.split(' ').any(|n| n == "btc");
+            entries
+                .iter()
+                .filter(ok_src)
+                .filter(same)
+                .find(plain)
+                .or_else(|| entries.iter().filter(ok_src).find(same))
         })
 }
 

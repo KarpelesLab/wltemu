@@ -54,6 +54,33 @@ pub struct App {
     sessions: Vec<(Vec<u8>, [u8; 64])>,
     /// The node derived last, which `E8` signs with (volatile).
     node: Option<keys::Node>,
+    /// A third storage area, `P2` 2: the OneKey Pro's fingerprint SE keeps
+    /// its templates there (`se_fp_read`/`se_fp_write`, *from the image's
+    /// code*: pro 4.21.0's 0x0811D090 / 0x0811CF30), addressed past 64 KiB.
+    /// Only what was written is kept; the rest reads [`FP_BLANK`].
+    fp: Vec<u8>,
+}
+
+/// What the fingerprint store reads where nothing was written [?].
+const FP_BLANK: u8 = 0xFF;
+/// The fingerprint store's size [?]: the largest offset the model takes.
+const FP_AREA: usize = 1 << 20;
+
+/// The fingerprint store's header (`E3`/`E4 00 02`): offset and length,
+/// BE16 each (4 bytes), or past 64 KiB the offset BE32, two bytes the MCU
+/// sets to a counter, and the length BE16 (8 bytes). The offset, the length
+/// and what follows.
+fn fp_header(data: &[u8]) -> Option<(usize, usize, &[u8])> {
+    match data {
+        [a, b, c, d, rest @ ..] if rest.is_empty() || rest.len() == be16(&[*c, *d]) => {
+            Some((be16(&[*a, *b]), be16(&[*c, *d]), rest))
+        }
+        [a, b, c, d, _, _, g, h, rest @ ..] => {
+            let off = u32::from_be_bytes([*a, *b, *c, *d]) as usize;
+            Some((off, be16(&[*g, *h]), rest))
+        }
+        _ => None,
+    }
 }
 
 /// The MCU's `HDNode` less its curve pointer (176 bytes), *from the image's
@@ -103,6 +130,7 @@ impl App {
             current: None,
             sessions: Vec::new(),
             node: None,
+            fp: Vec::new(),
         }
     }
 
@@ -135,6 +163,27 @@ impl App {
                     None => (SW_WRONG_P1P2, Vec::new()),
                 }
             }
+            // The fingerprint store (the Pro's fingerprint SE).
+            (0xE3, 0x00, 2) => match fp_header(data) {
+                Some((off, len, [])) if off + len <= FP_AREA => {
+                    let mut out = vec![FP_BLANK; len];
+                    if let Some(have) = self.fp.get(off..self.fp.len().min(off + len)) {
+                        out[..have.len()].copy_from_slice(have);
+                    }
+                    (SW_OK, out)
+                }
+                _ => (SW_WRONG_LENGTH, Vec::new()),
+            },
+            (0xE4, 0x00, 2) => match fp_header(data) {
+                Some((off, len, bytes)) if bytes.len() == len && off + len <= FP_AREA => {
+                    if self.fp.len() < off + len {
+                        self.fp.resize(off + len, FP_BLANK);
+                    }
+                    self.fp[off..off + len].copy_from_slice(bytes);
+                    (SW_OK, Vec::new())
+                }
+                _ => (SW_WRONG_LENGTH, Vec::new()),
+            },
             // Whether a PIN is set: `55` for yes.
             (0xE5, 0x00, 0x00) => (SW_OK, vec![yes(self.pin.is_some())]),
             // Set the PIN: `len pin`.
@@ -414,7 +463,8 @@ impl App {
             w.write_bytes(id)?;
             w.write_bytes(seed)?;
         }
-        w.write_u32(u32::from(self.backup))
+        w.write_u32(u32::from(self.backup))?;
+        w.write_bytes(&self.fp)
     }
 
     pub fn load(&mut self, r: &mut ChunkReader<'_>) -> rsemu::Result<()> {
@@ -442,6 +492,8 @@ impl App {
             self.sessions.push((id, seed));
         }
         self.backup = r.read_u32()? as u8;
+        self.fp = r.read_bytes()?.to_vec();
+        self.fp.truncate(FP_AREA);
         Ok(())
     }
 }

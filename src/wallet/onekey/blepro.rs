@@ -81,6 +81,12 @@ pub fn answer(key: &[u8; 32], request: &[u8]) -> Option<Vec<u8>> {
             Some(a)
         }
         [0x81, 0x04] => Some(vec![0x02, 0x01]),
+        // The battery: its level in percent [?].
+        [0x82, 0x04] => Some(vec![0x09, 100]),
+        // The charger: state 1 (charging; 1, 3 and 4 count as plugged in)
+        // and its source, 1 USB (2 wireless): the application's "charging
+        // via usb" / "via wireless" (0x0812057C).
+        [0x82, 0x05] => Some(vec![0x08, 0x01, 0x01]),
         [0x87, 0x01] => {
             let mut a = vec![0x0E, 0x02];
             a.extend_from_slice(&super::ble::public_key(key)?);
