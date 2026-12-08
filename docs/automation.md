@@ -126,7 +126,7 @@ driver.load_state(&bytes)?;
 | | |
 |---|---|
 | **Boards** | every family: Coldcard (Mk3, Mk4, Mk5, Q), Trezor (Model One, Model T, Safe 3, Safe 5), OneKey (Classic, Classic 1S, Pro, Touch), KeepKey, Specter DIY, BitBox02, Passport, Krux. A board that cannot save says so (`Error::Unimplemented`). |
-| **Refused** | a state of another model, of another image (FNV-1a 128 of the image, of the bootloader it was given, and the machine seed), or written by another wltemu or rsemu version, with a message naming both sides; the wallet runs on as it was. A truncated or malformed file is refused the same way. |
+| **Refused** | a state of another model, of another image (FNV-1a 128 of the image, of the bootloader it was given, the machine seed and the resource package it was given), or written by another wltemu or rsemu version, with a message naming both sides; the wallet runs on as it was. A truncated or malformed file is refused the same way. |
 | **At every instant** | enumeration included: a control transfer the USB host has under way is saved with rsemu's `ControlTransfer::save` and resumes at the transaction it had reached (tests/save_state.rs forks a published Model One and KeepKey at every millisecond of their enumeration). |
 | **Not in a state** | the entropy counters (they keep counting), the frame `generation` (it moves on, so front ends redraw), and what runs beside a driver: a Trezor host session is stopped by a load (its half of the conversation belongs to the run replaced; start another), a USB bridge stays attached. Scenario variables are not rewound by `restore`. |
 | **Size** | sections are run-length coded, so erased flash and empty cards cost next to nothing: about 0.5 MB for a booted Model One, 1.5 MB for a Coldcard Mk4 or Q (whose socket model holds a 32 MiB card even when the slot is empty). |
@@ -420,7 +420,7 @@ png     after-pin.png
 
 | command | meaning |
 |---|---|
-| `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none>` | header (any line; applied before the steps) |
+| `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none>`, `resources <path\|auto>` | header (any line; applied before the steps). `resources`: files the device carries beside its firmware as its factory leaves them (`wallet::OpenOptions::resources`: the OneKey Touch's resource package on its eMMC; `auto` fetches the one published for the image's version; `WLTEMU_RESOURCES=<file>` when the scenario names none). Part of the state identity. The browser build does not resolve it yet |
 | `state <file.wltstate>` | header: start from this state instead of power-on (a `state save` file or any save state of the same model and image; "Scenarios from a state") |
 | `run <time>` | advance virtual time |
 | `press <key>`, `hold <key>`, `release <key>` | keys by label |

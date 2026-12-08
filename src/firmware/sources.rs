@@ -211,8 +211,8 @@ pub const ONEKEY_CLASSIC_BOOT: (&str, &str, &str, &str) = (
 );
 
 /// The OneKey Touch's last published bootloader, 2.5.2, which OneKey's
-/// update service pairs with every Touch release since 4.10.0 (its
-/// `config.json`, `touch.firmware-v8[].bootloaderResource`), published in
+/// update service pairs with 4.12.0 (its `config.json`,
+/// `touch.firmware-v8[].bootloaderResource`, read 2026-12-08), published in
 /// release `touch/v4.10.0` only. `(repo, tag, asset, sha256)`: the SHA-256
 /// recorded when it was first fetched (2026-12-08).
 pub const ONEKEY_TOUCH_BOOT: (&str, &str, &str, &str) = (

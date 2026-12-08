@@ -178,7 +178,20 @@ and Safe 3 rev. B*).
 | Pro | `OneKeyHQ/firmware-pro` | `pro.` | `vX.Y.Z[-btc]` |
 
 `-btc` tags are Bitcoin-only builds. Releases also carry the secure element's
-application (`thd89_app_*.enc*.bin`), encrypted. The image header's version
+application (`thd89_app_*.enc*.bin`), encrypted.
+
+**Touch bootloader and resources.** The Touch's bootloaders are separate
+assets of a few releases; OneKey's update service (its `config.json`,
+`touch.firmware-v8[]`, read 2026-12-08) pairs 4.12.0 with bootloader 2.5.2
+(`bootloaderResource`), the last published, in `touch/v4.10.0`: that is
+`bootloader auto` on the Touch (`sources::ONEKEY_TOUCH_BOOT`, SHA-256
+pinned). The same entry names the release's **resource package**
+(`fullResource`, `res-<version>.zip`: fonts and pictures the application
+reads off its eMMC; docs/wallets/onekey.md, *Touch: the eMMC*), served from
+`web.onekey-asset.com/hardware/touch/resource/`, not GitHub: `resources
+auto` fetches it into the cache as `files/onekey/touch-res-<version>.zip`,
+checked against a SHA-256 pinned for 4.12.0 (no digest is published;
+another version is checked against the first-seen one). The image header's version
 field reads `2.99.99` in every release seen, so the version comes from the
 asset name.
 

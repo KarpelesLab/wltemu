@@ -21,7 +21,7 @@ code* below; no source).
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
 | Classic 1S | **bootloader and application run, to its SE session** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo, walks the SE handshake (state, version, two `F5` reads), then its **BLE co-processor's**: the version (whole by DMA since rsemu 0.0.29, rsemu#189), the co-processor's public key, which it pins in its flash OTP on first boot, the key's lock, a signature over a 16-byte challenge that it verifies against that key, and the hardware version (*BLE co-processor*, below) | it then opens a **secure session with its SE** (`se_sync_session_key`: `00 84` asks for a 16-byte challenge, then an ECDH and SHA-256-derived `THD89 SESSION ENC` / `MAC` / `CONFIRM` keys, *from the image's strings and code*), which the THD89 model does not speak: "FATAL ERROR, Expr: se_sync_session_key()", and a restart. As on the Pro, the wallet lives behind that session (*Classic 1S: the SE session*, below) |
 | Pro | **bootloader reaches its UI** | the published **bootloader 2.8.4** on the *boardloader stand-in* (below), on rsemu's **`stm32h747`**, with 4.21.0's tail as `data/fw_p2.bin` on the FAT-formatted eMMC: it restarts the DSI host, configures its GT911, mounts the eMMC, asks its four SEs for their state and draws its **"Update Mode"** screen ("SE 1st 2nd 3rd 4th in boot, please install se firmware", "SafeOS 4.21.0") | its SEs are rsemu's `tmc.thd89` stand-ins, which answer only `GET DATA`, with "in boot" (`00`). Told `55` (wltemu's THD89 model), it goes on to `00 F5 00 05 01 01` and refuses a 64-byte answer ("se 0x10 receive buffer too small"): the Pro's SE protocol is not modelled, so neither the application nor a scenario runs: a secure channel to each of four SEs, whose application (seed, PIN, derivation and signing) runs in the SE (*Pro: the SE protocol*, below) |
-| Touch | **bootloader runs its factory flow; the application starts** | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201) | the application's Python main ends on `NotMounted: 258` (the `fatfs` module's exception) in `boot.py`, function `clear`, line 17, prints "CORE: Main script finished, cleaning up" and shuts down: a black screen. What it expects on its eMMC (which volume, what files) is open (*Touch*, below) |
+| Touch | **scenarios run** (onboarding, restore; from a blank board, through the bootloader's factory flow) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out (*Touch: onboarding*, below) | its JPEG codec and MDMA are not in rsemu (a RAM stop-gap lets their initialisation through and nothing is decoded: *Touch: MDMA and JPEG*); signing is not tried yet |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
 classic.3.12.0…, classic-boot.2.0.0…)`, 16 s; 128 x 64, two pixel rows per
@@ -59,9 +59,14 @@ releases, which check the Classic application's first SE command and its
 keys, the 1S's logo, its co-processor check passed and its SE session's
 challenge, the Pro bootloader's Update Mode screen with no fault, the Touch
 bootloader's first-boot record, colour bars, touch test, factory tests,
-Factory Mode `Features` over USB and a serial number set, with `WLTEMU_ONEKEY_CLASSIC1S`,
+Factory Mode `Features` over USB and a serial number set, and with the
+resource package the certificate, the reboot and the application's first
+screen, with `WLTEMU_ONEKEY_CLASSIC1S`,
 `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT`, `WLTEMU_ONEKEY_PRO` +
-`WLTEMU_ONEKEY_PRO_BOOT`, `WLTEMU_ONEKEY_TOUCH` + `WLTEMU_ONEKEY_TOUCH_BOOT`).
+`WLTEMU_ONEKEY_PRO_BOOT`, `WLTEMU_ONEKEY_TOUCH` + `WLTEMU_ONEKEY_TOUCH_BOOT`
+(+ `WLTEMU_ONEKEY_TOUCH_RES`)). The eMMC's factory image and its save and
+load are unit tests of `src/wallet/onekey/emmc.rs`. The Touch's scenarios
+are in `scenarios/onekey-touch/` (*Touch: onboarding*).
 
 ## Classic: scenarios
 
@@ -418,22 +423,42 @@ bootloader hands over, it reads the configuration zone, then, twice,
 answered, no error (logged from a local build of rsemu that prints each
 command; not committed).
 
-About 1.1 s later its MicroPython main ends: the traceback it prints
-(to its USB VCP, absent here, so read off the core's stdout routine at
-0x080B26E8) ends `boot.py", line 17, in clear` / `NotMounted: 258`,
-then "CORE: Main script finished, cleaning up", and the firmware wipes
-its RAM and spins (0x0811DC7C): a black screen. `NotMounted` is the
-`fatfs` module's exception; the image's strings name `/res/lv_font_*.bin`
-fonts and `EmmcFile*` messages, so the application expects a prepared
-FAT volume on its eMMC. The board gives it the Pro's 16 MiB volume
-holding only the image's tail [?]; which volume, which files and what
-`clear` clears are open. Not an rsemu gap as far as seen (the eMMC
-mounted for the bootloader).
+Over a single FAT volume (what the board gave it until 2026-12-08) its
+MicroPython main ended about 1.1 s later on `boot.py", line 17, in clear`
+/ `NotMounted: 258` (the `fatfs` module's exception), "CORE: Main script
+finished, cleaning up", and a black screen: it mounts **two** volumes,
+and the second was not there (*Touch: the eMMC*, below). With the
+factory's layout and OneKey's resource package on it, it mounts both,
+initialises its JPEG codec (*Touch: MDMA and JPEG*, below) and draws its
+first screen, **"Language"**, 5 s after the bootloader hands over, with
+its fonts (Latin and CJK) and its icons read off the eMMC; USB enumerates
+as `1209:53c1`.
 
-To get there a run needs the factory steps above: two taps on *Yes*, then
+To get there a run needs the factory steps above: four taps on *Yes*, then
 over USB a serial number (10001), a certificate (10006; a 300-byte
 stand-in, so if the application checks it against OneKey's CA it will
-refuse it, not seen yet) and a reboot (30000, field 1 = 0).
+refuse it; 4.12.0 is not seen to) and a reboot (30000, field 1 = 0);
+`scenarios/onekey-touch/factory.inc` does all of it.
+
+**The serial number tells the board revision.** At start-up the
+application compares characters 7 to 14 of the serial number (OTP block
+12) with `"20220910"` (*from the image's code*: 0x080B2354-0x080B236C, the
+string at 0x0819A890): from that date on its touch controller is on
+**I2C1** (PB6/PB7), before it on **I2C2** (PB10/PB11) (the routine at
+0x0811DFC8 picks the I2C instance on that flag, then writes `A8` to 0x1A,
+as the bootloader does). The bootloader keeps the same flag (0x0802915A),
+and on its normal start compares the date with `"20230201"` too (the
+routine at 0x0804104C): a board made from that date on runs a **burn-in
+test** before the application, cycling the wallpapers `res/wallpaper-1.jpg`
+to `-3.jpg` through the JPEG codec ("device burn-in test done", recorded
+in OTP block `FLASH_OTP_BLOCK_BURNIN_TEST`; "EXIT TEST?"). Without a codec
+(*Touch: MDMA and JPEG*) it waits for ever on the first decode
+(0x08044FDE). So a serial number is 7 characters and a date of
+manufacture, YYYYMMDD; the board's is `WLTEMU-20221201-0001` (ours, not
+OneKey's numbering [?]): the current hardware revision, from before the
+burn-in test. With `WLTEMU0000000001` the application drove I2C2, where
+nothing answers, and took no tap; with a 2024 date the bootloader stopped
+in its burn-in test.
 
 The earlier Touch bootloaders do the same with their own releases' images
 up to the touch controller (2.5.1 with 4.9.1, 2.4.8 with 4.3.0, 2.3.6 with
@@ -443,6 +468,126 @@ H743 board, before the CST3xx).
 Also seen: UART4 (PA0 TX / PA1 RX, AF8, 115200 Bd, receive interrupt on;
 nothing sent while it waits: a co-processor [?]), TIM1 channel 1 as a PWM
 (the backlight [?]), PC1 and PK0 driven high (function open).
+
+### Touch: the eMMC
+
+Both images run FatFs with **two logical drives on one physical drive**
+and `VolToPart` = `{0, 1}, {0, 2}`: drive `0:` is the first MBR partition,
+`1:` the second (read off both at run time: the bootloader's table at
+0x200000EC, the application's at 0x200004C8; *from the image's code*,
+the volume lookup at 0x08042AAC / 0x08089B8C reads the partition entry
+the table names). The bootloader mounts `0:` only
+(`emmc_fs_mount(true, false)`, its routine at 0x08046DAC); the
+application's `fatfs.mount` mounts the default drive (`""`) and then
+`"1:"` (0x08088FF8), and raises its own exception on `FR_NO_FILESYSTEM`
+from either.
+
+What is on them, *from the images' strings*: the bootloader carries the
+messages of a formatting routine that is not linked into the published
+2.5.2 (no reference to them): `f_fdisk(0, plist, work)`,
+`f_mkfs("0:")`, `f_setlabel("0:Onekey Data")`, `f_mkdir("0:res")`, an
+empty `0:res/.ONEKEY_RESOURCE` opened with `FA_CREATE_ALWAYS`,
+`f_mkdir("0:boot")`, then `f_mkfs("1:")` and `f_setlabel("1:User
+Data")`: the factory's layout. The application reads its fonts and
+pictures from the first (`/res/lv_font_scs_*.bin`, `A:/res/*.png`: LVGL's
+drive `A` on FatFs's default drive) and the user's wallpapers and NFTs
+from the second (`1:/res/wallpapers`, `1:/res/nfts`). The bootloader's
+USB service writes files where the host says (`EmmcFileWrite`,
+`EmmcDirMake`, `EmmcFixPermission`: `f_chmod` clearing read-only,
+hidden, system and archive on a tree), which is how OneKey's app installs
+a resource update.
+
+**The resource package.** OneKey's update service names one per Touch
+release in its `config.json` (`touch.firmware-v8[].fullResource`:
+`https://web.onekey-asset.com/hardware/touch/resource/res-4.12.0.zip`,
+59.9 MB, 339 files, 183 MB inflated; not on GitHub). A flat zip:
+`.ONEKEY_RESOURCE` (39 bytes: "very important! don't delete this
+file!"), the `lv_font_*.bin` fonts (the CJK ones 13-93 MB each),
+`PlusJakartaSans-Bold-72.bin`, the PNG icons and the wallpapers (PNG and
+JPEG). wltemu fetches it at run time (`resources auto` in a scenario,
+`WLTEMU_RESOURCES=<zip>` for `wltemu run`; SHA-256 pinned for 4.12.0,
+`firmware::sources::onekey_touch_resources`), caches it with the images
+and never commits it.
+
+**What the board builds** (`src/wallet/onekey/emmc.rs`), a **stand-in
+for the factory's programming**: an 8 GiB [?] user area, an MBR with two
+FAT32 partitions (type `0x0C`), "ONEKEY DATA" from sector 2048, 1 GiB
+[?], and "USER DATA" over the rest (FatFs's `f_setlabel` stores labels in
+upper case); on the first, `boot/` and `res/` holding the package's
+files. The real `plist` (the split), the part's capacity and the file
+attributes the factory leaves are not in the published code. Without a
+package the volumes are made all the same, with an empty
+`.ONEKEY_RESOURCE`: the application then mounts them and has no fonts.
+
+It is a sparse medium (4 KiB pages; what is not written reads as zero):
+the factory image is a base built once per board, what the firmware
+writes goes to an overlay. rsemu's eMMC (`mmc.emmc`) takes it as a drive
+medium with the `Reference` snapshot policy, so a machine snapshot does
+not copy 8 GiB; the board's save state carries the overlay
+(`onekey/4`), and its identity names the package (a state saved with one
+package does not load over another).
+
+### Touch: MDMA and JPEG
+
+Building its LVGL image decoders, the application initialises the
+**hardware JPEG codec** and **MDMA** channels 7 and 6 for its input and
+output FIFOs (*from the image's code*: the routine at 0x080A8964 enables
+`JPGDECEN` and `MDMAEN` in `RCC_AHB3ENR`, IRQs 121 and 122, and runs the
+HAL's MDMA init on 0x52000200 and 0x520001C0, requests 17 and 19; then
+the codec's own init at 0x52003000). rsemu's `stm32h747` has neither (an
+access is a BusFault): the first write, to `MDMA_C7CR` (0x5200020C), ended
+in its HardFault handler's "System problem detected. Internal error
+(HF)" screen. **Stop-gap**: the board maps both register blocks as plain
+RAM (`machines/onekey-touch.board`), which lets the init through and
+decodes nothing. The JPEG wallpapers (`res/wallpaper-*.jpg`) go through
+the codec, so a screen that shows one needs both parts modelled: an
+rsemu gap, drafted as an issue (*rsemu issues*).
+
+### Touch: onboarding
+
+(4.12.0, rsemu 0.0.29, 2026-12-08; `scenarios/onekey-touch/`.) The
+application's set-up, driven by taps on its CST3xx, every page drawn with
+its own fonts and icons off the eMMC:
+
+1. **Language** (English, 简体中文, 繁體中文, 日本語, 한국어, ...);
+2. **Quick Start**: *Create New Wallet* / *Import Wallet*;
+3. creating: "Create New Wallet" (Cancel / Continue), **Ready to Create**
+   (12 / 18 / 24 Words), **Enable PIN Protection** (two acknowledgements),
+   **Enter New PIN** and **Enter PIN Again** on a PIN pad in order (1 2 3
+   on top; not scrambled), a spinner while it generates, **Wallet is
+   Ready**, **Ready to Back Up** (three acknowledgements), **Recovery
+   Phrase** (the 12 words in two numbered columns, monospaced), **Almost
+   Done!**, then a quiz of 12 pages, **Word #1** to **#12**, each with three
+   of the phrase's words to choose from, **Verified**, **Back Up with
+   KeyTag** (Backup / Not Now), **Skip Backup**, **Wallet is Ready**, two
+   pages of introduction (Download, with a QR code; Connect Wallet), and
+   the home screen ("OneKey Touch", a wallpaper: a PNG, so no JPEG decoding
+   on the way);
+4. importing: "Import Wallet" (Cancel / Continue), the PIN pages first,
+   **Ready to Import** (12 / 18 / 24 Words), **Enter Recovery Phrase**, then
+   **Enter Word #N** on a QWERTY keyboard that greys out the letters that
+   cannot come next and offers the matching word.
+
+Over USB the application enumerates as `1209:53c1` and speaks the Trezor
+wire protocol: `Initialize`, `GetAddress` and `GetPublicKey` answered (the
+scenarios check the addresses with wltemu's own BIP-32).
+
+A tap that lands while a page is still being drawn in is not taken (the
+*Skip* of "Skip Backup" needed a second one); the scenarios wait for the
+screen to settle first.
+
+Results (2026-12-08, rsemu 0.0.29, `wltemu script` with a prefix cache):
+`onboarding.wlt` passes (76 s of virtual time; the words generated with
+the default machine seed read back as a valid mnemonic, and the device's
+BIP-84 and BIP-44 addresses are that mnemonic's), `restore.wlt` passes
+(86 s; "abandon x11 about" gives `bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu`,
+`1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA` and the vector's BIP-84 account key),
+`first-screen.wlt` passes. The factory flow up to `checkpoint
+touch-language` is 33.6 s of virtual time and about three minutes of host
+time; from the cached state (8.7 MiB) onboarding takes 3.5 minutes,
+restore 4. Not tried yet: signing, passphrase, the settings, and every
+release but 4.12.0.
+
 
 **Touch application, direct-booted** (no bootloader): it waits in `WFI` with
 only the QUADSPI interrupt enabled after setting QUADSPI to memory-mapped
@@ -633,8 +778,12 @@ ignores the Summary CRC: the Touch bootloader provisions its ATECC),
 Mode on USB) and **#201** (GPIO edges reach a lazy ATECC where the core
 wrote them: the Touch application talks to its ATECC).
 
-Open: none from the OneKey boards. What stops the 1S (its SE session) and
-the Touch application (its eMMC volume) is wltemu's own modelling.
+Open, to file (2026-12-08): **MDMA and the JPEG codec** on
+`stm32h747`/`stm32h743` (no class: a BusFault). The Touch application
+initialises both before its first screen and decodes its JPEG wallpapers
+with them; `machines/onekey-touch.board` maps the two register blocks as
+RAM until then (*Touch: MDMA and JPEG*). What stops the 1S (its SE
+session) is wltemu's own modelling.
 
 The H7 boards fit a 32 MiB SDRAM on SDNE1 [?] (the frame buffers are at
 0xD000xxxx and the image's tail is linked up to 0xD1FFFFFF), initialised by
@@ -698,12 +847,12 @@ behind it, as for the Pro. Not started.
   ECDH session with keys pinned in OTP; its board-identity voltage (2000 mV
   here, in the band the bootloader needs); whether it has a QUADSPI NOR;
   the eMMC's size and factory layout.
-- The Touch's factory state: the serial number's format, OneKey's
+- The Touch's factory state: the serial number's prefix (7 characters
+  before the date of manufacture) and what follows the date, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),
-  what its eMMC holds from the factory (the application's `fatfs`
-  `NotMounted` in `boot.py`'s `clear`),
-  what OTP blocks 13 and 15 hold; what its factory touch test's pass
-  records; the Touch's real core clock.
+  its eMMC's capacity and partition split (`plist`) and the file
+  attributes the factory leaves, what OTP blocks 13 and 15 hold; what its
+  factory touch test's pass records; the Touch's real core clock.
 - The exact MCU part numbers (H747 vs H757); the H7 boards' displays and
   touch controllers (the Touch's: CST3xx-class at 0x1A [?]); the QUADSPI
   NOR's make and size; the Touch's secure element (ATECC608-class on a

@@ -783,7 +783,7 @@ pub static MODELS: &[Model] = &[
             repo: "OneKeyHQ/firmware",
             prefix: "touch.",
         }],
-        status: Status::Boots,
+        status: Status::Runs,
     },
     Model {
         id: "onekey-pro",
