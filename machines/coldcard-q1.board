@@ -24,7 +24,6 @@
   #     and a power-off request does nothing. The battery is a fixed voltage
   #     on VIN_SENSE (src/wallet/coldcard.rs, Q1_EDITS) and the power path a
   #     switch (NOT_BATTERY, below); no charge or discharge is modelled.
-  #   * The second microSD slot (SD_MUX PC13): one card, on slot A.
   #   * BL_ENABLE (PE3), the activity LEDs, NFC_ACTIVE (PE4).
 
   # -- LCD: ST7789, 320x240 RGB565 in landscape (MADCTL 60h), on SPI1 (SCK
@@ -229,11 +228,23 @@
     size = 8M
   }
 
-  # -- microSD slot A on SDMMC1: a 32 MiB card the host loads and takes out,
-  # as on the Mk3 (machines/coldcard-mk3.board). SD_DETECT (PD3) is pulled up
-  # and reads 0 while a card is in (storage.md, Q1 [C]): the socket's
-  # active-low `cd` as it is. Slot B (SD_DETECT2, PD4, behind SD_MUX) is not
-  # modelled.
-  object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
-  wire card.cd -> gpiod.in3 { pull = "up" }
+  # -- microSD: two slots on SDMMC1 (D0-D3 PC8-PC11, CMD PD2, CK PC12),
+  # switched by an analog mux whose select is SD_MUX (PC13): low is slot A
+  # (top), high is slot B (bottom) (storage.md, Q1 [C]). Each socket holds a
+  # 32 MiB card the host loads and takes out, as on the Mk3
+  # (machines/coldcard-mk3.board), in a card slot of its own; the mux keeps
+  # SDMMC1's slot (`sd-slot`) holding the selected socket's card
+  # (src/wallet/coldcard/sdmux.rs; the mux part is not named in the
+  # clean-room material, so it is modelled at that level). The select net's
+  # pull-down is an assumption [?]: the bootloader drives the line low, and
+  # nothing says what holds it while PC13 is an input. SD_DETECT (PD3, A)
+  # and SD_DETECT2 (PD4, B) are pulled up and read 0 while a card is in:
+  # each socket's active-low `cd` as it is. Not modelled: the activity LEDs
+  # SD_ACTIVE (PC7) and SD_ACTIVE2 (PD0).
+  object card   "sd.card" { drive = "sd",  slot = "sd-a", size = 32M }
+  object card-b "sd.card" { drive = "sd2", slot = "sd-b", size = 32M }
+  object sdmux  "wltemu.coldcard-q-sd-mux" { host = sd-slot, a = "sd-a", b = "sd-b" }
+  wire gpioc.p13 -> sdmux.select { pull = "down" }
+  wire card.cd   -> gpiod.in3    { pull = "up" }
+  wire card-b.cd -> gpiod.in4    { pull = "up" }
 

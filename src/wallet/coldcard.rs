@@ -31,7 +31,9 @@
 //! status").
 //!
 //! **Q** is built on the same MCU wiring, with the ST7789 on SPI1 and the
-//! 10x6 keyboard; its GPU co-processor is absent (docs/wallets/coldcard.md).
+//! 10x6 keyboard, its STM32C011 GPU co-processor (rsemu's chip template,
+//! [`gpu_template`]), the QR scanner ([`qr`]) and two microSD slots behind
+//! a mux ([`sdmux`]; slot B is card slot 1) (docs/wallets/coldcard.md).
 //! Its bootloader powers the unit off where the Mk4's asks for a replug; the
 //! replug wltemu gives it stands for the press of POWER that follows.
 //!
@@ -44,6 +46,7 @@
 //! its card-detect switch drives the board's detect pin.
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -62,6 +65,7 @@ use rsemu::host::display::{PixelFormat, Scanout, Surface};
 use rsemu::machine::{BuildOptions, Machine, catalog};
 
 mod qr;
+mod sdmux;
 mod se;
 
 use super::usb::{FRAME_NS, UsbHost};
@@ -144,6 +148,9 @@ const USB_CLASS_HID: u8 = 0x03;
 /// default), and the bay of the board's `sd.card` socket.
 const SD_SLOT: &str = "sd0";
 const SD_BAY: &str = "card";
+/// The Q's two sockets' own card slots, A and B, which its SD_MUX switches
+/// onto SDMMC1's (machines/coldcard-q1.board, sdmux.rs).
+const Q1_SD_SLOTS: [&str; 2] = ["sd-a", "sd-b"];
 
 /// Flash: where the array starts, and how big it is on the Mk3 (1 MiB).
 const FLASH_BASE: u32 = 0x0800_0000;
@@ -217,6 +224,70 @@ const GPU_QUANTUM_NS: u64 = 20_000;
 /// template, which it ships behind `machine-stm32c011` (rsemu#186) and
 /// serves through `catalog::ShippedIncludes`.
 const GPU_CHIP_FILE: &str = "stm32c011-chip.machine";
+/// The instance name the Q board gives the C011, which a `map`'s bridge
+/// inside the template has to be written with ([`gpu_template`]).
+const GPU_NAME: &str = "gpu";
+/// The `cycles` of the C011's APB bridge ([`gpu_template`]): 4, where the
+/// AMBA minimum is 2, because rsemu 0.0.29's `amba.apb-bridge` posts every
+/// write, as a Cortex-M3/M4 write buffer does, and a Cortex-M0+ has no
+/// write buffer: its store to `SPI_DR` holds the core for the whole
+/// transfer. Measured on the Q (2026-12-08): a 2-cycle bridge with writes
+/// held (a local rsemu change) and this 4-cycle posted one both leave every
+/// GPU byte whole; a 2- or 3-cycle posted one still cuts some.
+const GPU_APB_CYCLES: u32 = 4;
+
+/// rsemu's C011 chip template with its APB peripherals behind an AHB-to-APB
+/// bridge (rsemu's `amba.apb-bridge`).
+///
+/// STOP-GAP (rsemu#?): the shipped template maps every peripheral straight
+/// into the core's space, so a Cortex-M0+ load of an APB register costs
+/// what a load from SRAM does. On the C011 the APB is behind a bridge
+/// (RM0490 §2.1, Figure 1), and an APB transfer is two PCLK cycles at the
+/// least (AMBA APB, ARM IHI 0024 §3). The Q's GPU firmware depends on that
+/// cost: it releases the panel's CS as soon as its SPI Tx FIFO reads empty
+/// (`FTLVL` = 00, from the GPU image's code, not `BSY`), while the last
+/// byte is still shifting out, and the ST7789 drops a byte CS cuts short
+/// (ST7789VW §8.5). Without the bridge the CS edge lands five to seven bits
+/// into the byte and the GPU's CASET, RASET and RAMWR are lost, so its
+/// cursor and bar pixels go into whatever window the main MCU set last
+/// (docs/wallets/coldcard.md, "The Q's GPU"). Goes when rsemu's template
+/// has its bridge and the bridge holds an M0+'s writes.
+fn gpu_template() -> Result<String> {
+    let text = catalog::template(GPU_CHIP_FILE).ok_or(Error::Unimplemented(
+        "rsemu's stm32c011 chip template is not compiled in",
+    ))?;
+    let mut out = String::with_capacity(text.len() + 2048);
+    let mut bridge = false;
+    for line in text.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if let ["map", "mem", addr, ..] = words.as_slice() {
+            if !bridge {
+                out += &alloc::format!(
+                    "  object apb \"amba.apb-bridge\" {{ clock = pclk, cycles = {GPU_APB_CYCLES} }}\n"
+                );
+                bridge = true;
+            }
+            let apb = addr
+                .strip_prefix("0x")
+                .and_then(|h| u64::from_str_radix(h, 16).ok())
+                .is_some_and(|a| (0x4000_0000..0x4002_0000).contains(&a));
+            out += line;
+            if apb && !line.contains('{') {
+                out += &alloc::format!(" {{ bridge = \"{GPU_NAME}.apb\" }}");
+            }
+            out.push('\n');
+            continue;
+        }
+        out += line;
+        out.push('\n');
+    }
+    if !bridge {
+        return Err(Error::Unimplemented(
+            "rsemu's stm32c011 chip template has no memory map to bridge",
+        ));
+    }
+    Ok(out)
+}
 
 /// The host port of the Q's power-path switch (machines/coldcard-q1.board).
 const POWER_PATH: &str = "power-path";
@@ -469,9 +540,13 @@ pub struct Coldcard {
     /// The PC on the other end of the USB cable.
     usb: UsbHost,
     /// The microSD socket's door (rsemu's removable-media port), and the
-    /// slot SDMMC1 reads the card from.
+    /// slot SDMMC1 reads the card from. On the Q, slot A's socket and slot.
     sd_door: Option<MediaPort>,
     sd_slot: Arc<Slot>,
+    /// The Q's slot B (door and slot), and the mux (SD_MUX) that puts one
+    /// of its two sockets on SDMMC1 (sdmux.rs).
+    sd_b: Option<(MediaPort, Arc<Slot>)>,
+    sd_mux: Option<Arc<sdmux::Switch>>,
     /// The RF side of the ST25DV (rsemu's `st25dv-rf` door), on the boards
     /// with NFC.
     nfc: Option<Arc<rsemu::dev::st25dv::rf::Reader>>,
@@ -515,9 +590,9 @@ impl Coldcard {
         ))?;
         let mut source = crate::board::compose_with(entry.source, edits, model.id, wiring)?;
         // A board with a second chip (the Q's GPU) instantiates rsemu's
-        // `stm32c011` template, which the description includes.
+        // `stm32c011` template, with its APB bridge ([`gpu_template`]).
         if wiring.contains(GPU_INSTANCE) {
-            source = alloc::format!("include \"{GPU_CHIP_FILE}\"\n{source}");
+            source = alloc::format!("{}\n{source}", gpu_template()?);
         }
 
         // Keep the core, for the diagnostics a bring-up lives on.
@@ -540,6 +615,15 @@ impl Coldcard {
             &mut classes,
             &mut bindings,
             Arc::clone(&camera),
+        )
+        .map_err(rs)?;
+        // The Q's microSD slot mux, a wltemu part (sdmux.rs), as the scanner.
+        let muxes: Arc<Captured<sdmux::Switch>> = Arc::new(Captured::new());
+        sdmux::install(
+            &mut registry,
+            &mut classes,
+            &mut bindings,
+            Arc::clone(&muxes),
         )
         .map_err(rs)?;
         bindings.replace("cpu.arm.v7m", move |props| {
@@ -597,7 +681,17 @@ impl Coldcard {
             rsemu::bus::usb::buses::open(&options.realize.hosts, USB_BUS, 1).map_err(rs)?,
             USB_CLASS_HID,
         );
-        let sd_slot = rsemu::dev::sd::slots::open(&options.realize.hosts, SD_SLOT).map_err(rs)?;
+        let q1_slots = wiring.contains(sdmux::CLASS_NAME);
+        let sd_slot = rsemu::dev::sd::slots::open(
+            &options.realize.hosts,
+            if q1_slots { Q1_SD_SLOTS[0] } else { SD_SLOT },
+        )
+        .map_err(rs)?;
+        let sd_slot_b = if q1_slots {
+            Some(rsemu::dev::sd::slots::open(&options.realize.hosts, Q1_SD_SLOTS[1]).map_err(rs)?)
+        } else {
+            None
+        };
         let nfc = rsemu::dev::st25dv::rf::open(
             &options.realize.hosts,
             rsemu::dev::st25dv::rf::DEFAULT_READER,
@@ -621,12 +715,19 @@ impl Coldcard {
         // insertions have a card of that size to load into (rsemu's
         // `sd.card` door copies an image into the card it has). Take it out
         // before the first instruction: a unit starts with an empty socket.
-        let sd_door = medium::attached(&machine)
+        // The Q has two sockets, A then B in the board's order.
+        let mut sd_doors = medium::attached(&machine)
             .into_iter()
             .map(|a| a.port)
-            .find(|p| p.bay(SD_BAY).is_some());
-        if let Some(door) = &sd_door {
+            .filter(|p| p.bay(SD_BAY).is_some());
+        let sd_door = sd_doors.next();
+        let sd_door_b = sd_doors.next();
+        for door in sd_door.iter().chain(sd_door_b.iter()) {
             door.eject(SD_BAY).map_err(rs)?;
+        }
+        let sd_mux = muxes.last();
+        if let Some(mux) = &sd_mux {
+            mux.sync();
         }
         let cpu = cores
             .last()
@@ -670,6 +771,8 @@ impl Coldcard {
             usb,
             sd_door,
             sd_slot,
+            sd_b: sd_door_b.zip(sd_slot_b),
+            sd_mux,
             nfc: nfc.is_bound().then_some(nfc),
             camera: wiring.contains(qr::CLASS_NAME).then_some(camera),
             since_replug_poll: 0,
@@ -750,11 +853,21 @@ impl Coldcard {
         })
     }
 
-    /// The microSD socket's door, for slot 0, the only one modelled.
-    fn door(&self, slot: usize) -> Result<MediaPort> {
-        match (&self.sd_door, slot) {
-            (Some(d), 0) => Ok(d.clone()),
+    /// A microSD socket's door and card slot: slot 0 (the Q's A), or the
+    /// Q's slot B as 1.
+    fn door(&self, slot: usize) -> Result<(MediaPort, &Arc<Slot>)> {
+        match (&self.sd_door, &self.sd_b, slot) {
+            (Some(d), _, 0) => Ok((d.clone(), &self.sd_slot)),
+            (_, Some((d, s)), 1) => Ok((d.clone(), s)),
             _ => Err(Error::Unimplemented("no such card slot on this board")),
+        }
+    }
+
+    /// After a socket's card changed: the Q's mux puts the selected one on
+    /// SDMMC1 again (sdmux.rs).
+    fn sync_mux(&self) {
+        if let Some(mux) = &self.sd_mux {
+            mux.sync();
         }
     }
 
@@ -1003,6 +1116,20 @@ impl Wallet for Coldcard {
         } else {
             " sd=empty"
         };
+        if let Some((_, b)) = &self.sd_b {
+            s += if b.is_occupied() {
+                " sd-b=card"
+            } else {
+                " sd-b=empty"
+            };
+        }
+        if let Some(mux) = &self.sd_mux {
+            s += if mux.selected() == 1 {
+                " sd-mux=b"
+            } else {
+                " sd-mux=a"
+            };
+        }
         s += &self.usb.describe();
         if let Some(camera) = &self.camera {
             s += &camera.describe();
@@ -1025,34 +1152,34 @@ impl Wallet for Coldcard {
         self.usb.ready()
     }
 
-    /// One: the microSD socket (on the Q, slot A; slot B is not modelled).
+    /// The microSD sockets: one, or on the Q two (slot A is 0, B is 1).
     fn card_slots(&self) -> usize {
-        usize::from(self.sd_door.is_some())
+        usize::from(self.sd_door.is_some()) + usize::from(self.sd_b.is_some())
     }
 
     fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
-        let door = self.door(slot)?;
+        let (door, _) = self.door(slot)?;
         // rsemu's door copies the image into the socket's card and power-
         // cycles it, and the socket drives its card-detect switch.
         let medium = crate::wallet::card_medium(image)?;
-        door.insert(SD_BAY, medium, false).map_err(rs)
+        door.insert(SD_BAY, medium, false).map_err(rs)?;
+        self.sync_mux();
+        Ok(())
     }
 
     fn card(&self, slot: usize) -> Option<Vec<u8>> {
-        if slot != 0 {
-            return None;
-        }
-        self.sd_slot.card().map(|c| c.contents())
+        let (_, s) = self.door(slot).ok()?;
+        s.card().map(|c| c.contents())
     }
 
     fn eject_card(&mut self, slot: usize) -> Result<Vec<u8>> {
-        let door = self.door(slot)?;
-        let bytes = self
-            .sd_slot
+        let (door, s) = self.door(slot)?;
+        let bytes = s
             .card()
             .map(|c| c.contents())
             .ok_or_else(|| Error::Emulator("the card slot is empty".into()))?;
         door.eject(SD_BAY).map_err(rs)?;
+        self.sync_mux();
         Ok(bytes)
     }
 
@@ -1097,6 +1224,7 @@ impl Wallet for Coldcard {
             self.replugs,
             self.since_replug_poll,
         ) = extra;
+        self.sync_mux();
         self.seen = u64::MAX;
         self.refresh();
         Ok(())
@@ -1169,6 +1297,28 @@ impl Wallet for Coldcard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gpus_apb_peripherals_are_behind_its_bridge() {
+        let t = gpu_template().unwrap();
+        assert!(t.contains("object apb \"amba.apb-bridge\""));
+        let line = |name: &str| {
+            t.lines()
+                .find(|l| l.trim_start().starts_with("map mem") && l.trim_end().ends_with(name))
+                .or_else(|| {
+                    t.lines().find(|l| {
+                        l.trim_start().starts_with("map mem")
+                            && l.contains(&*alloc::format!("= {name} "))
+                    })
+                })
+                .unwrap_or_else(|| panic!("no map line for {name}"))
+        };
+        // SPI1 and I2C1 are on the APB; RCC and the GPIO ports are not.
+        assert!(line("spi1").contains("bridge = \"gpu.apb\""));
+        assert!(line("i2c1").contains("bridge = \"gpu.apb\""));
+        assert!(!line("rcc").contains("bridge"));
+        assert!(!line("gpioa").contains("bridge"));
+    }
 
     #[test]
     fn q1_keys_are_physical_positions() {

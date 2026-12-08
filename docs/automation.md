@@ -445,6 +445,7 @@ png     after-pin.png
 | `usb line <text>` | a text protocol's command line: TEXT (variables expanded) and CR LF (Specter's `fingerprint`, `xpub m/84h/0h/0h`) |
 | `capture NAME usb [within <time>]` | the next line of text the device sends on USB, trimmed, skipping empty lines and `ACK` (default limit 10 s) |
 | `card insert <image>\|blank` | push a microSD card in (an image file, or a freshly formatted 32 MiB card) |
+| `card slot N <step>` | any `card` step on slot N rather than 0 (`Wallet::card_slots`; the Coldcard Q's slot B is 1): `card slot 1 insert blank` |
 | `card eject` | take it out |
 | `card put <name> <file>` | card out (a blank one if the slot is empty), `file` written onto it as `name`, card back in ; `file` = `ckcc:FIELD` writes a bytes field of the last `ckcc expect` outcome instead (`ckcc:backup`, a backup the device made) |
 | `card get <name-or-glob> <file>` | save the one file on the card matching (`*-signed.psbt`) as `file` |
@@ -672,7 +673,7 @@ btc psbt "$SIGNED" spends ... pays ...
 a whole image, as `dd` reads it off a real one, and inserting it is a hot
 plug at the current virtual instant (the card powers up and the board's
 card-detect pin says so). Boards with a socket: every Coldcard (one 32 MiB
-SDSC card; on the Q, slot A). `wltemu::fat` (src/fat.rs, on fstool's FAT
+SDSC card; the Q has two, slot A as 0 and slot B as 1, `card slot 1 ...`). `wltemu::fat` (src/fat.rs, on fstool's FAT
 driver) makes a blank card the way an SD card ships (MBR, FAT16 at this
 size) and reads, writes, lists and globs files on any FAT image, long names
 included; it is what the `card put/get/expect` steps use. It is not in the

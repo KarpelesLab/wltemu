@@ -426,9 +426,9 @@ pub(super) fn external(c: &Command) -> bool {
             | Command::HostExit(..)
             | Command::HostOutput(..)
             | Command::Rpc(_)
-            | Command::Card(CardOp::Put(..))
+            | Command::Card(_, CardOp::Put(..))
             | Command::Camera(CameraOp::Picture(_))
-    ) || matches!(c, Command::Card(CardOp::Insert(f)) if f != "blank")
+    ) || matches!(c, Command::Card(_, CardOp::Insert(f)) if f != "blank")
 }
 
 /// The steps a matrix may share between scenarios: the FNV-1a 128 of the

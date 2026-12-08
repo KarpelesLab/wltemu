@@ -74,7 +74,25 @@ fn the_q_board_builds_and_runs_a_synthetic_image() {
     assert!(d.contains("qr-awake"), "{d}");
     w.show_code(b"hello").expect("the Q has a scanner");
     assert!(w.diag().contains("qr-waiting=1"));
+    // Two microSD slots, A (0) and B (1), behind SD_MUX (PC13), which the
+    // synthetic image leaves low: slot A on SDMMC1.
+    assert_eq!(w.card_slots(), 2);
+    let (a, b) = (vec![0xA5u8; 1 << 20], vec![0x5Au8; 1 << 20]);
+    w.insert_card(1, &b).expect("slot B takes a card");
+    let d = w.diag();
+    assert!(d.contains("sd=empty") && d.contains("sd-b=card"), "{d}");
+    assert!(d.contains("sd-mux=a"), "{d}");
+    w.insert_card(0, &a).expect("slot A takes a card");
+    // A card reads back as its image (a socket rounds the card up to a
+    // size an SD card can have, so compare the image's own bytes).
+    let holds = |img: Option<Vec<u8>>, want: &[u8]| img.is_some_and(|c| c.starts_with(want));
+    assert!(holds(w.card(0), &a), "slot A's card");
+    assert!(holds(w.card(1), &b), "slot B's card");
+    assert!(holds(w.eject_card(1).ok(), &b), "slot B ejects its card");
+    assert!(w.diag().contains("sd-b=empty"));
+    assert!(w.insert_card(2, &a).is_err());
     let mut mk4 = open("coldcard-mk4", &img).expect("board builds");
+    assert_eq!(mk4.card_slots(), 1);
     assert!(mk4.external_power(false).is_err());
     assert!(mk4.show_code(b"hello").is_err());
 }

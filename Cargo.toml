@@ -86,6 +86,8 @@ coldcard = [
     # bit-banged I2C to the C011's I2C bus (rsemu#184).
     "rsemu/machine-stm32c011",
     "rsemu/dev-i2c-bridge",
+    # The C011's AHB-to-APB bridge (src/wallet/coldcard.rs, gpu_template).
+    "rsemu/dev-apb-bridge",
 ]
 
 # SatoshiLabs Trezor: Model One (STM32F205), Model T (STM32F427), Safe 3/5/7

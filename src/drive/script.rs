@@ -180,8 +180,9 @@ pub enum Command {
     UsbSelect(u8),
     /// `usb expect <hex>`: the next bytes the device sends start with this.
     UsbExpect(Vec<u8>, u64),
-    /// `card ...`: the microSD card (slot 0), see [`CardOp`].
-    Card(CardOp),
+    /// `card [slot N] ...`: the microSD card in slot N (default 0; the
+    /// Coldcard Q's slot B is 1), see [`CardOp`].
+    Card(usize, CardOp),
     /// `camera ...`: what the camera sees, see [`CameraOp`].
     Camera(CameraOp),
     /// `bridge <spec>`: open a bridge (the front end's [`Host::bridge`]) and
@@ -1057,23 +1058,38 @@ fn command(w: &[String]) -> Result<Command, String> {
                 );
             }
         },
-        "card" => Command::Card(match w {
-            [_, op, a] if op == "insert" => CardOp::Insert(a.clone()),
-            [_, op] if op == "eject" => CardOp::Eject,
-            [_, op, n, f] if op == "put" => CardOp::Put(n.clone(), f.clone()),
-            [_, op, n, f] if op == "get" => CardOp::Get(n.clone(), f.clone()),
-            [_, op, n, rest @ ..] if op == "expect" => {
-                CardOp::Expect(n.clone(), within(rest)?.unwrap_or(0))
-            }
-            [_, op, f] if op == "save" => CardOp::Save(f.clone()),
-            _ => {
-                return Err(
-                    "card insert <image>|blank | card eject | card put <name> <file> | \
+        "card" => {
+            // `card slot N <op> ...`: the same steps on slot N.
+            let (slot, w) = match w {
+                [c, s, n, rest @ ..] if s == "slot" => {
+                    let n: usize = n.parse().map_err(|_| "card slot N: a slot number")?;
+                    let mut v = alloc::vec![c.clone()];
+                    v.extend(rest.iter().cloned());
+                    (n, v)
+                }
+                _ => (0, w.to_vec()),
+            };
+            Command::Card(
+                slot,
+                match w.as_slice() {
+                    [_, op, a] if op == "insert" => CardOp::Insert(a.clone()),
+                    [_, op] if op == "eject" => CardOp::Eject,
+                    [_, op, n, f] if op == "put" => CardOp::Put(n.clone(), f.clone()),
+                    [_, op, n, f] if op == "get" => CardOp::Get(n.clone(), f.clone()),
+                    [_, op, n, rest @ ..] if op == "expect" => {
+                        CardOp::Expect(n.clone(), within(rest)?.unwrap_or(0))
+                    }
+                    [_, op, f] if op == "save" => CardOp::Save(f.clone()),
+                    _ => {
+                        return Err(
+                    "card [slot N] insert <image>|blank | card eject | card put <name> <file> | \
                      card get <name> <file> | card expect <name> [within <time>] | card save <file>"
                         .into(),
                 );
-            }
-        }),
+                    }
+                },
+            )
+        }
         "camera" => Command::Camera(match w {
             [_, q, text @ ..] if q == "qr" && !text.is_empty() => CameraOp::Qr(text.join(" ")),
             [_, n] if n == "none" => CameraOp::None,
@@ -2431,16 +2447,16 @@ fn step(
         }
         // `card put NAME ckcc:FIELD`: a bytes field of the last outcome
         // `ckcc expect` took (a backup the device made) onto the card.
-        Command::Card(CardOp::Put(name, f)) if f.starts_with("ckcc:") => {
+        Command::Card(slot, CardOp::Put(name, f)) if f.starts_with("ckcc:") => {
             match super::proto::get(&st.ckcc_last, &f["ckcc:".len()..]) {
                 Some(super::proto::Value::Bytes(b)) => {
                     let b = b.clone();
-                    card_put(d, name, &b)
+                    card_put(d, *slot, name, &b)
                 }
                 _ => Err(card_err(format!("no ckcc field {f} (`ckcc expect` first)"))),
             }
         }
-        Command::Card(op) => card(d, op, host),
+        Command::Card(slot, op) => card(d, *slot, op, host),
         Command::Camera(op) => {
             let op = match op {
                 CameraOp::Qr(t) => CameraOp::Qr(st.expand(t)),
@@ -4094,35 +4110,35 @@ fn card_err(e: impl core::fmt::Display) -> DriveError {
     DriveError::Unsupported(format!("card: {e}"))
 }
 
-/// A `card` step on slot 0.
-fn card(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), DriveError> {
+/// A `card` step on `slot`.
+fn card(d: &mut Driver, slot: usize, op: &CardOp, host: &mut dyn Host) -> Result<(), DriveError> {
     match op {
         CardOp::Insert(f) if f != "blank" => {
             let img = host.load(f).map_err(card_err)?;
             d.wallet_mut()
-                .insert_card(0, &img)
+                .insert_card(slot, &img)
                 .map_err(DriveError::Wallet)
         }
         CardOp::Eject => d
             .wallet_mut()
-            .eject_card(0)
+            .eject_card(slot)
             .map(drop)
             .map_err(DriveError::Wallet),
         CardOp::Save(f) => {
             let img = d
                 .wallet()
-                .card(0)
+                .card(slot)
                 .ok_or_else(|| card_err("the slot is empty"))?;
             host.save(f, &img).map_err(card_err)
         }
-        _ => card_files(d, op, host),
+        _ => card_files(d, slot, op, host),
     }
 }
 
 /// The `card` steps that read or write files on the card. The FAT layer
 /// ([`crate::fat`]) is behind the `fat` feature (not in the browser build).
 #[cfg(not(feature = "fat"))]
-fn card_files(_: &mut Driver, _: &CardOp, _: &mut dyn Host) -> Result<(), DriveError> {
+fn card_files(_: &mut Driver, _: usize, _: &CardOp, _: &mut dyn Host) -> Result<(), DriveError> {
     Err(card_err(
         "files on a card need the `fat` feature (not in the browser build)",
     ))
@@ -4131,15 +4147,18 @@ fn card_files(_: &mut Driver, _: &CardOp, _: &mut dyn Host) -> Result<(), DriveE
 /// `card put`: take the card out (or a blank one), write `data` onto it
 /// as `name`, push it back in.
 #[cfg(feature = "fat")]
-fn card_put(d: &mut Driver, name: &str, data: &[u8]) -> Result<(), DriveError> {
+fn card_put(d: &mut Driver, slot: usize, name: &str, data: &[u8]) -> Result<(), DriveError> {
     use crate::fat;
-    let mut img = match d.wallet().card(0) {
-        Some(_) => d.wallet_mut().eject_card(0).map_err(DriveError::Wallet)?,
+    let mut img = match d.wallet().card(slot) {
+        Some(_) => d
+            .wallet_mut()
+            .eject_card(slot)
+            .map_err(DriveError::Wallet)?,
         None => fat::format(fat::DEFAULT_CARD, "").map_err(card_err)?,
     };
     fat::write(&mut img, name, data).map_err(card_err)?;
     d.wallet_mut()
-        .insert_card(0, &img)
+        .insert_card(slot, &img)
         .map_err(DriveError::Wallet)
 }
 
@@ -4214,7 +4233,7 @@ fn card_put_dirs(_: &mut Driver, _: &[&str], _: &[(String, Vec<u8>)]) -> Result<
 }
 
 #[cfg(not(feature = "fat"))]
-fn card_put(_: &mut Driver, _: &str, _: &[u8]) -> Result<(), DriveError> {
+fn card_put(_: &mut Driver, _: usize, _: &str, _: &[u8]) -> Result<(), DriveError> {
     Err(card_err(
         "files on a card need the `fat` feature (not in the browser build)",
     ))
@@ -4222,18 +4241,23 @@ fn card_put(_: &mut Driver, _: &str, _: &[u8]) -> Result<(), DriveError> {
 
 /// The `card` steps that read or write files on the card.
 #[cfg(feature = "fat")]
-fn card_files(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), DriveError> {
+fn card_files(
+    d: &mut Driver,
+    slot: usize,
+    op: &CardOp,
+    host: &mut dyn Host,
+) -> Result<(), DriveError> {
     use crate::fat;
     let blank = || fat::format(fat::DEFAULT_CARD, "").map_err(card_err);
     match op {
         CardOp::Put(name, f) => {
             let data = host.load(f).map_err(card_err)?;
-            card_put(d, name, &data)
+            card_put(d, slot, name, &data)
         }
         CardOp::Get(pattern, f) => {
             let img = d
                 .wallet()
-                .card(0)
+                .card(slot)
                 .ok_or_else(|| card_err("the slot is empty"))?;
             let name = fat::find(&img, pattern).map_err(card_err)?;
             let data = fat::read(&img, &name).map_err(card_err)?;
@@ -4244,7 +4268,7 @@ fn card_files(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), Dr
             const POLL: u64 = super::ms(500);
             let start = d.now_ns();
             loop {
-                let seen = match d.wallet().card(0) {
+                let seen = match d.wallet().card(slot) {
                     None => String::from("the slot is empty"),
                     Some(img) => match fat::find(&img, pattern) {
                         Ok(_) => return Ok(()),
@@ -4265,7 +4289,7 @@ fn card_files(d: &mut Driver, op: &CardOp, host: &mut dyn Host) -> Result<(), Dr
         _ => {
             let img = blank()?;
             d.wallet_mut()
-                .insert_card(0, &img)
+                .insert_card(slot, &img)
                 .map_err(DriveError::Wallet)
         }
     }
@@ -4964,6 +4988,18 @@ mod tests {
         assert!(parse("camera qr\n").is_err());
     }
 
+    #[test]
+    fn a_card_step_names_its_slot() {
+        let s = parse("card slot 1 insert blank\ncard slot 1 eject\ncard eject\n").unwrap();
+        assert_eq!(
+            s.steps[0].command,
+            Command::Card(1, CardOp::Insert("blank".into()))
+        );
+        assert_eq!(s.steps[1].command, Command::Card(1, CardOp::Eject));
+        assert_eq!(s.steps[2].command, Command::Card(0, CardOp::Eject));
+        assert!(parse("card slot b eject\n").is_err());
+    }
+
     #[cfg(feature = "fat")]
     #[test]
     fn card_steps_put_a_psbt_on_and_take_the_signed_one_off() {
@@ -4978,11 +5014,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             s.steps[0].command,
-            Command::Card(CardOp::Put("unsigned.psbt".into(), "tx.psbt".into()))
+            Command::Card(0, CardOp::Put("unsigned.psbt".into(), "tx.psbt".into()))
         );
         assert_eq!(
             s.steps[1].command,
-            Command::Card(CardOp::Expect("*-signed.psbt".into(), 5_000_000_000))
+            Command::Card(0, CardOp::Expect("*-signed.psbt".into(), 5_000_000_000))
         );
         let mut d = Driver::new(Box::new(Signer {
             fake: Fake::new(),
