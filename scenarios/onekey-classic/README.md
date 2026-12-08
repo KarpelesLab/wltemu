@@ -26,13 +26,17 @@ after the PIN, to the home screen).
 (`wltemu matrix` by default, `wltemu script --prefix-state DIR`) the state
 reached there is kept, and restore, passphrase, sign-btc and sign-message
 resume from it instead of setting the wallet up again (docs/automation.md,
-*Prefix states*). All five on 3.11.0 and 3.12.0 (the releases `wltemu
-matrix` can fetch), `--jobs 4`, 2026-12-06, wall time: 351 s with no cache
-(`--no-prefix-state`), 132 s with an empty one, 101 s with it filled (the
-onboarding is then all of it); the same results each way.
+*Prefix states*). All five on every 3.x release, 3.0.0 to 3.12.0 (twelve;
+3.11.0 and 3.12.0 checked against their digest, the older ones unverified,
+their first-seen SHA-256 pinned): 60 of 60 pass, `--jobs 3`, 1212 s of
+wall time, 2026-12-09 (docs/wallets/onekey.md, *Across releases*). The
+scenarios take the older releases' wording and page order, each checked
+where it shows. The 2.x releases stop at "Unknown bootloader detected" on
+bootloader 2.0.0, the only one published.
 
 ```sh
-wltemu matrix --model onekey-classic --versions 3.11.0,3.12.0 --jobs 4 \
+wltemu matrix --model onekey-classic --jobs 3 \
+  --versions 3.12.0,3.11.0,3.10.0,3.9.0,3.8.0,3.7.1,3.6.0,3.4.0,3.3.0,3.2.0,3.1.0,3.0.0 \
   --scenario onboarding.wlt,restore.wlt,passphrase.wlt,sign-btc.wlt,sign-message.wlt
 ```
 

@@ -29,19 +29,31 @@ transaction?" before signing. Shared parts: `recover-abandon.inc` (power-on
 to a restored wallet and a USB session; `checkpoint restored`),
 `type-word.inc`, `pin-1234.inc`, `setup-done.inc`.
 
+On every published release, 3.7.1 to 3.21.0, both builds where two are
+published (the Bitcoin-only `-btc-` and the full one): 80 of 80 pass on
+the sixteen images that load, `--versions all --jobs 3`, 1042 s of wall
+time, 2026-12-09. The older
+releases' wording ("Use This Passphrase?", no full stops, "display 12
+words", a message's "sign this Bitcoin transaction?" on 3.7.1 and 3.9.0)
+is taken where it shows. 3.14.0's published file is one byte short and
+does not load (docs/wallets/onekey.md, *Classic 1S: the SE protocol*).
+
 ```sh
-wltemu matrix --model onekey-classic1s --versions 3.21.0 --jobs 3 \
+wltemu matrix --model onekey-classic1s --versions all --jobs 3 \
   --scenario onboarding.wlt,restore.wlt,passphrase.wlt,sign-btc.wlt,sign-message.wlt
 ```
 
 ## Prerequisites
 
 1. A release build: `cargo build --release`.
-2. The firmware: `image fw:3.21.0`, fetched from OneKey's GitHub releases
-   and checked against the release's digest. It carries its bootloader. The
+2. The firmware: `image fw:3.21.0` (the Bitcoin-only build, listed first),
+   fetched from OneKey's GitHub releases and checked against the release's
+   digest (3.7.1, 3.9.0 and 3.11.0 have none: unverified, their SHA-256
+   pinned at first download). It carries its bootloader. The
    SE's own application (`thd89_app_*.enc`) is not used: it cannot run.
    Never commit images.
 3. The glyph font `onekey-classic1s.glyphs`: the Classic's
    (`onekey-classic.glyphs`, learned from emulator renders of the vendor's
-   font, so not in the repository) serves as it is; copy it under that name
-   beside the scenarios or in `~/.local/share/wltemu/glyphs/`.
+   font, so not in the repository) serves as it is, on every release; copy
+   it under that name beside the scenarios or in
+   `~/.local/share/wltemu/glyphs/`.

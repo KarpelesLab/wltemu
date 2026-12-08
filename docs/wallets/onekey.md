@@ -19,7 +19,7 @@ code* below; no source).
 | model | status | what runs | where it stops |
 |---|---|---|---|
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
-| Classic 1S | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader the 3.21.0 application carries**, then the 3.21.0 application: its SE handshake, its **BLE co-processor's** check (version, the public key it pins in OTP, its lock, a signature over a challenge, the hardware version: *BLE co-processor*), then its **SE session** (an ECDH key agreement with the SE key it pins in OTP, SHA-256-derived keys, an HMAC confirmation) and every wallet operation through the **encrypted, MAC'd envelope**, answered by `onekey.thd89`'s protocol-level stand-in for OneKey's encrypted applet: settings storage, PIN, mnemonic, the BIP-39 seed (with a passphrase), BIP-32 derivation, ECDSA signing (*Classic 1S: the SE protocol*). The Classic's five scenarios run, adapted to its screens (`scenarios/onekey-classic1s/`) | — (the applet's commands the scenarios do not use, see *Classic 1S: the SE protocol*) |
+| Classic 1S | **scenarios run** (native: onboarding, restore, passphrase, signing; every loadable release, 3.7.1 to 3.21.0) | the stock **bootloader the 3.21.0 application carries**, then the 3.21.0 application (and each earlier one, with the session of *Before 3.21.0*): its SE handshake, its **BLE co-processor's** check (version, the public key it pins in OTP, its lock, a signature over a challenge, the hardware version: *BLE co-processor*), then its **SE session** (an ECDH key agreement with the SE key it pins in OTP, SHA-256-derived keys, an HMAC confirmation) and every wallet operation through the **encrypted, MAC'd envelope**, answered by `onekey.thd89`'s protocol-level stand-in for OneKey's encrypted applet: settings storage, PIN, mnemonic, the BIP-39 seed (with a passphrase), BIP-32 derivation, ECDSA signing (*Classic 1S: the SE protocol*). The Classic's five scenarios run, adapted to its screens (`scenarios/onekey-classic1s/`) | — (the applet's commands the scenarios do not use, see *Classic 1S: the SE protocol*) |
 | Pro | **bootloader reaches its UI** | the published **bootloader 2.8.4** on the *boardloader stand-in* (below), on rsemu's **`stm32h747`**, with 4.21.0's tail as `data/fw_p2.bin` on the FAT-formatted eMMC: it restarts the DSI host, configures its GT911, mounts the eMMC, asks its four SEs for their state and draws its **"Update Mode"** screen ("SE 1st 2nd 3rd 4th in boot, please install se firmware", "SafeOS 4.21.0") | its SEs are rsemu's `tmc.thd89` stand-ins, which answer only `GET DATA`, with "in boot" (`00`). Told `55` (wltemu's THD89 model), it goes on to `00 F5 00 05 01 01` and refuses a 64-byte answer ("se 0x10 receive buffer too small"): the Pro's SE protocol is not modelled, so neither the application nor a scenario runs: a secure channel to each of four SEs, whose application (seed, PIN, derivation and signing) runs in the SE (*Pro: the SE protocol*, below) |
 | Touch | **scenarios run** (onboarding, restore, passphrase, signing; from a blank board, through the bootloader's factory flow; every release from 4.0.0 to 4.12.0) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out; it signs a transaction (reviewed on its screen, "Slide to Sign") and a message, and takes a passphrase typed on its keyboard (*Touch: onboarding*, *Touch: signing and the passphrase*, *Touch: across releases*, below) | its JPEG codec and MDMA are not in rsemu (a RAM stop-gap lets their initialisation through and nothing is decoded: *Touch: MDMA and JPEG*); 3.4.0, the one release of the first UI, has no fonts in the package OneKey pairs with it |
 
@@ -90,29 +90,48 @@ offline. PASS on 2026-12-06:
 | `sign-btc.wlt` | `SignTx` (P2WPKH, one input, an output and change): "Send to:" with the address, "Amount:", "Total Amount:" and the fee confirmed on the device | the signed transaction verified against the spent output (BIP-143, ECDSA, Core's standard rules), outputs and fee |
 | `sign-message.wlt` | `SignMessage`: the address and the message shown and the signing confirmed | the signature, by public-key recovery |
 
-**Across releases** (2026-12-06; each on the stock bootloader 2.0.0, seed
-1). `wltemu matrix` ran 3.11.0 and 3.12.0, the only Classic assets with a
-GitHub digest (the fetcher lists nothing it cannot check); the older 3.x
-assets were fetched from the same release pages by hand (no digest: not
-verified) and run with `wltemu script --image`, the scenarios' `bootloader
-auto` replaced by the pinned `classic-boot.2.0.0` file:
+**Across releases** (rsemu 0.0.29, 2026-12-09; each on the stock
+bootloader 2.0.0, `bootloader auto`, seed 1). Since the fetcher offers
+assets without a GitHub digest (unverified, their first-seen SHA-256
+pinned), `wltemu matrix` reaches every published Classic release:
+
+```sh
+wltemu matrix --model onekey-classic --jobs 3 \
+  --versions 3.12.0,3.11.0,3.10.0,3.9.0,3.8.0,3.7.1,3.6.0,3.4.0,3.3.0,3.2.0,3.1.0,3.0.0 \
+  --scenario onboarding.wlt,restore.wlt,passphrase.wlt,sign-btc.wlt,sign-message.wlt
+```
+
+passes **60 of 60** in 1212 s of wall time (3 jobs, the prefix cache
+filled as it went: onboarding 116-171 s and restore 110-159 s each,
+passphrase, sign-btc and sign-message 3-23 s each from the restored
+state). 3.11.0 and 3.12.0 are verified against their digest, the others
+unverified.
 
 | release | onboarding | restore | passphrase | sign-btc | sign-message |
 |---|---|---|---|---|---|
 | 3.12.0, 3.11.0, 3.10.0 | pass | pass | pass | pass | pass |
 | 3.9.0, 3.8.0, 3.7.1, 3.6.0, 3.4.0, 3.3.0, 3.2.0, 3.1.0, 3.0.0 | pass | pass | pass | pass | pass |
+| 2.3.0 - 2.11.0 (9) | — | fail: "Unknown bootloader detected" | — | — | — |
 
-Sixty runs, all pass, after the scenarios learned three wording and order
-differences of the older releases (all on the device's own screens, none in
-what it signs): "**You** wallet is restored." up to 3.8.0 ("Your" by
-3.10.0); the transaction's "Amount:" **before** "Send to:", then a separate
-"Fee:" page, then "Total Amount:" last, up to 3.9.0 (3.10.0 on: "Send to:",
-"Amount:", "Total Amount:" with the fee on its second page); "**Signer:**"
-for "Signed by:", and the message shown wrapped with no "Message:" title, up
-to 3.9.0. The scenarios take either form, each checked where it shows.
-Not run: 3.5.x (no Classic asset published) and the 2.x line (2.3.0-2.11.0),
-whose `TRZF` headers carry no model tag, so the board refuses them; they
-predate bootloader 2.0.0 [?].
+The scenarios take three wording and order differences of the older
+releases (all on the device's own screens, none in what it signs): "**You**
+wallet is restored." up to 3.8.0 ("Your" by 3.10.0); the transaction's
+"Amount:" **before** "Send to:", then a separate "Fee:" page, then "Total
+Amount:" last, up to 3.9.0 (3.10.0 on: "Send to:", "Amount:", "Total
+Amount:" with the fee on its second page); "**Signer:**" for "Signed by:",
+and the message shown wrapped with no "Message:" title, up to 3.9.0. Each
+form is checked where it shows. No 3.5.x Classic asset is published.
+
+**The 2.x line** (2.3.0-2.11.0): their `TRZF` headers carry no model tag
+(3.x carry `T1B1`); the board takes them as Classic images. On bootloader
+2.0.0, the only Classic bootloader published, each application stops at
+its first screen with "Unknown bootloader detected. Unplug your Trezor /
+contact our support." (2.9.0 shows "power off ..." by the 30 s mark):
+their own check of the bootloader in flash, which 2.0.0 does not pass.
+A device on 2.x shipped with an older bootloader, which OneKey has not
+published (*Open questions*), so the 2.x releases cannot be run as the
+device would; the scenarios' restore records it (`wltemu matrix --versions
+2.3.0,...,2.11.0 --scenario restore.wlt`, 9 runs, 108 s).
 
 **On rsemu 0.0.28** (2026-12-07), with its SysTick reference divider and
 the button pins' pull-ups the machine's own and every OneKey stop-gap gone:
@@ -978,6 +997,25 @@ for a long operation's progress (the model always answers at once). `66 01`
 and `6F 01` raise "Secure element authentication failed" / "SE
 configuration error".
 
+**Before 3.21.0** (every earlier 1S release, 3.7.1 to 3.20.0; *from the
+image's code*, 3.20.0's session 0x0802E27C, envelope 0x0802DFDC, MAC
+0x0802DE30): the same shape, simpler keys. The SE's key is read with
+`00 F5 00 05 01 01` and locked with `00 F5 00 05 01 02` (3.21.0: `00 F5 00
+05 00`, `00 F5 00 06 00`). The session opens with `00 FA 00 00 60` and the
+same 96 bytes (`ch` ‖ AES-128-ECB(`K`, `cs`) ‖ the ephemeral key), where
+`K` is the first 16 bytes of `S`'s X, the one key for encryption and
+MACs; the SE answers 64 bytes, its ECDSA signature (`r` ‖ `s`, with its
+static key) of SHA-256(`ch`), which the MCU checks with the key in its
+OTP. Every MAC is the first four bytes of AES-CBC-MAC(`K`, pad(x)) over
+`x` alone: the nonce's ciphertext; a command's header and ciphertext (no
+nonce); an answer's ciphertext (no header, no status words). A command with
+no data is `84 INS P1 P2 00` with no MAC; an answer with none is its
+status words alone. The nonce exchange (`A4 84 ...`) and the encryption
+(AES-128-CBC, iv `n`) are 3.21.0's. The model speaks whichever the MCU
+opens with (`P1` of `00 FA`); whether the real applet takes both, or each
+release comes with its own (each ships a `thd89_app_*.enc`), is not known
+[?].
+
 **Commands** (inside the envelope unless marked raw), what the
 application sends them for, and what the model does. The names in quotes
 are the Pro image's function names for what look like the same calls
@@ -998,6 +1036,10 @@ are the Pro image's function names for what look like the same calls
 | `E5 00 06` | lock ("se_clearSecsta") [?] | forgets the verification |
 | `E2 00 00` | the mnemonic, words and spaces ("se_import_mnemonic") | stored |
 | `E2 00 01` | a mnemonic → `55` if it is the stored one | |
+| `E2 00 03`, `04` | set (one byte), read the seed's "needs backup" flag, `1` yes (3.7.1's 0x08034112, 0x0803413C: "Seed already backed up" otherwise) | kept; blank 0 [?]; 3.7.1 asks it at every `Features`, 3.9.0-3.12.0 hold the same wrapper |
+| `E5 00 07` | → `55` if a wipe code is set (3.21.0's 0x0803B708, before "disable wipe code" / "set a new wipe code?") | no (setting one is not modelled) |
+| `E5 00 0C` | → one byte about the hidden-wallet PINs ("Attach to PIN", "3 PINs max"; 0x0803D2CC: above 29 none, 27 or less the limit hit) | none: 30 [?] |
+| `E6 00 07` | → `55` if the session open is a hidden wallet's [?] (0x0803BA7A, asked once the PIN is verified, before a session is opened) | no |
 | `E6 00 00` | → a new 32-byte session id | |
 | `E6 00 01` | id → id: open that session | |
 | `E6 00 02`, `03` | end the session | |
@@ -1007,9 +1049,10 @@ are the Pro image's function names for what look like the same calls
 | `E8 00 01` | curve (1 secp256k1, 0 nist256p1), canonical (1 when the MCU wants one), 32-byte digest → recovery id ‖ r ‖ s | ECDSA (RFC 6979, low s) with the node derived last |
 
 Everything else is answered `6D 00` (instruction not supported) inside the
-envelope, MAC'd, so it shows up on the firmware's own error path; three
-such are asked during the scenarios and taken as "no" (`E5 00 07`,
-`E5 00 0C`, `E6 00 07`). The SE's own state survives a power cycle
+envelope, MAC'd, so it shows up on the firmware's own error path; none is
+asked during the scenarios on any release (the three 3.21.0 asks, `E5 00
+07`, `E5 00 0C`, `E6 00 07`, and the older releases' `E2 00 04` were, and
+are answered now). The SE's own state survives a power cycle
 (storage, PIN and attempts, mnemonic); the session, the PIN's
 verification, the sessions' seeds and the last node do not. Not
 modelled: the SE's timing and its progress polling, the passphrase-PIN
@@ -1019,17 +1062,51 @@ aside: `E7 xx 09` chunked, `E8 00 02`-`09`, `E9`-`EE`, `F9 00 xx`; ed25519,
 SLIP-21, FIDO and the like), and the applet's own storage layout.
 
 **Scenarios** (`scenarios/onekey-classic1s/`, README there): the
-Classic's five, adapted to the 1S's screens. `wltemu matrix --model
-onekey-classic1s --versions 3.21.0 --jobs 3 --no-prefix-state` passes 5 of
-5 in 161 s (2026-12-08): onboarding (the 12 words made from the SE's
-random bytes, read off the OLED, the quiz, PIN 1234, then the BIP-44 and
-BIP-84 addresses), restore (typed on the letter wheel; the vector's
-addresses and BIP-84 xpub), passphrase (`TREZOR`, the seed computed in the
-SE), sign-btc (a P2WPKH spend verified under Core's rules) and
-sign-message (by public-key recovery), each checked by the `btc` steps
+Classic's five, adapted to the 1S's screens: onboarding (the 12 words made
+from the SE's random bytes, read off the OLED, the quiz, PIN 1234, then the
+BIP-44 and BIP-84 addresses), restore (typed on the letter wheel; the
+vector's addresses and BIP-84 xpub), passphrase (`TREZOR`, the seed
+computed in the SE), sign-btc (a P2WPKH spend verified under Core's rules)
+and sign-message (by public-key recovery), each checked by the `btc` steps
 (outscript's BIP-39/32 and script interpreter; the model has its own
-BIP-39/32, on the same purecrypto primitives). 3.21.0 is the
-only 1S release run (the fetcher lists the others; not tried).
+BIP-39/32, on the same purecrypto primitives).
+
+**Across releases** (rsemu 0.0.29, 2026-12-09): `wltemu matrix --model
+onekey-classic1s --versions all --jobs 3` runs every published 1S
+application, the Bitcoin-only build (`-btc-`) beside the full one where
+both are published: seventeen images of thirteen releases. The sixteen
+that load (twelve releases) pass **80 of 80**; 3.14.0's five runs do not
+start (below). 1042 s of wall time for the 85, the prefix cache filled
+as it went.
+3.7.1, 3.9.0 and 3.11.0 have no GitHub digest and run unverified (their
+first-seen SHA-256 pinned); the others are verified.
+
+| release | build | onboarding | restore | passphrase | sign-btc | sign-message |
+|---|---|---|---|---|---|---|
+| 3.21.0, 3.20.0, 3.19.0, 3.17.0 | full, btc | pass | pass | pass | pass | pass |
+| 3.18.0, 3.16.0, 3.15.0, 3.12.1, 3.12.0 | full | pass | pass | pass | pass | pass |
+| 3.11.0, 3.9.0, 3.7.1 | full | pass | pass | pass | pass | pass |
+| 3.14.0 | full | — | — | — | — | — |
+
+**3.14.0** is not loadable: its published `.signed.bin` (digest-verified,
+so the file GitHub serves) is 1,491,287 bytes, one short of what its
+`TRZF` header declares, and the byte is missing inside it, not at the
+end: the bootloader it carries starts at offset 549,823, not on a word
+boundary as in every other release. Padding the end does not help (the
+image then has no aligned bootloader to boot). wltemu refuses it as
+malformed.
+
+What the releases before 3.21.0 change, as the model and the scenarios
+see it: the SE session and envelope (*Before 3.21.0*, above); `E2 00 04`
+asked at every `Features` (3.7.1); the wording "recovery phrase", "Your
+backup is complete", "wallet is restored" with no full stop and "display
+12 words" for "displaying" (3.7.1-3.11.0), "Use This Passphrase?" for
+"Confirm Passphrase" (3.7.1), and, for a message, 3.7.1 and 3.9.0's last
+question "Do you want to sign this Bitcoin transaction?" under a "Sign
+Message" title. No SE command any scenario sends on any release is left
+answered "not supported", and the Classic's glyph font, copied as the
+1S's, reads every screen the scenarios read on every release: no glyph
+had to be learned.
 
 **The Pro** (pro 4.21.0, bootloader 2.8.4, strings only): its
 `se_thd89.c` has the same shape (an ECDH key read and locked in OTP at
@@ -1085,3 +1162,5 @@ framing differ, so this model does not carry the Pro as it is.
 - What is on the Touch's UART4 (PA0/PA1), and PC1 / PK0.
 - The OneKey Mini (`mini.*`, STM32F2-class like the Classic) has no catalog
   entry.
+- The Classic's bootloaders before 2.0.0, which its 2.x releases check for
+  (on 2.0.0 they show "Unknown bootloader detected"): not published.
