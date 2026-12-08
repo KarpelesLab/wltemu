@@ -252,7 +252,8 @@ fn a_stock_classic1s_application_opens_its_se_session() {
         app.extend(w.ses().iter().flat_map(|s| s.take_trace()));
     }
     assert!(
-        se.iter().any(|l| l.starts_with("W 10: 00 05 00 f5 00 06")),
+        se.iter().any(|l| l.starts_with("W 10: 00 05 00 f5 00 06")
+            || l.starts_with("W 10: 00 06 00 f5 00 05 01 02")),
         "{se:?}"
     );
     for req in ["06 01 01", "0b 00", "0b 01", "0f 01 01"] {
@@ -266,7 +267,8 @@ fn a_stock_classic1s_application_opens_its_se_session() {
     );
     assert!(
         se.iter()
-            .any(|l| l.starts_with("W 10: 00 65 00 fa 01 00 60")),
+            .any(|l| l.starts_with("W 10: 00 65 00 fa 01 00 60")
+                || l.starts_with("W 10: 00 65 00 fa 00 00 60")),
         "{se:?}"
     );
     // Through the envelope, each answered `90 00`.

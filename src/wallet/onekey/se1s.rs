@@ -44,12 +44,32 @@
 //! ‖ ciphertext ‖ `SW1 SW2 80 00..` (0x0803D724). `pad` is ISO/IEC 9797-1
 //! method 2 (`80`, then zeros, to the next multiple of 16; always at least
 //! one byte).
+//!
+//! # Before 3.21.0
+//!
+//! Every earlier 1S release (3.7.1 to 3.20.0; *from the image's code*,
+//! 3.20.0's 0x0802E27C, 0x0802DFDC, 0x0802DE30) opens the session with
+//! `00 FA 00 00 60` and the same 96 bytes, but:
+//!
+//! - one key, `K`, the first 16 bytes of `S`'s X, both encrypts and MACs;
+//! - the SE answers 64 bytes, its ECDSA signature (`r ‖ s`, by its static
+//!   key) of SHA-256(`ch`), which the MCU checks with the key in its OTP;
+//! - every MAC is the first four bytes of AES-CBC-MAC(`K`, pad(x)) over
+//!   `x` alone: the nonce's ciphertext; a command's header and ciphertext
+//!   (no nonce); an answer's ciphertext (no header, no status words);
+//! - a command without data is `84 INS P1 P2 00` with no MAC, and an answer
+//!   without data is its status words alone.
+//!
+//! Which of the two a session speaks follows `P1` of `00 FA`; whether the
+//! real applet takes both, or each release pairs with its own applet, is not
+//! known [?].
 
 use alloc::vec;
 use alloc::vec::Vec;
 
 use purecrypto::cipher::{Aes128, BlockCipher, Cbc};
 use purecrypto::ec::secp256k1::{AffinePoint, ProjectivePoint, Scalar};
+use purecrypto::ec::secp256k1_ecdsa::Secp256k1EcdsaPrivateKey;
 use purecrypto::hash::Digest;
 use purecrypto::hash::{HmacSha256, Sha256, sha256};
 
@@ -72,6 +92,10 @@ struct Session {
     enc: [u8; 16],
     mac: [u8; 16],
     nonce: Option<[u8; 16]>,
+    /// The releases before 3.21.0's session and envelope (`00 FA 00 00
+    /// 60`): one key, MACs over the ciphertext alone (module docs, *Before
+    /// 3.21.0*).
+    v1: bool,
 }
 
 /// The SE's application state.
@@ -235,8 +259,9 @@ impl Secure {
         answer(&c, SW_OK)
     }
 
-    /// `00 FA 01 00 60` + 96 bytes: the MCU's half of the key agreement.
-    pub fn open_session(&mut self, data: &[u8]) -> Vec<u8> {
+    /// `00 FA P1 00 60` + 96 bytes: the MCU's half of the key agreement;
+    /// `P1` 1 from 3.21.0 on, 0 before (module docs).
+    pub fn open_session(&mut self, p1: u8, data: &[u8]) -> Vec<u8> {
         let Some(cs) = self.challenge.take() else {
             return answer(&[], SW_CONDITIONS);
         };
@@ -254,6 +279,9 @@ impl Secure {
             return answer(&[], SW_WRONG_DATA);
         };
         let shared = xy(&shared);
+        if p1 == 0 {
+            return self.open_session_v1(cs, data, &shared);
+        }
         let derive = |label: &[u8]| {
             let mut h = Sha256::new();
             h.update(&shared);
@@ -288,8 +316,38 @@ impl Secure {
             enc: enc16,
             mac: mac16,
             nonce: None,
+            v1: false,
         });
         answer(rsp.as_ref(), SW_OK)
+    }
+
+    /// The session before 3.21.0 (`00 FA 00 00 60`; *from the image's
+    /// code*, 3.20.0's 0x0802E27C): the key is the first 16 bytes of the
+    /// shared point's X; the MCU proves it with AES-128-ECB(key, `cs`) as
+    /// later, and the SE answers its ECDSA signature (`r ‖ s`, 64 bytes,
+    /// with its static key) of SHA-256(`ch`), which the MCU verifies with
+    /// the key pinned in its OTP.
+    fn open_session_v1(&mut self, cs: [u8; 16], data: &[u8], shared: &[u8; 64]) -> Vec<u8> {
+        let mut k = [0u8; 16];
+        k.copy_from_slice(&shared[..16]);
+        let mut proof = cs;
+        Aes128::new(&k).encrypt_block(&mut proof);
+        if proof[..] != data[16..32] {
+            return answer(&[], SW_SECURITY);
+        }
+        let Ok(key) = Secp256k1EcdsaPrivateKey::from_bytes(&self.key) else {
+            return answer(&[], SW_WRONG_DATA);
+        };
+        let Ok((sig, _)) = key.sign_prehash_recoverable::<Sha256>(&sha256(&data[..16])) else {
+            return answer(&[], SW_WRONG_DATA);
+        };
+        self.session = Some(Session {
+            enc: k,
+            mac: k,
+            nonce: None,
+            v1: true,
+        });
+        answer(&sig.to_bytes(), SW_OK)
     }
 
     /// `A4 84 00 00 02 00 10`: the next command's nonce, encrypted.
@@ -304,7 +362,11 @@ impl Secure {
         for b in ct.chunks_mut(16) {
             aes.encrypt_block(b.try_into().unwrap());
         }
-        let mac = response_mac(&s.mac, &[0; 16], apdu, &ct, SW_OK);
+        let mac = if s.v1 {
+            cbc_mac(&s.mac, &pad(&ct))
+        } else {
+            response_mac(&s.mac, &[0; 16], apdu, &ct, SW_OK)
+        };
         ct.extend_from_slice(&mac);
         answer(&ct, SW_OK)
     }
@@ -317,7 +379,10 @@ impl Secure {
         let Some(nonce) = s.nonce.take() else {
             return answer(&[], SW_CONDITIONS);
         };
-        let (enc, mac) = (s.enc, s.mac);
+        let (enc, mac, v1) = (s.enc, s.mac, s.v1);
+        if v1 {
+            return self.command_v1(apdu, &enc, &nonce);
+        }
         let reply = |data: &[u8], sw: u16| {
             let mut ct = if data.is_empty() {
                 Vec::new()
@@ -363,6 +428,12 @@ impl Secure {
                 None => return reply(&[], SW_WRONG_DATA),
             }
         };
+        let (sw, out) = self.run(apdu, data);
+        reply(&out, sw)
+    }
+
+    /// The application command, traced.
+    fn run(&mut self, apdu: &[u8], data: &[u8]) -> (u16, Vec<u8>) {
         let (ins, p1, p2) = (apdu[1], apdu[2], apdu[3]);
         let (sw, out) = self.app.command(ins, p1, p2, data);
         if self.trace.len() < 4096 {
@@ -372,7 +443,53 @@ impl Secure {
             a.extend_from_slice(&out);
             self.trace.push((c, a));
         }
-        reply(&out, sw)
+        (sw, out)
+    }
+
+    /// The envelope before 3.21.0 (*from the image's code*, 3.20.0's
+    /// 0x0802DFDC, its MAC 0x0802DE30): a command with no data is `84 INS
+    /// P1 P2 00` alone, with no MAC; one with data is encrypted as later
+    /// and MAC'd over its header and ciphertext only (no nonce). An answer
+    /// with data is AES-128-CBC(key, iv `n`, pad(data)) and the MAC of that
+    /// ciphertext alone; one without is the status words alone.
+    fn command_v1(&mut self, apdu: &[u8], key: &[u8; 16], nonce: &[u8; 16]) -> Vec<u8> {
+        let data: Vec<u8> = if apdu.len() == 5 && apdu[4] == 0 {
+            Vec::new()
+        } else {
+            let (hdr_len, lc) = if apdu.len() > 7 && apdu[4] == 0 {
+                (7, usize::from(u16::from_be_bytes([apdu[5], apdu[6]])))
+            } else if apdu.len() > 5 {
+                (5, usize::from(apdu[4]))
+            } else {
+                return answer(&[], SW_WRONG_LENGTH);
+            };
+            if apdu.len() != hdr_len + lc + 4 || lc == 0 || lc % 16 != 0 {
+                return answer(&[], SW_WRONG_LENGTH);
+            }
+            let (body, tag) = apdu.split_at(hdr_len + lc);
+            if cbc_mac(key, &pad(body)) != tag {
+                return answer(&[], SW_SECURITY);
+            }
+            let mut pt = body[hdr_len..].to_vec();
+            Cbc::new(Aes128::new(key), nonce)
+                .decrypt(&mut pt)
+                .expect("whole blocks");
+            match unpad(&pt) {
+                Some(d) => d.to_vec(),
+                None => return answer(&[], SW_WRONG_DATA),
+            }
+        };
+        let (sw, out) = self.run(apdu, &data);
+        if out.is_empty() {
+            return answer(&[], sw);
+        }
+        let mut ct = pad(&out);
+        Cbc::new(Aes128::new(key), nonce)
+            .encrypt(&mut ct)
+            .expect("whole blocks");
+        let m = cbc_mac(key, &pad(&ct));
+        ct.extend_from_slice(&m);
+        answer(&ct, sw)
     }
 
     pub fn save(&self, w: &mut ChunkWriter<'_>) -> rsemu::Result<()> {
@@ -383,6 +500,7 @@ impl Secure {
                 w.write_bytes(&s.enc)?;
                 w.write_bytes(&s.mac)?;
                 w.write_bytes(s.nonce.as_ref().map_or(&[][..], |n| &n[..]))?;
+                w.write_u32(u32::from(s.v1))?;
             }
             None => w.write_bytes(&[])?,
         }
@@ -398,7 +516,13 @@ impl Secure {
             Some(enc) => {
                 let mac = b16(r.read_bytes()?).unwrap_or_default();
                 let nonce = b16(r.read_bytes()?);
-                Some(Session { enc, mac, nonce })
+                let v1 = r.read_u32()? != 0;
+                Some(Session {
+                    enc,
+                    mac,
+                    nonce,
+                    v1,
+                })
             }
             None => None,
         };
@@ -468,7 +592,7 @@ mod tests {
         let mut data = ch.to_vec();
         data.extend_from_slice(&proof);
         data.extend_from_slice(&q);
-        let a = se.open_session(&data);
+        let a = se.open_session(1, &data);
         let want = HmacSha256::new(&confirm)
             .chain(b"THD89 SESSION RESPONSE V2")
             .chain(&SESSION_HEADER)
@@ -511,5 +635,66 @@ mod tests {
         // The nonce is spent: the same command again is refused.
         let a = se.command(&apdu);
         assert_eq!(&a[a.len() - 2..], &[0x69, 0x85]);
+    }
+
+    /// The session and envelope before 3.21.0, as 3.20.0's application
+    /// plays them (module docs, `open_session_v1`, `command_v1`).
+    #[test]
+    fn the_releases_before_3_21_session_and_envelope_round_trip() {
+        use purecrypto::ec::secp256k1_ecdsa::{Secp256k1EcdsaPublicKey, Secp256k1EcdsaSignature};
+        let mut se = Secure::new(9);
+        let pk = se.public_key();
+        let a = se.challenge();
+        let cs: [u8; 16] = a[..16].try_into().unwrap();
+        let eph = Scalar::from_bytes_be(&[0x33; 32]).unwrap();
+        let q = xy(&ProjectivePoint::mul_generator(&eph).to_affine().unwrap());
+        let mut sec1 = [4u8; 65];
+        sec1[1..].copy_from_slice(&pk);
+        let shared = xy(&AffinePoint::from_sec1(&sec1)
+            .unwrap()
+            .to_projective()
+            .mul(&eph)
+            .to_affine()
+            .unwrap());
+        let k: [u8; 16] = shared[..16].try_into().unwrap();
+        let ch = [0x44u8; 16];
+        let mut proof = cs;
+        Aes128::new(&k).encrypt_block(&mut proof);
+        let mut data = ch.to_vec();
+        data.extend_from_slice(&proof);
+        data.extend_from_slice(&q);
+        let a = se.open_session(0, &data);
+        assert_eq!((a.len(), &a[64..]), (66, &[0x90, 0x00][..]));
+        // The SE's signature of SHA-256(ch), with its pinned key.
+        let key = Secp256k1EcdsaPublicKey::from_sec1(&sec1).unwrap();
+        let sig = Secp256k1EcdsaSignature::from_bytes(&a[..64].try_into().unwrap());
+        assert!(key.verify::<Sha256>(&ch, &sig).is_ok());
+        // The nonce: AES-ECB(K, pad(n)) and the MAC of that alone.
+        let a = se.nonce(&[0xA4, 0x84, 0x00, 0x00, 0x02, 0x00, 0x10]);
+        assert_eq!(a.len(), 32 + 4 + 2);
+        assert_eq!(cbc_mac(&k, &pad(&a[..32])), a[32..36]);
+        let mut n = a[..32].to_vec();
+        for b in n.chunks_mut(16) {
+            Aes128::new(&k).decrypt_block(b.try_into().unwrap());
+        }
+        let nonce: [u8; 16] = unpad(&n).unwrap().try_into().unwrap();
+        // A command with data: header and ciphertext MAC'd, no nonce.
+        let mut ct = pad(&[0x00, 0x10, 0x00, 0x04]);
+        Cbc::new(Aes128::new(&k), &nonce).encrypt(&mut ct).unwrap();
+        let mut apdu = vec![0x84, 0xE3, 0x00, 0x00, ct.len() as u8];
+        apdu.extend_from_slice(&ct);
+        let m = cbc_mac(&k, &pad(&apdu));
+        apdu.extend_from_slice(&m);
+        let a = se.command(&apdu);
+        let (body, sw) = a.split_at(a.len() - 2);
+        assert_eq!(sw, [0x90, 0x00]);
+        let (ct, tag) = body.split_at(body.len() - 4);
+        assert_eq!(cbc_mac(&k, &pad(ct)), tag);
+        let mut pt = ct.to_vec();
+        Cbc::new(Aes128::new(&k), &nonce).decrypt(&mut pt).unwrap();
+        assert_eq!(unpad(&pt), Some(&[0u8; 4][..]));
+        // A command with no data is its header alone; so is an empty answer.
+        se.nonce(&[0xA4, 0x84, 0x00, 0x00, 0x02, 0x00, 0x10]);
+        assert_eq!(se.command(&[0x84, 0xE5, 0x00, 0x06, 0x00]), [0x90, 0x00]);
     }
 }

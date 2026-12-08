@@ -33,10 +33,10 @@
 //! | `80 E1 P1 01 20 +32` | Classic app, P1 = 80, 81 | stored, `90 00` | each after a challenge [?] |
 //! | `00 FA 00 00 00`, `00 FA 01 00 50 +80` | Classic app | `90 00` | [?] |
 //! | `00 F8 04 00 01` | Classic app | `90 00` | [?] |
-//! | `00 F5 00 05 00` | 1S app | 64 bytes: the SE's ECDH key (secp256k1, X ‖ Y), minted from `seed` | "se_get_ecdh_pubke…" without it; 65 bytes are refused; pinned in OTP, the session's key |
+//! | `00 F5 00 05 00` (`00 F5 00 05 01 01` before 3.21.0) | 1S app | 64 bytes: the SE's ECDH key (secp256k1, X ‖ Y), minted from `seed` | "se_get_ecdh_pubke…" without it; 65 bytes are refused; pinned in OTP, the session's key |
 //! | `00 F8 00 00 00` | 1S app | `55` once a mnemonic is stored | cached by the application |
-//! | `00 84 00 00 02 00 10`, `00 FA 01 00 60`, `A4 84`, `84 ..` | 1S app | the session and its envelope | [`super::se1s`] |
-//! | `00 F5 00 06 00` | 1S app | `90 00` | any data is refused as too long |
+//! | `00 84 00 00 02 00 10`, `00 FA 01 00 60` (`00 FA 00 00 60` before 3.21.0), `A4 84`, `84 ..` | 1S app | the session and its envelope | [`super::se1s`] |
+//! | `00 F5 00 06 00` (`00 F5 00 05 01 02` before 3.21.0) | 1S app | `90 00` | any data is refused as too long |
 //!
 //! Anything else is answered `6D 00` (ISO 7816-4: instruction not
 //! supported), so a command the model does not know shows up in the log and
@@ -135,8 +135,8 @@ impl Applet {
             (0x84, ..) => return self.secure.command(apdu),
             (0xA4, 0x84, 0x00, 0x00) => return self.secure.nonce(apdu),
             (0x00, 0x84, 0x00, 0x00) if data.len() == 2 => return self.secure.challenge(),
-            (0x00, 0xFA, 0x01, 0x00) if data.len() == 96 => {
-                return self.secure.open_session(data);
+            (0x00, 0xFA, p1 @ (0x00 | 0x01), 0x00) if data.len() == 96 => {
+                return self.secure.open_session(p1, data);
             }
             _ => {}
         }
@@ -171,9 +171,11 @@ impl Applet {
             (0x00, 0xF8, 0x00, 0x00) => vec![self.secure.app.initialized()],
             // 1S: the SE's ECDH public key (secp256k1, X || Y), which the
             // application pins in its OTP on first boot, then its lock
-            // (`P2` = 06, no data) (`se1s`).
-            (0x00, 0xF5, 0x00, 0x05) => self.secure.public_key().to_vec(),
-            (0x00, 0xF5, 0x00, 0x06) => {
+            // (`P2` = 06, no data) (`se1s`). Before 3.21.0 both are `P2` =
+            // 05 with one byte of data, `01` the key and `02` the lock
+            // (*from the image's code*, 3.20.0's 0x0802E5D0, 0x0802E600).
+            (0x00, 0xF5, 0x00, 0x05) if data != [0x02] => self.secure.public_key().to_vec(),
+            (0x00, 0xF5, 0x00, 0x05) | (0x00, 0xF5, 0x00, 0x06) => {
                 self.secure.locked = true;
                 Vec::new()
             }
@@ -347,7 +349,7 @@ impl Thd89 {
 
 static CLASS: DeviceClass = DeviceClass {
     name: CLASS_NAME,
-    version: 2,
+    version: 3,
     summary: "OneKey's THD89 secure element at its I2C protocol (protocol-level model)",
     properties: &[
         PropertySpec {
