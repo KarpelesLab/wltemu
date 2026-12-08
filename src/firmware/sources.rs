@@ -276,6 +276,16 @@ pub const ONEKEY_TOUCH_BOOT: (&str, &str, &str, &str) = (
     "61f5c6025252b137267c3a4f6890349ee94033a480954288d2e9ac873c7cef6b",
 );
 
+/// The OneKey Pro's latest bootloader, 2.8.4 (release `bootloader-v2.8.4`
+/// of OneKeyHQ/firmware-pro, published 2026-04-29). `(repo, tag, asset,
+/// sha256)`: the SHA-256 is GitHub's `digest` for the asset.
+pub const ONEKEY_PRO_BOOT: (&str, &str, &str, &str) = (
+    "OneKeyHQ/firmware-pro",
+    "bootloader-v2.8.4",
+    "pro.bootloader.2.8.4-Stable-0420-3542e8c.signed.bin",
+    "25b8dbd2657ca46228e72ce8c25bb3097d184a08ecae1bad78cb508fc475e559",
+);
+
 /// The OneKey Touch's resource package for a release: the fonts and
 /// pictures its application reads off its eMMC (docs/wallets/onekey.md,
 /// *Touch: the eMMC*). OneKey's update service names it in its
@@ -341,9 +351,9 @@ pub fn resources_auto(model: &crate::catalog::Model, version: &str) -> Result<Pi
 
 /// A scenario's `bootloader auto` on a OneKey: the Classic's stock
 /// bootloader ([`ONEKEY_CLASSIC_BOOT`]) or the Touch's last published one
-/// ([`ONEKEY_TOUCH_BOOT`]), through [`GH_RELEASE_PROXY`], with the version
-/// it is; an error for a OneKey with no rule (the 1S's image carries its
-/// own, the Pro's bootloaders have none yet). The rule `wltemu script`,
+/// ([`ONEKEY_TOUCH_BOOT`]) or the Pro's latest ([`ONEKEY_PRO_BOOT`]),
+/// through [`GH_RELEASE_PROXY`], with the version it is; an error for a
+/// OneKey with no rule (the 1S's image carries its own). The rule `wltemu script`,
 /// `wltemu serve` and the browser build all follow.
 pub fn onekey_bootloader_auto(
     model: &crate::catalog::Model,
@@ -351,6 +361,7 @@ pub fn onekey_bootloader_auto(
     let ((repo, tag, asset, sha), version) = match model.internal {
         "classic" => (ONEKEY_CLASSIC_BOOT, "2.0.0"),
         "touch" => (ONEKEY_TOUCH_BOOT, "2.5.2"),
+        "pro" => (ONEKEY_PRO_BOOT, "2.8.4"),
         _ => {
             return Err(format!(
                 "{}: no `bootloader auto` rule for this model",

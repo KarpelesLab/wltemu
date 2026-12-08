@@ -3,12 +3,27 @@
   # Spliced into rsemu's `stm32h747` machine (its M7 side) by src/board. That
   # machine already carries what the Pro bootloader was seen to use: the DSI
   # host and a 480 x 800 panel behind it, the GT911 touch controller on I2C1
-  # (0x5D), the eMMC on SDMMC1 and four THD89 stand-ins on I2C4
-  # (0x10-0x13). src/wallet/onekey.rs fits a 32 MiB SDRAM on SDNE1 [?],
-  # which the boardloader stand-in initialises, sets the board-identity
-  # voltage on ADC1 channel 7, and FAT-formats the eMMC with the image's
-  # tail as `data/fw_p2.bin` (docs/wallets/onekey.md, *Pro*).
+  # (0x5D), the eMMC on SDMMC1 and four THD89s on I2C4 (0x10-0x13), which
+  # src/wallet/onekey.rs replaces with wltemu's protocol-level model of the
+  # Pro's SEs (`onekey.thd89`, variant `pro`). It also fits a 32 MiB SDRAM
+  # on SDNE1 [?], which the boardloader stand-in initialises, sets the
+  # board-identity voltage on ADC1 channel 7, FAT-formats the eMMC with the
+  # image's tail as `data/fw_p2.bin` (docs/wallets/onekey.md, *Pro*) and
+  # links UART4 to the co-processor below.
   #
   # No QUADSPI NOR is fitted: the bootloader's MPU forbids the QUADSPI
   # window and it reads the tail from the eMMC (docs/wallets/onekey.md).
   # Whether the board carries one at all is open [?].
+
+  # The Bluetooth co-processor on UART4: the bootloader asks its version,
+  # pins its public key in OTP and has it sign a challenge on every start
+  # (onekey.ble, variant pro; docs/wallets/onekey.md, *Pro: the BLE
+  # co-processor*).
+  object ble "onekey.ble" { link = "ble", clock = hse-osc, seed = seed, variant = "pro" }
+
+  # The firmware sends to the co-processor by DMA (`HAL_UART_Transmit_DMA`:
+  # `CR3.DMAT`, a DMA1/2 stream through DMAMUX1); rsemu's `stm32h747` wires
+  # no USART's DMA requests yet, so the board wires UART4's to DMAMUX1's
+  # lines 63 (uart4_rx_dma) and 64 (uart4_tx_dma), RM0399 Table 120 [?].
+  wire uart4.dma-rx -> dmamux1.req63
+  wire uart4.dma-tx -> dmamux1.req64

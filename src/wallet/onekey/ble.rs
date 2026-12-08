@@ -76,6 +76,9 @@ struct State {
     log: Vec<Vec<u8>>,
     /// Bring-up: raw bytes to send after the next frame, in order.
     scripted: VecDeque<Vec<u8>>,
+    /// The OneKey Pro's command set ([`super::blepro`]) instead of the
+    /// Classic's.
+    pro: bool,
 }
 
 impl State {
@@ -105,14 +108,22 @@ impl State {
             let (body, check) = frame.split_at(frame.len() - 1);
             if xor(body) == check[0] {
                 let payload = frame[4..frame.len() - 1].to_vec();
-                let reply = answer(&self.key, &payload);
+                let reply = if self.pro {
+                    super::blepro::answer(&self.key, &payload)
+                } else {
+                    answer(&self.key, &payload)
+                };
                 if self.log.len() < 4096 {
                     self.log.push(payload);
                 }
                 if let Some(scripted) = self.scripted.pop_front() {
                     self.tx.extend(scripted);
                 } else if let Some(reply) = reply {
-                    self.tx.extend(self::frame(&reply));
+                    if self.pro {
+                        self.tx.extend(super::blepro::frame(&reply));
+                    } else {
+                        self.tx.extend(self::frame(&reply));
+                    }
                 }
                 self.rx.drain(..4 + len);
             } else {
@@ -136,7 +147,7 @@ pub const HW_VERSION: u16 = 3300;
 /// The co-processor's key from the board's seed: the SHA-256 of a label and
 /// the seed, re-hashed until it is a valid scalar. Minted, never a real
 /// device's (CLAUDE.md).
-fn mint_key(seed: u64) -> [u8; 32] {
+pub(super) fn mint_key(seed: u64) -> [u8; 32] {
     let mut m = b"wltemu onekey ble key".to_vec();
     m.extend_from_slice(&seed.to_le_bytes());
     let mut k = sha256(&m);
@@ -147,7 +158,7 @@ fn mint_key(seed: u64) -> [u8; 32] {
 }
 
 /// The public key (X ‖ Y) of `key`; `None` for a key out of range.
-fn public_key(key: &[u8; 32]) -> Option<[u8; 64]> {
+pub(super) fn public_key(key: &[u8; 32]) -> Option<[u8; 64]> {
     let sec1 = Secp256k1EcdsaPrivateKey::from_bytes(key)
         .ok()?
         .public_key()
@@ -198,7 +209,7 @@ fn answer(key: &[u8; 32], request: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-fn xor(b: &[u8]) -> u8 {
+pub(super) fn xor(b: &[u8]) -> u8 {
     b.iter().fold(0, |a, b| a ^ b)
 }
 
@@ -224,6 +235,8 @@ impl Ble {
         let link = r.require_str("link")?.to_string();
         let side = r.or_enum("side", "b", &["a", "b"])?;
         let seed = r.or("seed", 0x626c_655f_6b65_7931u64)?;
+        let variant = r.or_enum("variant", "classic", &["classic", "pro"])?;
+        let pro = variant == "pro";
         r.finish()?;
         let side = Side::parse(side).unwrap_or(Side::B);
         Ok(Ble {
@@ -232,6 +245,7 @@ impl Ble {
                 LockRank::DEVICE,
                 State {
                     key: mint_key(seed),
+                    pro,
                     ..State::default()
                 },
             ),
@@ -308,6 +322,12 @@ static CLASS: DeviceClass = DeviceClass {
             required: false,
             summary: "mints its signing key (by the emulator, per device)",
         },
+        PropertySpec {
+            name: "variant",
+            kind: ValueKind::Str,
+            required: false,
+            summary: "`classic` (the Classic and Classic 1S, default) or `pro` (the OneKey Pro's command set)",
+        },
     ],
     construct: |props| Ok(Box::new(Ble::new(props)?)),
 };
@@ -375,7 +395,8 @@ pub fn install(
         ClassSchema::new(CLASS_NAME)
             .prop(PropSchema::new("link", ValueKind::Str).required())
             .prop(PropSchema::new("side", ValueKind::Str))
-            .prop(PropSchema::new("seed", ValueKind::Uint)),
+            .prop(PropSchema::new("seed", ValueKind::Uint))
+            .prop(PropSchema::new("variant", ValueKind::Str)),
     );
     bindings.bind(CLASS_NAME, move |props| {
         let dev = Arc::new(Ble::new(props)?);

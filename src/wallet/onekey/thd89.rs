@@ -96,6 +96,8 @@ struct Applet {
     keys: BTreeMap<u8, Vec<u8>>,
     /// The Classic 1S's session and the application behind it.
     secure: super::se1s::Secure,
+    /// The Pro's protocol instead (`variant = "pro"`, [`super::sepro`]).
+    pro: Option<super::sepro::Pro>,
 }
 
 impl Applet {
@@ -104,7 +106,14 @@ impl Applet {
             rng: seed,
             keys: BTreeMap::new(),
             secure: super::se1s::Secure::new(seed),
+            pro: None,
         }
+    }
+
+    fn with_variant(seed: u64, pro: Option<u8>) -> Applet {
+        let mut a = Applet::new(seed);
+        a.pro = pro.map(|address| super::sepro::Pro::new(seed, address));
+        a
     }
 
     fn next(&mut self) -> u64 {
@@ -123,6 +132,9 @@ impl Applet {
         else {
             return SW_WRONG_LENGTH.to_vec();
         };
+        if let Some(pro) = &mut self.pro {
+            return pro.apdu(apdu);
+        }
         let body = &apdu[4..];
         // Case 2 (`Le` only) or case 3 (`Lc data`), short form.
         let le = (body.len() == 1).then(|| usize::from(body[0]));
@@ -293,6 +305,8 @@ pub struct Thd89 {
     target: Arc<Target>,
     bus: Arc<I2cBus>,
     seed: u64,
+    /// The Pro's protocol, and the address its key is minted for.
+    pro: Option<u8>,
 }
 
 impl Thd89 {
@@ -301,7 +315,17 @@ impl Thd89 {
         let bus = r.require_str("bus")?;
         let address = r.or("address", 0u64)?;
         let seed = r.or("seed", 0x7468_6438_3953_4545u64)?;
+        let variant = r.or("variant", String::from("1s"))?;
         r.finish()?;
+        let pro = match variant.as_str() {
+            "1s" => None,
+            "pro" => Some(address as u8),
+            _ => {
+                return Err(rsemu::Error::Property(alloc::format!(
+                    "onekey.thd89: unknown variant {variant:?}"
+                )));
+            }
+        };
         let bus = buses::attach(props, bus)?;
         let address = (address != 0).then_some(address as u8);
         Ok(Thd89 {
@@ -312,7 +336,7 @@ impl Thd89 {
                     State {
                         open: None,
                         log: Vec::new(),
-                        applet: Applet::new(seed),
+                        applet: Applet::with_variant(seed, pro),
                         answer: Vec::new(),
                         at: 0,
                         scripted: VecDeque::new(),
@@ -321,6 +345,7 @@ impl Thd89 {
             }),
             bus,
             seed,
+            pro,
         })
     }
 
@@ -335,7 +360,11 @@ impl Thd89 {
     /// (plaintext `INS P1 P2 data`, and `SW data` answered), oldest first,
     /// and forget them (bring-up).
     pub fn take_trace(&self) -> Vec<(Vec<u8>, Vec<u8>)> {
-        core::mem::take(&mut self.target.state.lock().applet.secure.trace)
+        let mut s = self.target.state.lock();
+        match &mut s.applet.pro {
+            Some(p) => core::mem::take(&mut p.trace),
+            None => core::mem::take(&mut s.applet.secure.trace),
+        }
     }
 
     /// The transfers recorded so far, oldest first, and forget them.
@@ -363,6 +392,12 @@ static CLASS: DeviceClass = DeviceClass {
             kind: ValueKind::Uint,
             required: false,
             summary: "its seven-bit address (0: answer every address, for discovery)",
+        },
+        PropertySpec {
+            name: "variant",
+            kind: ValueKind::Str,
+            required: false,
+            summary: "`1s` (the Classic and Classic 1S, default) or `pro` (the OneKey Pro's protocol, src/wallet/onekey/sepro.rs)",
         },
         PropertySpec {
             name: "seed",
@@ -393,9 +428,13 @@ impl Device for Thd89 {
             s.log.clear();
             // The 1S applet's wallet is non-volatile: only its session and
             // what it keeps in RAM go.
-            let mut fresh = Applet::new(self.seed);
+            let mut fresh = Applet::with_variant(self.seed, self.pro);
             core::mem::swap(&mut fresh.secure, &mut s.applet.secure);
+            core::mem::swap(&mut fresh.pro, &mut s.applet.pro);
             fresh.secure.power_cycle();
+            if let Some(p) = &mut fresh.pro {
+                p.power_cycle();
+            }
             s.applet = fresh;
         }
     }
@@ -410,11 +449,15 @@ impl Device for Thd89 {
         }
         w.write_bytes(&s.answer)?;
         w.write_u64(s.at as u64)?;
-        s.applet.secure.save(w)
+        s.applet.secure.save(w)?;
+        match &s.applet.pro {
+            Some(p) => p.save(w),
+            None => Ok(()),
+        }
     }
 
     fn load(&self, r: &mut ChunkReader<'_>) -> rsemu::Result<()> {
-        let mut applet = Applet::new(r.read_u64()?);
+        let mut applet = Applet::with_variant(r.read_u64()?, self.pro);
         for _ in 0..r.read_u32()?.min(256) {
             let p1 = r.read_u32()? as u8;
             applet.keys.insert(p1, r.read_bytes()?.to_vec());
@@ -422,6 +465,9 @@ impl Device for Thd89 {
         let answer = r.read_bytes()?.to_vec();
         let at = r.read_u64()? as usize;
         applet.secure.load(r)?;
+        if let Some(p) = &mut applet.pro {
+            p.load(r)?;
+        }
         let mut s = self.target.state.lock();
         s.applet = applet;
         s.answer = answer;
@@ -446,7 +492,8 @@ pub fn install(
         ClassSchema::new(CLASS_NAME)
             .prop(PropSchema::new("bus", ValueKind::Str).required())
             .prop(PropSchema::new("address", ValueKind::Uint).range(0, 0x7f))
-            .prop(PropSchema::new("seed", ValueKind::Uint)),
+            .prop(PropSchema::new("seed", ValueKind::Uint))
+            .prop(PropSchema::new("variant", ValueKind::Str)),
     );
     bindings.bind(CLASS_NAME, move |props| {
         let dev = Arc::new(Thd89::new(props)?);

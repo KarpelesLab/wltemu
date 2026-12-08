@@ -36,10 +36,12 @@
 //! co-processor on USART2 ([`ble`]), on the Classic and the Classic 1S.
 
 pub mod ble;
+pub mod blepro;
 pub mod emmc;
 pub mod se1s;
 pub mod se1s_app;
 pub mod se1s_keys;
+pub mod sepro;
 pub mod thd89;
 
 // The boardloader stand-in's stub: the Trezor boards' direct-boot stub (MIT,
@@ -334,6 +336,26 @@ const PRO: Board = Board {
             find: "  object adc12 \"st.adc\" { variant = \"h7\", adcs = 2 }",
             replace: "  object adc12 \"st.adc\" { variant = \"h7\", adcs = 2, adc1-mv = [0, 0, 0, 0, 0, 0, 0, 2000] }",
             why: "the Pro's board-identity divider on PA7 [?]",
+        },
+        // rsemu's `tmc.thd89` answers `GET DATA` only, with the boot state;
+        // wltemu's protocol-level model answers the Pro's session, envelope
+        // and wallet (src/wallet/onekey/sepro.rs), each SE's key minted from
+        // the board's seed and its address.
+        Edit {
+            find: "  object se1 \"tmc.thd89\" { bus = \"i2c4\", address = 0x10, state = se-state }\n  object se2 \"tmc.thd89\" { bus = \"i2c4\", address = 0x11, state = se-state }\n  object se3 \"tmc.thd89\" { bus = \"i2c4\", address = 0x12, state = se-state }\n  object se4 \"tmc.thd89\" { bus = \"i2c4\", address = 0x13, state = se-state }\n",
+            replace: "  object se1 \"onekey.thd89\" { bus = \"i2c4\", address = 0x10, variant = \"pro\", seed = seed }\n  object se2 \"onekey.thd89\" { bus = \"i2c4\", address = 0x11, variant = \"pro\", seed = seed }\n  object se3 \"onekey.thd89\" { bus = \"i2c4\", address = 0x12, variant = \"pro\", seed = seed }\n  object se4 \"onekey.thd89\" { bus = \"i2c4\", address = 0x13, variant = \"pro\", seed = seed }\n",
+            why: "the Pro's SEs at their protocol (onekey.thd89, variant pro)",
+        },
+        // UART4 runs to the Bluetooth co-processor: the bootloader and the
+        // application frame `5A A5 ..` requests there (version, key,
+        // signature: src/wallet/onekey/blepro.rs). They receive by circular
+        // DMA and take a frame on the receiver timeout (`CR2.RTOEN`, `RTOR`
+        // 250 bit times, `CR1.RTOIE`), which rsemu counts under `timing =
+        // "brr"` only.
+        Edit {
+            find: "  object uart4   \"st.usart\" { clock = uartclk, variant = \"u5\", port = \"uart4\" }",
+            replace: "  object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", link = \"ble\", timing = \"brr\" }",
+            why: "UART4 runs to the co-processor (onekey.ble, variant pro), not a host port, with its bit time (answers are taken on the receiver timeout)",
         },
     ],
     wiring: include_str!("../../machines/onekey-pro.board"),
