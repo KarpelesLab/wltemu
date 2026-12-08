@@ -106,3 +106,24 @@ fn a_stock_q_bootloader_provisions_replugs_and_draws_amber() {
     assert!(d.contains("secrets=ok"), "{d}");
     assert!(d.contains("replugs=1"), "{d}");
 }
+
+/// On its first boot after the replug a stock Q factory image finds the
+/// GPU co-processor (the STM32C011) blank in ST's ROM bootloader, programs
+/// it over I2C (AN4221) and starts it, and the C011 then runs the GPU
+/// firmware: rsemu 0.0.29 (#192, #193) and G_RESET wired to its NRST
+/// (#186). Runs only with `WLTEMU_Q1_FACTORY_DFU`.
+#[test]
+fn a_stock_q_programs_and_starts_its_gpu() {
+    let Some(path) = std::env::var_os("WLTEMU_Q1_FACTORY_DFU") else {
+        return;
+    };
+    let img = std::fs::read(path).unwrap();
+    let mut w = open("coldcard-q1", &img).unwrap();
+    for _ in 0..250 {
+        w.run_for(100_000_000).unwrap();
+        if w.diag().contains("gpu=app") {
+            return;
+        }
+    }
+    panic!("the GPU never ran its firmware: {}", w.diag());
+}

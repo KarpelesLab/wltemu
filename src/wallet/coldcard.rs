@@ -44,7 +44,6 @@
 //! its card-detect switch drives the board's detect pin.
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -82,11 +81,46 @@ const MK3_BOARD: &str = include_str!("../../machines/coldcard-mk3.board");
 /// tree before it first talks to SE1 (80 MHz, hw-reference platform.md).
 /// The UART drives `se1-host` and the part listens on `se1`: wltemu's
 /// [`se::Se1Tap`] joins the two and decodes what crosses.
-const MK3_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
-    find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"f7\", port = \"uart4\" }",
-    replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"f7\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 80000000 }",
-    why: "SE1 is on UART4, single-wire",
-}];
+///
+/// And the TSC's `touch-delta`, how far a finger lowers a channel's count
+/// below its idle 1000: 300 [?]. No source gives the real pad's counts.
+/// Stock v3.0.6, the one build that senses the numpad with the TSC
+/// ([`MK3_PARAMS`]), takes no key at rsemu's default 200 and takes every
+/// key at 300 and 400 (black-box, 2026-12-08); at 600 it took the first
+/// press and no other.
+const MK3_EDITS: &[crate::board::Edit] = &[
+    crate::board::Edit {
+        find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"f7\", port = \"uart4\" }",
+        replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"f7\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 80000000 }",
+        why: "SE1 is on UART4, single-wire",
+    },
+    crate::board::Edit {
+        find: "object tsc \"st.tsc\" { clock = hclk, port = \"tsc\", keys = tsc-keys }",
+        replace: "object tsc \"st.tsc\" { clock = hclk, port = \"tsc\", keys = tsc-keys, touch-delta = 300 }",
+        why: "a touch on the Mk3 numpad's electrodes",
+    },
+];
+/// The Mk3's numpad as the MCU's touch sensing controller sees it
+/// (`stm32l496`'s `tsc-keys`, rsemu's `st.tsc`, RM0351 §26). Stock v3.0.6
+/// is the one Mk3 build that senses the pad with the TSC rather than scanning
+/// it as a GPIO matrix (docs/wallets/coldcard.md). The electrodes are the
+/// seven channel I/Os that build acquires (coldcard-emu OPEN-ITEMS.md, "mk3:
+/// the TSC address"): `G1_IO1..3` and `G4_IO1` are the rows (PB12, PB13,
+/// PB14 and PC6 in the STM32L496 datasheet's AF9 column, the membrane's row
+/// pins), `G2_IO1..3` the columns, in the matrix's order. A key is its row's
+/// and its column's electrode, laid out as the membrane's "y0x987654321".
+/// The column order is the one the factory self-test accepts (it asks for
+/// all twelve keys by name).
+const MK3_PARAMS: &[(&str, &str)] = &[(
+    "tsc-keys",
+    "ok=G1_IO1+G2_IO1, 0=G1_IO1+G2_IO2, x=G1_IO1+G2_IO3, \
+     9=G1_IO2+G2_IO1, 8=G1_IO2+G2_IO2, 7=G1_IO2+G2_IO3, \
+     6=G1_IO3+G2_IO1, 5=G1_IO3+G2_IO2, 4=G1_IO3+G2_IO3, \
+     3=G4_IO1+G2_IO1, 2=G4_IO1+G2_IO2, 1=G4_IO1+G2_IO3",
+)];
+/// The host port of the MCU's touch sensing controller (the L4 machine
+/// files' `st.tsc` `port`).
+const TSC_PORT: &str = "tsc";
 /// The link the MCU's UART drives; the tap forwards it to the part's (`se1`).
 const SE1_HOST_LINK: &str = "se1-host";
 /// How long a unit that has just provisioned SE1 is left on its "Replug"
@@ -129,9 +163,14 @@ const MK4_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
     replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", swi = \"se1-host\", timing = \"brr\", kernel-hz = 120000000 }",
     why: "SE1 is on UART4, single-wire",
 }];
-/// The Mk5 is the Mk4 board with its panel mounted the other way round and
-/// STRAP_MK5 (PE0) tied low (hw-reference gpio.md, display.md).
-const MK5_PARAMS: &[(&str, &str)] = &[("oled-mount", "normal"), ("strap-mk5", "down")];
+/// The Mk5 is the Mk4 board with its panel mounted the other way round,
+/// STRAP_MK5 (PE0) tied low (hw-reference gpio.md, display.md), and an
+/// SSD1309-style controller (machines/coldcard-mk4.board).
+const MK5_PARAMS: &[(&str, &str)] = &[
+    ("oled-mount", "normal"),
+    ("strap-mk5", "down"),
+    ("oled-variant", "ssd1309"),
+];
 /// The device paths of the Mk4/Mk5 TRNGs, in [`Model::entropy_sources`]
 /// order: the STM32 RNG, SE1, SE2.
 const MK4_ENTROPY: &[&str] = &["rng", "se1", "se2"];
@@ -164,56 +203,10 @@ const Q1_EDITS: &[crate::board::Edit] = &[
 ];
 /// How a board instantiates the Q's GPU co-processor (machines/coldcard-q1.board).
 const GPU_INSTANCE: &str = "instance gpu = stm32c011(";
-/// The file name the board's `include` gives the C011 template.
+/// The file the board includes for the C011: rsemu's `stm32c011` chip
+/// template, which it ships behind `machine-stm32c011` (rsemu#186) and
+/// serves through `catalog::ShippedIncludes`.
 const GPU_CHIP_FILE: &str = "stm32c011-chip.machine";
-
-/// STOP-GAP (rsemu#186): the STM32C011 as a `template` a larger board
-/// instantiates. rsemu generates that template beside the catalog's
-/// `stm32c011` machine (machines/stm32c011-chip.machine, the same text with
-/// the machine's `param`s as the template's arguments), but ships only the
-/// machine, so a board in another crate cannot `include` it. This makes the
-/// one from the other: `machine "stm32c011" { param NAME = VALUE ... }`
-/// becomes `template stm32c011(NAME = VALUE, ...) { ... }`. Any line it does
-/// not understand fails the build.
-fn chip_template(machine: &str) -> Result<String> {
-    let bad = |why: &str| {
-        Error::Emulator(alloc::format!(
-            "the stm32c011 machine no longer reads as a chip template: {why}"
-        ))
-    };
-    let mut args = Vec::new();
-    let mut body = String::new();
-    let mut opened = false;
-    for line in machine.lines() {
-        let t = line.trim();
-        if !opened {
-            if t.starts_with("machine \"stm32c011\"") {
-                if !t.ends_with('{') {
-                    return Err(bad("the machine line"));
-                }
-                opened = true;
-            }
-            continue;
-        }
-        if let Some(param) = t.strip_prefix("param ") {
-            let decl = param.split('#').next().unwrap_or("").trim();
-            if !decl.contains('=') {
-                return Err(bad("a param without a default"));
-            }
-            args.push(String::from(decl));
-            continue;
-        }
-        body.push_str(line);
-        body.push('\n');
-    }
-    if !opened || args.is_empty() {
-        return Err(bad("no machine block with params"));
-    }
-    Ok(alloc::format!(
-        "template stm32c011({}) {{\n{body}",
-        args.join(", ")
-    ))
-}
 
 /// The host port of the Q's power-path switch (machines/coldcard-q1.board).
 const POWER_PATH: &str = "power-path";
@@ -284,15 +277,14 @@ pub(crate) fn open(
                     .ok_or(Error::BadImage("element outside the Mk3 flash"))?;
                 flash[range].copy_from_slice(&e.data);
             }
-            let mut cc = Coldcard::build(
-                model,
-                MK3_MCU,
-                MK3_EDITS,
-                MK3_BOARD,
-                MK3_ENTROPY,
-                flash,
-                vec![0xFFu8; MK3_NOR],
-            )?;
+            let board = Board {
+                mcu: MK3_MCU,
+                edits: MK3_EDITS,
+                wiring: MK3_BOARD,
+                params: MK3_PARAMS,
+                entropy: MK3_ENTROPY,
+            };
+            let mut cc = Coldcard::build_with(model, board, flash, Some(vec![0xFFu8; MK3_NOR]))?;
             cc.auto_replug = true;
             Ok(Box::new(cc))
         }
@@ -434,6 +426,9 @@ pub struct Coldcard {
     cpu: Arc<ArmV7m>,
     panel: PanelScanout,
     keys: Arc<Keys>,
+    /// The electrodes of the MCU's touch sensing controller: the Mk3's
+    /// numpad as v3.0.6 senses it ([`MK3_PARAMS`]); no keys elsewhere.
+    tsc: Arc<rsemu::dev::stm32::tsc::Electrodes>,
     /// The Q's power-path switch: its one key held is external power off
     /// (NOT_BATTERY low). Unwired on the other boards.
     power_path: Arc<Keys>,
@@ -490,25 +485,6 @@ fn rs(e: rsemu::Error) -> Error {
 }
 
 impl Coldcard {
-    fn build(
-        model: &'static Model,
-        mcu: &str,
-        edits: &[crate::board::Edit],
-        board: &str,
-        entropy: &[&str],
-        flash: Vec<u8>,
-        nor: Vec<u8>,
-    ) -> Result<Coldcard> {
-        let board = Board {
-            mcu,
-            edits,
-            wiring: board,
-            params: &[],
-            entropy,
-        };
-        Coldcard::build_with(model, board, flash, Some(nor))
-    }
-
     /// Build `board` with `flash` as the MCU's flash array and `nor`, if the
     /// board has one, as the SPI NOR's contents.
     fn build_with(
@@ -530,12 +506,7 @@ impl Coldcard {
         let mut source = crate::board::compose_with(entry.source, edits, model.id, wiring)?;
         // A board with a second chip (the Q's GPU) instantiates rsemu's
         // `stm32c011` template, which the description includes.
-        let mut includes = rsemu::machine::sources::MemoryLoader::new();
         if wiring.contains(GPU_INSTANCE) {
-            let c011 = catalog::machine("stm32c011").ok_or(Error::Unimplemented(
-                "the STM32C011 machine is not compiled into rsemu",
-            ))?;
-            includes.insert(GPU_CHIP_FILE, chip_template(c011.source)?);
             source = alloc::format!("include \"{GPU_CHIP_FILE}\"\n{source}");
         }
 
@@ -607,6 +578,8 @@ impl Coldcard {
             .map_err(rs)?;
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
         let power_path = keys::open(&options.realize.hosts, POWER_PATH).map_err(rs)?;
+        let tsc =
+            rsemu::dev::stm32::tsc::touch::open(&options.realize.hosts, TSC_PORT).map_err(rs)?;
         // Both ends of the USB cable and of the card slot meet on these
         // names; open them first so they are ours too.
         let usb = UsbHost::with_class(
@@ -628,17 +601,10 @@ impl Coldcard {
             let chip =
                 rsemu::bus::i2c::buses::open(&options.realize.hosts, "gpu-i2c-chip").map_err(rs)?;
             rsemu::bus::i2c::buses::open(&options.realize.hosts, "gpu-i2c")
-                .and_then(|bus| bus.attach(Arc::new(GpuI2cWatch(chip))))
+                .and_then(|bus| bus.attach(Arc::new(GpuI2cWatch(chip, Arc::clone(&cores)))))
                 .map_err(rs)?;
         }
-        let machine = rsemu::machine::build_with_includes(
-            model.id,
-            &source,
-            &mut includes,
-            &registry,
-            &options,
-        )
-        .map_err(rs)?;
+        let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
         // The board's socket is built holding a blank card of the board's
         // capacity (`size` in machines/coldcard-*.board), so that later
         // insertions have a card of that size to load into (rsemu's
@@ -678,6 +644,7 @@ impl Coldcard {
             gpu: gpus.last(),
             panel,
             keys,
+            tsc,
             power_path,
             surface,
             seen: u64::MAX,
@@ -794,9 +761,16 @@ impl Coldcard {
 /// A go-between on the Q's GPU bus that prints every address, byte and
 /// acknowledge (`WLTEMU_GPU_I2C`, for bring-up). The bridge's bus is this
 /// device's; it forwards each call, as the bus's master, to the C011's bus.
+/// Each address is stamped with the main core's cycle count.
 #[cfg(feature = "std")]
-#[derive(Debug)]
-struct GpuI2cWatch(Arc<rsemu::bus::i2c::I2cBus>);
+struct GpuI2cWatch(Arc<rsemu::bus::i2c::I2cBus>, Arc<Captured<ArmV7m>>);
+
+#[cfg(feature = "std")]
+impl core::fmt::Debug for GpuI2cWatch {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("GpuI2cWatch")
+    }
+}
 
 #[cfg(feature = "std")]
 impl rsemu::bus::i2c::I2cSlave for GpuI2cWatch {
@@ -806,7 +780,8 @@ impl rsemu::bus::i2c::I2cSlave for GpuI2cWatch {
         dir: rsemu::bus::i2c::Direction,
     ) -> rsemu::bus::i2c::Ack {
         let a = self.0.start(address, dir);
-        std::eprintln!("gpu-i2c: {address:?} {dir:?} {a:?}");
+        let cycles = self.1.last().map_or(0, |c| c.cycles());
+        std::eprintln!("gpu-i2c: {address:?} {dir:?} {a:?} @{cycles}");
         a
     }
     fn write(&self, byte: u8) -> rsemu::bus::i2c::Ack {
@@ -857,7 +832,6 @@ impl Wallet for Coldcard {
             self.machine
                 .run_for(GlobalTime::from_nanos(step))
                 .map_err(rs)?;
-            self.drop_early_epdisd();
             self.usb.frame();
             self.since_replug_poll += step;
             if self.since_replug_poll >= REPLUG_POLL_NS {
@@ -884,6 +858,7 @@ impl Wallet for Coldcard {
             InputEvent::Button { index, down } => {
                 if let Some(name) = self.labels.get(usize::from(index)) {
                     self.keys.press(name, down);
+                    self.tsc.press(name, down);
                 }
             }
             InputEvent::Key { code, down } if self.model.internal == "q1" => {
@@ -1175,45 +1150,6 @@ impl Wallet for Coldcard {
         self.machine.reset(rsemu::core::device::ResetKind::Cold);
         self.refresh();
         Ok(())
-    }
-}
-
-impl Coldcard {
-    /// STOP-GAP (rsemu#190): rsemu's `usb.dwc2` completes an OUT endpoint
-    /// disable inside the `DOEPCTLn` store that sets `EPDIS`, raising
-    /// `DOEPINTn.EPDISD` at once. RM0432 ("Disabling an OUT endpoint")
-    /// completes it only once Global OUT NAK is in effect, which the Coldcard
-    /// firmware never asks for (`DCTL.SGONAK`): it sets `EPDIS` and masks the
-    /// endpoint a few instructions later, and its interrupt handler does not
-    /// acknowledge `EPDISD`. On rsemu the interrupt is taken before the mask
-    /// and re-taken forever (seen on Mk4 v5.6.3 saving a seed: "Applying..."
-    /// for good). So, between two USB frames, an `EPDISD` the core would not
-    /// have raised (no Global OUT NAK, `DCTL.GONSTS` clear) is acknowledged
-    /// here, as the firmware's own write-one-to-clear would. Remove when
-    /// rsemu models the disable.
-    fn drop_early_epdisd(&mut self) {
-        // OTG_FS at 0x50000000 on every Coldcard MCU (RM0351, RM0432):
-        // DCTL at 0x804, DOEPINTn at 0xB08 + 0x20 n.
-        const OTG: u64 = 0x5000_0000;
-        const GONSTS: u32 = 1 << 3;
-        const EPDISD: u32 = 1 << 1;
-        let Some(mem) = self.machine.space("mem") else {
-            return;
-        };
-        let debug = rsemu::core::space::MemAttrs::DEFAULT.with_debug(true);
-        let mut w = [0u8; 4];
-        if mem.read_bytes(OTG + 0x804, &mut w, debug).is_err()
-            || u32::from_le_bytes(w) & GONSTS != 0
-        {
-            return;
-        }
-        for n in 1..6u64 {
-            let at = OTG + 0xb08 + 0x20 * n;
-            if mem.read_bytes(at, &mut w, debug).is_ok() && u32::from_le_bytes(w) & EPDISD != 0 {
-                let attrs = rsemu::core::space::MemAttrs::default();
-                let _ = mem.write_bytes(at, &EPDISD.to_le_bytes(), attrs);
-            }
-        }
     }
 }
 

@@ -61,14 +61,16 @@
   # LCD_TEAR in, PA14 G_BUSY out, PB6/PB7 I2C1 (AF6, own address 0x65). It
   # makes PA1-PA4 outputs only while it draws a frame, inputs otherwise.
   #
-  # G_RESET (PE6, the C011's NRST) is not wired: rsemu's template has no
-  # reset pin (rsemu#186), so the C011 runs from power-on, as it does once
-  # the main firmware lets go of G_RESET.
+  # G_RESET (PE6, open-drain, pulled up; gpu.md) is the C011's NRST, the
+  # template's `rcc.nrst` pad (rsemu#186; RM0490 §6.1.2: low resets the
+  # whole chip and holds it). The Q's bootloader holds it low; the main
+  # firmware releases it, and pulses it to re-enter the ROM bootloader.
   instance gpu = stm32c011(
     firmware = "gpu-firmware", console = "gpu-console", usart1-port = "gpu-usart1",
     flash = 16K, i2c1-bus = "gpu-i2c", spi1-bus = "gpu-spi1", spi1-link = "wired",
     system-reset = false
   )
+  wire gpioe.p6 -> gpu.rcc.nrst { pull = "up" }
 
   # Each panel line is one net carrying both chips' pads; the panel follows
   # whichever drives it (G_CTRL/G_BUSY settle which, gpu.md).
