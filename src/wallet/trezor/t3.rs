@@ -30,10 +30,11 @@
 //!   it (an edit of the MCU file's `boot`). It enters the bootloader (or,
 //!   with none given, the firmware: direct boot, lower fidelity). Its
 //!   hand-off table is short: the RNG running ([`HANDOFF`]) and, on the Safe
-//!   3, the clock tree at 160 MHz ([`CLOCK_T3B1`]) and the OLED up on SPI1
-//!   ([`HANDOFF_T3B1`]), which the older releases (bootloader 2.1.10,
-//!   firmware 2.8.3–2.10.0) expect; the later ones set up their clocks,
-//!   pins, the FSMC or SPI and the panel themselves.
+//!   3, the clock tree at 160 MHz ([`CLOCK_T3B1`]), the SRAM unprivileged
+//!   ([`sram_unprivileged`]) and the OLED up on SPI1 ([`HANDOFF_T3B1`]),
+//!   which the older releases (bootloader 2.1.10, firmware 2.8.3–2.10.0)
+//!   expect; the later ones set up their clocks, the GTZC, pins, the FSMC
+//!   or SPI and the panel themselves.
 //!
 //! What a real boot chain does and this does not: verify signatures, set the
 //! option bytes, the watermarks and write protection, and whatever else the
@@ -180,6 +181,35 @@ const CLOCK_T3B1: &[direct::Step] = &[
     direct::Step::Word(FLASH, 0x104),
 ];
 
+/// The Safe 3 rev. B's SRAM as its boardloader leaves it [?]: every 512-byte
+/// block of SRAM1–3 unprivileged (`GTZC1_MPCBBz_PRIVCFGRx` = 0), still
+/// Secure. With TZEN = 1 the part resets them all Secure **and privileged**
+/// (RM0456 Rev 7 §5.4.6), and an unprivileged data access to a privileged
+/// block fails silently: reads zero, writes ignored, no bus error (§5.4.2).
+/// Firmware 2.8.3 and the bootloader it carries (2.1.8) never touch the
+/// GTZC (none of its addresses in the image), yet 2.8.3 drops its thread
+/// mode to unprivileged (`MSR CONTROL, #1` at `0x0C0A0E42`, from the image's
+/// code) and keeps running on its stack in SRAM2 and its data in SRAM1: on
+/// the reset value its next `PUSH` is lost, the `POP` after it loads zero
+/// into the PC, and it stops on "INTERNAL ERROR (UF)" (`CFSR.INVSTATE`). So
+/// the stage before them must leave the SRAM unprivileged. Bootloader 2.1.10
+/// does not touch the GTZC either; 2.1.16 and firmware 2.8.7 and later
+/// program all of it themselves (all of SRAM1–3 unprivileged but SRAM1's
+/// last block and the start of SRAM2, `WLTEMU_PEEK`), over these values.
+/// The registers at their Secure alias: MPCBB1 (SRAM1, 12 super-blocks),
+/// MPCBB2 (SRAM2, 4), MPCBB3 (SRAM3, 16), `PRIVCFGR` at +0x200 (§5.8).
+fn sram_unprivileged() -> Vec<direct::Step> {
+    [(MPCBB1, 12), (MPCBB2, 4), (MPCBB3, 16)]
+        .iter()
+        .flat_map(|&(base, n)| (0..n).map(move |i| direct::Step::Word(base + 0x200 + 4 * i, 0)))
+        .collect()
+}
+
+/// GTZC1's MPCBB1–3 at their Secure alias (RM0456 Rev 7 §5.3, Table 29).
+const MPCBB1: u32 = 0x5003_2c00;
+const MPCBB2: u32 = 0x5003_3000;
+const MPCBB3: u32 = 0x5003_3400;
+
 /// RCC, PWR and the flash interface's registers at their Secure aliases, as
 /// the firmware addresses them.
 const RCC: u32 = 0x5602_0c00;
@@ -202,11 +232,12 @@ pub const OLED_INIT: &[u8] = &[
     0x81, 0xcf, 0xd9, 0xf1, 0xdb, 0x40, 0xa4, 0xa6, 0xaf,
 ];
 
-/// [`CLOCK_T3B1`], [`HANDOFF`], then [`HANDOFF_T3B1`], then [`OLED_INIT`]
-/// over SPI1.
+/// [`CLOCK_T3B1`], the SRAM unprivileged ([`sram_unprivileged`]),
+/// [`HANDOFF`], then [`HANDOFF_T3B1`], then [`OLED_INIT`] over SPI1.
 fn t3b1_handoff() -> Vec<direct::Step> {
     use direct::Step::{Byte, Wait, Word};
     let mut v = CLOCK_T3B1.to_vec();
+    v.extend(sram_unprivileged());
     v.extend_from_slice(HANDOFF);
     v.extend_from_slice(HANDOFF_T3B1);
     for chunk in OLED_INIT.chunks(8) {

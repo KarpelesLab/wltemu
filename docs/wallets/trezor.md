@@ -631,7 +631,7 @@ With both, checked 2026-12-09:
 | Safe 3 rev. A | 2.8.7 – 2.10.0 | 2.1.4 (2.8.0's) | each runs (`Features`; the five scenarios, *Safe 3 rev. A, What runs*); 2.8.7 and 2.10.0 seen writing their 2.1.8 (`0x08020010`) |
 | Safe 3 rev. B | 2.8.9 | 2.1.10 (2.8.10's) | writes its 2.1.8 (same byte at +29) and runs |
 | Safe 3 rev. B | 2.8.7 | 2.1.10 | writes its 2.1.8 and runs (the five scenarios), since the stand-in leaves the clock at 160 MHz (below) |
-| Safe 3 rev. B | 2.8.3 | 2.1.10 | writes its 2.1.8 (done by 0.45 s), opens the OPTIGA's application, then stops on "INTERNAL ERROR (UF)" (below) |
+| Safe 3 rev. B | 2.8.3 | 2.1.10 | writes its 2.1.8 (done by 0.45 s) and runs (the five scenarios), since the stand-in leaves the SRAM unprivileged (below) |
 | Safe 5 | 2.8.9 – 2.10.0 | 2.1.16 (2.11.0's) | each runs (`Features`; the five scenarios, *Safe 5, What runs*); 2.8.9 and 2.10.0 seen writing their 2.1.10 (`0x0C010010`) |
 | Safe 5 | 2.7.2 – 2.8.3 | 2.1.16 | never start their SysTick and wait on it (below) |
 | Model T | 2.8.1 | 2.1.4 (2.7.2's) | runs (the five scenarios, *Model T scenarios*); 2.1.4 left in place after 15 s, where 2.8.7 on 2.1.4 writes its 2.1.8 (`0x08020010`) within 6 s. Not looked into |
@@ -686,18 +686,48 @@ clock themselves did not move (2.8.9, 2.8.10, 2.10.0, 2.13.1: 20 of 20,
 an empty prefix cache, `--jobs 2`). No second boot or power cycle is
 involved.
 
-2.8.3 gets further and stops elsewhere: it writes its 2.1.8 (done by
-0.45 s; `FLASH_SECCR.LOCK` set again), pulses the OPTIGA's reset, opens
-its application (the part answers, the firmware acknowledges), and about
-40 ms later takes a UsageFault with `CFSR.INVSTATE` (a branch or exception
-return into ARM state) and shows "INTERNAL ERROR (UF)", on seeds 1 to 4
-alike. The exceptions taken until then (`WLTEMU_EXC=1`, now on the Trezor
-boards too) are SysTick and GPDMA channel 12 (HASH) only; its OPTIGA
-driver polls (no I2C vector in its table). On bootloader 2.1.16 or 2.1.18
-instead it waits forever in a `HAL_Delay`-like `WFI` loop at `0x0C082544`
-on a tick SysTick never moves (both stop SysTick before the jump, as the
-Safe 5 2.7.2 – 2.8.3 case above). Where the fault comes from is not found
-yet [?].
+**Safe 3 rev. B 2.8.3 on 2.1.10: the SRAM's privilege.** (2026-12-09,
+from the image's code and black-box.) With the clock fixed, 2.8.3 wrote
+its 2.1.8 (done by 0.45 s), opened the OPTIGA's application and, about
+40 ms later (492.5 ms of virtual time, seeds 1 to 4 alike), stopped on
+"INTERNAL ERROR (UF)": a UsageFault with `CFSR.INVSTATE`. Sampling every
+2 µs never caught the stacked frame, because there was none to catch.
+`WLTEMU_STEP=<µs>` (below) single-steps the core and prints the last 64
+instructions before a fault status bit rises; from 492 515 µs it shows:
+
+- `0x0C0A0E40` (called from `0x0C0826C2`, after the OPTIGA start-up):
+  `MOVS r3, #1; MSR CONTROL, r3; ISB`: thread mode drops to unprivileged;
+- the next function (`0x0C080810`, a stack-protected one) pushes
+  `{r0, r1, r2, lr}` and loads the stack canary from `0x30001E90`: the
+  load returns 0 and none of the pushed words reaches the stack (a debug
+  read still shows the old contents), and the `LDR PC, [SP], #4` at
+  `0x0C08084C` loads 0 into the PC, Thumb bit clear: the INVSTATE fault.
+  Its exception frame is lost the same way, so the handler finds garbage.
+
+So every unprivileged data access to SRAM1 and SRAM2 read zero and was
+ignored. That is the GTZC behaving as RM0456 Rev 7 says: with TZEN = 1
+every `MPCBBz_SECCFGRx` and `PRIVCFGRx` resets to `0xFFFFFFFF`, "making
+these internal memories block secure and privileged by default" (§5.4.6),
+and an unprivileged access to a privileged block "follows a silent-fail
+behavior, returning all zero data for read and ignoring any write", no
+bus error (§5.4.2). rsemu's `st.gtzc` models both. Neither 2.8.3 nor the
+2.1.8 it carries nor bootloader 2.1.10 holds a GTZC address anywhere in
+its image; 2.8.7, 2.8.9 and bootloader 2.1.16 do and program the MPCBBs
+themselves (`WLTEMU_PEEK` of `PRIVCFGR`: all of SRAM1–3 unprivileged but
+SRAM1's last block and the start of SRAM2; 2.8.7 at about 560 ms, 2.1.16
+at about 200 ms). So on a device the stage before 2.8.3, the boardloader,
+must leave the SRAM unprivileged [?]. The stand-in now does
+(`t3::sram_unprivileged`: every `PRIVCFGR` of MPCBB1–3 cleared, the
+blocks still Secure), and 2.8.3 writes its 2.1.8, reaches its lock
+screen, enumerates at about 3.2 s and passes all five scenarios (below).
+The releases that program the GTZC themselves did not move (2.8.7,
+2.8.10, 2.13.1: 15 of 15, `--jobs 3`, an empty prefix cache). Not an
+emulation fault: no rsemu issue.
+
+On bootloader 2.1.16 or 2.1.18 instead 2.8.3 waits forever in a
+`HAL_Delay`-like `WFI` loop at `0x0C082544` on a tick SysTick never moves
+(both stop SysTick before the jump, as the Safe 5 2.7.2 – 2.8.3 case
+above); `bootloader auto` does not use them for it.
 
 **"INTERNAL ERROR / SO @ 0x0C06AA74"** (Safe 3 rev. B, 2.13.1 installed
 through 2.1.16, `bootloader-update.wlt` with seeds 1 and 7 of 1–7): a
@@ -851,7 +881,7 @@ was shared with other work):
 | Safe 3 | 2.9.0 | 2.1.10 | stops on first boot (below) | | | | |
 | Safe 3 | 2.8.9 | 2.1.10 (2.8.10's; 2.1.8 is not published), replaced by its own 2.1.8 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.7 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
-| Safe 3 | 2.8.3 | the same | stops on "INTERNAL ERROR (UF)" after installing its 2.1.8 | | | | |
+| Safe 3 | 2.8.3 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
 
 Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time); the
 2.8.9 – 2.10.0 rows are of 2026-12-09 (rsemu 0.0.29, `--jobs 3`, the
@@ -866,7 +896,8 @@ words included "express") and passes with it learned. The scenarios
 passing from a prefix state took 1–2 min each. The Safe 3's 2.8.x rows
 are of 2026-12-09 (rsemu 0.0.29; *Firmware that installs its own
 bootloader*): 2.8.9 and 2.13.1, 10 of 10, `--jobs 2`, an empty prefix
-cache, 372 s of wall time.
+cache, 372 s of wall time; 2.8.3, 5 of 5, `--jobs 3`, an empty prefix
+cache, 222 s.
 
 **Safe 3 2.9.0** stops at first boot on "INTERNAL ERROR / MM @ 0x0C05F5E4"
 (a MemManage fault, `mmfar = 0x40022020`). From the image's code: the
@@ -930,8 +961,8 @@ Older releases:
   2.9.1, 2.9.4 and 2.10.0 (2.9.0: its first-boot crash, above).
   2.8.3–2.8.9 name bootloader 2.1.8, not published: `bootloader auto` runs
   them on 2.8.10's 2.1.10, over which they install the 2.1.8 they carry.
-  2.8.9 and 2.8.7 run; 2.8.3 stops on a UsageFault (*Firmware that
-  installs its own bootloader*).
+  2.8.9, 2.8.7 and 2.8.3 run, 2.8.3 once the stand-in leaves the SRAM
+  unprivileged (*Firmware that installs its own bootloader*).
 
 #### The display hand-off (Safe 3 rev. B, 2.8.10–2.10.0)
 
@@ -969,7 +1000,14 @@ Bring-up knobs used here (native builds): `WLTEMU_PEEK=<hex>,...` adds
 the 32-bit words at those addresses to every diagnostics line (a debugger's
 read: no side effects), and `WLTEMU_SPI=<bus>` prints every burst on that
 transactional SPI bus's chip select 0 (`trezor/tap.rs`, `SpiLog`), both on
-every Trezor board.
+every Trezor board. `WLTEMU_STEP=<µs>` (`board::Board::step_trace`)
+single-steps the core from that instant of virtual time and, when `CFSR`
+or `HFSR` turns non-zero, prints the last 64 instructions (PC, xPSR, SP,
+LR, r0–r3 and the four words at SP, read as a debugger reads them) and
+exits: the instruction a fault comes from, before its handler runs. Not
+timing-faithful: the rest of the machine runs only a nanosecond every 256
+instructions or while the core sleeps, so start it just before the fault
+(from a `WLTEMU_TRACE=1` run).
 
 **No THP**: 2.13.1 on both answers a plain `Initialize` (wire id 0, `?##`
 framing on 64-byte reports) with `Features`, as the Model T does; nothing
@@ -1013,6 +1051,7 @@ Common to both:
 | TAMP in use | the firmware writes `TAMP_CR2` first thing; IRQ 4 (TAMP) is handled |
 | USB on OTG_FS | IRQ 73 is handled by every image |
 | GPDMA1 channel 12 feeds HASH at request 89 | Safe 5 bootloader: `C12TR2 = 0x459` (REQSEL 89, destination request), `HASH_CR = 0x62028` (SHA-256, DMAE, MDMAT); IRQ 84 (channel 12) handled by every image |
+| SRAM1–3 unprivileged at the firmware's start [?] | firmware 2.8.3 runs its thread mode unprivileged on SRAM1/SRAM2 and, as its bootloader 2.1.8 and 2.1.10, never programs the GTZC, whose MPCBBs reset privileged with TZEN = 1 (RM0456 §5.4.6); later stages program them themselves. Our stand-in clears every `MPCBBz_PRIVCFGRx` (`t3::sram_unprivileged`) |
 | Clock: SYSCLK = PLL1 at 160 MHz, from **HSI16** (M = 1, N = 10, R = 1) | `RCC_CR = 0x0300F505` (HSI16, HSI48, SHSI, PLL1 on; HSE off), `CFGR1 = 0xF`, `PLL1CFGR = 0x0004000E` (`PLL1SRC` = 10: HSI16, RM0456 §11.8), `PLL1DIVR = 0x00000809`; `SystemCoreClock` = 160 000 000 in the firmware. Bootloaders 2.1.16/2.1.18 and firmware 2.8.9+ set it up; bootloader 2.1.10 and firmware 2.8.3/2.8.7 do not, so the boardloader leaves it so [?], and our stand-in does (`t3::CLOCK_T3B1`) |
 
 Safe 5 (T3T1):
