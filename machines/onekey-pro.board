@@ -21,6 +21,7 @@
   # co-processor*).
   object ble "onekey.ble" { link = "ble", clock = hse-osc, seed = seed, variant = "pro" }
 
+  # -- STOP-GAP (rsemu#222): UART4's DMA requests wired by the board --------
   # The firmware sends to the co-processor by DMA (`HAL_UART_Transmit_DMA`:
   # `CR3.DMAT`, a DMA1/2 stream through DMAMUX1); rsemu's `stm32h747` wires
   # no USART's DMA requests yet, so the board wires UART4's to DMAMUX1's

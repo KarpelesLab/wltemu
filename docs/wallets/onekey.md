@@ -1035,7 +1035,7 @@ ignores the Summary CRC: the Touch bootloader provisions its ATECC),
 Mode on USB) and **#201** (GPIO edges reach a lazy ATECC where the core
 wrote them: the Touch application talks to its ATECC).
 
-Not filed yet (2026-12-09): **`stm32h747` wires no USART's DMA requests to
+[rsemu#222](https://github.com/rsemu/rsemu/issues/222): **`stm32h747` wires no USART's DMA requests to
 DMAMUX1** (the Pro sends to and receives from its co-processor on UART4 by
 DMA, lines 63/64: `machines/onekey-pro.board` wires them), and its USARTs
 are clocked from `uartclk`, an 11 520 Hz stand-in, which under `timing =
