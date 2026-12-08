@@ -34,9 +34,9 @@ checkpoint mk4-blank
 # older go straight to the words.
 run     500ms
 press   ok
-wait    region 0 0 122 64 ~ "24 Words"          within 10s
-run     500ms
-press   ok
+# 12 Words, picked by name: 5.1.x and 5.2.x list "24 Word (default)" first.
+wait    region 0 0 122 64 ~ "24 Word"           within 10s
+menu-pick "12 Word"                region 0 0 122 52
 repeat  60
   run     500ms
   break if region 0 0 122 64 ~ "Dice Rolls"

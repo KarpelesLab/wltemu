@@ -34,8 +34,9 @@ card    put unsigned.psbt unsigned.psbt
 run     1s
 press   ok
 wait    region 0 0 122 17 ~ "TO SEND?"          within 60s
+# 3.0.6 titles the screen while "Validating..." is still below.
+wait    region 0 20 122 13 ~ "0.00060000 BTC"   within 60s
 settle  500ms within 10s
-expect  region 0 20 122 13 ~ "0.00060000 BTC"
 png     sign-review.png
 # The review, read to its end (change and all), then OK.
 repeat  20

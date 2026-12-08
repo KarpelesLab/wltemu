@@ -24,9 +24,22 @@ btc     xpub "$WORDS" m/84h/0h/0h "$XPUB"
 # fixed-pitch font, read as bands.
 ckcc    addr m/84h/0h/0h/0/0 p2wpkh
 ckcc    expect addr address=bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu within 30s
-wait    region 0 21 122 15 ~ "bc1qcr8te4kr"      within 10s
-expect  region 0 36 122 15 ~ "609gcawutmrz"
-expect  region 0 51 122 13 ~ "a0j4xv80jy8z"
+# 5.4.4 and later break it 12 characters a line; 5.2.x 17, and there the
+# first line is checked (the lines touch, and ckcc has the whole address).
+repeat  100
+  run     100ms
+  break if region 0 21 122 15 ~ "bc1qcr8te4kr"
+  break if region 0 22 122 13 ~ "bc1qcr8te4kr609gc"
+end
+repeat  1
+  break if not region 0 21 122 15 ~ "bc1qcr8te4kr"
+  expect  region 0 36 122 15 ~ "609gcawutmrz"
+  expect  region 0 51 122 13 ~ "a0j4xv80jy8z"
+end
+repeat  1
+  break if region 0 21 122 15 ~ "bc1qcr8te4kr"
+  expect  region 0 22 122 13 ~ "bc1qcr8te4kr609gc"
+end
 png     usb-address.png
 press   ok
 settle  500ms within 10s
@@ -35,7 +48,11 @@ settle  500ms within 10s
 ckcc    sign-psbt unsigned.psbt
 wait    region 0 0 122 17 ~ "TO SEND?"          within 60s
 settle  500ms within 10s
-expect  region 0 34 122 13 ~ "0.00060000 BTC"
+# The amount: under "Sending" from 5.6.3 on, the first line before.
+repeat  1
+  break if region 0 34 122 13 ~ "0.00060000 BTC"
+  expect  region 0 22 122 13 ~ "0.00060000 BTC"
+end
 png     usb-sign-review.png
 repeat  3
   press ok

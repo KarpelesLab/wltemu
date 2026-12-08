@@ -120,12 +120,21 @@ repeat  12
   nth       W "$BKWORDS" "$N"
   nest-pick "$W" region 0 0 90 58
 end
-# "Decrypting..." (the busy bar along the bottom, over the list).
-wait    screen ~ "master"                      within 120s
-settle  500ms within 10s
-png     usb-restore-fingerprint.png
-expect  region 0 0 122 16 ~ "73C5DA0A"
-press   ok
+# "Decrypting..." (the busy bar along the bottom, over the list), then,
+# from 5.4.5 on, the backup's fingerprint ("Above is the master
+# fingerprint"); 5.4.4 and older go straight to the first-seed story.
+repeat  120
+  run     1s
+  break if screen ~ "master"
+  break if screen ~ "best security"
+end
+repeat  1
+  break if not screen ~ "master"
+  settle  500ms within 10s
+  png     usb-restore-fingerprint.png
+  expect  region 0 0 122 16 ~ "73C5DA0A"
+  press   ok
+end
 # Back to the default hold for the rest: the reboot empties the heap, and
 # the PIN prompt's keys are the ones every other scenario presses at 80 ms
 # (held 150 ms, 5.6.1 lost the PIN's OK the second way above).

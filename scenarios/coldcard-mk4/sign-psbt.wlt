@@ -29,7 +29,11 @@ press   ok
 # line at a time with 8.
 wait    region 0 0 122 17 ~ "TO SEND?"          within 60s
 settle  500ms within 10s
-expect  region 0 34 122 13 ~ "0.00060000 BTC"
+# The amount: under "Sending" from 5.6.3 on, the first line before.
+repeat  1
+  break if region 0 34 122 13 ~ "0.00060000 BTC"
+  expect  region 0 22 122 13 ~ "0.00060000 BTC"
+end
 png     sign-review.png
 repeat  20
   press   8
