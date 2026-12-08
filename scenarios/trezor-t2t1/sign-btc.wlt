@@ -31,19 +31,25 @@ png     sign-btc-recipient.png
 repeat  1                       # before 2.6
   break if not screen ~ "0.0009 BTC to"
   touch   160 212               # confirm
-  wait    screen ~ "0.00091 BTC" within 60s
+  wait    screen ~ "Confirm transaction" within 60s
 end
 repeat  1                       # 2.6 and later
-  break if screen ~ "0.00091 BTC"
+  break if screen ~ "Confirm transaction"
   touch   160 212               # CONTINUE
   wait    screen ~ "0.0009 BTC" within 60s
   settle  300ms within 10s
   png     sign-btc-amount.png
   touch   160 212               # CONFIRM
 end
-wait    screen ~ "0.00091 BTC" within 60s
+wait    screen ~ "0.00001 BTC" within 60s
 settle  300ms within 10s        # drawn in steps: all of it, then read
-expect  screen ~ "0.00001 BTC"
+# 2.0.5 - 2.0.7 put the amount sent, without the fee, under "Total
+# amount:" (0.0009 BTC, then "including fee: 0.00001 BTC"); 2.0.8 and
+# later the total spent, 0.00091 BTC. As the device shows it.
+repeat  1
+  break if screen ~ "Total amount: 0.0009 BTC"
+  expect  screen ~ "0.00091 BTC"
+end
 png     sign-btc-total.png
 touch   160 212 2500ms          # HOLD TO CONFIRM
 trezor  expect TxRequest request_type=TXFINISHED within 60s

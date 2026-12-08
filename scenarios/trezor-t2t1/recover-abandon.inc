@@ -22,25 +22,25 @@ trezor  send   Initialize
 trezor  expect Features initialized=false within 30s
 trezor  send   RecoveryDevice word_count=12 label=wltemu enforce_wordlist=true
 settle  500ms within 30s
-touch   172 212                 # RECOVER WALLET (the confirm button)
+# 2.0.5 - 2.0.7 ask nothing first: "Device recovery / Number of words?"
+# is their first screen, where the confirm button's place is the "24"
+# (tapping it there made a 24-word restore).
+repeat  1
+  break if screen ~ "umber of words?"
+  touch   172 212               # RECOVER WALLET (the confirm button)
+end
 # 2.6 and later: "Select the number of words in your backup." and the
 # choice at once. Before, "Select number of words" first, with a Select
 # button that brings up the choice ("Number of words?"); 2.1.1 puts that
 # choice up at once, under "Device recovery".
 wait    screen ~ "umber of" within 60s
 settle  500ms within 10s        # touches during a screen's fade-in are not taken
-# 2.0.5 - 2.0.7 ask no number and go straight to the keyboard ("Type the
-# 1st word:"); they then ask for a 13th word, so this 12-word restore does
-# not finish there (docs/wallets/trezor.md, *Model T scenarios*).
 repeat  1
-  break if region 0 15 240 35 ~ "Type the"
-  repeat  1
-    break if not screen ~ "Select number of words"
-    touch   160 208             # Select
-    settle  500ms within 30s
-  end
-  touch   40 152                # 12
+  break if not screen ~ "Select number of words"
+  touch   160 208               # Select
+  settle  500ms within 30s
 end
+touch   40 152                  # 12
 # "Enter your backup." (2.6 and later), "Enter recovery seed" before;
 # 2.1.1 and earlier go straight to the keyboard ("Type the 1st word:").
 repeat  120

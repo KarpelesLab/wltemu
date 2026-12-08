@@ -69,10 +69,13 @@ wltemu matrix --scenario restore.wlt --model trezor-t2t1 \
   --jobs 4 --out /tmp/t2-matrix
 ```
 
-All five pass on 2.0.8 to 2.13.1 (47 of 50; 2.8.1, 2.0.8 and 2.0.9 on
-bootloaders borrowed for the unpublished 2.1.6 and 2.0.0; 2.0.5 – 2.0.7
-pass the onboarding but ask for a 13th word in the restore;
-docs/wallets/trezor.md, *Model T scenarios*). Older releases draw other screens (the older UI before 2.6; a
+All five pass on all 50 releases, 2.0.5 to 2.13.1 (2.8.1 and 2.0.5 –
+2.0.9 on bootloaders borrowed for the unpublished 2.1.6 and 2.0.0;
+docs/wallets/trezor.md, *Model T scenarios*). 2.0.5 – 2.0.7 put up
+"Number of words?" at once, with no confirmation before it (the restore
+taps the confirmation only when the count is not up), and show "Total
+amount: 0.0009 BTC", the amount without the fee, where later releases
+show 0.00091 BTC (`sign-btc.wlt` takes either). Older releases draw other screens (the older UI before 2.6; a
 passphrase question and a passphrase-state exchange before 2.3): the
 scenarios follow them with `repeat 1` / `break if not <screen>` blocks,
 which act as an if. Onboarding before 2.6 shows the words on four pages
