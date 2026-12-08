@@ -13,8 +13,9 @@
 //! Kboot from the NOR, and Kboot reads its configuration and starts MaixPy,
 //! as on the device.
 //!
-//! Boards: the M5StickV (`krux-m5stickv`). The Maix Amigo and the others
-//! need their panels (ILI9486-class on the Amigo [?]) and touch.
+//! Boards: the M5StickV (`krux-m5stickv`) and the Sipeed Maix Amigo
+//! (`krux-amigo`: rsemu's `maix-amigo`, the ILI9486 on SPI0's 8-bit MCU
+//! bus, the FT6x36 touch panel, three buttons).
 
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -27,6 +28,7 @@ use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::riscv::Hart;
 use rsemu::dev::axp192::{Pmic, pek};
 use rsemu::dev::camera::scene::{self, Scene};
+use rsemu::dev::ft6x06::{Panel, touch};
 use rsemu::dev::keypad::{DEFAULT_KEYPAD_PORT, Keys, keys};
 use rsemu::host::chardev::{CharPort, ports};
 use rsemu::host::display::panel::{PanelScanout, capture};
@@ -57,6 +59,8 @@ struct BoardSpec {
     machine: &'static str,
     /// The catalog's button labels and the names rsemu's keypad gives them.
     keys: &'static [(&'static str, &'static str)],
+    /// The FT6x06-class touch panel's host port, on a board that has one.
+    touch: Option<&'static str>,
 }
 
 /// rsemu's `m5stickv`: M5Stack's schematic (`k210_CAMv2.pdf`) for every pad,
@@ -66,11 +70,25 @@ const M5STICKV: BoardSpec = BoardSpec {
     dir: "m5stickv",
     machine: "m5stickv",
     keys: &[("a", "A"), ("b", "B")],
+    touch: None,
+};
+
+/// rsemu's `maix-amigo`: the ILI9486 (320 x 480, portrait as Krux draws it)
+/// on SPI0's 8-bit MCU bus, the AXP173 and the FT6x36 on I2C0, the OV7740,
+/// buttons A (enter, IO16), B (next, IO20) and C (back, IO23). Krux's
+/// `maixpy_amigo` board files for the pads; Sipeed's schematic was not to
+/// hand (rsemu's machine file marks what is the firmware's word).
+const AMIGO: BoardSpec = BoardSpec {
+    dir: "amigo",
+    machine: "maix-amigo",
+    keys: &[("a", "A"), ("b", "B"), ("c", "C")],
+    touch: Some(rsemu::dev::ft6x06::DEFAULT_TOUCH_PORT),
 };
 
 fn spec(model: &Model) -> Result<&'static BoardSpec> {
     match model.internal {
         "m5stickv" => Ok(&M5STICKV),
+        "amigo" => Ok(&AMIGO),
         _ => Err(Error::Unimplemented("this Krux board")),
     }
 }
@@ -111,6 +129,7 @@ pub struct Krux {
     generation: u64,
     keys: Arc<Keys>,
     pek: Arc<Pmic>,
+    touch: Option<Arc<Panel>>,
     scene: Arc<Scene>,
     console: Arc<CharPort>,
     log: Vec<u8>,
@@ -162,6 +181,10 @@ impl Krux {
         let keys = keys::open(&options.realize.hosts, DEFAULT_KEYPAD_PORT).map_err(rs)?;
         let pek = pek::open(&options.realize.hosts, PEK).map_err(rs)?;
         let scene = scene::open(&options.realize.hosts, CAMERA).map_err(rs)?;
+        let touch = match board.touch {
+            Some(port) => Some(touch::open(&options.realize.hosts, port).map_err(rs)?),
+            None => None,
+        };
         let console = ports::open(&options.realize.hosts, "console").map_err(rs)?;
 
         let machine =
@@ -185,6 +208,7 @@ impl Krux {
             generation: 0,
             keys,
             pek,
+            touch,
             scene,
             console,
             log: Vec::new(),
@@ -251,8 +275,17 @@ impl Wallet for Krux {
     }
 
     fn input(&mut self, ev: InputEvent) {
-        let InputEvent::Button { index, down } = ev else {
-            return;
+        let (index, down) = match ev {
+            InputEvent::Button { index, down } => (index, down),
+            // In the display's frame; the panel's own axes are the machine
+            // file's (`mirror-x` on the Amigo).
+            InputEvent::Touch { x, y, down } => {
+                if let Some(p) = &self.touch {
+                    p.set(0, down, x, y);
+                }
+                return;
+            }
+            InputEvent::Key { .. } => return,
         };
         let labels = match self.model.input.first() {
             Some(Input::Buttons(l)) => *l,

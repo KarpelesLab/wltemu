@@ -92,6 +92,29 @@ fn the_rom_starts_the_kfpkg_bootloader() {
     // A release without this board is the wrong model.
     let other = zip(&[("krux-v0.0.1/maixpy_dock/kboot.kfpkg", &pkg)]);
     assert!(open_board("krux-m5stickv", &other).is_err());
+    assert!(open_board("krux-amigo", &other).is_err());
+
+    // The Maix Amigo: rsemu's `maix-amigo`, the same chain from its own
+    // directory of the release; the 320 x 480 ILI9486, three buttons and
+    // the touch panel.
+    let rel = zip(&[("krux-v0.0.1/maixpy_amigo/kboot.kfpkg", &pkg)]);
+    let mut w = open_board("krux-amigo", &rel).expect("board builds");
+    w.run_for(5_000_000).expect("runs");
+    let d = w.diag();
+    assert!(d.contains("hart0 pc=0x80000000 "), "{d}");
+    let f = w.frame();
+    assert_eq!((f.width, f.height), (320, 480));
+    for index in 0..3 {
+        w.input(InputEvent::Button { index, down: true });
+    }
+    w.input(InputEvent::Touch {
+        x: 160,
+        y: 240,
+        down: true,
+    });
+    w.camera(CameraImage::grey(2, 2, vec![0, 255, 255, 0]))
+        .expect("the board has a camera");
+    w.run_for(1_000_000).expect("runs with keys down");
 }
 
 #[test]
@@ -132,7 +155,14 @@ fn a_release_boots() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(30_000);
-    let mut w = open_board("krux-m5stickv", &bytes).expect("board builds");
+    // `WLTEMU_KRUX_MODEL=krux-amigo`: another board of the release.
+    let model = std::env::var("WLTEMU_KRUX_MODEL").unwrap_or_else(|_| "krux-m5stickv".into());
+    let labels: &[&str] = if model == "krux-amigo" {
+        &["a", "b", "c"]
+    } else {
+        &["a", "b", "power"]
+    };
+    let mut w = open_board(&model, &bytes).expect("board builds");
     // `WLTEMU_KRUX_STATE=<file.wltstate>`: continue from a save state of
     // this release (bring-up: the console of a run a scenario reached).
     if let Some(state) = std::env::var_os("WLTEMU_KRUX_STATE") {
@@ -149,8 +179,11 @@ fn a_release_boots() {
             v.split(',')
                 .map(|k| {
                     let (at, key) = k.split_once(':').expect("<ms>:<label>");
-                    let index = ["a", "b", "power"].iter().position(|l| *l == key);
-                    (at.parse().expect("ms"), index.expect("a, b or power") as u8)
+                    let index = labels.iter().position(|l| *l == key);
+                    (
+                        at.parse().expect("ms"),
+                        index.expect("a button label") as u8,
+                    )
                 })
                 .collect()
         })

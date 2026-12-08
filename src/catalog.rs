@@ -936,8 +936,56 @@ pub static MODELS: &[Model] = &[
             repo: "selfcustody/krux",
             prefix: "krux-v*.zip",
         }],
-        // MaixPy runs (loaded by the boot ROM model) and stops formatting its
-        // filesystem (rsemu#166); docs/wallets/krux.md.
+        // The real boot chain (boot ROM, Kboot, MaixPy) to Krux's UI; the
+        // scenarios in scenarios/krux/ run. docs/wallets/krux.md.
+        status: Status::Runs,
+    },
+    Model {
+        id: "krux-amigo",
+        vendor: Vendor::Krux,
+        name: "Krux on Maix Amigo",
+        internal: "amigo",
+        year: 2020,
+        mcu: Chip {
+            part: "Kendryte K210",
+            role: "dual RV64GC @ 400 MHz, 8 MiB SRAM, KPU",
+            trng: false,
+        },
+        secure: &[],
+        other: &[
+            Chip {
+                part: "AXP173",
+                role: "power management on I2C0",
+                trng: false,
+            },
+            Chip {
+                part: "OV7740",
+                role: "rear camera on the DVP; Krux draws new-mnemonic entropy from its frames",
+                trng: true,
+            },
+            Chip {
+                part: "16 MiB SPI NOR",
+                role: "Kboot, MaixPy, the filesystem, on SPI3",
+                trng: false,
+            },
+        ],
+        // 3.5" IPS, 320 x 480 of glass on SPI0's 8-bit MCU bus; Krux draws
+        // it in portrait.
+        display: Display {
+            controller: "ILI9486",
+            width: 320,
+            height: 480,
+            format: PixelFormat::Rgb565,
+        },
+        // A (enter, IO16), B (next, IO20), C (back, IO23); the FT6x36 at
+        // 0x38 on I2C0 over the glass (Krux's `maixpy_amigo` board.py).
+        input: &[Input::Buttons(&["a", "b", "c"]), Input::Touch("FT6x36")],
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "Krux",
+            repo: "selfcustody/krux",
+            prefix: "krux-v*.zip",
+        }],
+        // docs/wallets/krux.md.
         status: Status::Boots,
     },
     // ---- BitBox Swiss BitBox02 ----------------------------------------------
