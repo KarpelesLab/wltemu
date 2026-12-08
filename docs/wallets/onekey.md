@@ -9,7 +9,7 @@ scan of the 32-bit constants they hold (peripheral base addresses, compared
 against the ST reference manuals' memory maps), what the firmware does when
 it runs in the emulator (which registers and pins it programs, which buses
 it drives, what it draws), and, for the Classic's keys, the 1S's
-co-processor answer, the Touch bootloader's delay and the Pro bootloader's
+co-processor protocol, the Touch bootloader's delay and the Pro bootloader's
 board identity and tail, a disassembly of a few
 routines of the published image's machine code (marked *from the image's
 code* below; no source).
@@ -19,9 +19,9 @@ code* below; no source).
 | model | status | what runs | where it stops |
 |---|---|---|---|
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
-| Classic 1S | **bootloader and application run** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo, walks the SE handshake (state, version, two `F5` reads), then asks the BLE co-processor for its version, which the model answers; the answer reaches the application's receive ring by DMA | a character of each answer is lost to an overrun (**rsemu#189**: the F4 USART's receive DMA is served once per scheduler round, so a burst from the link overruns), so the application asks six times, 1 s apart, and then draws "Power off..." |
+| Classic 1S | **bootloader and application run, to its SE session** | the stock **bootloader the 3.21.0 application carries**, then (SE state `55`) the 3.21.0 application, which draws its logo, walks the SE handshake (state, version, two `F5` reads), then its **BLE co-processor's**: the version (whole by DMA since rsemu 0.0.29, rsemu#189), the co-processor's public key, which it pins in its flash OTP on first boot, the key's lock, a signature over a 16-byte challenge that it verifies against that key, and the hardware version (*BLE co-processor*, below) | it then opens a **secure session with its SE** (`se_sync_session_key`: `00 84` asks for a 16-byte challenge, then an ECDH and SHA-256-derived `THD89 SESSION ENC` / `MAC` / `CONFIRM` keys, *from the image's strings and code*), which the THD89 model does not speak: "FATAL ERROR, Expr: se_sync_session_key()", and a restart. As on the Pro, the wallet lives behind that session (*Classic 1S: the SE session*, below) |
 | Pro | **bootloader reaches its UI** | the published **bootloader 2.8.4** on the *boardloader stand-in* (below), on rsemu's **`stm32h747`**, with 4.21.0's tail as `data/fw_p2.bin` on the FAT-formatted eMMC: it restarts the DSI host, configures its GT911, mounts the eMMC, asks its four SEs for their state and draws its **"Update Mode"** screen ("SE 1st 2nd 3rd 4th in boot, please install se firmware", "SafeOS 4.21.0") | its SEs are rsemu's `tmc.thd89` stand-ins, which answer only `GET DATA`, with "in boot" (`00`). Told `55` (wltemu's THD89 model), it goes on to `00 F5 00 05 01 01` and refuses a 64-byte answer ("se 0x10 receive buffer too small"): the Pro's SE protocol is not modelled, so neither the application nor a scenario runs: a secure channel to each of four SEs, whose application (seed, PIN, derivation and signing) runs in the SE (*Pro: the SE protocol*, below) |
-| Touch | **bootloader reaches its UI** | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A) and runs a **factory touch test** (a 6 x 10 checkerboard whose 30 red squares it waits to be tapped), then reads its **ATECC** on PD13 (bit-banged single wire) and starts provisioning it: writes and locks its configuration, generates slot 0's key | it stops on "FATAL ERROR: atca_lock_data_slot(SLOT_PRIMARY_PRIVATE_KEY) / lock slot0": its `Lock` of slot 0 (`17 02 0000`) is refused by rsemu's model with a CRC miscompare, where the part ignores the Summary CRC in that mode (**rsemu#195**). Past that, with this and the next issue worked around in a scratch copy of rsemu, it runs its factory tests, enters *Factory Mode*, takes a serial number and a certificate over USB (**rsemu#199**: the OTG_HS on its ULPI PHY never attaches) and starts the **4.12.0 application**, which cannot wake its ATECC (**rsemu#201**: its GPIO edges reach the part on a 50 µs grid) (*Touch*, below) |
+| Touch | **bootloader runs its factory flow; the application starts** | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201) | the application's Python main ends on `NotMounted: 258` (the `fatfs` module's exception) in `boot.py`, function `clear`, line 17, prints "CORE: Main script finished, cleaning up" and shuts down: a black screen. What it expects on its eMMC (which volume, what files) is open (*Touch*, below) |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
 classic.3.12.0…, classic-boot.2.0.0…)`, 16 s; 128 x 64, two pixel rows per
@@ -56,9 +56,10 @@ line):
 Tests: `tests/onekey_boards.rs` (synthetic images in CI, a save/load round
 trip, SysTick left as programmed, the H7 stand-in and image split; real
 releases, which check the Classic application's first SE command and its
-keys, the 1S's logo and walk to its co-processor, the Pro bootloader's
-Update Mode screen with no fault, the Touch bootloader's first-boot record,
-colour bars and touch test, with `WLTEMU_ONEKEY_CLASSIC1S`,
+keys, the 1S's logo, its co-processor check passed and its SE session's
+challenge, the Pro bootloader's Update Mode screen with no fault, the Touch
+bootloader's first-boot record, colour bars, touch test, factory tests,
+Factory Mode `Features` over USB and a serial number set, with `WLTEMU_ONEKEY_CLASSIC1S`,
 `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT`, `WLTEMU_ONEKEY_PRO` +
 `WLTEMU_ONEKEY_PRO_BOOT`, `WLTEMU_ONEKEY_TOUCH` + `WLTEMU_ONEKEY_TOUCH_BOOT`).
 
@@ -330,28 +331,25 @@ on the stand-in, on `stm32h747`, with application 4.12.0 (2026-12-07):
    02 80 0000..0018           -> config     Read it back
    1b 00 0000  (x3)           -> 32 bytes   Random: protect key, init PIN, mix PIN
    40 04 0000                 -> 64 bytes   GenKey, create, slot 0
-   17 02 0000                 -> 01         Lock slot 0, Summary 0000  <- refused
+   17 02 0000                 -> 00         Lock slot 0, Summary 0000
    ```
 
    Slot 0 is `SlotConfig` 0x008F, `KeyConfig` 0x01B3: a lockable P-256
-   private key. rsemu's model checks `Lock`'s Summary against the slot's
-   CRC in slot-lock mode and answers `01` (miscompare); Microchip says the
-   part does not: "In this mode of operation, the Summary CRC and Data
-   fields are ignored" (ATECC608A-TFLXTLS data sheet, §5.1.3.1 *SlotLock*,
-   Table 5-16 gives Summary `00 00`). Filed as **rsemu#195**. The
-   bootloader retries twice and stops on "FATAL ERROR:
-   atca_lock_data_slot(SLOT_PRIMARY_PRIVATE_KEY) / lock slot0 /
-   embed/trezorhal/atca/atca_api.c:202".
+   private key. Up to rsemu 0.0.28 the model checked `Lock`'s Summary
+   against the slot's CRC in slot-lock mode and answered `01`
+   (miscompare), where the part ignores it ("In this mode of operation,
+   the Summary CRC and Data fields are ignored", ATECC608A-TFLXTLS data
+   sheet, §5.1.3.1 *SlotLock*): **rsemu#195**, fixed in 0.0.29. Before
+   that the bootloader stopped on "FATAL ERROR:
+   atca_lock_data_slot(SLOT_PRIMARY_PRIVATE_KEY) / lock slot0".
 
    With the core on the 64 MHz HSI (the stand-in before 2026-12-07) its
    delays were zero (*Boardloader stand-in*): the part woke, but no command
    followed, and the bootloader stopped on "atca_read_config_zone … get
    config".
 
-**Past provisioning** (seen 2026-12-08 with a *scratch copy* of rsemu
-0.0.28 that skips the slot-lock CRC check, rsemu#195, and attaches the
-OTG_HS on its ULPI PHY, rsemu#199; nothing of it committed, nothing of
-it modelled here yet):
+**Past provisioning** (rsemu 0.0.29, 2026-12-08; first seen with a
+scratch copy of 0.0.28 carrying the #195 and #199 fixes):
 
 6. the bootloader writes slot 1 (the I/O protection key, the first
    random), locks it (`17 06`), slot 2 (the user PIN slot: the second
@@ -364,7 +362,10 @@ it modelled here yet):
    done", "SPI-FLASH test done", "EMMC test done", then "BEEP test" and
    "MOTOR test", each waiting for a tap on *Yes* (384, 672) or *No*;
 8. restarts and, with no serial number recorded, shows **"Factory
-   Mode"** and waits on USB.
+   Mode"** and waits on USB. The OTG_HS comes up on its external ULPI PHY
+   (`GUSBCFG.PHYSEL` clear), which rsemu's `usb.dwc2` attaches since
+   0.0.29 (rsemu#199; `stm32h747`'s `usb1-ulpi`, on by default): the host
+   sees `1209:4f4a` configured.
 
 **The flash "OTP".** The Touch bootloader's `flash_otp_*` routines work
 on the flash sector at **0x081E0000** (*from the image's code*: the
@@ -403,16 +404,36 @@ starts from one needs the factory's serial number and certificate (the
 certificate is OneKey's, signed by their CA [?]; an emulator-minted one
 would be a named stand-in).
 
-**Touch application 4.12.0** then stops on "FATAL ERROR:
-atca_read_config_zone((uint8_t *)&atca_configuration) / get config /
-embed/trezorhal/atca/atca_api.c:278 / atca_config_check". It drives PD13
+**Touch application 4.12.0** (rsemu 0.0.29, 2026-12-08). It drives PD13
 with the same delay routine as the bootloader (*from the image's code*:
-0x08119720, `SystemCoreClock / 100000000 x n / 10` `DWT_CYCCNT` cycles;
-`SystemCoreClock` is 400 000 000 in its RAM) and the same 60 µs wake,
-but at the part its edges land on a 50 µs grid, several on one tick
-(wake measured 36 µs, then 50 µs "pulses"), so the part never wakes;
-during the bootloader they land where they are written. Filed as
-**rsemu#201**.
+0x08119720, `SystemCoreClock / 100000000 x n / 10` `DWT_CYCCNT` cycles).
+On 0.0.28 its edges reached the part on a 50 µs grid (an enabled DMA
+stream took the core's live view of the crystal) and it stopped on
+"FATAL ERROR: atca_read_config_zone … get config": **rsemu#201**, fixed
+in 0.0.29 (edges stamped where the writer stands). Now, 1.5 s after the
+bootloader hands over, it reads the configuration zone, then, twice,
+`Info` (`30 02`), `Nonce` (`16 00`) and `CheckMac` on slot 1 (`28 01
+0001`, the I/O protection key: matched, `00`), reads slot 7 (`02 82
+0038`) and runs a `MAC` on slot 7 (`08 41 0007`): every command
+answered, no error (logged from a local build of rsemu that prints each
+command; not committed).
+
+About 1.1 s later its MicroPython main ends: the traceback it prints
+(to its USB VCP, absent here, so read off the core's stdout routine at
+0x080B26E8) ends `boot.py", line 17, in clear` / `NotMounted: 258`,
+then "CORE: Main script finished, cleaning up", and the firmware wipes
+its RAM and spins (0x0811DC7C): a black screen. `NotMounted` is the
+`fatfs` module's exception; the image's strings name `/res/lv_font_*.bin`
+fonts and `EmmcFile*` messages, so the application expects a prepared
+FAT volume on its eMMC. The board gives it the Pro's 16 MiB volume
+holding only the image's tail [?]; which volume, which files and what
+`clear` clears are open. Not an rsemu gap as far as seen (the eMMC
+mounted for the bootloader).
+
+To get there a run needs the factory steps above: two taps on *Yes*, then
+over USB a serial number (10001), a certificate (10006; a 300-byte
+stand-in, so if the application checks it against OneKey's CA it will
+refuse it, not seen yet) and a reboot (30000, field 1 = 0).
 
 The earlier Touch bootloaders do the same with their own releases' images
 up to the touch controller (2.5.1 with 4.9.1, 2.4.8 with 4.3.0, 2.3.6 with
@@ -556,15 +577,30 @@ version is not known). The other commands the parser takes are not
 modelled.
 
 The 1S application receives USART2 by DMA (DMA1 stream 5, channel 4,
-circular into a 256-byte ring, byte-wide). Since rsemu 0.0.28 (rsemu#168)
-the stream takes the bytes, but one character of each 12-byte answer is
-lost to an overrun (`5A A5 00 08 06 05 31 2E 35 33 C3`: a `2E` gone; which
-one varies): characters land at the scheduler's ~200 µs rounds, two in a
-round at times, and the stream serves the USART once a round
-(**rsemu#189**). The application asks six times, 1 s apart, and then draws
-"Power off...". Sending the answer a byte per round from the model does
-not help (tried: still one lost), and the stream is the firmware's, so
-there is no board-level workaround.
+circular into a 256-byte ring, byte-wide). On rsemu 0.0.28 one character
+of each answer was lost to an overrun (the stream served the USART once a
+scheduler round: **rsemu#189**); since 0.0.29 the answer arrives whole and
+the application takes the version.
+
+**The co-processor check** (1S application 3.21.0, *from the image's
+code*: the routine at 0x0801D080, the senders at 0x0808BA54-0x0808BC00 and
+the frame parser at 0x0808BD54). After the version (which must be at
+least "1.5.1", else "Please update BLE"):
+
+| request | answer | what the application does |
+|---|---|---|
+| `0B 00` | `0B 40` + 64 bytes | the co-processor's public key (X ‖ Y); on first boot (flash OTP blocks 14 and 15 blank) it writes it there and locks them |
+| `0B 01` | `0B 01` + a status byte, `00` for done | the key's lock (`ble_lock_pubkey`); retried, then fatal, on anything else |
+| `0C` + 16 random bytes | `0C 40` + r ‖ s | `ble_sign_msg`: it verifies the signature with secp256k1 ECDSA over the SHA-256 of the 16 bytes against the key in OTP (the curve is the image's secp256k1 table, the digest its SHA-256), every boot |
+| `0F 01 01` (version 1.5.3 on) | `0F 02` + u16 LE | `ble_get_hw_version`: only 984, 2072 or 3300 are taken; 984 selects other assets in a few places |
+
+Answers to command 11 (`0B`) and 12 (`0C`) share a handler: a one-byte
+body is a status, a 64-byte one the data. `onekey.ble` answers all four:
+its key is a secp256k1 key **minted by the emulator** from the board's
+`seed` (`Ble::public_key`; the real co-processor's key is per device and
+pinned at the factory [?]), its hardware version 3300 [?]. The parser
+also takes commands 1-5, 7, 13 and 14 (power, battery and the like,
+unmodelled; none is asked for before the SE session).
 
 ## rsemu issues
 
@@ -588,20 +624,17 @@ to it), **#180** (the ATECC's single wire on a GPIO) and **#181**
 1S's crystal (the clock tree now follows RCC, *Identifying the MCUs*) and
 its panel's chip select (an unwired CS reads deselected).
 
-Open, filed from this bring-up:
+In rsemu 0.0.29 (2026-12-08), all filed from this bring-up; the boards
+needed no stop-gap for them, so nothing was removed, and every one works
+for us: **#189** (an F4 USART's RX DMA served on demand: the 1S's
+co-processor answer arrives whole), **#195** (`Lock` of a single slot
+ignores the Summary CRC: the Touch bootloader provisions its ATECC),
+**#199** (the H7 OTG_HS attaches on its ULPI PHY: the Touch's Factory
+Mode on USB) and **#201** (GPIO edges reach a lazy ATECC where the core
+wrote them: the Touch application talks to its ATECC).
 
-- **#189**: the F4 USART's receive DMA is served once per scheduler round,
-  so a burst from a link overruns and a character is lost: the 1S's
-  co-processor answer (*BLE co-processor*). Fixed on rsemu's master
-  (2bc04e6c) but not released: 0.0.28 is still the latest on crates.io
-  (checked 2026-12-08), so the 1S stays where it stops.
-- **#195**: `Lock` in slot-lock mode checks the Summary CRC, which the
-  ATECC608 ignores: the Touch bootloader's provisioning stops at slot 0.
-- **#199**: the H7 OTG_HS on its external ULPI PHY (`GUSBCFG.PHYSEL`
-  clear) is never attached; `PWRDWN` and the FS PHY's V<sub>BUS</sub>
-  sensing gate it. The Touch bootloader's USB.
-- **#201**: in the Touch application the GPIO edges reach the ATECC's
-  single wire on a 50 µs grid, so it never wakes.
+Open: none from the OneKey boards. What stops the 1S (its SE session) and
+the Touch application (its eMMC volume) is wltemu's own modelling.
 
 The H7 boards fit a 32 MiB SDRAM on SDNE1 [?] (the frame buffers are at
 0xD000xxxx and the image's tail is linked up to 0xD1FFFFFF), initialised by
@@ -627,17 +660,37 @@ the boardloader stand-in.
   `gh-release.tibane.net` mirror both raw and URL-encoded (checked
   2026-12-05).
 
+## Classic 1S: the SE session
+
+Past its co-processor, the 1S application (3.21.0) asks its SE for a
+challenge, `00 84 00 00 02 00 10` (Lc 2, data `00 10`: 16 bytes [?]; the
+model answers its own GET CHALLENGE, 8 bytes, as it reads `Le` from the
+last byte), and stops on "FATAL ERROR, Expr: se_sync_session_key()", then
+restarts. *From the image's strings and code*: the routine at 0x0803A8F4
+sets the session up, and 0x0803D544 derives three keys with SHA-256 from
+a shared secret under the labels "THD89 SESSION ENC", "THD89 SESSION
+MAC" and "THD89 SESSION CONFIRM" (a "THD89 SESSION RESPONSE V2" string
+sits beside them). The shared secret presumably comes from the ECDH key
+the SE gave on `00 F5 00 05` (the model's: the secp256k1 generator) and
+the pairing secret the application keeps in OTP blocks 12 and 13
+("set_thd89_session_key"). Every later SE exchange, and with it the
+wallet (the 1S keeps its seed in the SE [?]), goes through that session:
+a model that lets the 1S run its scenarios has to be the SE's application
+behind it, as for the Pro. Not started.
+
 ## Open questions
 
 - Licence.
 - The power-sense pin, the pull-down input PC11, the outputs PA0/PB13/PC4/PC9.
-- The SE: the 1S's `00 F5 00 06 00` and everything after it; what the
+- The SE: the 1S's `00 F5 00 06 00`, its session (`00 84` with data,
+  then `se_sync_session_key`) and everything after it; what the
   Classic's `80 E1` / `00 FA` / `00 F8` exchange is (a pairing or a secure
   channel: if the firmware later checks a MAC or signature made with what it
   sent, the model has to reproduce it); the SE's real version and state byte.
-- The BLE co-processor (USART2 frames `5A A5 …`): only its version is
-  answered, and its real version is not known; the Classic's `04`/`05`
-  requests are never answered.
+- The BLE co-processor (USART2 frames `5A A5 …`): its version, key,
+  signature and hardware version are answered; its real version, key
+  provisioning and hardware version are not known; the Classic's
+  `04`/`05` requests are never answered.
 - The Touch and Pro boardloader: unpublished. What the stand-in does is what
   was seen to be needed; the clock tree it leaves, the SDRAM's geometry,
   the panel's timings, its DSI set-up and its controller are not known.
@@ -647,6 +700,8 @@ the boardloader stand-in.
   the eMMC's size and factory layout.
 - The Touch's factory state: the serial number's format, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),
+  what its eMMC holds from the factory (the application's `fatfs`
+  `NotMounted` in `boot.py`'s `clear`),
   what OTP blocks 13 and 15 hold; what its factory touch test's pass
   records; the Touch's real core clock.
 - The exact MCU part numbers (H747 vs H757); the H7 boards' displays and
