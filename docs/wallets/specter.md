@@ -173,7 +173,7 @@ how `/qspi` is mounted and read.
 - rsemu's JIT (`wltemu --engine jit`, docs/automation.md "Engines") makes
   this board slower, not faster: 3 s of virtual time from power-on took
   13.2 s on the interpreter and 18.2 s on the JIT (the same final state).
-  Draft rsemu issue (not filed): **`cpu.arm.v7m` `jit-host`: code run
+  Filed as [rsemu#220](https://github.com/rsemu/rsemu/issues/220): **`cpu.arm.v7m` `jit-host`: code run
   through the SRAM-at-`0x0` remap is never translated, and the hand-back
   costs more than interpreting.** STM32F469 (`stm32f469`, rsemu 0.0.29),
   Specter DIY `initial_firmware_v1.10.5.bin`: the start-up code copies the

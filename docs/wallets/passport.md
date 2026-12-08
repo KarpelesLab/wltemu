@@ -170,7 +170,7 @@ read with a decoder on the wire (a local bring-up patch, not committed).
    out of busy in the middle of a host byte) would fix it; wltemu clocks
    the part at 1 GHz meanwhile.
 
-### Draft rsemu issue (not filed)
+### Upstream: [rsemu#219](https://github.com/rsemu/rsemu/issues/219)
 
 **Scheduler overhead dominates the STM32H753 board, so `jit-host` cannot
 pay.** rsemu 0.0.29, `stm32h753` with the Passport's wiring
