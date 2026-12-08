@@ -160,7 +160,7 @@ rsemu 0.0.25, as of 2026-12-05:
   before the next key, as a person waits to see a key taken. 4.x takes it
   as well as 80/120 and runs slower; scripts can still set `keytime`.
 - **rsemu's L4 DMA re-arms a finished channel** (found 2026-12-08 on
-  3.0.6, rsemu issue drafted). 3.0.6's self-test writes the SPI NOR and
+  3.0.6, [rsemu#218](https://github.com/rsemu/rsemu/issues/218)). 3.0.6's self-test writes the SPI NOR and
   reads each page back; with 150 ms presses (not the timing the scenarios
   use) it failed "sflash write". On the wire (a local trace of the
   flash's bytes and SPI2/DMA1 registers) the read command went out with
@@ -781,7 +781,7 @@ the end:
   1 ms turn makes 1 ms long. With a 20 us quantum on the Q board every
   `v` is answered on the first read, the self-test's GPU step draws the
   GPU's test pattern and asks "GPU Test okay?", and host time is no
-  worse. A follow-up rsemu issue is drafted for this (the bridge cannot
+  worse. Filed as [rsemu#215](https://github.com/rsemu/rsemu/issues/215) (the bridge cannot
   bring the target chip up to date while a stretch holds the bus).
 - **Stray pixels, traced** (2026-12-08). With the GPU running on 0.0.29
   the panel picked up runs of orange and purple stripes (the GPU's colours,
@@ -1070,15 +1070,15 @@ Open:
 - Two chips on one machine (the Q): the C011 polls its I2C and stretches
   SCL until it gets round to it, and with rsemu's 1 ms quantum the main
   firmware's transactions to it are lost; wltemu runs the Q at a 20 us
-  quantum (`GPU_QUANTUM_NS`). A follow-up for rsemu is drafted (the
+  quantum (`GPU_QUANTUM_NS`): [rsemu#215](https://github.com/rsemu/rsemu/issues/215) (the
   bridge, or the scheduler, could bring the target chip up to the
-  initiator's time while a stretch holds the bus), not filed.
+  initiator's time while a stretch holds the bus).
 - The C011 template has no APB bridge, and `amba.apb-bridge` posts every
   write where a Cortex-M0+ has no write buffer: the Q's GPU cut its own SPI
   bytes (above, "The Q's GPU"). wltemu's STOP-GAP (rsemu#217) derives the
-  template with a 4-cycle posted bridge. An issue is drafted (the
+  template with a 4-cycle posted bridge: [rsemu#217](https://github.com/rsemu/rsemu/issues/217) (the
   template's bridge, a held-write mode for M0+ masters, and a template's
-  `bridge` resolved in its own scope), not filed.
+  `bridge` resolved in its own scope).
 - ST25DV: check the -64K variant's memory size.
 - USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
   I/O above); not filed until the cause is traced to the model or the
