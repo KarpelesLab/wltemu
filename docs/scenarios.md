@@ -93,6 +93,13 @@ anti-aliased face learned as one glyph).
 | passphrase | `ApplySettings use_passphrase=true` confirmed by touch; `GetAddress`, the passphrase sent from the host (`PassphraseAck`); the device's display of it ("CONFIRM PASSPHRASE: TREZOR") read and confirmed | `btc address ... passphrase TREZOR` |
 | sign-message | `SignMessage`; the signing address and the message read and confirmed (held) | `btc message` (public-key recovery against the address) |
 | sign-btc | `trezor sign-tx` (the session answers every `TxRequest`); the recipient, the amount, the total and the fee read and confirmed (the last held) | `btc tx` (Bitcoin Core's script rules: BIP-143 sighash, ECDSA; outputs) |
+| bootloader-update | `RebootToBootloader` confirmed (RESTART), INSTALL FIRMWARE on the bootloader's menu (its USB starts only then), `trezor upload fw:2.13.1` (the session answers every `FirmwareRequest`), INSTALL on "UPDATE FIRMWARE" | `Features` before (2.13.0, bootloader 2.1.16) and after (2.13.1) |
+
+The Safe 5, the Safe 3 rev. B and the Model One have a `bootloader-update.wlt`
+too, entered at power-on (a finger held; the left button; both buttons):
+2.13.0 to 2.13.1 (2.12.5 to 2.13.0 on the Safe 3, whose 2.13.1 needs
+bootloader 2.1.18), and 1.14.2 to 1.14.3 on the Model One, whose bootloader
+takes the image in one piece (docs/wallets/trezor.md, *Bootloader mode*).
 
 Releases before 2.6 have the older UI (other screens, a second tap per
 restored word); releases before 2.3 ask on the device where the passphrase

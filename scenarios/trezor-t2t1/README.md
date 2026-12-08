@@ -17,6 +17,7 @@ deterministic: no step talks to a node.
 | `passphrase.wlt` | `ApplySettings use_passphrase` turned on on the device; an address with passphrase `TREZOR`, sent from the host on `PassphraseRequest`; the device shows the passphrase it got ("CONFIRM PASSPHRASE: TREZOR") and it is confirmed there | derived from BIP-39's seed for that passphrase |
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input from a made-up previous transaction, an external output, change); the session answers every `TxRequest`; the recipient's address, the amount, the total and the fee read off the screen and confirmed (the last one held) | the input's scripts and signature verified against the spent output (BIP-143 sighash, ECDSA, Bitcoin Core's standard script rules); outputs compared |
 | `sign-message.wlt` | `SignMessage`: the signing address and the message read off the screen and confirmed (held) | the signature verified by public-key recovery against the address |
+| `bootloader-update.wlt` | a firmware update as a host does it: 2.13.0 asked to `RebootToBootloader` (RESTART), INSTALL FIRMWARE tapped on the bootloader's menu (its USB starts only then), `trezor upload fw:2.13.1` answering every `FirmwareRequest`, INSTALL tapped on "UPDATE FIRMWARE" | `Features` from the bootloader (2.1.16, firmware 2.13.0), the bootloader's `Success`, then `Features` 2.13.1 from the restarted device. No font needed; about 85 s of virtual time |
 
 `recover-abandon.inc` is the restore the last four share (`include`).
 It ends with `checkpoint restored`: with a prefix cache (`wltemu matrix`

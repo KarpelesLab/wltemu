@@ -485,22 +485,92 @@ dumps, the PC and fault registers, and what the firmware draws):
 | The core runs at 180 MHz on later releases | 2.13.1 programs SysTick's reload for 180 000 cycles a millisecond and `RCC_PLLCFGR = 0x2F41_5A04` (HSE, M = 4, N = 360, P = 4, Q = 15). since rsemu 0.0.28 the `stm32f427` machine's RCC re-rates the core to what the firmware programs (rsemu#153; before, it stayed at 168 MHz and the firmware's time ran 7 % slow) |
 | An 8 MHz HSE crystal | that `PLLCFGR` gives SYSCLK = HSE × 22.5 and the 48 MHz clock (USB, SDIO, RNG: RM0090 §7.2) = HSE × 6 only with HSE = 8 MHz, and 180 MHz is the part's maximum |
 
+### Bootloader mode, and installing firmware
+
+Checked 2026-12-08 on rsemu 0.0.29, every model on its stock bootloader.
+Bootloader mode, and a firmware update through it as Trezor Suite does it,
+work on all four boards; scenarios `bootloader-update.wlt` in
+`scenarios/trezor-t2t1/`, `-t3t1/`, `-t3b1/` and `-t1b1/`.
+
+**The bootloader starts its USB only when asked to.** Entered with a touch
+held through power-on, or by `RebootToBootloader` (which 2.13.1 confirms
+on its screen, RESTART, then answers `Success "Rebooting"`), the Model T's
+bootloader 2.1.16 comes up on its menu, "BOOTLOADER 2.1.16.0 / Firmware
+version 2.13.1.0 / INSTALL FIRMWARE", and on that menu its USB is off: no
+`Initialize` is answered. Tapping INSTALL FIRMWARE brings up "Waiting for
+host..." and only then does it initialize USB OTG HS; the host enumerates
+it as `1209:53c0` and `Initialize` answers `Features {bootloader_mode:
+true, major_version: 2, minor_version: 1, patch_version: 16, fw_major: 2,
+...}`. That is the device's behaviour, not an emulation gap. From the
+image's code (bootloader 2.1.16, loaded at `0x08020000`): with a valid
+firmware and no command from it, its main function (`0x08026710`) takes
+the menu path (`0x080273D0`), whose loop draws the menu (`0x080263D8`)
+and calls the USB start (`0x08027656`, which enables `AHB1ENR.OTGHSEN`
+and programs the core) only on the INSTALL FIRMWARE choice; the path
+that starts USB at once (`0x08027514`) is taken for another boot command
+than the one `RebootToBootloader` with no arguments leaves at
+`0x10004740` (`0x0FC35A96`, which keeps the menu; the other value main compares
+there, `0xFA4A5C8D`, leads to it, presumably what `RebootToBootloader`
+with an install command leaves: not tried).
+Black-box: on the menu, `RCC_AHB1ENR = 0x0090001F` (OTG HS unclocked) and
+the OTG HS registers read zero; after the tap, the host enumerates it. The
+Safe 5's bootloader 2.1.16 behaves the same (INSTALL FIRMWARE, then
+`1209:53c0`); the Safe 3's starts USB on INSTALL FW (left button, 2.1.16)
+or CONNECT (right button, 2.1.18); the Model One's 1.12.1, entered with
+both buttons held through power-on, has its USB up at once.
+
+So the earlier finding here ("the bootloader then answers no
+`Initialize`") was the menu, not a fault: the previous attempts (a full
+machine reset, a host that notices a brief disconnect) could not have
+helped. What *is* an emulation gap is what the host sees on the menu
+after a `RebootToBootloader` (*Not working yet*: the firmware's USB left
+configured by rsemu's core-only reset).
+
+**The upload** (`trezor upload FILE` in a scenario, `Session::start_upload`
+in `wltemu::drive::trezor`; the module is `drive::trezor::update`). The
+bootloader's messages have wire ids in the firmware's `MessageType`
+(`FirmwareErase` 6, `FirmwareUpload` 7, `FirmwareRequest` 8) but no
+fields in its schema. Their fields, from the image's code: the nanopb
+descriptors of bootloader 2.1.16 at `0x0803A300` (one optional uint32),
+`0x0803A2D8` (two required uint32s, the descriptor the bootloader sends
+wire type 8 with) and `0x0803A2A8` (a required bytes field read through a
+callback, then an optional bytes field of at most 32 bytes); the names
+(`length`; `offset`, `length`; `payload`, `hash`) are ours. The
+exchange, black-box:
+
+| model (bootloader) | after `FirmwareErase {length}` | then |
+|---|---|---|
+| Model T (2.1.16), Safe 5 (2.1.16), Safe 3 (2.1.16) | `FirmwareRequest {offset: 0, length: 16384}` at once | each request answered with `FirmwareUpload {payload}` of those bytes: 16384 at 0, 114688 at 16384, then 128 KiB pieces, the last one short (14 for the Model T's 2.13.1, 1634304 bytes). After the first piece (the headers) it shows "UPDATE FIRMWARE / Firmware version 2.13.1.0 / CANCEL / INSTALL" (the Safe 3: X / INSTALL / a fingerprint page, INSTALL the middle choice, both buttons); INSTALL lets it write. `Success` at the end, then it restarts into the new firmware |
+| Model One (1.12.1) | "Install new firmware? Never do this without your recovery card!" (Abort / Continue); on Continue, the erase, then `Success` | the whole image in one `FirmwareUpload {payload}` ("INSTALLING ... Please wait"), `Success`, and it starts it |
+
+The session answers both by itself and logs each piece by size
+(`FirmwareUpload {payload: "<131072 bytes at 262144>"} (auto)`); the
+bootloader's final `Success` or `Failure` reaches the scenario. Results
+(2026-12-08): Model T 2.13.0 updated to 2.13.1 (`RebootToBootloader`
+path), Safe 5 2.13.0 to 2.13.1, Safe 3 rev. B 2.12.5 to 2.13.0 and Model
+One 1.14.2 to 1.14.3 (power-on paths), each then reporting the new version
+in `Features`. The Safe 3's 2.13.1 names bootloader 2.1.18: on 2.1.16 it
+stops on "Incompatible embedded bootloader" when booted directly, and,
+installed through 2.1.16, on "INTERNAL ERROR / SO @ 0x0C06AA74" at its
+first start (not looked into: whether the device does the same, or
+updates its bootloader there). Safe 3 rev. A (T2B1) not tried.
+
 ### Not working yet
 
 - Direct boot of 2.4+ (above). With a bootloader these boot.
 - No backlight model; the FT6x06's reset line and PC5's function are unknown.
-- The bootloader's USB (checked 2026-12-08, rsemu 0.0.29, 2.13.1 on
-  bootloader 2.1.16): `RebootToBootloader`, confirmed on the touch screen
-  (RESTART), answers `Success "Rebooting"` and the device comes up on
-  "BOOTLOADER 2.1.16.0 / Firmware version 2.13.1.0 / INSTALL FIRMWARE";
-  but the bootloader then answers no `Initialize`, and neither does it
-  when entered by a touch held through power-on, so the failure is not the
-  reset's. Not looked into yet; no scenario needs bootloader mode. Since
-  rsemu 0.0.29 (574e0fe9, rsemu#188) the `stm32f427` file wires
-  `SYSRESETREQ` to `RCC_CSR.SFTRSTF` and the core's reset; that reset is of
-  the core alone, the peripherals keep their state, where the part resets
-  them all (RM0090 §6.1.2). Nothing the Model T scenarios do depends on it;
-  the Specter DIY's QR scanner does (docs/wallets/specter.md, *Stop-gaps*).
+- After a software reset (`RebootToBootloader`, or the bootloader starting
+  a freshly installed firmware) the USB stays as the code before the reset
+  left it until the next stage re-initializes it: rsemu 0.0.29 resets the
+  core alone on `SYSRESETREQ`, the peripherals keep their state, where the
+  part resets them all (RM0090 §6.1.2). So the host still sees the
+  firmware's device (`1209:53c1`, configured) while the bootloader sits on
+  its menu with its USB off; on the device it would see none. A message
+  sent then is lost. Nothing depends on it (the bootloader's own USB
+  initialization re-enumerates, *Bootloader mode*); rsemu#210, fixed on
+  rsemu's master after 0.0.29 (58586d1a: a warm machine reset). The
+  Specter DIY's QR scanner depends on it (docs/wallets/specter.md,
+  *Stop-gaps*).
 
 ### Stop-gaps in wltemu
 

@@ -15,6 +15,7 @@ deterministic.
 | `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device; an address with passphrase `TREZOR`, sent from the host; the device shows it ("Confirm passphrase: TREZOR") and it is confirmed there | derived from BIP-39's seed for that passphrase |
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend; the recipient, the amount, the total and the fee read off the screen; "Hold to sign" | the input verifies against the spent output (BIP-143, Bitcoin Core's script rules); outputs compared |
 | `sign-message.wlt` | `SignMessage`: the signing address and the message read off the screen; "Hold to confirm" | the signature recovers to the address |
+| `bootloader-update.wlt` | a finger held through power-on keeps the bootloader (2.1.16); INSTALL FIRMWARE tapped (its USB starts only then); `trezor upload fw:2.13.1`; INSTALL tapped on "UPDATE FIRMWARE" | `Features` from the bootloader (firmware 2.13.0), its `Success`, then `Features` 2.13.1 from the restarted device. No font needed |
 
 `recover-abandon.inc` is the restore the last four share (`include`). It
 ends with `checkpoint restored`: with a prefix cache (`wltemu matrix` by
