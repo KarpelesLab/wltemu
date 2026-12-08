@@ -420,7 +420,7 @@ png     after-pin.png
 
 | command | meaning |
 |---|---|
-| `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none>`, `resources <path\|auto>` | header (any line; applied before the steps). `resources`: files the device carries beside its firmware as its factory leaves them (`wallet::OpenOptions::resources`: the OneKey Touch's resource package on its eMMC; `auto` fetches the one published for the image's version; `WLTEMU_RESOURCES=<file>` when the scenario names none). Part of the state identity. The browser build does not resolve it yet |
+| `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none>`, `resources <path\|auto>` | header (any line; applied before the steps). `resources`: files the device carries beside its firmware as its factory leaves them (`wallet::OpenOptions::resources`: the OneKey Touch's resource package on its eMMC; `auto` fetches the one published for the image's version; `WLTEMU_RESOURCES=<file>` when the scenario names none). Part of the state identity. In the browser build the page gathers it before the run (*In the browser*, "Files a run reads") |
 | `state <file.wltstate>` | header: start from this state instead of power-on (a `state save` file or any save state of the same model and image; "Scenarios from a state") |
 | `run <time>` | advance virtual time |
 | `press <key>`, `hold <key>`, `release <key>` | keys by label |
@@ -480,7 +480,7 @@ png     after-pin.png
 | `trezor passphrase <text>`, `trezor autoack on\|off` | how the session answers `PassphraseRequest` and `ButtonRequest` by itself |
 | `trezor matrix <mnemonic>` | a Model One matrix recovery: read each grid off the screen, answer `WordAck` with the key of the cell holding the word asked for, until `Success`; on releases with no matrix recovery (1.3.6–1.4.2, scrambled words), type the word the screen names instead |
 | `trezor cipher <mnemonic>` | a KeepKey recovery (`RecoveryDevice`): at each `CharacterRequest`, read the substitution cipher off the screen and answer `CharacterAck` with the word's next letter through it (its first four letters), a space between words, `done` after the last, until `Success` (`drive::keepkey`). On a KeepKey, `trezor start` speaks the KeepKey schema (`tools/keepkey-schema/`) |
-| `trezor upload <file\|fw:VERSION>` | install that firmware image through the bootloader (the device in bootloader mode, its USB up): `FirmwareErase` with the image's length, then every `FirmwareRequest` answered with the bytes it asks for (or, on a Model One, the whole image after the erase's `Success`), by the session itself; `trezor expect Success` then waits for the bootloader's verdict, while the scenario confirms on the device. `fw:VERSION` is the model's published image, from the firmware cache (the CLI and `wltemu serve`; the browser has no cache). `drive::trezor::update`, docs/wallets/trezor.md *Bootloader mode* |
+| `trezor upload <file\|fw:VERSION>` | install that firmware image through the bootloader (the device in bootloader mode, its USB up): `FirmwareErase` with the image's length, then every `FirmwareRequest` answered with the bytes it asks for (or, on a Model One, the whole image after the erase's `Success`), by the session itself; `trezor expect Success` then waits for the bootloader's verdict, while the scenario confirms on the device. `fw:VERSION` is the model's published image, from the firmware cache (the CLI and `wltemu serve`; in the browser build the page gathers it before the run: *In the browser*, "Files a run reads"). `drive::trezor::update`, docs/wallets/trezor.md *Bootloader mode* |
 | `trezor words <mnemonic>` | a KeepKey scrambled-word recovery (5.6.1 to 6.2.2): at each `WordRequest`, read the word the screen names (`Enter the word "nose".`, a decoy, or `Enter the 12th word of your recovery sentence.`, the seed's) and answer `WordAck` with it, until `Success`. `trezor cipher` and `trezor words` each answer whichever request the release sends, so one scenario recovers on every KeepKey release |
 | `btc mnemonic WORDS [count N]` | a valid BIP-39 mnemonic (of N words), checked by `wltemu::drive::btc` (below). For every `btc` step that takes WORDS, a word read in capitals means I by l, and a word of four or more letters that begins exactly one BIP-39 word is that word (a word the screen cuts short) |
 | `btc address WORDS PATH ADDRESS [passphrase P] [script p2pkh\|p2sh-p2wpkh\|p2wpkh\|p2tr]` | the mnemonic derives that address (script type from the path's purpose: 44, 49, 84, 86; or as `script` says, for a device that answers a path with another type) |
@@ -863,6 +863,29 @@ server: open the **scenarios** tab, pick one, run it. What it runs:
   A run without it fails before booting, saying which font it needs.
 - **The state** a `state` header names: picked by the user, a file or a
   state kept in the browser ("Scenarios from a state").
+- **Files a run reads**: the images `trezor upload` steps name, the
+  `resources` header's package, and a OneKey's `bootloader auto`. The
+  library lists them (`wltemu_scenario`'s `needs` call,
+  `wasm::scenarios::needs`, from `drive::script::uploads` and the rules the
+  CLI fetches by: `firmware::sources::resources_auto` and
+  `onekey_bootloader_auto`), each with the key the page keeps a chosen file
+  under (`<model>/<name>`) and where it is published: `fw:VERSION` (the
+  model's published image, found in the same listings as the image) or a
+  pinned URL and SHA-256. The panel shows a box per file: *fetched when the
+  run starts*, or *needed* for a file only the user can supply (a path; the
+  page bundles no binaries), and a chooser. A file chosen is kept in the
+  browser's IndexedDB (`files` store, checked against its pinned SHA-256
+  where it has one) and wins over a download. Before the run the page takes
+  each from there, else fetches and checks it as the firmware panel does
+  (Cache Storage keeps downloads). OneKey's asset host allows no other
+  origin (no CORS), so in the tab the Touch's resource package has to be
+  chosen once (`~/.cache/wltemu/fw/files/onekey/touch-res-<v>.zip` after a
+  CLI run). A `trezor upload` file the page cannot get is staged as missing
+  (`wltemu_stage` kind 7): the step that reads it fails saying why and where
+  to choose it; a resource package or bootloader it cannot get fails the
+  run before it boots. A name with a `$` variable is known only when the
+  step runs, so it is not gathered (the step fails, saying the file is not
+  in the bundle).
 - **Prefix states** from the page's IndexedDB ("Prefix states").
 - **The host** is `drive::library::BundleHost`: files the run saves (`png`,
   `final.png`, `report.json`) stay in memory and are shown inline (object
@@ -878,7 +901,9 @@ it in a **Web Worker** (`web/src/scenario-worker.js`) with its own instance
 of the module (compiled once, posted to the worker): the tab stays
 responsive and the screen updates live. The worker stages the inputs
 (`wltemu_stage`: bundle files, image, boot code, font, a `state` header's
-file, the prefix states the page found) and calls
+file and the `trezor upload` images the page gathered, the resource
+package, the names it could not get with why, the prefix states the page
+found) and calls
 `wltemu_scenario_run({id, path, image, seed, speed, prefix})`, which runs
 `drive::runner::execute` and returns when the run is over; the messages
 above, the screens and the files leave through the module's `wltemu_host`
@@ -887,8 +912,9 @@ imports (`event`, `done`, `frame`, `file`, `now`, `post`/`take`,
 posted to the page. The wall clock (`now`, `performance.now()`) only paces
 and throttles, as on the server. **Stop** terminates the worker: the page
 ends the run itself with `done` (`cancelled: true`), since a blocked worker
-cannot be asked. Listing and the `bootloader auto` question are
-`wltemu_scenario({"call": "list" | "bootloader", ...})` on the page's own
+cannot be asked. Listing, the files a run reads and the `bootloader auto`
+question are `wltemu_scenario({"call": "list" | "needs" | "bootloader",
+...})` on the page's own
 instance (`src/wasm/scenarios.rs`).
 
 The wasm interpreter is slower than native: the Model One onboarding
@@ -1107,9 +1133,11 @@ and skip without it.
   talk ckcc before their checkpoint keep nothing yet. Only the Model One's
   `recover-abandon.inc` ends with a `checkpoint` so far; the other Trezor
   models' includes would take one the same way.
-- A browser run's `include`d files and `card insert` files other than a
-  `state` header's are still only the bundled texts: binary inputs beyond
-  the state file are not handed over yet.
+- A browser run's `include`d files and `card insert`, `card put`, `camera`
+  and `ckcc` files are still only the bundled texts: the page gathers a
+  `state` header's file, `trezor upload` images and the `resources`
+  package, not those yet. `image` and `bootloader` paths relative to the
+  scenario are not gathered either (give `fw:` or upload).
 - `usb` steps are raw payloads; vendor tools go through bridges (`ckcc`,
   `udp`). The web UI has no bridge or card controls yet (the local server
   has the `bridge` call).

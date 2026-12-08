@@ -26,7 +26,7 @@ rectangles), speed and entropy counters, and the page only renders them
 | `src/fonts.js` | glyph fonts the user picked for in-tab runs, kept in local storage |
 | `virtual:wltemu-scenarios` | the repository's `scenarios/` texts, bundled at build time (`vite.config.js`) |
 | `src/components/` | `ModelList`, `DeviceFace`, `FirmwarePanel`, `StatePanel` (save states, storage), `CameraPanel` (camera / QR scanner), `TrezorPanel`, `HardwareSheet`, `ScenarioPanel` (the scenarios tab) |
-| `src/states.js` | save states and the images they need, and the prefix states of in-tab scenario runs, in IndexedDB |
+| `src/states.js` | save states and the images they need, the prefix states of in-tab scenario runs, and the files chosen for them (`trezor upload` images, resource packages), in IndexedDB |
 | `e2e/` | the browser tests (below) |
 | `public/wltemu.wasm` | *not committed*: copy the cargo build product in |
 
@@ -68,11 +68,19 @@ DIR`, default `~/.cache/wltemu/fw/prefix-states`); a resumed run shows
 The browser-only build runs the same tab without a server: the repository's
 scenarios are bundled into the page, and the same runner runs them in a Web
 Worker (docs/automation.md, *In the browser*). Firmware comes from the
-published sources (`fw:<version>`, and `bootloader auto` for the Model T)
-or an upload. Scenarios that read the screen need their glyph font, which is
+published sources (`fw:<version>`, and `bootloader auto` for the Model T,
+KeepKey and OneKey) or an upload. Scenarios that read the screen need their glyph font, which is
 learned from vendor renders and so not shipped: the panel asks for the file
 once and keeps it in the browser; a scenario with a `state` header asks for
 its `.wltstate` the same way (a file, or a state this browser keeps).
+The files a run reads (`trezor upload fw:VERSION` images, the OneKey
+Touch's `resources` package, a OneKey's `bootloader auto`) are listed by
+the library, as the CLI resolves them from its firmware cache (the
+`needs` call, src/wasm/scenarios.rs): the panel shows a box per file,
+fetched from the published source when the run starts or chosen once and
+kept in IndexedDB (checked against its pinned SHA-256 where it has one; the
+resource package's host allows no other origin, so it is chosen). A
+`trezor upload` file the page cannot get fails that step, saying why.
 Prefix states (`checkpoint`) are kept in IndexedDB, under the names the CLI
 uses salted with this `wltemu.wasm`'s hash; the *Save state* panel's
 *storage* view shows them and clears them. `host`/`bridge` steps need the
@@ -140,6 +148,11 @@ screenshot.
 | scenarios tab | a scenario on an uploaded image runs to *passed* |
 | scenarios tab: resumed | a scenario with a `checkpoint` run twice: the second resumes there (*resumed from checkpoint*, the kept steps marked) and ends on the same screen; in the tab, the storage view lists the prefix state and *clear* makes the next run start over (`wltemu serve` keeps its states in the test's work directory) |
 | scenarios tab: `state` header | (tab only) a scenario's `state save` file, kept in the browser, chosen for another scenario's `state` header, which runs from it |
+| scenarios tab: `trezor upload fw:VERSION` | in the tab: the file box lists the image; with none kept and no such version published the step fails saying why; a file chosen is kept (still there on a fresh page, forgotten with its ✕) and the step reads it. Over the server: the step fails saying the cache has no such version |
+| scenarios tab: `resources` | a OneKey Touch stand-in with a tiny synthetic ZIP as its package: in the tab the run first fails asking for it, then runs with the file chosen; the server reads it beside the scenario |
+| scenarios tab: `resources auto` | (tab only) `onekey-touch/first-screen.wlt` names 4.12.0's package and the pinned bootloader; a chosen file that is not the package is refused (SHA-256); another version names its own; an upload has no version to name one by |
+| `--slow`: a firmware update | `trezor-t1b1/bootloader-update.wlt` on cached 1.14.2 and 1.14.3 (in the tab, 1.14.3 chosen in the file box) |
+| `--slow`: `resources auto` | `onekey-touch/first-screen.wlt` with the cached `touch-res-4.12.0.zip` (chosen in the tab) and the learned font; the image and bootloader are fetched (network) |
 
 CI runs them on both backends (`.github/workflows/ci.yml`): the wasm job
 after the page build, the test job against the debug `wltemu` that
