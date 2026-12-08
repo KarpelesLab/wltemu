@@ -121,6 +121,7 @@ impl Scenarios for DirScenarios {
         }
         let mut host = DirHost::new(req.out_dir, false, l.dir.clone());
         host.prefix = self.prefix.clone();
+        host.firmware = Some((model.clone(), self.cache.clone()));
         let driver =
             script::open_driver(&l.scenario, &model, &img, boot.as_deref(), font, &mut host)?;
         Ok(Prepared {

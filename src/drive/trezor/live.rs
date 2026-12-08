@@ -394,7 +394,6 @@ pub fn call(d: Option<&mut Driver>, call: &str, args: &Json) -> Result<String, S
                 .ok_or("no trezor session (start one first)")?;
             let name = args.get("name").str().ok_or("send: no message name")?;
             let m = s
-                .schema()
                 .message(name)
                 .ok_or_else(|| format!("unknown message {name}"))?;
             let f = fields_from_json(s.schema(), m, args.get("fields"))?;

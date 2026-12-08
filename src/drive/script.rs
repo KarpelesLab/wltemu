@@ -306,6 +306,12 @@ pub enum Command {
     /// answer whichever of the two the device asks, so one scenario
     /// recovers on every release.
     TrezorWords(String),
+    /// `trezor upload <file|fw:VERSION>`: install that firmware image through
+    /// the bootloader: `FirmwareErase` with its length, then every
+    /// `FirmwareRequest` answered with the bytes it asks for
+    /// (`drive::trezor::update`); `trezor expect Success` then waits for the
+    /// bootloader's verdict.
+    TrezorUpload(String),
     /// `ckcc ...`: Coinkite's ckcc protocol on the device's USB, spoken
     /// natively (`drive::ckcc`).
     Ckcc(CkccStep),
@@ -2602,6 +2608,7 @@ fn step(
         | Command::TrezorMatrix(_)
         | Command::TrezorCipher(_)
         | Command::TrezorWords(_)
+        | Command::TrezorUpload(_)
         | Command::TrezorSignTx(_) => trezor_step(d, cmd, st, host),
         Command::Ckcc(c) => ckcc_step(d, c, st, host),
         Command::Bitbox(c) => bitbox_step(d, c, st),
@@ -3046,7 +3053,7 @@ fn base64(data: &[u8]) -> String {
 
 /// Parse a `trezor` step.
 fn trezor_command(w: &[String]) -> Result<Command, String> {
-    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off|matrix MNEMONIC|cipher MNEMONIC|words MNEMONIC";
+    let usage = "trezor start|send MSG [f=v ...]|expect MSG [f=v ...] [within T]|passphrase TEXT|autoack on|off|matrix MNEMONIC|cipher MNEMONIC|words MNEMONIC|upload FILE";
     Ok(match w.get(1).map(String::as_str) {
         Some("start") if w.len() == 2 => Command::TrezorStart,
         Some("send") if w.len() >= 3 => Command::TrezorSend(w[2].clone(), w[3..].to_vec()),
@@ -3067,6 +3074,7 @@ fn trezor_command(w: &[String]) -> Result<Command, String> {
         Some("cipher") if w.len() >= 3 => Command::TrezorCipher(w[2..].join(" ")),
         Some("words") if w.len() >= 3 => Command::TrezorWords(w[2..].join(" ")),
         Some("sign-tx") if w.len() >= 3 => Command::TrezorSignTx(w[2..].to_vec()),
+        Some("upload") if w.len() == 3 => Command::TrezorUpload(w[2].clone()),
         Some("autoack") => match w.get(2).map(String::as_str) {
             Some("on") => Command::TrezorAutoAck(true),
             Some("off") => Command::TrezorAutoAck(false),
@@ -3935,6 +3943,18 @@ fn trezor_step(
             s.sign = Some(plan);
             s.send("SignTx", start).map_err(proto_err)
         }
+        Command::TrezorUpload(file) => {
+            let name = st.expand(file);
+            let image = host.load(&name).map_err(|e| DriveError::Failed {
+                what: format!("the firmware image {name}"),
+                seen: e,
+            })?;
+            host.log(&format!("trezor upload: {name}, {} bytes", image.len()));
+            d.attachment_mut::<Session>()
+                .ok_or_else(no_session)?
+                .start_upload(image)
+                .map_err(proto_err)
+        }
         #[cfg(not(feature = "btc"))]
         Command::TrezorSignTx(_) => Err(DriveError::Unsupported(
             "trezor sign-tx: built without the `btc` feature".into(),
@@ -3965,7 +3985,6 @@ fn trezor_step(
         Command::TrezorSend(name, args) => {
             let s = d.attachment_mut::<Session>().ok_or_else(no_session)?;
             let m = s
-                .schema()
                 .message(name)
                 .ok_or_else(|| proto_err(format!("unknown message {name}")))?;
             let args: Vec<String> = args.iter().map(|a| st.expand(a)).collect();

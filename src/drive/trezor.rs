@@ -33,6 +33,7 @@ pub mod matrix;
 pub mod schema;
 #[cfg(feature = "btc")]
 pub mod sign;
+pub mod update;
 
 /// The bytes of one message on the wire: 64-byte reports.
 pub fn frame(wire_id: u16, payload: &[u8]) -> Vec<u8> {
@@ -155,6 +156,8 @@ pub struct Session {
     /// Answer `TxRequest` from this transaction, when set (`SignTx`).
     #[cfg(feature = "btc")]
     pub sign: Option<sign::SignPlan>,
+    /// Answer `FirmwareRequest` from this image, when set ([`Session::start_upload`]).
+    pub upload: Option<update::Upload>,
     now_ns: u64,
     /// History entries [`Session::take_new`] has not returned yet.
     reported: usize,
@@ -174,6 +177,7 @@ impl Session {
             passphrase: None,
             #[cfg(feature = "btc")]
             sign: None,
+            upload: None,
             now_ns: 0,
             reported: 0,
         }
@@ -182,6 +186,23 @@ impl Session {
     /// The schema.
     pub fn schema(&self) -> &'static Schema {
         self.schema
+    }
+
+    /// The message called `name`: the schema's, or one of the bootloader's
+    /// ([`update::MESSAGES`]).
+    pub fn message(&self, name: &str) -> Option<&'static proto::Message> {
+        self.schema.message(name).or_else(|| update::message(name))
+    }
+
+    /// Install `image` through the bootloader: send `FirmwareErase` with its
+    /// length, then answer each `FirmwareRequest` with the bytes it asks for,
+    /// by itself; the bootloader's final `Success` or `Failure` reaches the
+    /// inbox ([`update`]).
+    pub fn start_upload(&mut self, image: Vec<u8>) -> Result<(), String> {
+        let u = update::Upload::new(image);
+        let erase = u.erase();
+        self.upload = Some(u);
+        self.send("FirmwareErase", erase)
     }
 
     /// Queue message `name` with `fields`; it goes out at the next pump
@@ -209,7 +230,6 @@ impl Session {
 
     fn send_as(&mut self, name: &str, fields: Fields, auto: bool) -> Result<(), String> {
         let m = self
-            .schema
             .message(name)
             .ok_or_else(|| format!("unknown message {name}"))?;
         let id = m
@@ -273,8 +293,61 @@ impl Session {
         true
     }
 
+    /// A message from the device during an upload ([`update::Upload::reply`]):
+    /// whether the session took it (answered it). The bootloader's verdict
+    /// ends the upload and is passed on.
+    fn upload_reply(&mut self, l: &Logged) -> bool {
+        let Some(u) = self.upload.as_mut() else {
+            return false;
+        };
+        match u.reply(&l.name, &l.fields) {
+            Ok(update::Step::Send(fields, shown)) => {
+                let m = update::message("FirmwareUpload").expect("defined");
+                let id = m.wire_id.expect("a wire message");
+                match proto::encode(self.schema, m, &fields) {
+                    Ok(payload) => {
+                        // Logged with the payload's size, not its bytes.
+                        let out = Logged {
+                            dir: Dir::Out,
+                            at_ns: self.now_ns,
+                            name: m.name.to_string(),
+                            wire_id: id,
+                            fields: shown,
+                            auto: true,
+                        };
+                        self.log.push(out.line());
+                        self.history.push(out);
+                        self.out.push_back((id, payload));
+                    }
+                    Err(e) => self.log.push(format!("trezor: FirmwareUpload: {e}")),
+                }
+                true
+            }
+            Ok(update::Step::Done) => {
+                self.log.push(format!(
+                    "trezor: firmware upload over: {} of {} bytes in {} piece(s)",
+                    u.sent,
+                    u.image.len(),
+                    u.pieces
+                ));
+                self.upload = None;
+                false
+            }
+            Ok(update::Step::Pass) => false,
+            Err(e) => {
+                self.log.push(format!("trezor: {e}"));
+                self.upload = None;
+                false
+            }
+        }
+    }
+
     fn received(&mut self, id: u16, payload: &[u8]) {
-        let (name, fields) = match self.schema.by_wire_id(id) {
+        let known = self
+            .schema
+            .by_wire_id(id)
+            .or_else(|| update::by_wire_id(id));
+        let (name, fields) = match known {
             Some(m) => match proto::decode(self.schema, m, payload) {
                 Ok(f) => (m.name.to_string(), f),
                 Err(e) => {
@@ -303,6 +376,13 @@ impl Session {
         let signing = name == "TxRequest" && self.sign.is_some();
         #[cfg(not(feature = "btc"))]
         let signing = false;
+        // During an upload the bootloader's requests (and the Model One's
+        // `Success` to the erase) are the session's.
+        let uploading = self
+            .upload
+            .as_ref()
+            .is_some_and(|u| name == "FirmwareRequest" || (name == "Success" && u.pieces == 0));
+        let signing = signing || uploading;
         let l = Logged {
             dir: Dir::In,
             at_ns: self.now_ns,
@@ -313,6 +393,9 @@ impl Session {
         };
         self.log.push(l.line());
         self.history.push(l.clone());
+        if self.upload.is_some() && self.upload_reply(&l) {
+            return;
+        }
         #[cfg(feature = "btc")]
         if signing && self.tx_request(&l) {
             return;
@@ -360,6 +443,9 @@ impl Session {
         #[cfg(feature = "btc")]
         if self.sign.is_some() {
             return Some("a transaction being signed".into());
+        }
+        if self.upload.is_some() {
+            return Some("a firmware upload".into());
         }
         if !self.log.is_empty() {
             return Some("log lines not given out".into());
@@ -423,6 +509,32 @@ mod tests {
         let m = s.take().expect("an unknown message reaches the inbox");
         assert_eq!(m.name, "#77");
         assert_eq!(m.wire_id, 77);
+    }
+
+    #[test]
+    fn an_upload_answers_the_bootloaders_requests_by_itself() {
+        let mut s = Session::new(&schema::SCHEMA);
+        let image: Vec<u8> = (0..=255u8).cycle().take(300).collect();
+        s.start_upload(image.clone()).unwrap();
+        // FirmwareErase {length: 300}.
+        assert_eq!(s.out.pop_front(), Some((6, alloc::vec![0x08, 0xac, 0x02])));
+        // FirmwareRequest {offset: 100, length: 50}.
+        s.received(8, &[0x08, 100, 0x10, 50]);
+        assert!(s.inbox.is_empty());
+        let (id, payload) = s.out.pop_front().expect("answered");
+        assert_eq!(id, 7);
+        assert_eq!(payload[..2], [0x0a, 50]);
+        assert_eq!(payload[2..], image[100..150]);
+        assert!(
+            s.log.iter().any(|l| l.contains("<50 bytes at 100>")),
+            "{:?}",
+            s.log
+        );
+        assert!(s.busy().is_some());
+        // Success ends it and reaches the scenario.
+        s.received(2, &[]);
+        assert!(s.upload.is_none());
+        assert_eq!(s.take().map(|m| m.name), Some("Success".into()));
     }
 
     #[test]

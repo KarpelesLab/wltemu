@@ -108,16 +108,8 @@ pub fn image_entry(
         .or_else(|| l.scenario.image.clone())
         .ok_or("no image: give `image <path|fw:version>` in the scenario or --image")?;
     if let Some((v, factory)) = wltemu::firmware::sources::fw_spec(&spec) {
-        let m = wltemu::catalog::model(model).ok_or_else(|| format!("{model}: unknown model"))?;
-        let mut warn = Vec::new();
-        let list = fw::list(cache, m, &mut warn)?;
-        for w in warn {
-            eprintln!("warning: {w}");
-        }
-        let e = fw::find(&list, v, factory, None)
-            .ok_or_else(|| format!("{model}: no published image {v:?}"))?;
-        let (_, b) = fw::fetch(cache, e)?;
-        return Ok((e.label(), b, Some(e.clone())));
+        let (e, b) = published(model, cache, v, factory)?;
+        return Ok((e.label(), b, Some(e)));
     }
     let p = if over.is_some() || Path::new(&spec).is_absolute() {
         PathBuf::from(&spec)
@@ -127,6 +119,26 @@ pub fn image_entry(
     std::fs::read(&p)
         .map(|b| (spec.clone(), b, None))
         .map_err(|e| format!("{}: {e}", p.display()))
+}
+
+/// The published image `version` of `model` (its factory image with
+/// `factory`), fetched into the cache, and its manifest entry.
+pub fn published(
+    model: &str,
+    cache: &Cache,
+    version: &str,
+    factory: bool,
+) -> Result<(fw::Entry, Vec<u8>), String> {
+    let m = wltemu::catalog::model(model).ok_or_else(|| format!("{model}: unknown model"))?;
+    let mut warn = Vec::new();
+    let list = fw::list(cache, m, &mut warn)?;
+    for w in warn {
+        eprintln!("warning: {w}");
+    }
+    let e = fw::find(&list, version, factory, None)
+        .ok_or_else(|| format!("{model}: no published image {version:?}"))?;
+    let (_, b) = fw::fetch(cache, e)?;
+    Ok((e.clone(), b))
 }
 
 /// The boot code a scenario's `bootloader` line asks for: `None` (the board
@@ -318,6 +330,9 @@ pub struct DirHost {
     pub prefix: Option<PrefixDir>,
     /// Whether a prefix state was found in it for this run.
     pub prefix_hit: bool,
+    /// The model and firmware cache a `fw:VERSION` file name is fetched
+    /// from ([`Host::load`]: `trezor upload fw:2.13.1`).
+    pub firmware: Option<(String, Cache)>,
     procs: HashMap<String, Proc>,
 }
 
@@ -338,6 +353,7 @@ impl DirHost {
             cwd,
             prefix: None,
             prefix_hit: false,
+            firmware: None,
             procs: HashMap::new(),
         }
     }
@@ -507,8 +523,16 @@ impl Host for DirHost {
         wltemu::bridge::open(spec)
     }
 
-    /// Files a scenario names (`card insert`, `card put`), relative to it.
+    /// Files a scenario names (`card insert`, `card put`), relative to it;
+    /// `fw:VERSION` is the model's published image, from the cache.
     fn load(&mut self, name: &str) -> Result<Vec<u8>, String> {
+        if let Some((v, factory)) = wltemu::firmware::sources::fw_spec(name) {
+            let (model, cache) = self
+                .firmware
+                .as_ref()
+                .ok_or_else(|| format!("{name}: no firmware cache here"))?;
+            return published(model, cache, v, factory).map(|(_, b)| b);
+        }
         let p = if Path::new(name).is_absolute() {
             PathBuf::from(name)
         } else {
@@ -704,6 +728,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     let boot = bootloader(&l, &model, &cache, entry.as_ref())?;
     let f = font(&l, font_over.as_deref())?;
     let mut host = DirHost::new(PathBuf::from(out), !quiet, l.dir.clone());
+    host.firmware = Some((model.clone(), cache.clone()));
     host.prefix = prefix.map(|d| PrefixDir {
         cap,
         ..PrefixDir::new(PathBuf::from(d))

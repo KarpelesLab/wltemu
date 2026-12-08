@@ -281,6 +281,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                     let started = Instant::now();
                     let dir = base(job.scenario).join(safe(&e.label()));
                     let mut host = DirHost::new(dir.clone(), false, l.dir.clone());
+                    host.firmware = Some((model.clone(), cache.clone()));
                     if !no_prefix {
                         let mut p = PrefixDir::new(prefix_dir.clone());
                         p.cap = cap;
