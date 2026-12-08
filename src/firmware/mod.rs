@@ -19,6 +19,8 @@ pub mod krux;
 pub mod passport;
 pub mod sources;
 pub mod trezor;
+#[cfg(any(feature = "krux", feature = "onekey"))]
+pub mod zip;
 
 /// What [`identify`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]

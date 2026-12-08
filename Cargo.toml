@@ -128,8 +128,10 @@ onekey = [
     # wire.
     "rsemu/machine-stm32h747",
     "rsemu/dev-cst3xx",
-    # The Pro's eMMC is FAT-formatted from the factory.
+    # The Pro's eMMC is FAT-formatted from the factory; the Touch's carries
+    # two FAT volumes and the resource package (a zip) on the first.
     "fat",
+    "dep:compcol",
     "rsemu/bus-swi",
     "rsemu/dev-atecc",
     "rsemu/cpu-arm-v7m-fp",
