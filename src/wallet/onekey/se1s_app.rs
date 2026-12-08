@@ -497,7 +497,21 @@ impl App {
             w.write_bytes(seed)?;
         }
         w.write_u32(u32::from(self.backup))?;
-        w.write_bytes(&self.fp)
+        w.write_bytes(&self.fp)?;
+        // The node derived last, which `E8` signs with: the SE's RAM, so a
+        // state saved between a derivation and its signature (a review
+        // screen) signs the same once loaded.
+        match &self.node {
+            Some(n) => {
+                w.write_u32(1)?;
+                w.write_u32(n.depth)?;
+                w.write_u32(n.child)?;
+                w.write_u32(n.parent_fp)?;
+                w.write_bytes(&n.chain)?;
+                w.write_bytes(&n.key)
+            }
+            None => w.write_u32(0),
+        }
     }
 
     pub fn load(&mut self, r: &mut ChunkReader<'_>) -> rsemu::Result<()> {
@@ -527,6 +541,24 @@ impl App {
         self.backup = r.read_u32()? as u8;
         self.fp = r.read_bytes()?.to_vec();
         self.fp.truncate(FP_AREA);
+        self.node = match r.read_u32()? {
+            0 => None,
+            _ => {
+                let depth = r.read_u32()?;
+                let child = r.read_u32()?;
+                let parent_fp = r.read_u32()?;
+                let b32 = |b: &[u8]| -> [u8; 32] { b.try_into().unwrap_or([0; 32]) };
+                let chain = b32(r.read_bytes()?);
+                let key = b32(r.read_bytes()?);
+                Some(keys::Node {
+                    depth,
+                    child,
+                    parent_fp,
+                    chain,
+                    key,
+                })
+            }
+        };
         Ok(())
     }
 }

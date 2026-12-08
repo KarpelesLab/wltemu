@@ -378,7 +378,7 @@ impl Thd89 {
 
 static CLASS: DeviceClass = DeviceClass {
     name: CLASS_NAME,
-    version: 3,
+    version: 4,
     summary: "OneKey's THD89 secure element at its I2C protocol (protocol-level model)",
     properties: &[
         PropertySpec {
