@@ -74,8 +74,9 @@ pub struct Config {
     pub firmware: Option<Arc<dyn Firmware>>,
     /// Where runs keep their files: `<runs_dir>/<run id>/`.
     pub runs_dir: PathBuf,
-    /// The engine the interactive wallets' Cortex-M cores run on
-    /// ([`crate::wallet::Engine`]; the interpreter by default).
+    /// The engine the interactive wallets' Cortex-M cores run on unless the
+    /// page's `open` names one ([`crate::wallet::Engine`]; the interpreter
+    /// by default; session.rs, "Engines").
     pub engine: crate::wallet::Engine,
 }
 

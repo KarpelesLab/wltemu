@@ -201,7 +201,7 @@ fn the_page_drives_a_wallet_over_the_websocket() {
     ws.call(4, "open", "{\"model\":\"coldcard-mk3\"}");
     assert_eq!(
         ws.reply(4),
-        "{\"id\":4,\"ok\":{\"ok\":true,\"boot\":\"image\"}}"
+        "{\"id\":4,\"ok\":{\"ok\":true,\"boot\":\"image\",\"engine\":\"interp\",\"engineAsked\":\"interp\"}}"
     );
 
     // The server runs it and pushes the screen: a whole 128x64 frame first.
@@ -263,7 +263,7 @@ fn save_states_over_the_websocket() {
     ws.call(2, "open", "{\"model\":\"coldcard-mk3\"}");
     assert_eq!(
         ws.reply(2),
-        "{\"id\":2,\"ok\":{\"ok\":true,\"boot\":\"image\"}}"
+        "{\"id\":2,\"ok\":{\"ok\":true,\"boot\":\"image\",\"engine\":\"interp\",\"engineAsked\":\"interp\"}}"
     );
     ws.call(3, "pause", "{\"paused\":true}");
     ws.reply(3);
@@ -298,7 +298,10 @@ fn save_states_over_the_websocket() {
     assert_ne!(ws.reply(9).replace("\"id\":9", ""), at_save);
     ws.send(2, &state);
     ws.call(10, "loadState", "{}");
-    assert_eq!(ws.reply(10), "{\"id\":10,\"ok\":null}");
+    assert_eq!(
+        ws.reply(10),
+        "{\"id\":10,\"ok\":{\"loaded\":true,\"engine\":\"interp\",\"engineAsked\":\"interp\"}}"
+    );
     ws.call(11, "diag", "{}");
     assert_eq!(ws.reply(11).replace("\"id\":11", ""), at_save);
 
@@ -309,6 +312,115 @@ fn save_states_over_the_websocket() {
     ws.send(2, b"nothing");
     ws.call(13, "stateInfo", "{}");
     assert!(ws.reply(13).contains("not a wltemu save state"));
+}
+
+/// The engine per wallet: `engines` says what the server can run, `open`
+/// and `loadState` take `engine` and answer the one in effect (the
+/// interpreter, with the reason, where the build or host cannot JIT), and
+/// a state saved on one engine loads on the other to the same bytes.
+#[test]
+fn the_engine_is_chosen_per_wallet() {
+    use wltemu::wallet::Engine;
+    let mut cfg = Config::new(PathBuf::from("/nonexistent"));
+    cfg.engine = Engine::Jit; // the server's default; a wallet may differ
+    let addr = start_with(cfg);
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+
+    let jit = cfg!(feature = "jit");
+    let native = Engine::Jit.native();
+    ws.call(1, "engines", "{}");
+    assert_eq!(
+        ws.reply(1),
+        format!(
+            "{{\"id\":1,\"ok\":{{\"default\":\"jit\",\"available\":[\"interp\"{}],\"native\":{native}}}}}",
+            if jit { ",\"jit\"" } else { "" }
+        )
+    );
+
+    let img = synthetic_mk3();
+    ws.send(2, &img);
+    ws.call(
+        2,
+        "open",
+        "{\"model\":\"coldcard-mk3\",\"engine\":\"warp\"}",
+    );
+    assert!(ws.reply(2).contains("\"error\":\"engine: "));
+
+    // The JIT asked for (by the server's default): in effect where it can be.
+    let on_jit = jit && native;
+    ws.send(2, &img);
+    ws.call(3, "open", "{\"model\":\"coldcard-mk3\"}");
+    let r = ws.reply(3);
+    assert!(r.contains("\"engineAsked\":\"jit\""), "{r}");
+    if on_jit {
+        assert!(
+            r.ends_with("\"engine\":\"jit\",\"engineAsked\":\"jit\"}}"),
+            "{r}"
+        );
+    } else {
+        assert!(r.contains("\"engine\":\"interp\""), "{r}");
+        assert!(r.contains("\"engineNote\":\"the JIT "), "{r}");
+    }
+    let running = if on_jit { "jit" } else { "interp" };
+    push_with(&mut ws, "status", &format!("\"engine\":\"{running}\""));
+
+    ws.call(4, "pause", "{\"paused\":true}");
+    ws.reply(4);
+    ws.call(5, "run", "{\"us\":5000}");
+    ws.reply(5);
+    ws.call(6, "saveState", "{}");
+    let state = loop {
+        let (op, p) = ws.recv();
+        if op == 2 && p[0] == 2 {
+            break p[4..].to_vec();
+        }
+    };
+    ws.reply(6);
+    ws.call(7, "run", "{\"us\":7000}");
+    ws.reply(7);
+
+    // Onto the interpreter, from the state: the wallet is re-opened there.
+    ws.send(2, &state);
+    ws.call(8, "loadState", "{\"engine\":\"interp\"}");
+    assert_eq!(
+        ws.reply(8),
+        "{\"id\":8,\"ok\":{\"loaded\":true,\"engine\":\"interp\",\"engineAsked\":\"interp\"}}"
+    );
+    ws.call(9, "saveState", "{}");
+    let again = loop {
+        let (op, p) = ws.recv();
+        if op == 2 && p[0] == 2 {
+            break p[4..].to_vec();
+        }
+    };
+    ws.reply(9);
+    assert!(
+        again == state,
+        "the state reads back the same on the other engine"
+    );
+
+    // A refused state leaves the wallet on its engine.
+    ws.send(2, &state[..100]);
+    ws.call(10, "loadState", "{\"engine\":\"jit\"}");
+    assert!(ws.reply(10).contains("\"error\":\"save state: "));
+    ws.call(11, "pause", "{\"paused\":false}");
+    ws.reply(11);
+    push_with(&mut ws, "status", "\"engine\":\"interp\"");
+
+    // And back to the JIT, the same way.
+    ws.send(2, &state);
+    ws.call(12, "loadState", "{\"engine\":\"jit\"}");
+    let r = ws.reply(12);
+    assert!(
+        r.contains(&format!("\"engine\":\"{running}\",\"engineAsked\":\"jit\"")),
+        "{r}"
+    );
+
+    ws.call(13, "close", "{}");
+    ws.reply(13);
+    ws.send(2, &state);
+    ws.call(14, "loadState", "{\"engine\":\"interp\"}");
+    assert!(ws.reply(14).contains("\"error\":\"no session"));
 }
 
 /// The next text push of kind `push` whose text contains `needle`.
@@ -407,7 +519,7 @@ fn the_trezor_panel_talks_to_a_stock_model_one() {
     ws.call(2, "open", "{\"model\":\"trezor-t1b1\"}");
     assert_eq!(
         ws.reply(2),
-        "{\"id\":2,\"ok\":{\"ok\":true,\"boot\":\"image\"}}"
+        "{\"id\":2,\"ok\":{\"ok\":true,\"boot\":\"image\",\"engine\":\"interp\",\"engineAsked\":\"interp\"}}"
     );
     ws.call(3, "trezorStart", "{}");
     ws.reply(3);
@@ -1427,7 +1539,7 @@ mod firmware {
         ws.call(3, "open", "{\"model\":\"coldcard-mk3\",\"staged\":true}");
         assert_eq!(
             ws.reply(3),
-            "{\"id\":3,\"ok\":{\"ok\":true,\"boot\":\"image\"}}"
+            "{\"id\":3,\"ok\":{\"ok\":true,\"boot\":\"image\",\"engine\":\"interp\",\"engineAsked\":\"interp\"}}"
         );
         // A tampered cached copy is refused (and the refetch has no network).
         std::fs::write(dir.join("files/catcard").join(file), b"evil").unwrap();

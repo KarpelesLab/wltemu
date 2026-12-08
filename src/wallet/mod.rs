@@ -805,6 +805,56 @@ impl BootUsed {
     }
 }
 
+/// Which engine an open runs on ([`BootMemory::open_engine`]): the one
+/// asked for, and the one the board's ARMv7-M cores actually execute on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EngineUsed {
+    /// The engine the open asked for.
+    pub asked: Engine,
+    /// The engine in effect: [`Engine::Jit`] only when the build has the
+    /// `jit` feature, the board an ARMv7-M core and the host a code
+    /// generator ([`Engine::native`]).
+    pub running: Engine,
+    /// Why `running` is not `asked`, when it is not.
+    pub why: Option<&'static str>,
+}
+
+impl EngineUsed {
+    /// The interpreter, asked for and running.
+    pub const INTERP: EngineUsed = EngineUsed {
+        asked: Engine::Interp,
+        running: Engine::Interp,
+        why: None,
+    };
+
+    /// The fields the front ends add to an answer, each with a leading
+    /// comma: `,"engine":"interp"|"jit","engineAsked":"..."` and, on a
+    /// fallback, `,"engineNote":"<why>"`.
+    pub fn json_fields(&self, out: &mut alloc::string::String) {
+        out.push_str(",\"engine\":\"");
+        out.push_str(self.running.name());
+        out.push_str("\",\"engineAsked\":\"");
+        out.push_str(self.asked.name());
+        out.push('"');
+        if let Some(why) = self.why {
+            out.push_str(",\"engineNote\":");
+            crate::json::string(out, why);
+        }
+    }
+}
+
+impl BootUsed {
+    /// [`BootUsed::reply`] with the engine in effect:
+    /// `{"ok":true,"boot":"...","engine":"...","engineAsked":"...","engineNote"?:"..."}`.
+    pub fn reply_with(self, engine: EngineUsed) -> alloc::string::String {
+        let r = self.reply();
+        let mut o = alloc::string::String::from(&r[..r.len() - 1]);
+        engine.json_fields(&mut o);
+        o.push('}');
+        o
+    }
+}
+
 impl BootMemory {
     /// Open `image` on `model`. `boot`: `Some(code)` to run on that,
     /// `Some(&[])` for direct boot, `None` for whatever the flash holds
@@ -828,6 +878,20 @@ impl BootMemory {
         boot: Option<&[u8]>,
         engine: Engine,
     ) -> Result<(Box<dyn Wallet>, BootUsed)> {
+        self.open_engine(model, image, boot, engine)
+            .map(|(w, used, _)| (w, used))
+    }
+
+    /// [`BootMemory::open_on`], also saying which engine the cores run on
+    /// ([`EngineUsed`]): the interpreter where the build, the board or the
+    /// host cannot run the JIT, and why.
+    pub fn open_engine(
+        &mut self,
+        model: &str,
+        image: &[u8],
+        boot: Option<&[u8]>,
+        engine: Engine,
+    ) -> Result<(Box<dyn Wallet>, BootUsed, EngineUsed)> {
         let kept = (boot.is_none() && self.model == model && !self.boot.is_empty())
             .then(|| self.boot.clone());
         let (use_boot, used) = match (boot, &kept) {
@@ -851,23 +915,38 @@ impl BootMemory {
         };
         // The engine is a speed knob: a board the JIT cannot run runs on
         // the interpreter.
+        let mut eng = EngineUsed {
+            asked: engine,
+            running: engine,
+            why: None,
+        };
         let w = match open_opts(model, image, opts) {
-            Err(Error::Unimplemented(why)) if why.starts_with("the JIT") => open_opts(
-                model,
-                image,
-                OpenOptions {
-                    engine: Engine::Interp,
-                    ..opts
-                },
-            ),
+            Err(Error::Unimplemented(why)) if why.starts_with("the JIT") => {
+                eng.running = Engine::Interp;
+                eng.why = Some(why);
+                open_opts(
+                    model,
+                    image,
+                    OpenOptions {
+                        engine: Engine::Interp,
+                        ..opts
+                    },
+                )
+            }
             r => r,
         }?;
+        if eng.running == Engine::Jit && !Engine::Jit.native() {
+            eng.running = Engine::Interp;
+            eng.why = Some(
+                "the JIT on this host (rsemu has no code generator for it; the cores interpret)",
+            );
+        }
         match used {
             BootUsed::Supplied => self.set(model, boot.unwrap_or_default()),
             BootUsed::Image if carries_bootloader(model, image) => self.set(model, image),
             _ => {}
         }
-        Ok((w, used))
+        Ok((w, used, eng))
     }
 
     fn set(&mut self, model: &str, boot: &[u8]) {

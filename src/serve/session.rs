@@ -20,6 +20,21 @@
 //! asks `wltemu_scenario` the same).
 //! Without an `id`, a call gets no answer (inputs are sent that way).
 //!
+//! Engines ([`crate::wallet::Engine`]; docs/automation.md, "Engines"):
+//! `open` takes `engine: "interp"|"jit"` (absent: the server's own,
+//! `wltemu --engine`), and answers which one the board's cores run on:
+//! `{"ok":true,"boot":...,"engine":"interp"|"jit","engineAsked":...}`, with
+//! `"engineNote":"<why>"` when the build, the board or the host could not
+//! run the JIT and the wallet runs on the interpreter instead. `loadState`
+//! takes `engine` too: another engine than the open wallet's re-opens its
+//! image on that engine and loads the state there (the engine is not part
+//! of a state; a refused state leaves the wallet as it was); it answers
+//! `{"loaded":true,"engine":...,"engineAsked":...,"engineNote"?:...}`.
+//! `engines` answers what this server can run:
+//! `{"default":"interp"|"jit","available":["interp","jit"?],"native":b}`
+//! (`jit` listed only in a build with the `jit` feature; `native`: this
+//! host has a code generator for it). The status push carries `engine`.
+//!
 //! Published firmware ([`super::firmware`]): `firmwareList {model}` and
 //! `firmwareFetch {model, source, file, bootloader?}` list and download
 //! (into the server's firmware cache, checked as `wltemu fw` checks) what
@@ -93,7 +108,7 @@ use super::ws::{self, Message};
 use crate::drive::Driver;
 use crate::drive::trezor::{self, live};
 use crate::json;
-use crate::wallet::{Frame, InputEvent};
+use crate::wallet::{Engine, EngineUsed, Frame, InputEvent};
 
 /// Virtual time per emulator step: small enough that inputs and control
 /// messages are seen promptly, large enough that the per-call cost vanishes.
@@ -146,6 +161,11 @@ struct Session {
     staged: Option<Staged>,
     /// The bootloader the flash keeps across images.
     flash: crate::wallet::BootMemory,
+    /// The open wallet's engine, asked for and in effect.
+    engine: Option<EngineUsed>,
+    /// What the open wallet was opened from, for `loadState` to re-open it
+    /// on another engine.
+    opened: Option<Staged>,
     paused: bool,
     /// Virtual seconds per wall second; 0 = unpaced.
     factor: f64,
@@ -200,6 +220,8 @@ pub(super) fn run(
         bytes: None,
         staged: None,
         flash: Default::default(),
+        engine: None,
+        opened: None,
         paused: false,
         factor: 1.0,
         base_wall: now,
@@ -341,8 +363,12 @@ impl Session {
             || String::from("null"),
             |w| json::entropy(&w.wallet().entropy()),
         );
+        let engine = match (&self.wallet, self.engine) {
+            (Some(_), Some(e)) => format!("\"{}\"", e.running.name()),
+            _ => String::from("null"),
+        };
         let msg = format!(
-            "{{\"push\":\"status\",\"running\":{},\"speed\":{speed:.4},\"virtualMs\":{},\"entropy\":{entropy}}}",
+            "{{\"push\":\"status\",\"running\":{},\"speed\":{speed:.4},\"virtualMs\":{},\"engine\":{engine},\"entropy\":{entropy}}}",
             self.running(),
             self.virt / 1_000_000
         );
@@ -432,13 +458,26 @@ impl Session {
                     })
             }
             "inspect" => Ok(json::image_report(&self.bytes.take().unwrap_or_default())),
+            "engines" => {
+                let mut o = format!(
+                    "{{\"default\":\"{}\",\"available\":[\"interp\"",
+                    self.cfg.engine.name()
+                );
+                if cfg!(feature = "jit") {
+                    o.push_str(",\"jit\"");
+                }
+                o.push_str(&format!("],\"native\":{}}}", Engine::Jit.native()));
+                Ok(o)
+            }
             "firmwareList" | "firmwareFetch" => return self.firmware(call, &id, args),
             "open" if args.get("staged").truthy() => {
                 let model = args.get("model").str().unwrap_or("");
+                let engine = match self.engine_arg(args) {
+                    Ok(e) => e,
+                    Err(e) => return self.reply(&id, Err(e)),
+                };
                 match self.staged.take() {
-                    Some(st) if st.model == model => {
-                        Ok(self.open(model, &st.image, st.boot.as_deref()))
-                    }
+                    Some(st) if st.model == model => Ok(self.open(st, engine)),
                     Some(st) => {
                         let e = format!("the staged image is for {}, not {model}", st.model);
                         self.staged = Some(st);
@@ -448,6 +487,10 @@ impl Session {
                 }
             }
             "open" => {
+                let engine = match self.engine_arg(args) {
+                    Ok(e) => e,
+                    Err(e) => return self.reply(&id, Err(e)),
+                };
                 let mut img = self.bytes.take().unwrap_or_default();
                 // `boot: n`: the binary message is n bytes of boot code (a
                 // bootloader the image runs on; 0 = direct boot) and then
@@ -462,11 +505,17 @@ impl Session {
                     }
                     None => None,
                 };
-                Ok(self.open(args.get("model").str().unwrap_or(""), &img, boot.as_deref()))
+                let st = Staged {
+                    model: args.get("model").str().unwrap_or("").into(),
+                    image: img,
+                    boot,
+                };
+                Ok(self.open(st, engine))
             }
             "close" => {
                 self.wallet = None;
                 self.bridge = None;
+                self.opened = None;
                 Ok(String::from("null"))
             }
             "pause" => {
@@ -641,20 +690,11 @@ impl Session {
             },
             "loadState" => {
                 let bytes = self.bytes.take().unwrap_or_default();
-                match self.wallet.as_mut() {
-                    Some(d) => match d.load_state(&bytes) {
-                        Ok(()) => {
-                            self.virt = d.now_ns();
-                            self.status_virt = self.virt;
-                            self.wire_sent = 0;
-                            self.repace();
-                            Ok(String::from("null"))
-                        }
-                        Err(e) => Err(format!("{e}")),
-                    },
-                    None => Err(String::from(
-                        "no session: open the image the state was taken on first",
-                    )),
+                match args.get("engine") {
+                    Value::Null => self.load_state(&bytes, None),
+                    _ => self
+                        .engine_arg(args)
+                        .and_then(|e| self.load_state(&bytes, Some(e))),
                 }
             }
             "stateInfo" => {
@@ -677,9 +717,62 @@ impl Session {
         Ok(())
     }
 
-    /// Boot `img` (on `boot`, if given) on `model`: `open`'s answer,
-    /// `{"ok":true}` or `{"error":"..."}`.
-    fn open(&mut self, model: &str, img: &[u8], boot: Option<&[u8]>) -> String {
+    /// A call's `engine` argument: absent, the server's own engine.
+    fn engine_arg(&self, args: &Value) -> Result<Engine, String> {
+        match args.get("engine") {
+            Value::Null => Ok(self.cfg.engine),
+            v => v
+                .str()
+                .and_then(Engine::parse)
+                .ok_or_else(|| String::from("engine: \"interp\" or \"jit\"")),
+        }
+    }
+
+    /// `loadState`: continue the wallet from `bytes`, on `engine` if given
+    /// (another engine than the wallet's re-opens its image on it first,
+    /// and the new wallet replaces the open one only once the state loads).
+    fn load_state(&mut self, bytes: &[u8], engine: Option<Engine>) -> Result<String, String> {
+        let Some(mut used) = self.engine.filter(|_| self.wallet.is_some()) else {
+            return Err(String::from(
+                "no session: open the image the state was taken on first",
+            ));
+        };
+        let mut fresh = None;
+        if let Some(e) = engine.filter(|e| *e != used.asked) {
+            let o = self
+                .opened
+                .as_ref()
+                .ok_or("the open wallet cannot be re-opened on another engine")?;
+            let (w, _, u) = self
+                .flash
+                .open_engine(&o.model, &o.image, o.boot.as_deref(), e)
+                .map_err(|err| format!("re-opening on {}: {err}", e.name()))?;
+            fresh = Some(Driver::new(w));
+            used = u;
+        }
+        let d = match fresh.as_mut() {
+            Some(d) => d,
+            None => self.wallet.as_mut().ok_or("no session")?,
+        };
+        d.load_state(bytes).map_err(|e| format!("{e}"))?;
+        self.virt = d.now_ns();
+        if let Some(d) = fresh {
+            self.wallet = Some(d);
+            self.engine = Some(used);
+            self.sent_gen = None;
+        }
+        self.status_virt = self.virt;
+        self.wire_sent = 0;
+        self.repace();
+        let mut o = String::from("{\"loaded\":true");
+        used.json_fields(&mut o);
+        o.push('}');
+        Ok(o)
+    }
+
+    /// Boot `img` (on its `boot`, if given) on its `model`, the cores on
+    /// `engine`: `open`'s answer, `{"ok":true,...}` or `{"error":"..."}`.
+    fn open(&mut self, img: Staged, engine: Engine) -> String {
         // The screen is the wallet's now: a run still going stops, and its
         // frames are dropped.
         if let Some(h) = self.run.take() {
@@ -687,16 +780,22 @@ impl Session {
         }
         self.wallet = None;
         self.bridge = None;
-        match self.flash.open_on(model, img, boot, self.cfg.engine) {
-            Ok((w, used)) => {
+        self.opened = None;
+        let r = self
+            .flash
+            .open_engine(&img.model, &img.image, img.boot.as_deref(), engine);
+        match r {
+            Ok((w, used, eng)) => {
                 self.wallet = Some(Driver::new(w));
+                self.engine = Some(eng);
+                self.opened = Some(img);
                 self.wire_sent = 0;
                 self.paused = false;
                 self.virt = 0;
                 self.status_virt = 0;
                 self.sent_gen = None;
                 self.repace();
-                String::from(used.reply())
+                used.reply_with(eng)
             }
             Err(e) => {
                 let mut o = String::from("{\"error\":");
@@ -865,6 +964,7 @@ impl Session {
         };
         self.wallet = None;
         self.bridge = None;
+        self.opened = None;
         self.virt = 0;
         // The run's first frame goes whole.
         self.sent.clear();

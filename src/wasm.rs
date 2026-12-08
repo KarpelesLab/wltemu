@@ -156,10 +156,13 @@ fn open(id: &[u8], img: &[u8], boot: Option<&[u8]>) -> String {
     let id = core::str::from_utf8(id).unwrap_or("");
     let mut out = String::new();
     SESSION.with(|s| *s.borrow_mut() = None);
-    match FLASH.with(|f| f.borrow_mut().open(id, img, boot)) {
-        Ok((w, used)) => {
+    // The tab has no JIT (rsemu's code generators are native): the
+    // interpreter, said in the answer as `wltemu serve` says its engine.
+    let engine = crate::wallet::Engine::Interp;
+    match FLASH.with(|f| f.borrow_mut().open_engine(id, img, boot, engine)) {
+        Ok((w, used, eng)) => {
             SESSION.with(|s| *s.borrow_mut() = Some(Driver::new(w)));
-            out.push_str(used.reply());
+            out.push_str(&used.reply_with(eng));
         }
         Err(e) => {
             out.push_str("{\"error\":");
