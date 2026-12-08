@@ -46,6 +46,11 @@ code, .mono { font-family: var(--mono); }
 .speed ~ .status, .stop ~ .status, .run ~ .status { margin-left: 0; }
 .status { margin-left: auto; font: 600 10px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 5px 8px; border-radius: 4px; background: var(--raise); color: var(--dim); }
 .status[data-s="runs"], .status[data-s="verified"] { color: var(--ok); }
+.stage-head .engine { display: flex; align-items: baseline; gap: 8px; font-size: 11px; }
+.engine-pick { background: var(--raise); border: 1px solid var(--line); border-radius: 4px; color: var(--fg); padding: 3px 6px; font: 11px var(--mono); }
+.engine-now { color: var(--dim); }
+.engine-now[data-engine="jit"] { color: var(--accent); }
+.engine-now.fallback { color: var(--warn); }
 
 .panel { padding: 18px 20px; border-bottom: 1px solid var(--line); }
 .panel h3 { margin: 0 0 12px; font: 600 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }

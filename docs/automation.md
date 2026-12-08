@@ -326,14 +326,28 @@ cargo build --release --features jit
 wltemu --engine jit run trezor-t1b1 trezor-t1b1-1.14.3.bin 3000
 wltemu --engine jit script scenarios/trezor-t1b1/sign-btc.wlt
 wltemu --engine jit matrix ...          # every job
-wltemu --engine jit serve               # the page's wallets and runs
+wltemu --engine jit serve               # the default for the page's wallets, and its runs
 WLTEMU_ENGINE=jit wltemu script ...     # the same, from the environment
 ```
 
 In Rust it is `OpenOptions { engine: Engine::Jit, .. }`
 (`wallet::Engine`); `BootMemory::open_on` and `runner::open_driver` take
-one too. The browser build has no JIT (rsemu's host code generators are
-native) and stays on the interpreter.
+one too, and `BootMemory::open_engine` also answers which engine the cores
+ended up on and why (`EngineUsed`). The browser build has no JIT (rsemu's
+host code generators are native) and stays on the interpreter; its web
+page says so where a server's offers the choice.
+
+**Per wallet, from the web UI.** `wltemu serve`'s `--engine` is only the
+default: the page's `open` takes `engine: "interp"|"jit"` for each wallet,
+and `loadState` takes one too, re-opening the wallet's image on that engine
+before loading the state (which is how the page switches a running wallet:
+save, then load on the other engine; a refused state leaves the wallet as
+it was). Both answer the engine in effect, `"engine"` with `"engineAsked"`,
+and `"engineNote"` saying why when the JIT was asked for and the
+interpreter runs instead (a build without the feature, a board without an
+ARMv7-M core, a host without a code generator); the status push carries
+`engine`, and `engines` answers `{default, available, native}`.
+src/serve/session.rs has the protocol, web/README.md the control.
 
 **The same run.** rsemu holds its translated engine to the interpreter's
 state hash: registers, memory, the cycle count, SysTick and `DWT_CYCCNT`,

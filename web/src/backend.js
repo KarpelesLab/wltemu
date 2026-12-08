@@ -82,7 +82,20 @@ export class WasmBackend {
     return JSON.parse(this.#withBytes(bytes, (p, n) => this.#result(this.e.wltemu_inspect(p, n))));
   }
 
-  /** Boot `bytes` on `modelId`; `boot`, if given, is the bootloader to run it on. */
+  /**
+   * The engines this backend runs wallets on: `{default, available, native}`.
+   * The tab has the interpreter only: rsemu's JIT generates host code, which
+   * a browser cannot run (`wltemu serve` built with `--features jit` can).
+   */
+  async engines() {
+    return { default: "interp", available: ["interp"], native: false };
+  }
+
+  /**
+   * Boot `bytes` on `modelId`; `boot`, if given, is the bootloader to run it
+   * on. Answers `{ok, boot, engine, engineAsked, engineNote?}` or `{error}`;
+   * a fourth argument, `{engine}`, is ignored here (the interpreter).
+   */
   async open(modelId, bytes, boot) {
     const id = enc.encode(modelId);
     const len = this.#withBytes(id, (ip, il) =>
@@ -186,7 +199,10 @@ export class WasmBackend {
     return new Uint8Array(this.e.memory.buffer.slice(ptr, ptr + len));
   }
 
-  /** Continue the session from `.wltstate` bytes; throws if they are refused. */
+  /**
+   * Continue the session from `.wltstate` bytes; throws if they are refused.
+   * (`{engine}`, the server's second argument, means nothing here.)
+   */
   async loadState(bytes) {
     if (!this.e.wltemu_load_state) throw new Error("this wltemu.wasm predates save states; rebuild it");
     const r = JSON.parse(this.#withBytes(bytes, (p, n) => this.#result(this.e.wltemu_load_state(p, n))));
@@ -338,13 +354,24 @@ export class WsBackend {
   catalog() { return this.#call("catalog"); }
   bootloaderAuto(modelId, note) { return this.#call("bootloaderAuto", { model: modelId, note }); }
   inspect(bytes) { return this.#call("inspect", {}, bytes); }
-  /** As WasmBackend.open: `boot` travels in front of the image, `boot: n` says where it ends. */
-  open(modelId, bytes, boot) {
-    if (!boot) return this.#call("open", { model: modelId }, bytes);
+  /**
+   * `{default, available, native}`: the server's engine (`--engine`), the
+   * ones it can run (`jit` only in a build with the `jit` feature), and
+   * whether this host has a code generator for the JIT.
+   */
+  engines() { return this.#call("engines"); }
+  /**
+   * As WasmBackend.open: `boot` travels in front of the image, `boot: n` says
+   * where it ends. `engine` ("interp" | "jit"; absent: the server's) picks
+   * the engine; the answer says which one runs it (`engine`, `engineNote`).
+   */
+  open(modelId, bytes, boot, { engine } = {}) {
+    const args = { model: modelId, ...(engine && { engine }) };
+    if (!boot) return this.#call("open", args, bytes);
     const both = new Uint8Array(boot.length + bytes.length);
     both.set(boot);
     both.set(bytes, boot.length);
-    return this.#call("open", { model: modelId, boot: boot.length }, both);
+    return this.#call("open", { ...args, boot: boot.length }, both);
   }
 
   // -- published firmware, fetched by the server (src/serve/firmware.rs) ----
@@ -368,7 +395,7 @@ export class WsBackend {
     return this.#call("firmwareFetch", { model: modelId, source, file, bootloader });
   }
   /** Boot what `firmwareFetch` staged, as `open` answers. */
-  openStaged(modelId) { return this.#call("open", { model: modelId, staged: true }); }
+  openStaged(modelId, { engine } = {}) { return this.#call("open", { model: modelId, staged: true, ...(engine && { engine }) }); }
 
   close() {
     this.#frame = null;
@@ -401,8 +428,13 @@ export class WsBackend {
     if (!s) throw new Error("the server sent no state");
     return s;
   }
-  /** As WasmBackend.loadState. A paused server stays paused: `pause(false)` runs it on. */
-  async loadState(bytes) { await this.#call("loadState", {}, bytes); }
+  /**
+   * As WasmBackend.loadState. A paused server stays paused: `pause(false)`
+   * runs it on. With `engine`, the wallet continues on that engine (the
+   * server re-opens its image there); answers `{loaded, engine, engineAsked,
+   * engineNote?}`.
+   */
+  loadState(bytes, { engine } = {}) { return this.#call("loadState", engine ? { engine } : {}, bytes); }
   stateInfo(bytes) { return this.#call("stateInfo", {}, bytes); }
   /** The Trezor host panel's calls; new history arrives as `trezor` pushes. */
   trezor(call, args = {}) { return this.#call(call, args); }

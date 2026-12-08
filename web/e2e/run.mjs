@@ -268,6 +268,45 @@ const TESTS = [
     },
   ],
   [
+    "engine: chosen per wallet over the server, the interpreter in the tab",
+    async (t) => {
+      const img = file("synthetic-t1b1.bin", fx.trzf());
+      await t.open("?model=trezor-t1b1");
+      if (t.mode === "wasm") {
+        // No choice in the tab, and it says so.
+        assert(!(await t.eval(`!!document.querySelector(".engine-pick")`)), "no engine choice in the tab");
+        const now = await t.eval(`document.querySelector(".stage-head .engine-now")?.dataset.engine`);
+        assert(now === "interp", `the tab says it interprets (${now})`);
+        return;
+      }
+      await t.until(`!!document.querySelector(".engine-pick")`, "the engine choice");
+      const jit = await t.eval(`!document.querySelector(".engine-pick option[value=jit]").disabled`);
+      if (!jit) skip("this wltemu serve was built without the `jit` feature (cargo build --release --features jit)");
+      const now = () => t.eval(`document.querySelector(".stage-head .engine-now")?.dataset.engine ?? null`);
+      // Booted on the JIT.
+      await t.fill(".engine-pick", "jit");
+      await t.firmware(img);
+      await t.logged("running synthetic-t1b1.bin");
+      await t.until(`document.querySelector(".stage-head .engine-now")?.dataset.engine === "jit"`, "the wallet on the JIT");
+      const fellBack = await t.eval(`document.querySelector(".stage-head .engine-now").classList.contains("fallback")`);
+      assert(!fellBack, "no fallback on a host the JIT runs on");
+      // Onto the interpreter while it runs, and back: it goes on from where it was.
+      await t.fill(".engine-pick", "interp");
+      await t.logged("now on the interpreter");
+      assert((await now()) === "interp", `on the interpreter (${await now()})`);
+      await t.until(`!!document.querySelector(".stage-head .stop")`, "the wallet to keep running");
+      await t.fill(".engine-pick", "jit");
+      await t.logged("now on the JIT");
+      assert((await now()) === "jit", `back on the JIT (${await now()})`);
+      // A stop still halts where the synthetic image spins.
+      await t.click(".stage-head .stop");
+      await t.logged("halted:");
+      const halted = await t.eval(`__t.log().find((l) => l.includes("halted:"))`);
+      assert(halted.includes("pc=0x08010500"), `the synthetic image spins at 0x08010500: ${halted}`);
+      await t.noErrors();
+    },
+  ],
+  [
     "save state: save, list, load, refusals",
     async (t) => {
       const a = file("synthetic-t1b1.bin", fx.trzf());

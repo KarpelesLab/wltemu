@@ -35,6 +35,16 @@ const live = ref(false);
 // The image the open wallet runs, when this page holds its bytes (for the
 // save-state panel to keep beside the states taken on it).
 const current = shallowRef(null);
+// The engine the next wallet boots on, and the one the open wallet runs on
+// (with why it differs, when the server fell back to the interpreter). A
+// choice only a local server offers: the tab has the interpreter alone.
+// docs/automation.md, "Engines".
+const engines = ref(null);
+const engine = ref("interp");
+const engineNow = ref(null);
+const engineNote = ref("");
+const ENGINE_NAMES = { interp: "interpreter", jit: "JIT" };
+const IN_TAB_ENGINE = "the in-browser build runs rsemu's interpreter: its JIT generates host code, which needs `wltemu serve` built with --features jit";
 
 // One animation frame's worth of emulation: run in 1 ms slices of virtual
 // time until ~12 ms of wall time is spent, then show what changed.
@@ -70,6 +80,7 @@ function start() {
       frame: (f) => running.value && (frame.value = f),
       status: (s) => {
         if (running.value) speed.value = s.speed;
+        if (s.engine) engineNow.value = s.engine;
         entropy.value = s.entropy;
       },
       stopped: (s) => running.value && (say(`stopped: ${s.error}`, "error"), stop()),
@@ -111,6 +122,8 @@ onMounted(async () => {
   try {
     backend.value = await connect();
     version.value = await backend.value.version();
+    engines.value = await backend.value.engines();
+    engine.value = engines.value.default;
     models.value = await backend.value.catalog();
     if (!model.value) selectedId.value = models.value[0]?.id ?? "";
     say(`wltemu ${version.value} — ${backend.value.kind === "wasm" ? "running in this tab (wasm)" : "connected to local server"}`);
@@ -164,7 +177,8 @@ async function onImage({ name, bytes, boot, staged }) {
     return report;
   }
   if (running.value) stop();
-  const res = staged ? await backend.value.openStaged(model.value.id) : await backend.value.open(model.value.id, bytes, boot);
+  const opts = { engine: engine.value };
+  const res = staged ? await backend.value.openStaged(model.value.id, opts) : await backend.value.open(model.value.id, bytes, boot, opts);
   current.value = staged ? null : { name, bytes, boot };
   if (res.error) {
     live.value = false;
@@ -172,11 +186,35 @@ async function onImage({ name, bytes, boot, staged }) {
     say(`${model.value.name}: ${res.error}`, res.error.startsWith("not implemented") ? "warn" : "error");
   } else {
     say(`${model.value.name}: running ${name}${res.boot === "kept" ? " on the bootloader already in flash" : res.boot === "direct" ? " (direct boot)" : ""}`);
+    showEngine(res);
     opened.value += 1;
     live.value = true;
     start();
   }
   return report;
+}
+
+// What an `open` or `loadState` answer says about the engine in effect.
+function showEngine(res) {
+  engineNow.value = res.engine ?? "interp";
+  engineNote.value = res.engineNote ?? "";
+  if (res.engineNote) say(`engine: the interpreter runs it; not available: ${res.engineNote}`, "warn");
+}
+
+// Another engine chosen while a wallet runs on a local server: it goes on
+// from where it is on that engine (a save state, loaded back on it: the run
+// is the same on both). Otherwise the choice waits for the next boot.
+async function onEngine() {
+  if (!live.value || backend.value.kind !== "server") return;
+  try {
+    const bytes = await backend.value.saveState();
+    const res = await backend.value.loadState(bytes, { engine: engine.value });
+    showEngine(res);
+    say(`now on the ${ENGINE_NAMES[res.engine]}`);
+    opened.value += 1;
+  } catch (e) {
+    say(`engine: ${e.message}; the ${ENGINE_NAMES[engine.value]} applies from the next boot`, "warn");
+  }
 }
 
 // The save-state panel re-opens the image a state was taken on.
@@ -185,8 +223,9 @@ async function reopen(img) {
   return live.value;
 }
 
-// A state was loaded: the wallet goes on from it. A Trezor host session
-// stopped with the state it belonged to, so the panel starts afresh.
+// A state was loaded: the wallet goes on from it, on the engine it ran on.
+// A Trezor host session stopped with the state it belonged to, so the panel
+// starts afresh.
 function onStateLoaded() {
   opened.value += 1;
   live.value = true;
@@ -238,6 +277,27 @@ function onInput(ev) {
             <button v-else-if="live" class="run" title="run on from where it halted" @click="resume">run</button>
             <button v-if="current" class="run" title="boot the same image again, from reset" @click="restart">restart</button>
             <span class="status" :data-s="model.status">{{ model.status }}</span>
+            <span class="engine mono">
+              <select
+                v-if="backend?.kind === 'server' && engines"
+                v-model="engine"
+                class="engine-pick"
+                title="the engine the wallet's Cortex-M cores run on (the run is the same on both; the JIT is faster)"
+                @change="onEngine"
+              >
+                <option v-for="(label, id) in ENGINE_NAMES" :key="id" :value="id" :disabled="!engines.available.includes(id)">
+                  {{ label }}{{ engines.available.includes(id) ? "" : " (not in this build)" }}
+                </option>
+              </select>
+              <span v-else class="engine-now" data-engine="interp" :title="IN_TAB_ENGINE">interpreter</span>
+              <span
+                v-if="backend?.kind === 'server' && live && engineNow"
+                class="engine-now"
+                :class="{ fallback: engineNote }"
+                :data-engine="engineNow"
+                :title="engineNote || 'the engine the open wallet runs on'"
+              >on {{ ENGINE_NAMES[engineNow] }}</span>
+            </span>
           </div>
           <DeviceFace :model="model" :frame="frame" @input="onInput" />
           <EntropyLeds :key="model.id" :sources="model.entropy" :counts="entropy" />

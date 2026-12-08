@@ -57,6 +57,19 @@ the binary was built from). The server serves `dist/` from disk and adds
 `window.WLTEMU_SERVER` to `index.html`. It accepts `Host: localhost` or an IP
 literal only, and a WebSocket only from the origin it served the page from.
 
+**Engine.** Over a server, the device view's header has an engine choice,
+*interpreter* or *JIT* (rsemu's translated engine; docs/automation.md,
+"Engines"), starting on the server's own (`wltemu --engine jit serve`). It
+applies to each wallet booted from then on; changed while one runs, the
+wallet goes on from where it is on the other engine (the page saves its
+state and the server loads it back on a re-opened wallet: the run is the
+same on both). Beside it, *on JIT* / *on interpreter* is the engine the open
+wallet actually runs on; when the server could not use the JIT (a board with
+no ARMv7-M core, a host rsemu has no code generator for) it says so in the
+log and the tooltip. *JIT* is disabled when the server was built without
+the `jit` feature (`cargo build --release --features jit`). The tab has no
+choice: the browser build runs the interpreter, and its header says so.
+
 The **scenarios** tab (`?view=scenarios`) runs the end-to-end scenarios
 under `--scenarios DIR` (default `scenarios/`) on the server and shows them
 live: the screen, the steps, host output, captured variables, screenshots and
@@ -147,6 +160,7 @@ screenshot.
 |---|---|
 | firmware upload, stop, resume, restart | an upload boots; *stop* halts it (the console shows where); *run* runs on; *restart* boots the same image again; the same file chosen twice boots twice |
 | save state | save (named, listed, downloaded as `.wltstate`); load onto another image (the one it was taken on is re-opened); a file that is not a state and a state of another model are refused |
+| engine | over the server: a wallet booted on the JIT shows *on JIT*; switched to the interpreter while it runs and back, it goes on, and halts where the image spins (skipped when the server lacks the `jit` feature). In the tab: no choice, *interpreter* |
 | storage | the storage view lists states and images with sizes; deleting the states drops the image they needed |
 | bootloader in flash | a release brings its bootloader; an application alone then runs on it; *boot directly* runs it without |
 | trezor host: generic form | `GetAddress` with a multisig of two pubkeys (nested messages, paths, hex bytes) and two signatures (repeated bytes): what was sent, field by field; *edit & resend* refills the form and the changed message goes out |
