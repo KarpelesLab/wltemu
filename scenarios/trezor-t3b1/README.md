@@ -39,8 +39,10 @@ wltemu matrix --model trezor-t3b1 --versions 2.8.10,2.10.0,2.12.5,2.13.1 --jobs 
    data.trezor.io into wltemu's cache. 2.8.3–2.8.9 name bootloader 2.1.8,
    which is not published: `bootloader auto` gives them 2.8.10's 2.1.10,
    over which they install the 2.1.8 they carry (docs/wallets/trezor.md,
-   *Firmware that installs its own bootloader*). 2.8.9 runs; 2.8.3 and
-   2.8.7 stop on "Cannot initialize optiga.".
+   *Firmware that installs its own bootloader*). All five pass on 2.8.9
+   and 2.8.7 (2.8.7 since 2026-12-09, once the boardloader stand-in left
+   the clock at 160 MHz, as 2.8.7 expects); 2.8.3 stops on "INTERNAL ERROR
+   (UF)" after installing its 2.1.8 (not understood yet).
 3. The glyph font `trezor-t3b1.glyphs` (not in the repository; beside the
    scenarios or in `~/.local/share/wltemu/glyphs/`), learned with
    `wltemu glyphs learn` from emulator renders. The OLED is 1-bit, so a

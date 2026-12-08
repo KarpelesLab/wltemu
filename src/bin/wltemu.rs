@@ -39,6 +39,9 @@
 //!   (`WLTEMU_PROFILE_FROM=<ms>` skips the start);
 //! - `WLTEMU_FRAMES=<ms>`: the screen every `<ms>`, when it changed;
 //! - `WLTEMU_FAULTS=1`: every address the firmware bus-faults on, once each;
+//! - Trezor: `WLTEMU_EXC=1` adds whether the core sleeps and the exceptions
+//!   taken (by vector, counted from the first diagnostics line) to the
+//!   diagnostics;
 //! - Coldcard: `WLTEMU_SE1=1` prints every SE1 command and response on the
 //!   single wire, `WLTEMU_EXC=1` adds VTOR, the fault status registers,
 //!   `PRIMASK`/`BASEPRI`, r0-r4 and the exceptions taken to the diagnostics,

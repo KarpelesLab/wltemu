@@ -437,6 +437,18 @@ impl Board {
                 }
             }
         }
+        // WLTEMU_EXC=1: whether the core sleeps, and the exceptions taken so
+        // far by vector (counted from the first diagnostics line on), as on
+        // the Coldcard.
+        #[cfg(feature = "std")]
+        if std::env::var_os("WLTEMU_EXC").is_some() {
+            use rsemu::core::device::Device as _;
+            rsemu::core::trace::enable(rsemu::core::trace::Channel::EXC);
+            s += &alloc::format!(" asleep={} exc=", self.cpu.is_asleep());
+            for e in self.cpu.exceptions().unwrap_or_default() {
+                s += &alloc::format!("{}:{} ", e.name, e.count);
+            }
+        }
         s += &crate::board::jit_diag(&self.cpu);
         s
     }

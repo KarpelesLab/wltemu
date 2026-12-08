@@ -30,9 +30,10 @@
 //!   it (an edit of the MCU file's `boot`). It enters the bootloader (or,
 //!   with none given, the firmware: direct boot, lower fidelity). Its
 //!   hand-off table is short: the RNG running ([`HANDOFF`]) and, on the Safe
-//!   3, the OLED up on SPI1 ([`HANDOFF_T3B1`]), which the older releases
-//!   (bootloader 2.1.10, firmware 2.8.10–2.10.0) expect; the later ones set
-//!   up their clocks, pins, the FSMC or SPI and the panel themselves.
+//!   3, the clock tree at 160 MHz ([`CLOCK_T3B1`]) and the OLED up on SPI1
+//!   ([`HANDOFF_T3B1`]), which the older releases (bootloader 2.1.10,
+//!   firmware 2.8.3–2.10.0) expect; the later ones set up their clocks,
+//!   pins, the FSMC or SPI and the panel themselves.
 //!
 //! What a real boot chain does and this does not: verify signatures, set the
 //! option bytes, the watermarks and write protection, and whatever else the
@@ -135,6 +136,56 @@ const HANDOFF_T3B1: &[direct::Step] = &[
     direct::Step::Word(SPI1 + 0x0c, 0x2042_0000),
 ];
 
+/// The Safe 3 rev. B's clock tree as its boardloader leaves it [?]: SYSCLK
+/// from PLL1 at 160 MHz. Bootloader 2.1.10 and firmware 2.8.3 and 2.8.7
+/// never set up a clock (they run on the 4 MHz MSIS the part resets to, so
+/// slowly that 2.8.7's OPTIGA start-up times out mid-frame and it stops on
+/// "Cannot initialize optiga."), yet 2.8.7 starts with `SystemCoreClock` =
+/// 160 000 000 in its initialised data (from the image's code): the stage
+/// before them must have left the PLL running. What it leaves is taken from
+/// firmware 2.8.9's own clock set-up (from the image's code, the function
+/// before `0x0C0613F4`), step for step, which bootloaders 2.1.16 and 2.1.18
+/// leave identical (`WLTEMU_PEEK`), RM0456 Rev 7 §10, §11:
+///
+/// * PWR clocked (`RCC_AHB3ENR.PWREN`), voltage range 1 (`PWR_VOSR.VOS` =
+///   11), waiting on `VOSRDY` and `PWR_SVMSR.ACTVOSRDY`;
+/// * HSI16 on (`RCC_CR.HSION`), waiting on `HSIRDY`;
+/// * PLL1 from HSI16, M = 1 (`PLL1CFGR` = `0x0004000E`: `PLL1SRC` = 10,
+///   `PLL1RGE` = 11, `PLL1REN`), N = 10, P = 5, Q = R = 1 (`PLL1DIVR` =
+///   `0x00000809`): 160 MHz on R; on, waiting on `PLL1RDY`;
+/// * HSI48 on (`HSI48ON`), waiting on `HSI48RDY`;
+/// * four flash wait states (`FLASH_ACR.LATENCY` = 4), then SYSCLK from
+///   PLL1 (`RCC_CFGR1.SW` = 11, waiting on `SWS`), then the prefetch on
+///   (`PRFTEN`).
+///
+/// Firmware that sets its clocks itself (2.8.9 and later) writes the same
+/// values over them.
+const CLOCK_T3B1: &[direct::Step] = &[
+    direct::Step::Word(RCC + 0x94, 1 << 2),
+    direct::Step::Word(PWR + 0x0c, 3 << 16),
+    direct::Step::Wait(PWR + 0x0c, 1 << 15),
+    direct::Step::Wait(PWR + 0x3c, 1 << 15),
+    direct::Step::Word(RCC, 0x0000_0135),
+    direct::Step::Wait(RCC, 1 << 10),
+    direct::Step::Word(RCC + 0x34, 0x0000_0809),
+    direct::Step::Word(RCC + 0x28, 0x0004_000e),
+    direct::Step::Word(RCC, 0x0100_0135),
+    direct::Step::Wait(RCC, 1 << 25),
+    direct::Step::Word(RCC, 0x0100_1135),
+    direct::Step::Wait(RCC, 1 << 13),
+    direct::Step::Word(FLASH, 4),
+    direct::Step::Wait(FLASH, 4),
+    direct::Step::Word(RCC + 0x1c, 3),
+    direct::Step::Wait(RCC + 0x1c, 0xc),
+    direct::Step::Word(FLASH, 0x104),
+];
+
+/// RCC, PWR and the flash interface's registers at their Secure aliases, as
+/// the firmware addresses them.
+const RCC: u32 = 0x5602_0c00;
+const PWR: u32 = 0x5602_0800;
+const FLASH: u32 = 0x5002_2000;
+
 /// GPIOC, GPIOG and SPI1 at their Secure aliases (TZEN = 1).
 const GPIOC: u32 = 0x5202_0800;
 const GPIOG: u32 = 0x5202_1800;
@@ -151,10 +202,12 @@ pub const OLED_INIT: &[u8] = &[
     0x81, 0xcf, 0xd9, 0xf1, 0xdb, 0x40, 0xa4, 0xa6, 0xaf,
 ];
 
-/// [`HANDOFF`], then [`HANDOFF_T3B1`], then [`OLED_INIT`] over SPI1.
+/// [`CLOCK_T3B1`], [`HANDOFF`], then [`HANDOFF_T3B1`], then [`OLED_INIT`]
+/// over SPI1.
 fn t3b1_handoff() -> Vec<direct::Step> {
     use direct::Step::{Byte, Wait, Word};
-    let mut v = HANDOFF.to_vec();
+    let mut v = CLOCK_T3B1.to_vec();
+    v.extend_from_slice(HANDOFF);
     v.extend_from_slice(HANDOFF_T3B1);
     for chunk in OLED_INIT.chunks(8) {
         // D/C low (BSRR reset bit), TSIZE, SPE, CSTART, the bytes, wait for

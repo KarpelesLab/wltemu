@@ -297,20 +297,29 @@ boardloader stand-in started leaving SysTick running):
 | 2.1.1 | 2.1.0 (2.6.0's) | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.0.10, 2.1.0 | 2.0.2, 2.0.3 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.8.1 | 2.1.4 (2.7.2's; 2.1.6 is not published) | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.0.8, 2.0.9 | 2.0.2 (2.0.10's; 2.0.0 is not published) | **pass** | **pass** | **pass** | **pass** | **pass** |
-| 2.0.5 – 2.0.7 | the same | **pass** | asks for a 13th word (below) | | | |
+| 2.0.5 – 2.0.9 | 2.0.2 (2.0.10's; 2.0.0 is not published) | **pass** | **pass** | **pass** | **pass** | **pass** |
 
 **2026-12-09** (rsemu 0.0.29, `bootloader auto` now borrowing for the
 unpublished 2.0.0 and 2.1.6, docs/firmware.md): 2.8.1, 5 of 5; 2.0.5 –
 2.0.9, 13 of 25, the onboarding passing on all five and everything on
-2.0.8 and 2.0.9. 2.0.5 – 2.0.7 never ask for the number of words (no
-"Select number of words": the keyboard and "Type the 1st word:" come up
-at once; the restore no longer taps "12" on it) and after twelve words
-ask "Type the 13th word:", so the 12-word restore the other four share
-does not finish there; whether they take `RecoveryDevice.word_count` at
-all is not known [?]. A re-run of the restore and the three after it on
-2.0.10, 2.1.1 and 2.13.1 with that change: 12 of 12. 2.8.1 left 2.1.4 in
-place (*Firmware that installs its own bootloader*).
+2.0.8 and 2.0.9. 2.8.1 left 2.1.4 in place (*Firmware that installs its
+own bootloader*).
+
+**2.0.5 – 2.0.7** (2026-12-09, black-box): their "13th word" was the
+scenario's doing. They put up no "Recover wallet?" confirmation:
+`RecoveryDevice` goes straight to "Device recovery / Number of words?"
+(12, 18, 24; `ButtonRequest` `MnemonicWordCount`), whatever
+`word_count` says, and the restore's tap on the confirm button's place
+landed on "24". The restore now taps the confirmation only when the word
+count is not already up, then "12". Their transaction summary reads
+"Total amount: 0.0009 BTC / including fee: 0.00001 BTC": the amount sent
+without the fee where 2.0.8 and later show 0.00091 BTC (the change, 0.00009
+BTC, is left out in both); `sign-btc.wlt` accepts either and checks the
+fee, and the signed transaction verifies. With both: 2.0.5 – 2.0.7, 12 of
+12 (restore, passphrase, sign-message, sign-btc; `--jobs 3`, rsemu
+0.0.29), and the restore and sign-btc re-run on 2.0.8, 2.1.1, 2.4.3, 2.6.4
+and 2.13.1, 10 of 10 (the onboarding, which the change does not touch,
+passed on them before).
 
 **220 of the 220 runs on the 44 runnable releases pass** in one run of
 all 250 (2026-12-08, 2997 s of wall time on a shared host, `--jobs 4`;
@@ -621,7 +630,8 @@ With both, checked 2026-12-09:
 | Safe 3 rev. A | 2.13.1 | 2.1.16, the same two ways | sector 5 erased and 2.1.18 written in about 2 s (`0x08020010`), then `Features` 2.13.1 |
 | Safe 3 rev. A | 2.8.7 – 2.10.0 | 2.1.4 (2.8.0's) | each runs (`Features`; the five scenarios, *Safe 3 rev. A, What runs*); 2.8.7 and 2.10.0 seen writing their 2.1.8 (`0x08020010`) |
 | Safe 3 rev. B | 2.8.9 | 2.1.10 (2.8.10's) | writes its 2.1.8 (same byte at +29) and runs |
-| Safe 3 rev. B | 2.8.3, 2.8.7 | 2.1.10 | stop on "Cannot initialize optiga." without touching I2C1 (2.8.7 after writing its 2.1.8, 2.8.3 leaving 2.1.10); before the stand-in turned the FPU on, a NOCP UsageFault and a lockup. Not looked into further |
+| Safe 3 rev. B | 2.8.7 | 2.1.10 | writes its 2.1.8 and runs (the five scenarios), since the stand-in leaves the clock at 160 MHz (below) |
+| Safe 3 rev. B | 2.8.3 | 2.1.10 | writes its 2.1.8 (done by 0.45 s), opens the OPTIGA's application, then stops on "INTERNAL ERROR (UF)" (below) |
 | Safe 5 | 2.8.9 – 2.10.0 | 2.1.16 (2.11.0's) | each runs (`Features`; the five scenarios, *Safe 5, What runs*); 2.8.9 and 2.10.0 seen writing their 2.1.10 (`0x0C010010`) |
 | Safe 5 | 2.7.2 – 2.8.3 | 2.1.16 | never start their SysTick and wait on it (below) |
 | Model T | 2.8.1 | 2.1.4 (2.7.2's) | runs (the five scenarios, *Model T scenarios*); 2.1.4 left in place after 15 s, where 2.8.7 on 2.1.4 writes its 2.1.8 (`0x08020010`) within 6 s. Not looked into |
@@ -653,6 +663,41 @@ presumably did [?]; 2.8.7 and later start it themselves. So these
 releases are not runnable without the bootloader they name, which is
 not published; this is the stock pair's behaviour, not the emulator's
 (whether a device on 2.1.16 accepts them at all is not known [?]).
+
+**Safe 3 rev. B 2.8.3 and 2.8.7 on 2.1.10: the clock.** (2026-12-09, from
+the image's code and black-box.) They stopped on "Cannot initialize
+optiga." after about 23 s of virtual time. `WLTEMU_PEEK` of `RCC_CR` and
+`RCC_CFGR1` showed the whole boot on the 4 MHz MSIS the part resets to
+(`CR` = `0x35`, `CFGR1` = 0): bootloader 2.1.10 sets up no clock (its own
+start took 4.8 s), and neither do 2.8.3 and 2.8.7, where 2.8.9 does
+(its clock set-up ends at `0x0C0613F4`: PLL1 from HSI16 to 160 MHz, four
+wait states, `SystemCoreClock` = 160 000 000) and bootloaders 2.1.16 and
+2.1.18 leave the same registers. 2.8.7 nevertheless starts with
+`SystemCoreClock` = 160 000 000 in its initialised data (`0x0C07EA2C`),
+so it counts on an earlier stage having set the PLL: the boardloader
+[?]. At 4 MHz its interrupt-driven I2C (I2C1 handled at IRQ 55/56)
+lost the race with its own timeout: the OPTIGA tap (`WLTEMU_OPTIGA=1`)
+showed the `OpenApplication` frame cut after 14 of its 27 bytes, ten
+times, then the error. The boardloader stand-in now leaves the clock as
+2.8.9 sets it (`t3::CLOCK_T3B1`): 2.1.10 starts the firmware in 0.15 s,
+2.8.7 writes its 2.1.8, enumerates at 3.5 s and passes all five scenarios
+(`wltemu matrix`, rsemu 0.0.29, 5 of 5), and the releases that set the
+clock themselves did not move (2.8.9, 2.8.10, 2.10.0, 2.13.1: 20 of 20,
+an empty prefix cache, `--jobs 2`). No second boot or power cycle is
+involved.
+
+2.8.3 gets further and stops elsewhere: it writes its 2.1.8 (done by
+0.45 s; `FLASH_SECCR.LOCK` set again), pulses the OPTIGA's reset, opens
+its application (the part answers, the firmware acknowledges), and about
+40 ms later takes a UsageFault with `CFSR.INVSTATE` (a branch or exception
+return into ARM state) and shows "INTERNAL ERROR (UF)", on seeds 1 to 4
+alike. The exceptions taken until then (`WLTEMU_EXC=1`, now on the Trezor
+boards too) are SysTick and GPDMA channel 12 (HASH) only; its OPTIGA
+driver polls (no I2C vector in its table). On bootloader 2.1.16 or 2.1.18
+instead it waits forever in a `HAL_Delay`-like `WFI` loop at `0x0C082544`
+on a tick SysTick never moves (both stop SysTick before the jump, as the
+Safe 5 2.7.2 – 2.8.3 case above). Where the fault comes from is not found
+yet [?].
 
 **"INTERNAL ERROR / SO @ 0x0C06AA74"** (Safe 3 rev. B, 2.13.1 installed
 through 2.1.16, `bootloader-update.wlt` with seeds 1 and 7 of 1–7): a
@@ -737,7 +782,8 @@ into Secure SRAM (`0x30032000` for the firmware).
 - **Boardloader**: not published. Our direct-boot stub (`direct.rs`) sits
   right after the secret area, at `0x0C004000`, and the core resets there
   (SECBOOTADD0, an edit of the MCU file's `boot`). Its hand-off table is
-  short: the RNG running, the FPU on, and on the Safe 3 the OLED up
+  short: the RNG running, the FPU on, and on the Safe 3 the clock at 160
+  MHz (*Firmware that installs its own bootloader*) and the OLED up
   (below); on the Safe 5 the FSMC and the panel make no difference (with
   and without FSMC enable, BCR1, the panel's SLPOUT/COLMOD/TEON/DISPON the
   screens are the same). In the last 256 bytes before the bootloader
@@ -804,7 +850,8 @@ was shared with other work):
 | Safe 3 | 2.8.10, 2.9.1, 2.9.4, 2.10.0 | 2.1.10 | **pass** (1–1.5 min) | **pass** (6.5–8 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.9.0 | 2.1.10 | stops on first boot (below) | | | | |
 | Safe 3 | 2.8.9 | 2.1.10 (2.8.10's; 2.1.8 is not published), replaced by its own 2.1.8 | **pass** | **pass** | **pass** | **pass** | **pass** |
-| Safe 3 | 2.8.3, 2.8.7 | the same | stop on "Cannot initialize optiga." | | | | |
+| Safe 3 | 2.8.7 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
+| Safe 3 | 2.8.3 | the same | stops on "INTERNAL ERROR (UF)" after installing its 2.1.8 | | | | |
 
 Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time); the
 2.8.9 – 2.10.0 rows are of 2026-12-09 (rsemu 0.0.29, `--jobs 3`, the
@@ -875,8 +922,8 @@ Older releases:
   2.9.1, 2.9.4 and 2.10.0 (2.9.0: its first-boot crash, above).
   2.8.3–2.8.9 name bootloader 2.1.8, not published: `bootloader auto` runs
   them on 2.8.10's 2.1.10, over which they install the 2.1.8 they carry.
-  2.8.9 runs; 2.8.3 and 2.8.7 stop on "Cannot initialize optiga." (*Firmware
-  that installs its own bootloader*).
+  2.8.9 and 2.8.7 run; 2.8.3 stops on a UsageFault (*Firmware that
+  installs its own bootloader*).
 
 #### The display hand-off (Safe 3 rev. B, 2.8.10–2.10.0)
 
@@ -958,7 +1005,7 @@ Common to both:
 | TAMP in use | the firmware writes `TAMP_CR2` first thing; IRQ 4 (TAMP) is handled |
 | USB on OTG_FS | IRQ 73 is handled by every image |
 | GPDMA1 channel 12 feeds HASH at request 89 | Safe 5 bootloader: `C12TR2 = 0x459` (REQSEL 89, destination request), `HASH_CR = 0x62028` (SHA-256, DMAE, MDMAT); IRQ 84 (channel 12) handled by every image |
-| Clock: PLL1 from HSE, SYSCLK = PLL | `RCC_CR = 0x0300F505`, `CFGR1 = 0xF`, `PLL1CFGR = 0x0004000E`, `PLL1DIVR = 0x00000809`; the crystal's frequency is not established [?] (the machine's 16 MHz is assumed) |
+| Clock: SYSCLK = PLL1 at 160 MHz, from **HSI16** (M = 1, N = 10, R = 1) | `RCC_CR = 0x0300F505` (HSI16, HSI48, SHSI, PLL1 on; HSE off), `CFGR1 = 0xF`, `PLL1CFGR = 0x0004000E` (`PLL1SRC` = 10: HSI16, RM0456 §11.8), `PLL1DIVR = 0x00000809`; `SystemCoreClock` = 160 000 000 in the firmware. Bootloaders 2.1.16/2.1.18 and firmware 2.8.9+ set it up; bootloader 2.1.10 and firmware 2.8.3/2.8.7 do not, so the boardloader leaves it so [?], and our stand-in does (`t3::CLOCK_T3B1`) |
 
 Safe 5 (T3T1):
 
