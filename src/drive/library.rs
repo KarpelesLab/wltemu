@@ -327,6 +327,8 @@ pub struct BundleHost {
     post: Option<PostFn>,
     /// Files handed over by name, as the scenario names them.
     inputs: Vec<(String, Vec<u8>)>,
+    /// Files the front end could not supply, by name, with why.
+    missing: Vec<(String, String)>,
     prefixes: Option<Prefixes>,
 }
 
@@ -351,6 +353,7 @@ impl BundleHost {
             log,
             post,
             inputs: Vec::new(),
+            missing: Vec::new(),
             prefixes: None,
         }
     }
@@ -360,6 +363,14 @@ impl BundleHost {
     pub fn add_input(&mut self, name: &str, bytes: Vec<u8>) {
         self.inputs.retain(|(n, _)| n != name);
         self.inputs.push((name.into(), bytes));
+    }
+
+    /// A file the scenario names that the front end looked for and could
+    /// not supply (a `trezor upload fw:VERSION` the page could neither find
+    /// stored nor fetch): reading it fails saying `why`.
+    pub fn add_missing(&mut self, name: &str, why: &str) {
+        self.missing.retain(|(n, _)| n != name);
+        self.missing.push((name.into(), why.into()));
     }
 
     /// Keep prefix states (`checkpoint`) in `p`.
@@ -379,6 +390,9 @@ impl Host for BundleHost {
     fn load(&mut self, name: &str) -> Result<Vec<u8>, String> {
         if let Some((_, b)) = self.inputs.iter().find(|(n, _)| n == name) {
             return Ok(b.clone());
+        }
+        if let Some((_, why)) = self.missing.iter().find(|(n, _)| n == name) {
+            return Err(format!("{name}: {why}"));
         }
         let p =
             join(&self.dir, name).ok_or_else(|| format!("{name}: not a path inside the bundle"))?;
@@ -562,6 +576,11 @@ mod tests {
         assert_eq!(*logged.lock().unwrap(), vec!["hello".to_string()]);
         assert_eq!(h.load("common.inc").unwrap(), b"font t.glyphs\nrun 2s\n");
         assert!(h.load("../../x").is_err());
+        // A file handed over wins; one the front end could not supply says why.
+        h.add_input("fw:1.2.3", vec![7]);
+        assert_eq!(h.load("fw:1.2.3").unwrap(), [7]);
+        h.add_missing("fw:9", "not in this browser");
+        assert_eq!(h.load("fw:9").unwrap_err(), "fw:9: not in this browser");
         assert!(
             h.start("p", "ls", &[])
                 .unwrap_err()

@@ -239,6 +239,67 @@ pub fn onekey_touch_resources(version: &str) -> (String, Option<&'static str>) {
     (url, sha)
 }
 
+/// A file a rule names by itself (no listing to find it in): the name it
+/// is cached under, where it is published, and the SHA-256 pinned for it,
+/// if one is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedFile {
+    /// The cache's file name (`touch-res-4.12.0.zip`).
+    pub file: String,
+    /// Where it is published.
+    pub url: String,
+    /// The SHA-256 recorded for it, hex.
+    pub sha256: Option<&'static str>,
+}
+
+/// A scenario's `resources auto` on `model`, running its published release
+/// `version`: the resource package the vendor publishes for that release
+/// ([`onekey_touch_resources`]). The rule `wltemu script`, `wltemu serve`
+/// and the browser build all follow; an error for a model that takes none.
+pub fn resources_auto(model: &crate::catalog::Model, version: &str) -> Result<PinnedFile, String> {
+    if model.vendor != crate::catalog::Vendor::OneKey || model.internal != "touch" {
+        return Err(format!(
+            "{}: no `resources auto` rule for this model (only the OneKey Touch has resources)",
+            model.id
+        ));
+    }
+    let (url, sha256) = onekey_touch_resources(version);
+    Ok(PinnedFile {
+        file: format!("touch-res-{version}.zip"),
+        url,
+        sha256,
+    })
+}
+
+/// A scenario's `bootloader auto` on a OneKey: the Classic's stock
+/// bootloader ([`ONEKEY_CLASSIC_BOOT`]) or the Touch's last published one
+/// ([`ONEKEY_TOUCH_BOOT`]), through [`GH_RELEASE_PROXY`], with the version
+/// it is; an error for a OneKey with no rule (the 1S's image carries its
+/// own, the Pro's bootloaders have none yet). The rule `wltemu script`,
+/// `wltemu serve` and the browser build all follow.
+pub fn onekey_bootloader_auto(
+    model: &crate::catalog::Model,
+) -> Result<(PinnedFile, &'static str), String> {
+    let ((repo, tag, asset, sha), version) = match model.internal {
+        "classic" => (ONEKEY_CLASSIC_BOOT, "2.0.0"),
+        "touch" => (ONEKEY_TOUCH_BOOT, "2.5.2"),
+        _ => {
+            return Err(format!(
+                "{}: no `bootloader auto` rule for this model",
+                model.id
+            ));
+        }
+    };
+    Ok((
+        PinnedFile {
+            file: asset.into(),
+            url: github_asset_url(repo, tag, asset),
+            sha256: Some(sha),
+        },
+        version,
+    ))
+}
+
 /// One release asset, through [`GH_RELEASE_PROXY`]. Check it against the
 /// release list's digest before use.
 pub fn github_asset_url(repo: &str, tag: &str, asset: &str) -> String {

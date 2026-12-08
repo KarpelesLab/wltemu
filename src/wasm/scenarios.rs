@@ -32,7 +32,7 @@ use core::cell::RefCell;
 use crate::drive::glyph::Font;
 use crate::drive::library::{Bundle, BundleHost, Prefixes, listings_json};
 use crate::drive::runner::{self, Options, Prepared, Sink};
-use crate::drive::script;
+use crate::drive::script::{self, Scenario};
 use crate::json::{self, Value};
 use crate::wallet::Wallet;
 
@@ -95,6 +95,10 @@ struct Staged {
     inputs: Vec<(String, Vec<u8>)>,
     /// Prefix states the page found, by name.
     prefixes: Vec<(String, Vec<u8>)>,
+    /// The `resources` header's package.
+    resources: Option<Vec<u8>>,
+    /// Files the scenario names that the page could not supply, with why.
+    missing: Vec<(String, String)>,
 }
 
 std::thread_local! {
@@ -105,8 +109,11 @@ std::thread_local! {
 /// file (`name` its path, `data` its text), 1 = the image, 2 = the boot code
 /// (empty: direct boot), 3 = the glyph font's text, 4 = a file the scenario
 /// reads (`name` as it names it: a `state` header's), 5 = a prefix state
-/// (`name` as [`wltemu_scenario_keys`] gave it), 9 = forget everything
-/// staged.
+/// (`name` as [`wltemu_scenario_keys`] gave it), 6 = the `resources`
+/// header's package, 7 = a file the scenario names that the page could not
+/// supply (`name` as the scenario names it, `data` why: a step that reads
+/// it fails saying so), 9 = forget everything staged. The files of 4, 6
+/// and 7 are the ones the `needs` question lists ([`call`]).
 ///
 /// # Safety
 ///
@@ -136,6 +143,10 @@ pub unsafe extern "C" fn wltemu_stage(
             3 => s.font = Some(String::from_utf8_lossy(data).into_owned()),
             4 => s.inputs.push((name.into(), data.to_vec())),
             5 => s.prefixes.push((name.into(), data.to_vec())),
+            6 => s.resources = Some(data.to_vec()),
+            7 => s
+                .missing
+                .push((name.into(), String::from_utf8_lossy(data).into_owned())),
             _ => *s = Staged::default(),
         }
     });
@@ -232,6 +243,8 @@ fn prepare(
         font,
         inputs,
         prefixes,
+        resources,
+        missing,
     } = staged;
     let mut scenario = bundle.load(path)?;
     let model = scenario
@@ -273,6 +286,16 @@ fn prepare(
     for (n, b) in inputs {
         host.add_input(&n, b);
     }
+    for (n, why) in missing {
+        host.add_missing(&n, &why);
+    }
+    // The page gathers the package before the run (the `needs` question)
+    // and fails the run itself, saying why, when it cannot.
+    if let (Some(spec), None) = (&scenario.resources, &resources) {
+        return Err(format!(
+            "resources {spec}: the page supplied no resource package for the run"
+        ));
+    }
     if let Some(salt) = salt {
         host.set_prefixes(Prefixes {
             salt: salt.into(),
@@ -290,14 +313,12 @@ fn prepare(
             }),
         });
     }
-    // No resource packages in the browser yet: a `resources` header is
-    // not resolved here (docs/automation.md).
     let driver = runner::open_driver(
         &scenario,
         &model,
         &image,
         boot.as_deref(),
-        None,
+        resources.as_deref(),
         font,
         &mut host,
     )?;
@@ -438,6 +459,10 @@ pub unsafe extern "C" fn wltemu_scenario_run(ptr: *const u8, len: u32) {
 /// The page's scenario questions: `request` is `{"call": ..., ...}`:
 ///
 /// - `list` `{"bundle": {path: text}}`: the listings ([`Bundle::list`]).
+/// - `needs` `{"bundle", "path", "image": "<the run's image spec>"|null}`:
+///   the files the run of the scenario at `path` reads that the page must
+///   gather, as the CLI finds them in its firmware cache or beside the
+///   scenario ([`needs`]).
 /// - `bootloader` `{"model": id, "note": "<the release's listing note>"}`:
 ///   the file `bootloader auto` means, as a path in Trezor's data tree
 ///   ([`crate::firmware::sources::trezor_bootloader_auto`]).
@@ -446,6 +471,11 @@ pub unsafe extern "C" fn wltemu_scenario_run(ptr: *const u8, len: u32) {
 pub fn call(request: &[u8]) -> String {
     let r = json::parse(request).and_then(|req| match req.get("call").str().unwrap_or("") {
         "list" => Bundle::from_value(req.get("bundle")).map(|b| listings_json(&b.list())),
+        "needs" => {
+            let b = Bundle::from_value(req.get("bundle"))?;
+            let s = b.load(req.get("path").str().unwrap_or(""))?;
+            needs(&s, req.get("image").str())
+        }
         "bootloader" => {
             let id = req.get("model").str().unwrap_or("");
             let m =
@@ -469,6 +499,99 @@ pub fn call(request: &[u8]) -> String {
             o
         }
     }
+}
+
+/// The files a run of `s` reads that a front end with no firmware cache and
+/// no file system must gather first, as a JSON array; `image` is the run's
+/// image spec (the scenario's `image` when `None`). Each is `{"name": as
+/// the scenario names it, "use": "upload"|"resources"|"bootloader",
+/// "line": n|null,
+/// "key": "<model>/<name>": what the page stores a chosen file under}`,
+/// and what the page may fetch it from: `"published": {"version",
+/// "factory"}` for `fw:VERSION` (the model's published image, as the CLI's
+/// cache resolves it), or `"file", "url", "sha256"` for `resources auto`
+/// ([`crate::firmware::sources::resources_auto`], the CLI's rule) and a
+/// OneKey's `bootloader auto` with a published image
+/// ([`crate::firmware::sources::onekey_bootloader_auto`]). Other names are
+/// files only the user can choose.
+pub fn needs(s: &Scenario, image: Option<&str>) -> Result<String, String> {
+    use crate::firmware::sources;
+    let model = s
+        .model
+        .as_deref()
+        .ok_or("no model: the scenario has no `model <id>`")?;
+    let m = crate::catalog::model(model).ok_or_else(|| format!("{model}: unknown model"))?;
+    let mut o = String::from("[");
+    let entry = |o: &mut String, name: &str, use_: &str, line: Option<usize>, key: &str| {
+        if o.len() > 1 {
+            o.push(',');
+        }
+        o.push_str("{\"name\":");
+        json::string(o, name);
+        o.push_str(",\"use\":");
+        json::string(o, use_);
+        match line {
+            Some(l) => o.push_str(&format!(",\"line\":{l}")),
+            None => o.push_str(",\"line\":null"),
+        }
+        o.push_str(",\"key\":");
+        json::string(o, &format!("{model}/{key}"));
+    };
+    if let Some(spec) = s.resources.as_deref() {
+        if spec == "auto" {
+            let image = image.or(s.image.as_deref());
+            let (version, _) = image
+                .and_then(sources::fw_spec)
+                .ok_or("`resources auto` needs a published image (`image fw:...`)")?;
+            let p = sources::resources_auto(m, version)?;
+            entry(&mut o, spec, "resources", None, &p.file);
+            o.push_str(",\"file\":");
+            json::string(&mut o, &p.file);
+            o.push_str(",\"url\":");
+            json::string(&mut o, &p.url);
+            o.push_str(",\"sha256\":");
+            match p.sha256 {
+                Some(h) => json::string(&mut o, h),
+                None => o.push_str("null"),
+            }
+        } else {
+            entry(&mut o, spec, "resources", None, spec);
+        }
+        o.push('}');
+    }
+    // `bootloader auto` on a OneKey: a pinned file, as the CLI fetches it
+    // (the page's own rules cover Trezor's and KeepKey's).
+    if s.bootloader.as_deref() == Some("auto")
+        && m.vendor == crate::catalog::Vendor::OneKey
+        && image
+            .or(s.image.as_deref())
+            .and_then(sources::fw_spec)
+            .is_some()
+    {
+        let (p, _) = sources::onekey_bootloader_auto(m)?;
+        entry(&mut o, "auto", "bootloader", None, &p.file);
+        o.push_str(",\"file\":");
+        json::string(&mut o, &p.file);
+        o.push_str(",\"url\":");
+        json::string(&mut o, &p.url);
+        o.push_str(",\"sha256\":");
+        match p.sha256 {
+            Some(h) => json::string(&mut o, h),
+            None => o.push_str("null"),
+        }
+        o.push('}');
+    }
+    for (line, name) in script::uploads(s) {
+        entry(&mut o, &name, "upload", Some(line), &name);
+        if let Some((v, factory)) = sources::fw_spec(&name) {
+            o.push_str(",\"published\":{\"version\":");
+            json::string(&mut o, v);
+            o.push_str(&format!(",\"factory\":{factory}}}"));
+        }
+        o.push('}');
+    }
+    o.push(']');
+    Ok(o)
 }
 
 #[cfg(test)]
@@ -532,6 +655,64 @@ mod tests {
         assert!(STAGED.with(|s| s.borrow().image.is_some()));
     }
 
+    /// The files a run needs the page to gather: `trezor upload` names
+    /// (each once, a `$` name left for the step), the `resources` package
+    /// by the CLI's rule for the run's image version.
+    #[test]
+    fn needs_lists_uploads_and_resources() {
+        let t = |s: &str, image: Option<&str>| {
+            needs(&script::parse(s).unwrap(), image).unwrap_or_else(|e| format!("error: {e}"))
+        };
+        assert_eq!(
+            t(
+                "model trezor-t1b1\ntrezor upload fw:1.14.3\ntrezor upload fw:1.14.3\ntrezor upload x.bin\ntrezor upload $F\n",
+                None
+            ),
+            r#"[{"name":"fw:1.14.3","use":"upload","line":2,"key":"trezor-t1b1/fw:1.14.3","published":{"version":"1.14.3","factory":false}},{"name":"x.bin","use":"upload","line":4,"key":"trezor-t1b1/x.bin"}]"#
+        );
+        let touch = "model onekey-touch\nimage fw:4.12.0\nresources auto\nrun 1s\n";
+        let r = t(touch, None);
+        assert!(
+            r.starts_with(r#"[{"name":"auto","use":"resources","line":null,"key":"onekey-touch/touch-res-4.12.0.zip","file":"touch-res-4.12.0.zip","url":"https://web.onekey-asset.com/"#),
+            "{r}"
+        );
+        assert!(r.contains(r#""sha256":"0a8647cd"#), "{r}");
+        // The run's image overrides the scenario's; an upload has no version.
+        assert!(t(touch, Some("fw:4.13.0")).contains(r#""sha256":null"#));
+        assert!(
+            t("model onekey-touch\nresources auto\n", None).contains("needs a published image")
+        );
+        assert!(
+            t("model trezor-t1b1\nimage fw:1.0\nresources auto\n", None)
+                .contains("no `resources auto` rule")
+        );
+        assert_eq!(
+            t("model onekey-touch\nresources res.zip\n", None),
+            r#"[{"name":"res.zip","use":"resources","line":null,"key":"onekey-touch/res.zip"}]"#
+        );
+        assert_eq!(t("model trezor-t1b1\nrun 1s\n", None), "[]");
+        // A OneKey's `bootloader auto`, for a published image only.
+        let boot = "model onekey-touch\nimage fw:4.12.0\nbootloader auto\n";
+        let r = t(boot, None);
+        assert!(
+            r.starts_with(r#"[{"name":"auto","use":"bootloader","line":null,"key":"onekey-touch/bootloader.2.5.2-Stable-0310-0fd4e6b.signed.bin""#),
+            "{r}"
+        );
+        assert!(
+            r.contains("https://gh-release.tibane.net/OneKeyHQ/firmware/touch/v4.10.0/"),
+            "{r}"
+        );
+        assert_eq!(t(boot, Some("")), "[]");
+        assert_eq!(
+            t("model trezor-t2t1\nimage fw:2.8.0\nbootloader auto\n", None),
+            "[]"
+        );
+        let r = call(
+            br#"{"call":"needs","bundle":{"a/x.wlt":"model trezor-t1b1\ntrezor upload fw:2\n"},"path":"a/x.wlt","image":null}"#,
+        );
+        assert!(r.starts_with(r#"{"ok":[{"name":"fw:2""#), "{r}");
+    }
+
     #[test]
     fn preparing_says_what_is_missing() {
         let mut b = Bundle::new();
@@ -553,5 +734,14 @@ mod tests {
         };
         let e = prepare(st, "t/x.wlt", "", None, None).unwrap_err();
         assert!(e.contains("glyph font \"t.glyphs\""), "{e}");
+        let mut b = Bundle::new();
+        b.insert("t/r.wlt", "model onekey-touch\nresources auto\nrun 1s\n");
+        let st = Staged {
+            bundle: b,
+            image: Some(alloc::vec![0; 16]),
+            ..Staged::default()
+        };
+        let e = prepare(st, "t/r.wlt", "", None, None).unwrap_err();
+        assert!(e.contains("supplied no resource package"), "{e}");
     }
 }

@@ -524,25 +524,16 @@ pub fn bootloader_auto(
 /// against its pinned SHA-256. The 1S's image carries its own; the Pro's
 /// bootloaders have no rule yet.
 fn onekey_bootloader_auto(cache: &Cache, model: &Model) -> Result<(Entry, Vec<u8>), String> {
-    let ((repo, tag, asset, sha), version) = match model.internal {
-        "classic" => (sources::ONEKEY_CLASSIC_BOOT, "2.0.0"),
-        "touch" => (sources::ONEKEY_TOUCH_BOOT, "2.5.2"),
-        _ => {
-            return Err(format!(
-                "{}: no `bootloader auto` rule for this model",
-                model.id
-            ));
-        }
-    };
+    let (p, version) = sources::onekey_bootloader_auto(model)?;
     let e = Entry {
         source: "onekey".into(),
         version: version.into(),
         factory: false,
-        file: asset.into(),
+        file: p.file,
         date: String::new(),
-        url: sources::github_asset_url(repo, tag, asset),
+        url: p.url,
         mirrors: Vec::new(),
-        sha256: Some(sha.into()),
+        sha256: p.sha256.map(String::from),
         note: String::new(),
     };
     let (_, b) = fetch(cache, &e)?;
@@ -558,22 +549,16 @@ pub fn resources_auto(
     model: &Model,
     image: &Entry,
 ) -> Result<(Entry, Vec<u8>), String> {
-    if model.vendor != catalog::Vendor::OneKey || model.internal != "touch" {
-        return Err(format!(
-            "{}: no `resources auto` rule for this model (only the OneKey Touch has resources)",
-            model.id
-        ));
-    }
-    let (url, sha) = sources::onekey_touch_resources(&image.version);
+    let p = sources::resources_auto(model, &image.version)?;
     let e = Entry {
         source: "onekey".into(),
         version: image.version.clone(),
         factory: false,
-        file: format!("touch-res-{}.zip", image.version),
+        file: p.file,
         date: String::new(),
-        url,
+        url: p.url,
         mirrors: Vec::new(),
-        sha256: sha.map(String::from),
+        sha256: p.sha256.map(String::from),
         note: String::new(),
     };
     let (_, b) = fetch(cache, &e)?;

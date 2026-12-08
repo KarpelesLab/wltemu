@@ -4713,6 +4713,25 @@ pub fn prefix_keys(
         .collect())
 }
 
+/// The firmware images `s`'s steps read through [`Host::load`] by name
+/// (`trezor upload <file|fw:VERSION>`), with the line of each, in order,
+/// each name once: for a front end with no file system or firmware cache
+/// (the browser build), which must gather them before the run starts. A
+/// name with a `$` variable is left out: it is known only when the step
+/// runs.
+pub fn uploads(s: &Scenario) -> Vec<(usize, String)> {
+    let mut out: Vec<(usize, String)> = Vec::new();
+    for st in &s.steps {
+        if let Command::TrezorUpload(f) = &st.command
+            && !f.contains('$')
+            && !out.iter().any(|(_, n)| n == f)
+        {
+            out.push((st.line, f.clone()));
+        }
+    }
+    out
+}
+
 /// The name a prefix cache keeps the state of `key` under, for a build of
 /// identity `salt` (the CLI: the FNV-1a 128 of its executable; the browser:
 /// of its `wltemu.wasm`): the salt's first 16 characters, a dash, and the
