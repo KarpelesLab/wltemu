@@ -7,9 +7,11 @@
 # own change address, a 1000 sat fee. The session answers every TxRequest
 # from that plan (the Trezor wire protocol). The device's review is read
 # off the touch screen and confirmed there: "View Transaction" (SEND
-# 0.0009 BTC TO and the address; Continue), "Sign Bitcoin Transaction"
-# (Amount, Fee, Total Amount; Continue), then "Confirm Transaction" and its
-# "Slide to Sign" slider, swiped. The change output is not shown. The signed
+# 0.0009 BTC TO and the address; Continue, "View" before 4.6.0), "Sign
+# Bitcoin Transaction" (Amount, Fee, Total Amount, each read by its value:
+# before 4.6.0 they sit in grey boxes, "Amount:"; Continue), then "Confirm
+# Transaction" and its "Slide to Sign" slider, swiped. The change output is
+# not shown. The signed
 # transaction is then verified against the spent output under Bitcoin
 # Core's script rules (`btc tx`: BIP-143 sighash, ECDSA), and its outputs
 # compared.
@@ -27,14 +29,11 @@ settle  500ms within 30s
 expect  screen ~ "SEND 0.0009 BTC TO"
 expect  screen ~ "$TO"
 png     sign-btc-output.png
-touch   356 744                       # Continue
+touch   356 744                       # Continue (View)
 wait    screen ~ "0.00091 BTC" within 60s
 settle  500ms within 30s
-expect  region 0 230 480 70 ~ "Amount"
-expect  region 0 230 480 70 ~ "0.0009 BTC"
-expect  region 0 320 480 70 ~ "Fee"
-expect  region 0 320 480 70 ~ "0.00001 BTC"
-expect  region 0 410 480 80 ~ "0.00091 BTC"
+expect  screen ~ "0.0009 BTC"
+expect  screen ~ "0.00001 BTC"
 png     sign-btc-total.png
 touch   356 744                       # Continue
 wait    screen ~ "Confirm Transaction" within 60s

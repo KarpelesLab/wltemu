@@ -223,7 +223,15 @@ pub(crate) fn build(resources: Option<&[u8]>) -> Result<Pages> {
             let (Some(zip), Some(bytes)) = (&zip, resources) else {
                 return Ok(());
             };
-            for m in zip.members.iter().filter(|m| !m.name.ends_with('/')) {
+            // The packages for 4.0.0 and before were zipped on a Mac: their
+            // files sit under `res/`, beside `__MACOSX/` (the Finder's
+            // AppleDouble metadata, `._<name>`), which is not a resource.
+            let files = zip
+                .members
+                .iter()
+                .filter(|m| !m.name.ends_with('/'))
+                .filter(|m| !m.name.split('/').any(|c| c == "__MACOSX"));
+            for m in files {
                 let name = m.name.rsplit('/').next().unwrap_or(&m.name);
                 let data = zip.read_capped(bytes, m, MEMBER_MAX)?;
                 let path = format!("/res/{name}");
@@ -481,5 +489,17 @@ mod tests {
         drop(v);
         let v = Volume::<Build<'_>, SECTOR>::mount_partition(Build(&mut pages), 2).unwrap();
         assert_eq!(v.kind(), FatKind::Fat32);
+    }
+
+    #[test]
+    fn a_mac_zipped_package_leaves_its_metadata_out() {
+        let pkg = zip(&[
+            ("res/lv_font_test.bin", b"font"),
+            ("__MACOSX/res/._lv_font_test.bin", b"apple"),
+        ]);
+        let mut pages = build(Some(&pkg)).unwrap();
+        let mut v = Volume::<Build<'_>, SECTOR>::mount_partition(Build(&mut pages), 1).unwrap();
+        assert_eq!(v.open_file("/res/lv_font_test.bin").unwrap().len(), 4);
+        assert!(v.open_file("/res/._lv_font_test.bin").is_err());
     }
 }
