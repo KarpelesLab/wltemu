@@ -12,7 +12,8 @@ is Foundation's own published design, `Foundation-Devices/passport-electronics`
 (schematics, ODB++ netlist, BOMs), which is the source of every pin below,
 with the parts' data sheets. Facts the repository does not state carry `[?]`.
 What the firmware does was observed black-box: register reads of the running
-board and its debug console.
+board, its debug console, and the published image's machine code
+(disassembled, marked "from the image's code").
 
 ## Hardware
 
@@ -25,14 +26,14 @@ as the Founder's Edition is inferred `[?]`: the repository never names it.
 |---|---|---|
 | STM32H753VIT6, LQFP100 | 8 MHz ceramic resonator; **no LSE** (PC14/PC15 open) | rsemu `stm32h753` |
 | Sharp memory LCD, LS018B7DH02 `[?]` (230 x 303) | SPI1: SCLK PA5, SI PA7, SCS PA15 (active high, the inverter U19 not fitted); EXTCOMIN PA8 (TIM1_CH1; EXTMODE tied high); DISP PE15; frontlight enable PB8 (TIM4_CH3) | `sharp.memlcd` on SPI1's bus, selected by the SPI's NSS (black-box: PA15 is AF, `CFG2.SSOE`, `SSIOP`), `bit-order = msb`; frontlight not modelled |
-| ATECC608A | single wire on PA0 (4.7 k pull-up); its GPIO drives the red/blue LEDs | `atmel.atecc` (608A, blank) on the `se` SWI link, UART4 its host end `[?]` (the schematic groups PA0 under USART; black-box: the firmware has not reached it yet) |
+| ATECC608A | single wire on PA0 (4.7 k pull-up); its GPIO drives the red/blue LEDs | `atmel.atecc` (608A) on the `se` SWI link, UART4 its host end (from the image's code: 230.4k 7N1 half-duplex, a 24-bit receiver timeout, the wake a `0x00` at 115.2k); configured and locked as a bootloader leaves it (stand-in, below); its own 1 GHz oscillator (STOP-GAP, below) |
 | ADP5587 keypad controller | I2C2 (PB10, PB11), INT PB12, reset PE2 (ANDed with NRST); address 0x34 (data sheet, `-R7`) | `adi.adp5587`; every key a switch from one ADP5587 pin to ground (two `keypad.matrix`, 16 + 2 keys) |
 | OVM7690 camera | DCMI: D0-D7 PC6 PC7 PE0 PE1 PE4 PD3 PE5 PE6, PIXCLK PA6, HSYNC PA4, VSYNC PB7; SCCB on I2C1 (PB6, PB9); PWDN PE7; XCLK a 24 MHz oscillator on the camera board | `camera.sensor` (`ovm7690`) on I2C1, the MCU file's DCMI |
 | MX25V1635F, 16 Mbit SPI NOR | SPI4: NSS PE11, SCK PE12, MISO PE13, MOSI PE14 | `flash.spinor` on SPI4's wired link, selected by PE11 (black-box: a GPIO, `SSM`) |
 | microSD | SDMMC1 (D0-D3 PC8-PC11, CK PC12, CMD PD2); card detect PE3, 10 k pull-up | `sd.card`; `cd` on PE3, low with a card `[?]` |
-| power | push-button load switch (XC6192) with PWR_SHDN on PB2; 2 x AAA; no PMIC or fuel gauge; supply monitor on PC4/PC5 (ADC) | not modelled |
+| power | push-button load switch (XC6192) with PWR_SHDN on PB2; 2 x AAA; no PMIC or fuel gauge; PWRMON_V on PC4 (ADC12_INP4) = supply x 47.5k/(22k+47.5k) (R6, R34); PWRMON_I on PC5 (ADC12_INP8) = 5 ohm x load current (R28 50 mohm, U14 x100); ADC reference VREF+ = 2.5 V (MCP1501-25, U20) | the ADC levels: VREF+ 2.5 V, PWRMON_V 2050 mV (3.0 V of cells), PWRMON_I 250 mV (50 mA `[?]`); the load switch is not modelled (PWR_SHDN high leaves the core spinning) |
 | avalanche noise source | two channels on PC0/PC1 (ADC), enables PD8-PD10 | not modelled (reads as the ADC's default) |
-| light sensor, board revision | PC2_C (ADC3_INP0); revision ladder PC3_C = 1.4 V | not modelled |
+| light sensor, board revision | PC2_C (ADC3_INP0); revision ladder PC3_C (ADC3_INP1) = 1.4 V ("Rev D1/E1", against the 2.5 V VREF+) | the ladder at 1400 mV; the light sensor mid-scale |
 
 No USB (PA9-PA12 open). SWD on PA13/PA14. The debug console is **USART2**
 (PA2/PA3, open on the board): the firmware prints its clock tree, its heap
@@ -59,36 +60,117 @@ length, signatures), then the code, linked at `0x08020800`
 **Direct boot (lower fidelity).** No bootloader image is published. The image
 is programmed at `0x08020000` and the core starts with VTOR at `0x08020800`,
 as if a bootloader had verified and started it. Not done: the signature
-check, the bootloader's screens, the secure element's provisioning, anything
-else the bootloader leaves behind (open question).
+check and the bootloader's screens.
+
+**What the bootloader leaves behind: a declared stand-in**
+(`src/wallet/passport/provision.rs`, minted by the emulator from a fixed
+stream: one emulated unit, nothing copied from a device). The firmware
+drives the ATECC608A itself (from the image's code: its own `Read`,
+`Write`, `Nonce`, `GenDig`, `MAC`, `CheckMac`, `SHA` and `Counter`, the
+Coldcard Mk3 bootloader's SE driver and PIN logic moved into the firmware;
+never `Lock` or a configuration write), so it needs:
+
+- the **secrets page** at `0x0801FF00` (the end of the bootloader's sector),
+  laid out as the firmware reads it (from the image's code): pairing secret
+  (32) at `0x00`, the SE's serial number (9) at `0x20`, a one-time-pad key
+  (72) at `0x29`, a hash-cache secret (32) at `0x71`;
+- the **secure element configured and locked**, with the pairing secret in
+  slot 1. Slots as the firmware uses them (from the image's code): 1
+  pairing, 2 PIN stretch key, 3 main PIN, 4 attempt key, 5 last good, 6
+  attempt limit, 9 seed (encrypted under 3): the Coldcard Mk3's map, so its
+  configuration template is the Mk3's as `../coldcard/hw-reference/
+  secure-elements.md` tabulates it, laid out per DS40001977 §2.2. Which
+  template Foundation's bootloader really writes is not known `[?]`. A
+  blank unit's slot 3 is 32 zero bytes, because the firmware hashes an
+  empty PIN to zeros and calls the unit blank when a `CheckMac` of those
+  matches; slot 6 starts at 32, what the firmware itself writes for counter
+  0 (`(counter + 53) & !31`);
+- the LCD's **`DISP` high**: the firmware never configures PE15 (it is still
+  in its reset mode, analog, with the UI up) and the net has only a 560 pF
+  capacitor to ground on it (C21, J2), so the bootloader must leave it an
+  output, high. `BOOT_LEFTOVERS` in `src/wallet/passport.rs` does that by
+  bus writes before the first instruction.
+
+**STOP-GAP: the SE's 1 GHz oscillator.** rsemu's ATECC model takes each
+command's data-sheet *maximum* execution time (`Nonce` 29 ms) and, as the
+part does, ignores the wire while busy. The firmware asks for the answer
+with the transmit flag (`0x88`) right after a command, then again every
+0.42 ms, up to 101 times without a wake in between. The command ends in
+the middle of one of those flags, the part takes the flag's tail for the
+start of a byte, never realigns, and the firmware gives up
+(`pin_setup_attempt() ERROR: 1`). With the part on an oscillator of its
+own at 1 GHz (the model counts its times in ticks of a 1 MHz domain) every
+command ends within a token frame (39 µs) and the first flag is read whole.
+The watchdog and the I/O timeout are given in those ticks, so they keep the
+data sheet's 1.3 s and 65 ms. To go when the model realigns (draft issue
+below).
 
 ## Status
 
-v2.4.0 on rsemu 0.0.28: the board init prints its clocks on USART2
-(480/480/240/120/120 MHz: so UART4's kernel clock for the SE is 120 MHz),
-MicroPython starts `main.py`, the SPI NOR reads now complete
-([rsemu#169](https://github.com/rsemu/rsemu/issues/169), fixed), the
-firmware probes the keypad controller (`keypad: using rev A keypad
-controller address`) and prints its banner. At about 2.1 s of virtual time
-it takes a UsageFault (CFSR `0x00010000`, UNDEFINSTR) on its first
-double-precision instruction, `vadd.f64` at `0x0802a2e2` (from the image's
-code): the STM32H753's Cortex-M7 has the FPv5 **double-precision** FPU,
-and rsemu models the single-precision one only
-(**[rsemu#187](https://github.com/rsemu/rsemu/issues/187)**). The
-firmware's fault handler dumps its registers and stack on USART2 and
-stops. Nothing is drawn yet. About x0.004 of real time on the interpreter.
+v2.4.0 on rsemu 0.0.29 (the Cortex-M7's double-precision FPU,
+[rsemu#187](https://github.com/rsemu/rsemu/issues/187), fixed: the
+`vadd.f64` that stopped 0.0.28 runs): the board init prints its clocks on
+USART2 (480/480/240/120/120 MHz), MicroPython starts `main.py`, reads its
+SPI NOR, probes the keypad controller and prints its banner; the SE
+answers (pair unlock by `CheckMac`, `MAC`/`GenDig` checks, encrypted reads
+of slots 5 and 6, `Counter`) and the firmware finds a blank unit
+(`pin_setup_attempt() ERROR: 3 (BLANK PIN!): result = 1` is its "blank PIN"
+notice, not a failure). Its battery check reads the supply monitor; before
+the ADC levels above it read mid-scale as a flat battery and the firmware
+powered itself off (PWR_SHDN on PB2) 2.4 s in. LVGL then flushes its first
+full frame (303 lines through SPI1, `0x80` and the line address in each
+line's header) and the UI waits for input.
+
+**Nothing is drawn: the firmware addresses the panel's lines from 0**
+(from the image's code and the line buffer at `0x2403025C`: line *n* goes
+out with address *n*, 0 to 302), and rsemu's `sharp.memlcd` takes
+addresses from 1 for every part and ends the frame at one it does not know,
+so the first line, address 0, ends every frame and the glass stays white.
+Generic, so upstream (draft issue below). Until then no screen can be read
+and no scenario runs: `scenarios/passport/restore.wlt` stays a draft.
+
+About x0.01 of real time on the interpreter (3 s of virtual time in five to
+ten minutes on an idle machine); x0.02 with rsemu's lifter and host JIT
+(`--features rsemu/cpu-arm-v7m-lift,rsemu/jit,rsemu/jit-arm64` and the
+machine parameter `engine = "jit-host"`, not wired in).
 
 Verified by `tests/passport.rs` (synthetic image in CI; a release with
-`WLTEMU_PASSPORT_BIN`, which prints the UART log) and
-`tests/save_state.rs` (save states, section `passport-founders/1`, fork
-identically on the synthetic image and on v2.4.0 during boot).
+`WLTEMU_PASSPORT_BIN`, which prints the UART log, the entropy counts and
+the interrupt state, and takes `WLTEMU_PASSPORT_STATE`, `_SAVE`, `_KEYS`
+and `_FRAMES` for bring-up), the provisioning's unit tests, and
+`tests/save_state.rs` (section `passport-founders/1`). The SE traffic was
+read with a decoder on the wire (a local bring-up patch, not committed).
+
+### Draft rsemu issues
+
+1. **`sharp.memlcd`: LS018B7DH02 line addresses.** Foundation Passport
+   v2.4.0 (a shipping LS018B7DH02 product) writes its 303 lines with
+   addresses 0 to 302 in the 9-bit field after the four dummy bits; the
+   model accepts 1..=303 (`State::address`) and ends the frame at address
+   0, so nothing it sends lands. Check LD-29604B Table 6-4-1 for the
+   part's address range; and either way, a line whose address is out of
+   range should probably cost its data period and go on to the next
+   header (as the glass would clock it), not end the frame.
+2. **`atmel.atecc` (SWI): a host that polls with the transmit flag while a
+   command runs loses byte alignment.** The Passport firmware sends `0x88`
+   every 0.42 ms after a command, up to 101 times, with no wake between.
+   With the maximum execution times the command ends mid-flag, the part
+   assembles the flag's remaining tokens as the start of a byte and stays
+   misaligned (every poll after it is a different flag value), so it never
+   answers. Either typical execution times (a 608A answers a `Nonce` well
+   inside one flag) or a resync rule (what the silicon does when it comes
+   out of busy in the middle of a host byte) would fix it; wltemu clocks
+   the part at 1 GHz meanwhile.
 
 ## Open questions
 
-- The LCD part (LS018B7DH02 fits the pinout, the 5 V supply and rsemu's
-  model) and which board revision shipped as the Founder's Edition.
-- What the bootloader leaves for the firmware (secure-element pairing
-  secret, flash contents): to be seen once the firmware reaches the SE.
-- Whether the SE wire is UART4 half-duplex or bit-banged.
+- The LCD part (LS018B7DH02 fits the pinout, the 5 V supply and the
+  firmware's 9-bit addresses) and which board revision shipped as the
+  Founder's Edition (the revision ladder the firmware reads is set to
+  D1/E1's 1.4 V).
+- The SE configuration Foundation's bootloader writes (the Mk3 template is
+  assumed), what else it leaves in the secrets page, and the GPIO mode
+  that drives the LEDs.
+- The load current on PWRMON_I.
 - Key labels of the navigation cluster and the bottom-right key.
 - Card-detect polarity.

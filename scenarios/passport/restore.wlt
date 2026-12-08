@@ -1,9 +1,10 @@
 # Foundation Passport Founder's Edition: restore the BIP-39 test mnemonic
 # from its words on the keypad, and check the fingerprint it shows.
 #
-# DRAFT, NOT RUN YET: v2.4.0 runs main.py on the board and faults on its
-# first double-precision instruction (rsemu#187: the H753's FPv5-DP FPU),
-# before it draws. The flow is Foundation's documented setup
+# DRAFT, NOT RUN YET: on rsemu 0.0.29 v2.4.0 boots to its UI as a blank
+# unit, but nothing reaches the glass: it addresses the panel's lines from
+# 0 and rsemu's sharp.memlcd drops such a frame (docs/wallets/passport.md,
+# draft issue). The flow is Foundation's documented setup
 # (docs.foundation.xyz: "Restore with seed words"); the screen texts
 # and presses are to be recorded when the firmware draws, and the font
 # learned (`wltemu glyphs learn`). Key names are the catalog's
