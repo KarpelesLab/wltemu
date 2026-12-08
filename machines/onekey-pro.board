@@ -24,6 +24,30 @@
   # The firmware sends to the co-processor by DMA (`HAL_UART_Transmit_DMA`:
   # `CR3.DMAT`, a DMA1/2 stream through DMAMUX1); rsemu's `stm32h747` wires
   # no USART's DMA requests yet, so the board wires UART4's to DMAMUX1's
-  # lines 63 (uart4_rx_dma) and 64 (uart4_tx_dma), RM0399 Table 120 [?].
+  # lines 63 (uart4_rx_dma) and 64 (uart4_tx_dma): the lines the firmware
+  # itself selects in DMAMUX1's channels 0 and 1 for its UART4 streams.
   wire uart4.dma-rx -> dmamux1.req63
   wire uart4.dma-tx -> dmamux1.req64
+
+  # The camera: a GalaxyCore GC2145 on I2C4 (0x3C, beside the SEs) and the
+  # DCMI. The application's factory "CAMERA test" reads its `I2C_device_ID`
+  # (0xFB) and wants 0x78, the GC2145's (GC2145 CSP DataSheet V1.0 §8), from
+  # the image's code (0x0811447C); which part is fitted is otherwise open [?].
+  object cam "camera.sensor" {
+    model = "gc2145"
+    bus   = "i2c4"
+    scene = "camera"
+  }
+
+  # -- STOP-GAP (rsemu#216): MDMA and the JPEG codec as plain RAM -----------
+  #
+  # As on the Touch (machines/onekey-touch.board): the application sets up
+  # the JPEG codec (0x52003000) and MDMA for its LVGL decoders before its
+  # first screen, and rsemu's stm32h747 has neither (the first write,
+  # MDMA_C7CR at 0x5200020C, is a BusFault, then the HardFault screen).
+  # Mapped as RAM the initialisation goes through and nothing is decoded.
+  # Remove when rsemu models them.
+  object mdmaram "ram" { size = 4K }
+  object jpegram "ram" { size = 4K }
+  map mem 0x52000000 size 4K = mdmaram
+  map mem 0x52003000 size 4K = jpegram

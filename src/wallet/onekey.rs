@@ -130,7 +130,21 @@ struct Board {
     emmc: EmmcKind,
     /// The touch controller the panel's fingers go to, if the board has one.
     touch: Option<TouchCtl>,
+    /// Flash-"OTP" blocks (32 bytes each, in the sector at [`OTP_BASE`])
+    /// the factory has written on a device that leaves it, where the
+    /// emulator cannot pass the factory's own step: a declared stand-in
+    /// (docs/wallets/onekey.md, *Pro: the factory's tests*).
+    factory_otp: &'static [(u32, &'static [u8])],
+    /// Files the factory leaves on the eMMC's first FAT volume
+    /// (`EmmcKind::Factory`), by path, likewise stood in.
+    factory_files: &'static [(&'static str, &'static [u8])],
 }
+
+/// The H7 boards' flash "OTP": 32-byte blocks in the sector at 0x081E0000,
+/// block `n` at `OTP_BASE + 32 x (n + 1)` (*from the image's code*: the Pro
+/// application's `flash_otp_read` at 0x08112B7C, the Touch bootloader's at
+/// 0x08038EB8).
+const OTP_BASE: u32 = 0x081E_0000;
 
 /// A touch controller, by the class rsemu models it with; each takes its
 /// fingers from the host touch port `touch` (the record/replay seam).
@@ -153,10 +167,10 @@ enum TouchPort {
 enum EmmcKind {
     /// None fitted, or the MCU file's own left blank.
     Blank,
-    /// One FAT volume of this many bytes, in RAM (the Pro [?]).
-    Fat(usize),
-    /// The Touch's two FAT volumes and its resource package ([`emmc`]).
-    Touch,
+    /// The Touch's and the Pro's two FAT volumes and their resource
+    /// package ([`emmc`]), with the image's tail where the board keeps it
+    /// there ([`Tail::EmmcFile`]) and its factory files.
+    Factory,
 }
 
 /// Where a Touch or Pro image's tail lives (docs/wallets/onekey.md, *The
@@ -170,11 +184,7 @@ enum Tail {
     /// The rest in the external NOR on QUADSPI, at its offset 0.
     Qspi { split: usize },
     /// The rest as a file on the eMMC's FAT volume.
-    EmmcFile {
-        split: usize,
-        dir: &'static str,
-        path: &'static str,
-    },
+    EmmcFile { split: usize, path: &'static str },
 }
 
 impl Tail {
@@ -243,6 +253,8 @@ const CLASSIC1S: Board = Board {
     usb_bus: "usb",
     emmc: EmmcKind::Blank,
     touch: None,
+    factory_otp: &[],
+    factory_files: &[],
 };
 
 /// Classic: an STM32F205-class part. Its image is linked at 0x08010000 and
@@ -295,6 +307,8 @@ const CLASSIC: Board = Board {
     usb_bus: "usb",
     emmc: EmmcKind::Blank,
     touch: None,
+    factory_otp: &[],
+    factory_files: &[],
 };
 
 /// Touch and Pro: an STM32H747 (the M7 side) with 150 IRQ vectors. The
@@ -374,17 +388,36 @@ const PRO: Board = Board {
     // mismatch!", "... (P2_EMMC_1)").
     tail: Tail::EmmcFile {
         split: 0x18_0000,
-        dir: "data",
-        path: "data/fw_p2.bin",
+        path: "/data/fw_p2.bin",
     },
     entropy: &[Some("rng"), None, None],
     // Which of the two OTG controllers reaches the connector is open [?].
     usb_bus: "usb1",
-    // The eMMC's user area, FAT-formatted [?]: the bootloader stops on
-    // "emmc_fs_mount" over a blank one. The real part's size is not known;
-    // 16 MiB holds the image's tail.
-    emmc: EmmcKind::Fat(16 << 20),
+    // The eMMC as the factory leaves it: the bootloader stops on
+    // "emmc_fs_mount" over a blank one, and the application mounts two FAT
+    // volumes ("0:Onekey Data", "1:User Data": `f_fdisk(0, plist, work)` and
+    // the labels are in its strings, as in the Touch's) and reads its fonts
+    // off the first, from OneKey's resource package. The bootloader reads
+    // the image's tail from `0:data/fw_p2.bin` there.
+    emmc: EmmcKind::Factory,
     touch: Some(TouchCtl::Gt911),
+    // The application's factory tests (touch, SE, eMMC, motor, camera, NFC
+    // with a OneKey Lite card, fingerprint, flash LED) end by writing "test
+    // passed" into OTP block 13 (FLASH_OTP_FACTORY_TEST; *from the image's
+    // code*, 0x0811F9F0), and are skipped while it is written (0x0811F614).
+    // The emulator has no NFC reader, fingerprint sensor or LED to pass
+    // them on: the record is the factory's, stood in.
+    //
+    // Then a burn-in (`device_burnin_test`, 0x0811FAE0: fingerprint, camera
+    // and the rest, cycled) is skipped only when OTP block 7
+    // (FLASH_OTP_BLOCK_BURNIN_TEST) holds "device burn-in test done" and the
+    // file `test_res` on the eMMC holds its last state, 0x22222222 in its
+    // first and third words (0x0811FBCC-0x0811FC12); stood in the same way.
+    factory_otp: &[(7, b"device burn-in test done"), (13, b"test passed")],
+    factory_files: &[(
+        "/test_res",
+        &[0x22, 0x22, 0x22, 0x22, 0, 0, 0, 0, 0x22, 0x22, 0x22, 0x22],
+    )],
 };
 
 /// Touch: the same MCU, with its own parts in place of the Pro's.
@@ -427,8 +460,10 @@ const TOUCH: Board = Board {
     // mounts both, and reads its fonts and pictures off the first
     // ([`emmc`], docs/wallets/onekey.md, *Touch: the eMMC*). The tail stays
     // in the NOR.
-    emmc: EmmcKind::Touch,
+    emmc: EmmcKind::Factory,
     touch: Some(TouchCtl::Cst3xx),
+    factory_otp: &[],
+    factory_files: &[],
 };
 
 /// The STM32H7 boards' **boardloader stand-in**: what the published
@@ -688,6 +723,12 @@ impl OneKey {
             0 => (len, &[][..]),
             split => (len.min(split), raw.get(split..len).unwrap_or(&[])),
         };
+        for &(block, bytes) in board.factory_otp {
+            let at = (OTP_BASE - FLASH_BASE + 32 * (block + 1)) as usize;
+            let mut b = [0u8; 32];
+            b[..bytes.len()].copy_from_slice(bytes);
+            flash[at..at + 32].copy_from_slice(&b);
+        }
         if here > board.flash.saturating_sub(off) {
             return Err(Error::BadImage("the image does not fit this board's flash"));
         }
@@ -762,12 +803,12 @@ impl OneKey {
             options.realize.media.insert("qspi", external.to_vec());
         }
         let mut emmc_medium = None;
-        if resources.is_some() && !matches!(board.emmc, EmmcKind::Touch) {
+        if resources.is_some() && !matches!(board.emmc, EmmcKind::Factory) {
             return Err(Error::Unimplemented(
-                "a resource package on this board (only the Touch takes one)",
+                "a resource package on this board (only the Touch and the Pro take one)",
             ));
         }
-        if let EmmcKind::Touch = board.emmc {
+        if let EmmcKind::Factory = board.emmc {
             let origin = match resources {
                 Some(r) => alloc::format!(
                     "resources {:032x}/{}",
@@ -776,22 +817,16 @@ impl OneKey {
                 ),
                 None => alloc::string::String::from("no resources"),
             };
-            let m = Arc::new(emmc::Emmc::new(emmc::build(resources)?, origin));
+            let mut files: Vec<(&str, &[u8])> = board.factory_files.to_vec();
+            if let Tail::EmmcFile { path, .. } = board.tail {
+                files.push((path, external));
+            }
+            let m = Arc::new(emmc::Emmc::new(
+                emmc::build_with(resources, &files)?,
+                origin,
+            ));
             rsemu::dev::medium::install(&options.realize.hosts, "emmc", m.clone()).map_err(rs)?;
             emmc_medium = Some(m);
-        }
-        if let EmmcKind::Fat(size) = board.emmc {
-            let fat = |e: crate::fat::FatErr| Error::Emulator(alloc::format!("the eMMC: {e}"));
-            let mut fs = crate::fat::format(size, "ONEKEY").map_err(fat)?;
-            if let Tail::EmmcFile { dir, path, .. } = board.tail {
-                crate::fat::mkdir(&mut fs, dir).map_err(fat)?;
-                crate::fat::write(&mut fs, path, external).map_err(fat)?;
-            }
-            options.realize.media.insert("emmc", fs);
-            options.resolve.params.push((
-                alloc::string::String::from("emmc-size"),
-                alloc::format!("{size}"),
-            ));
         }
         // The machine seed (rsemu's `seed` parameter of the MCU file): the
         // TRNG's stream and the UID derive from it.

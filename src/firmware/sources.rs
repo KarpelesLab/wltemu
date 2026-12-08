@@ -314,6 +314,26 @@ pub fn onekey_touch_resources(version: &str) -> (String, Option<&'static str>) {
     (url, sha)
 }
 
+/// The OneKey Pro's resource package for a release, as OneKey's update
+/// service pairs them in its `config.json` (`pro.firmware-v8[].fullResource`
+/// and the older `firmware-v5`..`v7` entries, read 2026-12-09): 4.21.0 with
+/// `res-4.19.0.zip`; 4.9.1, 4.12.0, 4.14.0 and 4.18.0 with their own. Others
+/// are taken to have theirs, `res-<version>.zip` [?]. `(url, sha256)`: the
+/// SHA-256 recorded at the first fetch, where there is one.
+pub fn onekey_pro_resources(version: &str) -> (String, Option<&'static str>) {
+    const PRO: &str = "https://web.onekey-asset.com/hardware/pro/resource";
+    let package = match version {
+        "4.21.0" | "4.19.0" => "4.19.0",
+        v => v,
+    };
+    let sha = match package {
+        // 2026-12-09, 83 854 948 bytes, 550 files.
+        "4.19.0" => Some("07502dbf9476010e35a16d2c117f873586d6ce5500c93369eeec589e36c39c8d"),
+        _ => None,
+    };
+    (format!("{PRO}/res-{package}.zip"), sha)
+}
+
 /// A file a rule names by itself (no listing to find it in): the name it
 /// is cached under, where it is published, and the SHA-256 pinned for it,
 /// if one is.
@@ -329,21 +349,26 @@ pub struct PinnedFile {
 
 /// A scenario's `resources auto` on `model`, running its published release
 /// `version`: the resource package the vendor publishes for that release
-/// ([`onekey_touch_resources`]). The rule `wltemu script`, `wltemu serve`
-/// and the browser build all follow; an error for a model that takes none.
+/// ([`onekey_touch_resources`], [`onekey_pro_resources`]). The rule `wltemu
+/// script`, `wltemu serve` and the browser build all follow; an error for a
+/// model that takes none.
 pub fn resources_auto(model: &crate::catalog::Model, version: &str) -> Result<PinnedFile, String> {
-    if model.vendor != crate::catalog::Vendor::OneKey || model.internal != "touch" {
-        return Err(format!(
-            "{}: no `resources auto` rule for this model (only the OneKey Touch has resources)",
-            model.id
-        ));
-    }
-    let (url, sha256) = onekey_touch_resources(version);
+    let (url, sha256) = match (model.vendor, model.internal) {
+        (crate::catalog::Vendor::OneKey, "touch") => onekey_touch_resources(version),
+        (crate::catalog::Vendor::OneKey, "pro") => onekey_pro_resources(version),
+        _ => {
+            return Err(format!(
+                "{}: no `resources auto` rule for this model (only the OneKey Touch and Pro have resources)",
+                model.id
+            ));
+        }
+    };
     // Cached under the package's own name: releases that share one share
-    // the file (`touch-res-4.12.0.zip`, `touch-res-v1.1.0.zip`).
+    // the file (`touch-res-4.12.0.zip`, `touch-res-v1.1.0.zip`,
+    // `pro-res-4.19.0.zip`).
     let name = url.rsplit('/').next().unwrap_or("res.zip");
     Ok(PinnedFile {
-        file: format!("touch-{name}"),
+        file: format!("{}-{name}", model.internal),
         url,
         sha256,
     })

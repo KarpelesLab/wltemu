@@ -145,7 +145,9 @@ fn h7_boards_direct_boot_their_application() {
         assert_eq!(w.peek32(0x0800_0004), Some(0x0800_0009));
         assert_eq!(w.peek32(0x081D_FFFC), Some(0xABAB_ABAB));
         assert_eq!(w.peek32(0x081E_0000), Some(0xFFFF_FFFF));
-        w.run_for(2_000_000).expect("runs");
+        // The stand-in's clock and panel set-up, then the jump (the Pro's
+        // board, with its SEs, co-processor and camera, takes ~8 ms).
+        w.run_for(12_000_000).expect("runs");
         assert!(w.diag().contains("pc=0x08060e00"), "{id}: {}", w.diag());
         assert_eq!((w.frame().width, w.frame().height), (480, 800));
     }
@@ -300,12 +302,13 @@ fn a_stock_classic1s_bootloader_runs() {
 }
 
 /// A stock Pro bootloader, on the boardloader stand-in, with the image's
-/// tail on the eMMC's FAT volume: it restarts the DSI host, sets up its
-/// GT911, mounts the eMMC, asks its four SE stand-ins for their state and,
-/// told they are in their boot state (rsemu's `tmc.thd89` answers 0x00),
-/// draws its "Update Mode" screen without a fault.
+/// tail on the eMMC: it restarts the DSI host, sets up its GT911, mounts the
+/// eMMC, reads each of its four SEs' ECDH key (wltemu's `onekey.thd89`,
+/// variant `pro`) and pins it in its flash OTP (blocks 16-23), and, with no
+/// serial number or certificate yet, draws "Factory Mode" and waits on USB,
+/// without a fault (docs/wallets/onekey.md, *Pro bootloader 2.8.4*).
 #[test]
-fn a_stock_pro_bootloader_reaches_its_update_mode() {
+fn a_stock_pro_bootloader_pins_its_ses_and_reaches_factory_mode() {
     let (Some(app), Some(boot)) = (
         std::env::var_os("WLTEMU_ONEKEY_PRO"),
         std::env::var_os("WLTEMU_ONEKEY_PRO_BOOT"),
@@ -323,6 +326,17 @@ fn a_stock_pro_bootloader_reaches_its_update_mode() {
     assert!((0x0802_0400..0x0806_0000).contains(&pc), "{pc:#x}");
     // Its screen: white text and the logo on black.
     assert!(lit(&w) > 3_000, "its screen is drawn: {}", lit(&w));
+    // The four SEs' keys pinned: OTP blocks 16-23 (32 bytes each from
+    // 0x081E0000 + 32 x (block + 1)), X then Y of each.
+    for block in 16..24u32 {
+        let at = 0x081E_0000 + 32 * (block + 1);
+        assert_ne!(w.peek32(at), Some(0xFFFF_FFFF), "OTP block {block}");
+    }
+    assert!(
+        w.diag().contains("usb=1209:4f4a configured"),
+        "{}",
+        w.diag()
+    );
 }
 
 /// A stock Touch bootloader, on the boardloader stand-in with its

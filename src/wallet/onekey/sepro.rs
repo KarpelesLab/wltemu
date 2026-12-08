@@ -245,11 +245,22 @@ impl Pro {
         match (cla, ins, p1, p2, body) {
             (0x84, ..) => self.command(apdu),
             (0xA4, 0x84, 0x00, 0x00, [0x02, 0x00, 0x10]) => self.nonce(),
-            (0x00, 0x84, 0x00, 0x00, [0x02, 0x00, 0x10]) => {
-                let c = self.random16();
-                self.challenge = Some(c);
-                self.session = None;
-                self.nonce = None;
+            // GET CHALLENGE, `Le` as two bytes: random bytes, the last 16 of
+            // which a session's key agreement answers (the factory's "SE
+            // test" asks 32).
+            (0x00, 0x84, 0x00, 0x00, [0x02, hi, lo]) => {
+                let n = usize::from(u16::from_be_bytes([*hi, *lo]));
+                if n == 0 || n > 0x400 {
+                    return answer(&[], SW_WRONG_LENGTH);
+                }
+                let mut c = Vec::with_capacity(n + 16);
+                while c.len() < n {
+                    c.extend_from_slice(&self.random16());
+                }
+                c.truncate(n);
+                if n == 16 {
+                    self.challenge = Some(c[..].try_into().expect("16 bytes"));
+                }
                 answer(&c, SW_OK)
             }
             (0x00, 0xFA, 0x00, 0x00, [0x60, data @ ..]) => self.open_session(data),
@@ -266,6 +277,9 @@ impl Pro {
                 answer(&v, SW_OK)
             }
             (0x00, 0xF5, 0x00, 0x05, [0x01, 0x01]) => answer(&self.public_key(), SW_OK),
+            // Whether the wallet holds a seed, `55` for yes (raw, as the
+            // 1S's).
+            (0x00, 0xF8, 0x00, 0x00, _) => answer(&[self.app.initialized()], SW_OK),
             (0x00, 0xF5, 0x00, 0x05, [0x01, 0x02]) => {
                 self.locked = true;
                 answer(&[], SW_OK)
