@@ -1,8 +1,11 @@
   # BitBox02: the board around the ATSAMD51J20A.
   #
-  # Spliced into rsemu's `bitbox02` machine by src/board. That machine is
-  # the SAMD51J20A with the parts the firmware needs to start, all upstream
-  # since rsemu 0.0.28 (its machines/bitbox02.machine has the sources):
+  # Spliced into rsemu's `bitbox02` machine by src/board (the ATECC608
+  # unit is that machine as rsemu ships it, which `extends` the MCU file;
+  # the OPTIGA boards compose its body on the MCU file, src/wallet/
+  # bitbox.rs). That machine is the SAMD51J20A with the parts the firmware
+  # needs to start, all upstream since rsemu 0.0.28 (its
+  # machines/bitbox02.machine has the sources):
   #
   #   - the ATECC608A on SERCOM5's I2C at 0x60, configured and locked as
   #     BitBox's factory leaves it, its slots 0-2 holding the keys whose
@@ -12,18 +15,14 @@
   #     PB17, reset PB16), the glass bonded with its top row on COM96;
   #   - the two touch sliders on ADC0's PTC, Y20, Y21 and Y26-Y31, touched
   #     through the port `ptc` (src/wallet/bitbox.rs maps a touch on the
-  #     picture to them).
+  #     picture to them);
+  #   - the microSD socket on SDHC0 (the MCU file's `sdcard`), its detect
+  #     switch on PA01, low while a card is in (BitBox02 firmware,
+  #     Apache-2.0: `src/platform/bitbox02_pins.h` PIN_SD_CD, and
+  #     `src/sd_mmc/sd_mmc_start.c`, which takes level 0 for a card). The
+  #     socket starts empty; the host puts a card in and takes it out
+  #     through its door (rsemu 0.0.29: a card of any size). The card's
+  #     power switch PA02 (PIN_SD_PWON) is driven high and not modelled.
   #
-  # Open (docs/wallets/bitbox02.md): the BitBox02 Nova's OPTIGA Trust M and
-  # Bluetooth co-processor.
-
-  # -- microSD: the MCU file's SDHC0 socket (`sdcard`, a 32 MiB card the
-  # host puts in and takes out; src/wallet/bitbox.rs gives it its size).
-  # The socket's detect switch is on PA01, active low (BitBox02 firmware,
-  # Apache-2.0: `src/platform/bitbox02_pins.h` PIN_SD_CD, and
-  # `src/sd_mmc/sd_mmc_start.c`, which takes level 0 for a card). The
-  # firmware sets the pin up with its pull off (`driver_init.c`), so the
-  # board holds it high while the socket is empty: a pull-up [?] (not read
-  # off a schematic; the level the firmware's detect needs). The card's
-  # power switch PA02 (PIN_SD_PWON) is driven high and not modelled.
-  wire sdcard.cd -> port.in_pa1 { pull = "up" }
+  # Nothing to add yet. The OPTIGA Trust M and the Nova's parts are in
+  # machines/bitbox02-optiga.board and machines/bitbox02-nova.board.

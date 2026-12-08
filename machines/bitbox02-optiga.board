@@ -5,11 +5,8 @@
   # flash's shared chunk says which chip it is (src/wallet/bitbox.rs), and
   # src/wallet/bitbox.rs takes the ATECC608 out of rsemu's bitbox02 body.
   #
-  # Not here yet for the Nova (docs/wallets/bitbox02.md, "BitBox02 Nova"):
-  # the SSD1312 glass (rsemu has no SSD1312; the SH1107 stands in, the
-  # shared chunk's screen type left at "SH1107"), the DA14531 Bluetooth
-  # co-processor on a SERCOM UART (PA04-PA07) and the SPI NOR its firmware
-  # is kept in (PA12-PA15).
+  # The Nova's own parts (its SSD1312 glass, the SPI NOR, the DA14531)
+  # follow in machines/bitbox02-nova.board.
 
   # -- the secure chip: an OPTIGA Trust M V3 at 0x30 on SERCOM5's I2C
   # (`src/optiga/pal/pal_ifx_i2c_config.c`: slave address 0x30, its VDD and

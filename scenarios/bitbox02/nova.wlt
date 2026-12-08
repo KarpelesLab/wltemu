@@ -1,8 +1,9 @@
 # BitBox02 Nova: first start, pairing over USB, and the device info, on
 # the Nova's board (docs/wallets/bitbox02.md, "BitBox02 Nova"): the OPTIGA
-# Trust M, the SPI NOR, the flash saying "BitBox02 Plus". Its DA14531 is
-# not modelled (the UART has no far end) and the SH1107 stands in for its
-# SSD1312 (rsemu#202). About 10 s of virtual time.
+# Trust M, the SPI NOR with the BLE image, the DA14531 stand-in on its
+# UART, the flash saying "BitBox02 Plus". The SH1107 stands in for its
+# SSD1312: rsemu 0.0.29 has the SSD1312 but cannot describe the Nova's
+# glass yet (rsemu#208). About 10 s of virtual time.
 
 model   bitbox02-nova
 image   fw:firmware-bitbox02nova-btconly.v9.29.0.signed.bin

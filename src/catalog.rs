@@ -1068,7 +1068,7 @@ pub static MODELS: &[Model] = &[
         other: &[
             Chip {
                 part: "DA14531 [?]",
-                role: "Bluetooth LE co-processor on a SERCOM UART (not modelled yet)",
+                role: "Bluetooth LE co-processor on SERCOM0's UART (a protocol-level stand-in: its boot ROM and BitBox's BLE requests, no radio)",
                 trng: false,
             },
             Chip {
@@ -1078,7 +1078,7 @@ pub static MODELS: &[Model] = &[
             },
         ],
         display: Display {
-            controller: "SSD1312 (128x64 OLED, SPI; the SH1107 stands in, rsemu#202)",
+            controller: "SSD1312 (128x64 OLED, SPI; the SH1107 stands in until its glass can be described, rsemu#208)",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,

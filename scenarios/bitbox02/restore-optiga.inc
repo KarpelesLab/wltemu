@@ -1,8 +1,7 @@
 # BitBox02 with the OPTIGA Trust M (model bitbox02-optiga): restore
 # "abandon x11 about" on the device, as restore.wlt does, through to the
-# end: the password stretch runs on the OPTIGA (rsemu's infineon.optiga),
-# which rsemu models, so this does not wait for the ATECC608's KDF
-# (rsemu#194). Shared by the scenarios that need a known seed. About 165 s
+# end: the password stretch runs on the OPTIGA (rsemu's infineon.optiga).
+# Shared by the scenarios that need a known seed on this model. About 165 s
 # of virtual time, 5 min of host time.
 
 model   bitbox02-optiga
