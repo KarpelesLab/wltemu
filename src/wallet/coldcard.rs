@@ -239,7 +239,7 @@ const GPU_APB_CYCLES: u32 = 4;
 /// rsemu's C011 chip template with its APB peripherals behind an AHB-to-APB
 /// bridge (rsemu's `amba.apb-bridge`).
 ///
-/// STOP-GAP (rsemu#?): the shipped template maps every peripheral straight
+/// STOP-GAP (rsemu#217): the shipped template maps every peripheral straight
 /// into the core's space, so a Cortex-M0+ load of an APB register costs
 /// what a load from SRAM does. On the C011 the APB is behind a bridge
 /// (RM0490 §2.1, Figure 1), and an APB transfer is two PCLK cycles at the

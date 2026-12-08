@@ -734,7 +734,7 @@ the end:
   template with a 4-cycle posted bridge on the APB range
   (0x4000_0000-0x4001_FFFF; RCC, EXTI, flash and CRC are AHB, the GPIO
   ports the IOPORT), `gpu_template` in src/wallet/coldcard.rs, a
-  **STOP-GAP (rsemu#?)**. The bridge's name inside the template has to be
+  **STOP-GAP (rsemu#217)**. The bridge's name inside the template has to be
   written with the instance's prefix (`gpu.apb`): a `map`'s `bridge` is
   not resolved in the template's scope. Since then the PIN boxes, the
   stories, the status bar and the passphrase are clean, and the GPU's
@@ -996,7 +996,7 @@ Open:
   initiator's time while a stretch holds the bus), not filed.
 - The C011 template has no APB bridge, and `amba.apb-bridge` posts every
   write where a Cortex-M0+ has no write buffer: the Q's GPU cut its own SPI
-  bytes (above, "The Q's GPU"). wltemu's STOP-GAP (rsemu#?) derives the
+  bytes (above, "The Q's GPU"). wltemu's STOP-GAP (rsemu#217) derives the
   template with a 4-cycle posted bridge. An issue is drafted (the
   template's bridge, a held-write mode for M0+ masters, and a template's
   `bridge` resolved in its own scope), not filed.
