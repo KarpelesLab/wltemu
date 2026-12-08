@@ -75,7 +75,7 @@ Wall time is about 3.5× virtual on an M-series Mac with the interpreter.
   leftover state the scanner path trips on is not established. The edit
   also resets the board's GM65, which the MCU's reset does not reach on
   the board (D0/D1, VCC and GND only). Goes when rsemu's F4 files make a
-  software reset a system reset (follow-up to rsemu#188, not filed yet).
+  software reset a system reset ([rsemu#210](https://github.com/rsemu/rsemu/issues/210)).
 
 Gone with rsemu 0.0.28: the core clock following the RCC
 ([rsemu#153](https://github.com/rsemu/rsemu/issues/153)), byte stores

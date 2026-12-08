@@ -42,7 +42,7 @@ const EDITS: &[crate::board::Edit] = &[
         replace: "object usart6 \"st.usart\" { clock = uartclk / 160, variant = \"f4\", link = \"qr\" }",
         why: "USART6 wired to the QR scanner",
     },
-    // STOP-GAP (rsemu#188 follow-up): rsemu 0.0.29's stm32f469 wires
+    // STOP-GAP (rsemu#210): rsemu 0.0.29's stm32f469 wires
     // SYSRESETREQ (and both watchdogs) to `cpu.reset` alone, so a software
     // reset restarts the core with every peripheral as it was. On the part
     // it is a system reset, "all registers to their reset values except the
