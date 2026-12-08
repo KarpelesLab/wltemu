@@ -225,12 +225,23 @@ pub const ONEKEY_TOUCH_BOOT: (&str, &str, &str, &str) = (
 /// The OneKey Touch's resource package for a release: the fonts and
 /// pictures its application reads off its eMMC (docs/wallets/onekey.md,
 /// *Touch: the eMMC*). OneKey's update service names it in its
-/// `config.json` (`touch.firmware-v8[].fullResource`) and serves it from
-/// its asset host, not from GitHub. `(url, sha256)`: the SHA-256 is the one
-/// recorded at the first fetch, where there is one (no digest is
-/// published).
+/// `config.json` (`touch.firmware-v8[].fullResource`, and the older
+/// `firmware-v2` / `firmware` entries: read 2026-12-08) and serves it from
+/// its asset host, not from GitHub. Most releases from 4.4.0 on have their
+/// own, `res-<version>.zip`; 4.0.0 is paired with `res-v1.1.0.zip` and
+/// 3.4.0 with `res-v1.0.0-without-font.zip`. The service names none for
+/// 4.1.0-4.3.0 and 4.5.x: they get the package of the release before them
+/// that has one (what a device updated to them still carries [?]).
+/// `(url, sha256)`: the SHA-256 is the one recorded at the first fetch,
+/// where there is one (no digest is published).
 pub fn onekey_touch_resources(version: &str) -> (String, Option<&'static str>) {
-    let url = format!("https://web.onekey-asset.com/hardware/touch/resource/res-{version}.zip");
+    const COMMON: &str = "https://common.onekey-asset.com/hw/assets";
+    let url = match version {
+        "3.4.0" => format!("{COMMON}/res-v1.0.0-without-font.zip"),
+        "4.0.0" | "4.1.0" | "4.2.0" | "4.3.0" => format!("{COMMON}/res-v1.1.0.zip"),
+        "4.5.0" | "4.5.1" => onekey_touch_resources("4.4.0").0,
+        _ => format!("https://web.onekey-asset.com/hardware/touch/resource/res-{version}.zip"),
+    };
     let sha = match version {
         // 2026-12-08, 59 922 559 bytes, 339 files.
         "4.12.0" => Some("0a8647cdd49dc4e4b2b3d8d8616aed6e2907f4193f494ac0fed581c5ddda1012"),
@@ -264,8 +275,11 @@ pub fn resources_auto(model: &crate::catalog::Model, version: &str) -> Result<Pi
         ));
     }
     let (url, sha256) = onekey_touch_resources(version);
+    // Cached under the package's own name: releases that share one share
+    // the file (`touch-res-4.12.0.zip`, `touch-res-v1.1.0.zip`).
+    let name = url.rsplit('/').next().unwrap_or("res.zip");
     Ok(PinnedFile {
-        file: format!("touch-res-{version}.zip"),
+        file: format!("touch-{name}"),
         url,
         sha256,
     })

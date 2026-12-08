@@ -189,11 +189,20 @@ pinned). The same entry names the release's **resource package**
 (`fullResource`, `res-<version>.zip`: fonts and pictures the application
 reads off its eMMC; docs/wallets/onekey.md, *Touch: the eMMC*), served from
 `web.onekey-asset.com/hardware/touch/resource/`, not GitHub: `resources
-auto` fetches it into the cache as `files/onekey/touch-res-<version>.zip`,
+auto` fetches it into the cache as `files/onekey/touch-<package>.zip`,
 checked against a SHA-256 pinned for 4.12.0 (no digest is published;
-another version is checked against the first-seen one). The image header's version
+another version is checked against the first-seen one). The release
+entries of the same file go back to 4.4.0 (`res-4.4.0.zip`; 4.6.0, 4.9.0
+and 4.9.1 have theirs on the host too); its older entries pair 4.0.0 with
+`common.onekey-asset.com/hw/assets/res-v1.1.0.zip` and 3.4.0 with
+`res-v1.0.0-without-font.zip`. No package is named for 4.1.0-4.3.0 and
+4.5.x: they get the one of the release before them that has one (4.0.0's,
+4.4.0's), as a device updated to them would still carry [?]
+(`sources::onekey_touch_resources`). The image header's version
 field reads `2.99.99` in every release seen, so the version comes from the
-asset name.
+asset name. The Touch's releases before 4.11.0 carry no GitHub digest:
+they are listed **unverified**, their first-seen SHA-256 pinned, as
+Trezor's.
 
 ## KeepKey
 
