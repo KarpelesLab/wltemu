@@ -53,7 +53,7 @@
   map mem 0x52000000 size 4K = mdmaram
   map mem 0x52003000 size 4K = jpegram
 
-  # -- STOP-GAP (rsemu, GPVNDCTL): the ULPI PHY's registers -----------------
+  # -- STOP-GAP (rsemu#223): the ULPI PHY's registers through GPVNDCTL -----
   # The application reads its ULPI PHY's USB Interrupt Status (0x13) through
   # OTG_HS_GPVNDCTL (0x40040034) and connects USB (clears DCTL.SDIS) only
   # while SessValid says a cable is in (*from the image's code*: 0x0811913C,

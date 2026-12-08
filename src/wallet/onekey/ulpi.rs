@@ -1,4 +1,4 @@
-//! `wltemu.ulpi-vndctl`: **STOP-GAP** for a gap in rsemu's `usb.dwc2`: the
+//! `wltemu.ulpi-vndctl`: **STOP-GAP** for a gap in rsemu's `usb.dwc2` (rsemu#223): the
 //! core's PHY vendor control register (`GPVNDCTL`, offset 0x34), through
 //! which software reads and writes the registers of the external ULPI PHY.
 //!
