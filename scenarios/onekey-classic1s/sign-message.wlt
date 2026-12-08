@@ -23,7 +23,9 @@ repeat 1
 end
 png     sign-message-text.png
 press   ok
-wait    screen ~ "Bitcoin message?" within 10s
+# "Do you want to sign this Bitcoin message?"; 3.7.1 and 3.9.0 ask, under
+# a "Sign Message" title, "... this Bitcoin transaction?" (their own wording).
+wait    screen ~ "Do you want to sign this" within 10s
 press   ok
 trezor  expect MessageSignature address=1LqBGSKuX5yYUonjxT5qGfpUsXKYYWeabA within 30s
 capture SIG trezor signature:base64

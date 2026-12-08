@@ -570,8 +570,12 @@ fn board_for(model: &Model, img: &TrezorImage) -> Result<&'static Board> {
     match model.internal {
         "classic1s" if img.magic == *b"TRZF" && img.model == Some(*b"C2B2") => Ok(&CLASSIC1S),
         "classic1s" => Err(Error::WrongModel),
-        // The Classic shares the Trezor One's `T1B1` tag.
-        "classic" if img.magic == *b"TRZF" && img.model == Some(*b"T1B1") => Ok(&CLASSIC),
+        // The Classic shares the Trezor One's `T1B1` tag; its 2.x releases
+        // carry none (on bootloader 2.0.0 they stop at "Unknown bootloader
+        // detected", their own check: docs/wallets/onekey.md).
+        "classic" if img.magic == *b"TRZF" && img.model.is_none_or(|m| m == *b"T1B1") => {
+            Ok(&CLASSIC)
+        }
         "touch" if img.magic == *b"OKTF" => Ok(&TOUCH),
         "pro" if img.magic == *b"TC2F" => Ok(&PRO),
         _ => Err(Error::Unimplemented("OneKey board")),

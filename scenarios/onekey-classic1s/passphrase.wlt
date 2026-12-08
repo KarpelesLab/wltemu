@@ -20,8 +20,9 @@ trezor  expect Features passphrase_protection=true within 10s
 trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS
 wait    screen ~ "Next screen will show the" within 30s
 press   ok
-wait    region 3 0 122 11 ~ "Confirm Passphrase" within 10s
-expect  region 0 12 128 10 ~ "TREZOR"
+# "Confirm Passphrase" (3.21.0), "Use This Passphrase?" (3.7.1 [?]).
+wait    region 0 12 128 10 ~ "TREZOR" within 10s
+expect  region 3 0 122 11 ~ "Passphrase"
 png     passphrase-confirm.png
 press   ok
 trezor  expect Address within 30s

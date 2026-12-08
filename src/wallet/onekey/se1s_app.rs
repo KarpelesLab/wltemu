@@ -43,6 +43,9 @@ pub struct App {
     unlocked: bool,
     /// The BIP-39 mnemonic, as the MCU stored it.
     mnemonic: Option<Vec<u8>>,
+    /// The seed's "needs backup" flag (`E2 00 03` / `04`), which 3.7.1 asks
+    /// at every `Features`.
+    backup: u8,
     /// splitmix64 state for session ids.
     rng: u64,
     /// The session open, by id.
@@ -95,6 +98,7 @@ impl App {
             fails: 0,
             unlocked: false,
             mnemonic: None,
+            backup: 0,
             rng: seed ^ 0x6170_706c_6574,
             current: None,
             sessions: Vec::new(),
@@ -177,6 +181,16 @@ impl App {
                 self.unlocked = false;
                 (SW_OK, Vec::new())
             }
+            // Whether a wipe code is set, `55` for yes (*from the image's
+            // code*: 3.21.0's 0x0803B708, asked before "disable wipe code"
+            // / "set a new wipe code?"). Setting one is not modelled: never.
+            (0xE5, 0x00, 0x07) => (SW_OK, vec![yes(false)]),
+            // The hidden-wallet PINs ("Attach to PIN": a passphrase tied to
+            // a PIN of its own, "3 PINs max"), one byte (*from the image's
+            // code*: 3.21.0's 0x0803D2CC; above 29 the application takes
+            // it as none attached, 27 or less as the limit hit). Attaching
+            // is not modelled: none, answered 30 [?].
+            (0xE5, 0x00, 0x0C) => (SW_OK, vec![30]),
             // Random bytes (GET CHALLENGE inside the envelope): their count,
             // BE16; the MCU's entropy for a new wallet comes from here
             // (*from the image's code*, 0x0803A528). The model's are
@@ -204,6 +218,19 @@ impl App {
             }
             // Whether a mnemonic is the stored one: `55` for yes.
             (0xE2, 0x00, 0x01) => (SW_OK, vec![yes(self.mnemonic.as_deref() == Some(data))]),
+            // The seed's "needs backup" flag, set (one byte) and read (`1`
+            // for yes; *from the image's code*: 3.7.1's 0x08034112,
+            // 0x0803413C, whose callers answer "Seed already backed up"
+            // unless it is 1; 3.9.0-3.12.0 hold the same wrapper). Blank:
+            // 0 [?].
+            (0xE2, 0x00, 0x03) => match data {
+                &[b] => {
+                    self.backup = b;
+                    (SW_OK, Vec::new())
+                }
+                _ => (SW_WRONG_LENGTH, Vec::new()),
+            },
+            (0xE2, 0x00, 0x04) => (SW_OK, vec![self.backup]),
             // A new session id (32 bytes).
             (0xE6, 0x00, 0x00) => {
                 let mut id = [0u8; 32];
@@ -228,6 +255,12 @@ impl App {
                 let done = self.sessions.iter().any(|(i, _)| *i == id);
                 (SW_OK, vec![if done { 0x80 } else { 0x00 }])
             }
+            // Whether the session open is a hidden wallet's, unlocked by
+            // its own PIN [?], `55` for yes (*from the image's code*:
+            // 3.21.0's 0x0803BA7A, asked once the PIN is verified, before
+            // a session is opened or resumed). No hidden-wallet PINs here:
+            // never.
+            (0xE6, 0x00, 0x07) => (SW_OK, vec![yes(false)]),
             // Compute the session's seed with this passphrase (BIP-39).
             (0xE6, 0x00, 0x05) => match self.mnemonic.clone() {
                 Some(m) => {
@@ -381,7 +414,7 @@ impl App {
             w.write_bytes(id)?;
             w.write_bytes(seed)?;
         }
-        Ok(())
+        w.write_u32(u32::from(self.backup))
     }
 
     pub fn load(&mut self, r: &mut ChunkReader<'_>) -> rsemu::Result<()> {
@@ -408,6 +441,7 @@ impl App {
             }
             self.sessions.push((id, seed));
         }
+        self.backup = r.read_u32()? as u8;
         Ok(())
     }
 }
@@ -441,6 +475,19 @@ mod tests {
         assert_eq!(a.command(0xE3, 0, 0, &r), (SW_OK, vec![0, 0]));
         let past = [0x07, 0xFF, 0x00, 0x02];
         assert_eq!(a.command(0xE3, 0, 0, &past).0, SW_WRONG_P1P2);
+    }
+
+    /// The status questions: no wipe code, no hidden-wallet PINs, not a
+    /// hidden wallet's session; the "needs backup" flag kept.
+    #[test]
+    fn status_questions_and_the_backup_flag() {
+        let mut a = App::new(1);
+        assert_eq!(a.command(0xE5, 0, 7, &[]), (SW_OK, vec![0x00]));
+        assert_eq!(a.command(0xE5, 0, 0x0C, &[]), (SW_OK, vec![30]));
+        assert_eq!(a.command(0xE6, 0, 7, &[]), (SW_OK, vec![0x00]));
+        assert_eq!(a.command(0xE2, 0, 4, &[]), (SW_OK, vec![0]));
+        assert_eq!(a.command(0xE2, 0, 3, &[1]).0, SW_OK);
+        assert_eq!(a.command(0xE2, 0, 4, &[]), (SW_OK, vec![1]));
     }
 
     #[test]

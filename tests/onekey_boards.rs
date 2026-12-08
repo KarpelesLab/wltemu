@@ -256,7 +256,8 @@ fn a_stock_classic1s_application_opens_its_se_session() {
             || l.starts_with("W 10: 00 06 00 f5 00 05 01 02")),
         "{se:?}"
     );
-    for req in ["06 01 01", "0b 00", "0b 01", "0f 01 01"] {
+    // (3.20.0 and 3.21.0 also ask `0f 01 01`; 3.7.1 does not.)
+    for req in ["06 01 01", "0b 00", "0b 01"] {
         assert!(ble.iter().any(|l| l == req), "{req}: {ble:?}");
     }
     assert!(ble.iter().any(|l| l.starts_with("0c ")), "{ble:?}");

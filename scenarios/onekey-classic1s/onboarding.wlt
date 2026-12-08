@@ -22,12 +22,12 @@ press   ok
 wait    region 3 0 122 11 ~ "Set Up"          within 10s
 expect  screen ~ "Create New Wallet"
 press   ok
-wait    screen ~ "recovery phrase."           within 10s
+wait    screen ~ "set of recovery phrase"     within 10s
 press   ok
 wait    region 3 0 122 11 ~ "Select Number of Word" within 10s
 expect  screen ~ "12 Words"
 press   ok
-wait    screen ~ "displaying 12 words"        within 10s
+wait    screen ~ "display"                    within 10s
 press   ok
 repeat  12
   wait  region 3 0 122 11 ~ "ord #$N"         within 10s
@@ -65,7 +65,7 @@ repeat  12
   end
   press ok
 end
-wait    screen ~ "Your backup is complete."   within 10s
+wait    screen ~ "Your backup is complete"    within 10s
 press   ok
 wait    region 3 0 122 11 ~ "Almost Done!" within 10s
 press   ok
