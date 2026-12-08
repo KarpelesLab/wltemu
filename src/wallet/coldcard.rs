@@ -203,6 +203,16 @@ const Q1_EDITS: &[crate::board::Edit] = &[
 ];
 /// How a board instantiates the Q's GPU co-processor (machines/coldcard-q1.board).
 const GPU_INSTANCE: &str = "instance gpu = stm32c011(";
+/// The scheduler quantum on a board with the Q's GPU, in ns of virtual
+/// time (rsemu's default is 1 ms). The two chips run in turns, a quantum
+/// each, and the C011 serves its I2C by polling, holding SCL low (a clock
+/// stretch) until it gets round to it. With 1 ms turns the main firmware's
+/// bit-banged transactions to it were lost: after the first, every `v`
+/// (version) read back `FF`, as if the GPU never saw the command, and the
+/// self-test died in `get_version` (docs/wallets/coldcard.md, "The Q's
+/// GPU"). With 20 us turns each command is answered on the first read, as
+/// gpu.md describes the bench, at no cost in host time worth measuring.
+const GPU_QUANTUM_NS: u64 = 20_000;
 /// The file the board includes for the C011: rsemu's `stm32c011` chip
 /// template, which it ships behind `machine-stm32c011` (rsemu#186) and
 /// serves through `catalog::ShippedIncludes`.
@@ -568,6 +578,7 @@ impl Coldcard {
         if wiring.contains(GPU_INSTANCE) {
             // The GPU ships blank; the main firmware installs its firmware.
             options.realize.media.insert("gpu-firmware", Vec::new());
+            options.realize.scheduler.quantum = GlobalTime::from_nanos(GPU_QUANTUM_NS);
         }
         if let Some(nor) = nor {
             options.realize.media.insert("spiflash", nor);
@@ -601,7 +612,7 @@ impl Coldcard {
             let chip =
                 rsemu::bus::i2c::buses::open(&options.realize.hosts, "gpu-i2c-chip").map_err(rs)?;
             rsemu::bus::i2c::buses::open(&options.realize.hosts, "gpu-i2c")
-                .and_then(|bus| bus.attach(Arc::new(GpuI2cWatch(chip, Arc::clone(&cores)))))
+                .and_then(|bus| bus.attach(Arc::new(GpuI2cWatch(chip, Arc::clone(&gpus)))))
                 .map_err(rs)?;
         }
         let machine = rsemu::machine::build(model.id, &source, &registry, &options).map_err(rs)?;
@@ -761,7 +772,9 @@ impl Coldcard {
 /// A go-between on the Q's GPU bus that prints every address, byte and
 /// acknowledge (`WLTEMU_GPU_I2C`, for bring-up). The bridge's bus is this
 /// device's; it forwards each call, as the bus's master, to the C011's bus.
-/// Each address is stamped with the main core's cycle count.
+/// Each address is stamped with the C011 core's cycle count (not the main
+/// core's: that one is mid-instruction, holding its own lock, when it
+/// drives the bus).
 #[cfg(feature = "std")]
 struct GpuI2cWatch(Arc<rsemu::bus::i2c::I2cBus>, Arc<Captured<ArmV7m>>);
 
