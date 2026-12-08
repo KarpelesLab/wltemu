@@ -21,7 +21,7 @@ use super::report::{self, VersionRun};
 use super::script::{self, Host, Observer, Scenario, Step, StepResult};
 use super::{Attachment, Driver, Watch};
 use crate::json;
-use crate::wallet::Wallet;
+use crate::wallet::{Engine, EngineUsed, Wallet};
 
 /// Where a run's messages go, and the front end's clock.
 pub trait Sink: Send + Sync {
@@ -54,6 +54,9 @@ pub struct Prepared {
     pub image: String,
     /// The wallet, booted from the image, font set.
     pub driver: Driver,
+    /// The engine its cores run on, asked for and in effect
+    /// ([`open_driver`] answers it); reported in `started` and `done`.
+    pub engine: EngineUsed,
     /// Its side effects.
     pub host: Box<dyn Host + Send>,
 }
@@ -63,17 +66,27 @@ impl fmt::Debug for Prepared {
         f.debug_struct("Prepared")
             .field("model", &self.model)
             .field("image", &self.image)
+            .field("engine", &self.engine)
             .field("steps", &self.scenario.steps.len())
             .finish_non_exhaustive()
     }
 }
 
+/// The engine a run asks for: the front end's choice when it has one (the
+/// page's per-run `engine`, `--engine`, `WLTEMU_ENGINE`, the matrix's
+/// `--engine`), else the scenario's `engine` header, else the interpreter.
+pub fn engine_for(chosen: Option<Engine>, s: &Scenario) -> Engine {
+    chosen.or(s.engine).unwrap_or_default()
+}
+
 /// Build the wallet a scenario runs on: the model, image and boot code, its
-/// `seed`, its `resources`, the font. Every front end's scenario runs start
-/// here. A `seed` the board cannot take yet is logged to `host` and left
-/// out; so is an `engine` it cannot run (the JIT on a board with no ARMv7-M
-/// core, or in a build without it): the engine is a speed knob and the run
-/// is the same on the interpreter.
+/// `seed`, its `resources`, the font, the cores on `engine`
+/// ([`engine_for`]). Every front end's scenario runs start here. A `seed`
+/// the board cannot take yet is logged to `host` and left out; so is an
+/// `engine` it cannot run (the JIT on a board with no ARMv7-M core, in a
+/// build without it, or on a host rsemu has no code generator for): the
+/// engine is a speed knob and the run is the same on the interpreter. The
+/// answer says which engine the cores run on, and why not the one asked.
 #[allow(clippy::too_many_arguments)]
 pub fn open_driver(
     s: &Scenario,
@@ -82,22 +95,29 @@ pub fn open_driver(
     boot: Option<&[u8]>,
     resources: Option<&[u8]>,
     font: Option<Font>,
-    engine: crate::wallet::Engine,
+    engine: Engine,
     host: &mut dyn Host,
-) -> Result<Driver, String> {
+) -> Result<(Driver, EngineUsed), String> {
     let mut opts = crate::wallet::OpenOptions {
         boot,
         seed: s.seed,
         resources,
         engine,
     };
+    let mut used = EngineUsed {
+        asked: engine,
+        running: engine,
+        why: None,
+    };
     let w = loop {
         match crate::wallet::open_opts(model, image, opts) {
             Err(crate::Error::Unimplemented(why))
-                if opts.engine != crate::wallet::Engine::Interp && why.starts_with("the JIT") =>
+                if opts.engine != Engine::Interp && why.starts_with("the JIT") =>
             {
                 host.log(&format!("note: running on the interpreter: no {why}"));
-                opts.engine = crate::wallet::Engine::Interp;
+                opts.engine = Engine::Interp;
+                used.running = Engine::Interp;
+                used.why = Some(why);
             }
             Err(crate::Error::Unimplemented(why))
                 if opts.seed.is_some() && why.starts_with("a machine seed") =>
@@ -111,9 +131,15 @@ pub fn open_driver(
         }
     }
     .map_err(|e| format!("{model}: {e}"))?;
+    if used.running == Engine::Jit && !Engine::Jit.native() {
+        let why = "the JIT on this host (rsemu has no code generator for it; the cores interpret)";
+        host.log(&format!("note: running on the interpreter: no {why}"));
+        used.running = Engine::Interp;
+        used.why = Some(why);
+    }
     let mut d = Driver::new(w);
     d.set_font(font);
-    Ok(d)
+    Ok((d, used))
 }
 
 /// What a run is asked to do beyond the scenario.
@@ -164,8 +190,13 @@ pub fn execute(
         model,
         image,
         mut driver,
+        engine,
         host,
     } = p;
+    // `,"engine":...,"engineAsked":...[,"engineNote":...]`, in `started`
+    // and `done`.
+    let mut eng = String::new();
+    engine.json_fields(&mut eng);
     let mut steps = String::from("[");
     for (i, st) in scenario.steps.iter().enumerate() {
         if i > 0 {
@@ -181,7 +212,7 @@ pub fn execute(
     out.event(
         "started",
         &format!(
-            ",\"path\":{},\"model\":{},\"image\":{},\"seed\":{},\"files\":{},\"steps\":{steps}",
+            ",\"path\":{},\"model\":{},\"image\":{},\"seed\":{},\"files\":{}{eng},\"steps\":{steps}",
             js(path),
             js(&model),
             js(&image),
@@ -211,6 +242,14 @@ pub fn execute(
         wire: 0,
     })));
     let mut proxy = Proxy(shared.clone());
+    // The run's log says which engine ran it, and why not the one asked.
+    proxy.log(&match engine.why {
+        None => format!("engine: {}", engine.running),
+        Some(why) => format!(
+            "engine: {} ({} asked; no {why})",
+            engine.running, engine.asked
+        ),
+    });
     let mut obs = Steps {
         out: out.clone(),
         shared: shared.clone(),
@@ -257,7 +296,7 @@ pub fn execute(
     drop(driver);
     drop(shared);
     sink.done(format!(
-        "{{\"push\":\"run\",\"run\":{},\"event\":\"done\",\"passed\":{passed},\"cancelled\":{cancelled},\"virtualMs\":{virtual_ms},\"wallMs\":{wall_ms},\"finalHash\":\"{final_hash:016x}\",\"resumed\":{resumed},\"failure\":{failure},\"report\":{rep}}}",
+        "{{\"push\":\"run\",\"run\":{},\"event\":\"done\",\"passed\":{passed},\"cancelled\":{cancelled},\"virtualMs\":{virtual_ms},\"wallMs\":{wall_ms},\"finalHash\":\"{final_hash:016x}\",\"resumed\":{resumed}{eng},\"failure\":{failure},\"report\":{rep}}}",
         out.id
     ));
 }

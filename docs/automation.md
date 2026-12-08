@@ -349,6 +349,28 @@ ARMv7-M core, a host without a code generator); the status push carries
 `engine`, and `engines` answers `{default, available, native}`.
 src/serve/session.rs has the protocol, web/README.md the control.
 
+**Per run, and in a scenario.** A scenario run's engine is, first to last:
+the front end's choice (the page's per-run `engine` on `runScenario`,
+following the same engine choice as its wallets; `--engine` or
+`WLTEMU_ENGINE` for `wltemu script`, `wltemu matrix` and the runs of a
+`wltemu serve` given one), then the scenario's own `engine interp|jit`
+header, then the interpreter (`runner::engine_for`). The header is a
+preference for a long scenario, not a requirement: whoever runs it may
+choose otherwise, and the run is the same either way (below). The browser
+build interprets whatever the header says. A run reports the engine its
+cores ran on: `started` and `done` carry `engine`, `engineAsked` and, on
+a fallback, `engineNote`; the run's log opens with `engine: <interp|jit>` (or
+`engine: interp (jit asked; no <why>)`), and the page shows *on JIT* /
+*on interpreter* beside the run. `runner::open_driver` answers it
+(`EngineUsed`), for every front end's scenario runs.
+
+A prefix state (`checkpoint`) is not keyed by engine either: one kept by a
+run on the JIT resumes a run on the interpreter and the other way round,
+to the same steps, log, virtual time, screen and whole-machine state as
+the run that went straight through (`tests/drive.rs`,
+`a_checkpoint_kept_on_one_engine_resumes_on_the_other`; over the server,
+`tests/serve.rs`, `a_run_takes_an_engine_and_its_prefix_states_cross_engines`).
+
 **The same run.** rsemu holds its translated engine to the interpreter's
 state hash: registers, memory, the cycle count, SysTick and `DWT_CYCCNT`,
 where every exception and fault is taken, where each scheduler round ends.
@@ -522,6 +544,7 @@ png     after-pin.png
 | command | meaning |
 |---|---|
 | `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none>`, `resources <path\|auto>` | header (any line; applied before the steps). `resources`: files the device carries beside its firmware as its factory leaves them (`wallet::OpenOptions::resources`: the OneKey Touch's resource package on its eMMC; `auto` fetches the one published for the image's version; `WLTEMU_RESOURCES=<file>` when the scenario names none). Part of the state identity. In the browser build the page gathers it before the run (*In the browser*, "Files a run reads") |
+| `engine <interp\|jit>` | header: the engine to run on when the front end names none (`--engine`, `WLTEMU_ENGINE`, the page's choice win over it). A speed knob only: the run is the same on both, and where the JIT cannot run (the browser build, a board without an ARMv7-M core) it interprets with a note ("Engines") |
 | `state <file.wltstate>` | header: start from this state instead of power-on (a `state save` file or any save state of the same model and image; "Scenarios from a state") |
 | `run <time>` | advance virtual time |
 | `press <key>`, `hold <key>`, `release <key>` | keys by label |
@@ -906,7 +929,7 @@ Requests, on the session's WebSocket (src/serve/session.rs has the rest):
 | `firmwareList` | `{model}` | one entry per source of the model's catalog `firmware`: `{versions: [{file, label, date, sha256, note}], warnings}` or `{error}` (`src/serve/firmware.rs`; the `wltemu fw` fetcher and cache) |
 | `firmwareFetch` | `{model, source, file, bootloader?}` | the listed image, downloaded into the cache (or read from it) and checked; with `bootloader`, also its stock bootloader. `{name, label, file, size, sha256, verified, note, boot, report}`; the bytes stay staged on the server for `open {model, staged: true}` |
 | `scenario` | `{path}` | its text |
-| `runScenario` | `{path, image?, upload?, seed?, speed?}` | `{run: <id>}`. `image`: `"fw:<version>[:factory]"` instead of the scenario's; `upload: true`: the binary message sent just before is the image; `seed`: a decimal string (u64) replacing the scenario's `seed`; `speed`: virtual seconds per wall second, 0 (default) = as fast as the host goes. One run per session at a time; it closes the interactive wallet |
+| `runScenario` | `{path, image?, upload?, seed?, speed?, engine?}` | `{run: <id>}`. `image`: `"fw:<version>[:factory]"` instead of the scenario's; `upload: true`: the binary message sent just before is the image; `seed`: a decimal string (u64) replacing the scenario's `seed`; `speed`: virtual seconds per wall second, 0 (default) = as fast as the host goes; `engine`: `"interp"` or `"jit"` for this run (absent: the server's `--engine`, else the scenario's `engine` header, else the interpreter; "Engines"). One run per session at a time; it closes the interactive wallet |
 | `stopScenario` | | `null`; the run ends within 10 ms of virtual time (or before its next step) with `done`, its current step failed as `stopped: by the front end` |
 
 While a run is going, the screen arrives as the usual binary frames (a whole
@@ -916,7 +939,7 @@ as text pushes `{"push":"run","run":<id>,"event":<event>,...}`:
 | event | fields | when |
 |---|---|---|
 | `preparing` | `path` | loading, fetching the image, booting the board |
-| `started` | `path, model, image, seed, files, steps: [{index, line, source}]` | ready; `files` is the URL prefix of its files (`/runs/<id>/`), `steps` every step after `include`, by index |
+| `started` | `path, model, image, seed, files, engine, engineAsked, engineNote?, steps: [{index, line, source}]` | ready; `files` is the URL prefix of its files (`/runs/<id>/`), `engine` the one the cores run on (`engineNote`: why not `engineAsked`), `steps` every step after `include`, by index |
 | `step` | `index, line, state, atMs, error?` | `state` `running` when a step starts, `passed` or `failed` (with `error`) when it ends, at `atMs` of virtual time; inside a `repeat`, each pass |
 | `variable` | `name, value` | a variable set or changed (`capture`, `append`, `env`, `BRIDGE`) |
 | `log` | `line` | a log line: `show`, `diag`, `NAME = "..."`, `[proc] exit N`, notes; `btc: ...` and `rpc METHOD -> ...` are the results of passing `btc`/`rpc` checks, which the page lists under *checks* (a failing one is its step's `failed` event) |
@@ -926,7 +949,7 @@ as text pushes `{"push":"run","run":<id>,"event":<event>,...}`:
 | `file` | `name, url, bytes` | a file saved (`png`, `card get`, `card save`, `final.png`); `url` is under `files` |
 | `status` | `virtualMs, speed, entropy` | about five times a second while time runs (`entropy` as the session's status push) |
 | `resumed` | `index, line, checkpoint, atMs` | the run resumed from the prefix state kept at the `checkpoint` step `index` ("Prefix states"), at `atMs`: the `step` events before it replayed the results of the run that kept the state |
-| `done` | `passed, cancelled, virtualMs, wallMs, finalHash, resumed, failure: {line, source, error} \| null, report` — or `passed: false, error` when it could not start | the end; `resumed` is the `resumed` event's fields or `null`; `report` is the JSON `wltemu matrix` writes (`drive::report::json`), for a matrix of one |
+| `done` | `passed, cancelled, virtualMs, wallMs, finalHash, resumed, engine, engineAsked, engineNote?, failure: {line, source, error} \| null, report` — or `passed: false, error` when it could not start | the end; `resumed` is the `resumed` event's fields or `null`; `report` is the JSON `wltemu matrix` writes (`drive::report::json`), for a matrix of one |
 
 On the page, the step list gets a *trezor wire* pane beside it for a scenario
 with `trezor` steps (each message labelled with the line of the step that

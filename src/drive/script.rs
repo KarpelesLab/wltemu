@@ -602,6 +602,12 @@ pub struct Scenario {
     /// any `.wltstate` of the same model and image) instead of power-on.
     /// The runner reads it through [`Host::load`].
     pub state: Option<String>,
+    /// `engine <interp | jit>`: the engine the scenario asks to run on when
+    /// its front end is told none (`--engine`, the page's choice and the
+    /// matrix's `--engine` win over it). A speed knob only: the run is the
+    /// same on either, and where the JIT cannot run it interprets, saying so
+    /// ([`crate::drive::runner::open_driver`]).
+    pub engine: Option<crate::wallet::Engine>,
     /// The steps, in order.
     pub steps: Vec<Step>,
 }
@@ -1445,6 +1451,10 @@ fn parse_depth(
                 Some(v) if w.len() == 2 => s.seed = Some(v),
                 _ => err("seed wants a number".into()),
             },
+            "engine" => match w.get(1).and_then(|v| crate::wallet::Engine::parse(v)) {
+                Some(e) if w.len() == 2 => s.engine = Some(e),
+                _ => err("engine interp | jit".into()),
+            },
             "include" => match &w[..] {
                 [_, f] if depth < MAX_INCLUDE => match read(f) {
                     Ok(t) => match parse_depth(&t, read, depth + 1) {
@@ -1456,6 +1466,7 @@ fn parse_depth(
                             s.resources = s.resources.take().or(inner.resources);
                             s.state = s.state.take().or(inner.state);
                             s.seed = s.seed.or(inner.seed);
+                            s.engine = s.engine.or(inner.engine);
                             for st in inner.steps {
                                 s.steps.push(Step {
                                     line,

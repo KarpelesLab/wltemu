@@ -744,6 +744,13 @@ mod runs {
                 model: model.id.into(),
                 image: "test.bin".into(),
                 driver: Driver::new(Box::new(w)),
+                // A fake wallet: no cores; the engine asked is the one it
+                // "runs" on.
+                engine: wltemu::wallet::EngineUsed {
+                    asked: req.engine.unwrap_or_default(),
+                    running: req.engine.unwrap_or_default(),
+                    why: None,
+                },
                 host: Box::new(FileHost {
                     dir: req.out_dir,
                     started: Vec::new(),
@@ -990,7 +997,7 @@ mod runs {
 mod prefix_runs {
     use super::*;
     use std::sync::{Arc, Mutex};
-    use wltemu::drive::Driver;
+    use wltemu::drive::runner;
     use wltemu::drive::script::{self, Host};
     use wltemu::serve::run::{Listing, Prepared, RunRequest, Scenarios};
 
@@ -1049,23 +1056,41 @@ mod prefix_runs {
         }
         fn prepare(&self, req: RunRequest) -> Result<Prepared, String> {
             let scenario = script::parse(SCENARIO).unwrap();
-            let w = wltemu::wallet::open("coldcard-mk3", &synthetic_mk3()).unwrap();
+            let mut host = Cache {
+                states: self.states.clone(),
+                enabled: req.path == "cached.wlt",
+            };
+            // As every front end opens a scenario's wallet: on the engine
+            // the page chose, else the scenario's, else the interpreter.
+            let (driver, engine) = runner::open_driver(
+                &scenario,
+                "coldcard-mk3",
+                &synthetic_mk3(),
+                None,
+                None,
+                None,
+                runner::engine_for(req.engine, &scenario),
+                &mut host,
+            )?;
             Ok(Prepared {
                 scenario,
                 model: "coldcard-mk3".into(),
                 image: "synthetic".into(),
-                driver: Driver::new(w),
-                host: Box::new(Cache {
-                    states: self.states.clone(),
-                    enabled: req.path == "cached.wlt",
-                }),
+                driver,
+                engine,
+                host: Box::new(host),
             })
         }
     }
 
     /// A run's messages, to its `done`.
     fn run(ws: &mut Ws, id: u32, path: &str) -> Vec<String> {
-        ws.call(id, "runScenario", &format!("{{\"path\":\"{path}\"}}"));
+        run_on(ws, id, path, "")
+    }
+
+    /// [`run`], with more `runScenario` arguments (`,"engine":"jit"`).
+    fn run_on(ws: &mut Ws, id: u32, path: &str, more: &str) -> Vec<String> {
+        ws.call(id, "runScenario", &format!("{{\"path\":\"{path}\"{more}}}"));
         assert!(ws.reply(id).contains("\"ok\":{\"run\":"));
         let mut msgs = Vec::new();
         loop {
@@ -1084,6 +1109,18 @@ mod prefix_runs {
         }
     }
 
+    /// `m` without the JIT's own statistics a `diag` line ends with
+    /// (` jit=lifted:...`, up to the closing quote).
+    fn no_jit_stats(m: &str) -> String {
+        match m.find(" jit=") {
+            Some(i) => {
+                let end = m[i..].find('"').map_or(m.len(), |e| i + e);
+                format!("{}{}", &m[..i], &m[end..])
+            }
+            None => m.into(),
+        }
+    }
+
     /// The messages that must not depend on how the run got there: the
     /// steps and the log, in order; the variables (a resumed run reports
     /// those the prefix set at the checkpoint, not where they were set);
@@ -1098,7 +1135,9 @@ mod prefix_runs {
                         .any(|e| m.contains(&format!("\"event\":\"{e}\"")))
                 })
                 .filter(|m| !m.contains("checkpoint booted:"))
-                .map(|m| m.split_once(",\"event\"").unwrap().1.to_string())
+                // Which engine ran: the one thing that may differ.
+                .filter(|m| !m.contains("\"line\":\"engine: "))
+                .map(|m| no_jit_stats(m.split_once(",\"event\"").unwrap().1))
                 .collect()
         };
         let mut out = of(&["step", "log"]);
@@ -1163,6 +1202,103 @@ mod prefix_runs {
                 .any(|m| m.contains("checkpoint booted: resumed from the prefix state at 1125 ms"))
         );
         assert_eq!(essence(&straight), essence(&again));
+        let _ = std::fs::remove_dir_all(&runs);
+    }
+
+    /// `runScenario`'s `engine`: `started` and `done` say which engine ran
+    /// (the interpreter, with the reason, where the build or host cannot
+    /// JIT), the run's log too; the run is the same on both, and a prefix
+    /// state kept on one engine resumes on the other to the same end.
+    #[test]
+    fn a_run_takes_an_engine_and_its_prefix_states_cross_engines() {
+        use wltemu::wallet::Engine;
+        let running = if cfg!(feature = "jit") && Engine::Jit.native() {
+            "jit"
+        } else {
+            "interp"
+        };
+        let lib = Arc::new(Checkpointed::default());
+        let mut cfg = Config::new(PathBuf::from("/nonexistent"));
+        cfg.scenarios = Some(lib.clone());
+        let runs = std::env::temp_dir().join(format!("wltemu-serve-engine-{}", std::process::id()));
+        cfg.runs_dir = runs.clone();
+        let addr = start_with(cfg);
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+
+        ws.call(
+            1,
+            "runScenario",
+            "{\"path\":\"straight.wlt\",\"engine\":\"warp\"}",
+        );
+        assert!(ws.reply(1).contains("\"error\":\"engine: "));
+
+        let engine_of = |msgs: &[String], event: &str| -> String {
+            let m = msgs
+                .iter()
+                .find(|m| m.contains(&format!("\"event\":\"{event}\"")))
+                .unwrap_or_else(|| panic!("no {event}: {msgs:#?}"));
+            let at = m.find(",\"engine\":").expect("an engine");
+            let end = [",\"steps\"", ",\"failure\""]
+                .iter()
+                .filter_map(|f| m[at..].find(f))
+                .min()
+                .unwrap();
+            m[at..at + end].into()
+        };
+        let interp = ",\"engine\":\"interp\",\"engineAsked\":\"interp\"";
+        let straight = run_on(&mut ws, 2, "straight.wlt", ",\"engine\":\"interp\"");
+        assert!(straight.last().unwrap().contains("\"passed\":true"));
+        assert_eq!(engine_of(&straight, "started"), interp);
+        assert_eq!(engine_of(&straight, "done"), interp);
+        assert!(
+            straight
+                .iter()
+                .any(|m| m.contains("\"line\":\"engine: interp\""))
+        );
+
+        // On the JIT: the same run; kept there, the prefix resumes on the
+        // interpreter ...
+        let on_jit = run_on(&mut ws, 3, "cached.wlt", ",\"engine\":\"jit\"");
+        let jit = engine_of(&on_jit, "started");
+        assert!(
+            jit.starts_with(&format!(
+                ",\"engine\":\"{running}\",\"engineAsked\":\"jit\""
+            )),
+            "{jit}"
+        );
+        assert_eq!(
+            jit.contains("\"engineNote\":\"the JIT "),
+            running == "interp"
+        );
+        assert_eq!(engine_of(&on_jit, "done"), jit);
+        assert!(
+            on_jit
+                .iter()
+                .any(|m| m.contains(&format!("\"line\":\"engine: {running}")))
+        );
+        assert_eq!(lib.states.lock().unwrap().len(), 1);
+        assert_eq!(essence(&straight), essence(&on_jit));
+        let resumed = |msgs: &[String]| msgs.iter().any(|m| m.contains("\"event\":\"resumed\""));
+        assert!(!resumed(&on_jit));
+        let back = run_on(&mut ws, 4, "cached.wlt", ",\"engine\":\"interp\"");
+        assert!(resumed(&back), "{back:#?}");
+        assert_eq!(engine_of(&back, "done"), interp);
+        assert_eq!(essence(&straight), essence(&back));
+
+        // ... and the other way round.
+        lib.states.lock().unwrap().clear();
+        let kept = run_on(&mut ws, 5, "cached.wlt", ",\"engine\":\"interp\"");
+        assert!(!resumed(&kept));
+        assert_eq!(lib.states.lock().unwrap().len(), 1);
+        let forth = run_on(&mut ws, 6, "cached.wlt", ",\"engine\":\"jit\"");
+        assert!(resumed(&forth), "{forth:#?}");
+        assert_eq!(engine_of(&forth, "done"), jit);
+        assert_eq!(essence(&straight), essence(&forth));
+
+        // No `engine`: the library's own choice (here: the scenario names
+        // none, so the interpreter).
+        let plain = run_on(&mut ws, 7, "straight.wlt", "");
+        assert_eq!(engine_of(&plain, "done"), interp);
         let _ = std::fs::remove_dir_all(&runs);
     }
 }

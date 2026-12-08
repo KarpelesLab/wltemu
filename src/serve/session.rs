@@ -44,7 +44,7 @@
 //! own, so other calls are answered meanwhile.
 //!
 //! Scenario runs ([`super::run`]): `scenarios` (the list), `scenario {path}`
-//! (its text), `runScenario {path, image?, upload?, seed?, speed?}` and
+//! (its text), `runScenario {path, image?, upload?, seed?, speed?, engine?}` and
 //! `stopScenario`; while one runs it owns the session's screen, and its
 //! progress arrives as `{"push":"run",...}` messages. docs/automation.md,
 //! "Scenarios from the web UI", has the details.
@@ -925,7 +925,7 @@ impl Session {
         })
     }
 
-    /// `runScenario {path, image?, upload?, seed?, speed?}`: start a run. The
+    /// `runScenario {path, image?, upload?, seed?, speed?, engine?}`: start a run. The
     /// interactive wallet, if any, is closed: the run owns the screen.
     fn run_scenario(&mut self, args: &Value) -> Result<String, String> {
         let lib = self.scenarios()?;
@@ -959,6 +959,10 @@ impl Session {
                     .ok_or("seed: a whole number")?,
             ),
         };
+        let engine = match args.get("engine") {
+            Value::Null => None,
+            _ => Some(self.engine_arg(args)?),
+        };
         let pace = run::Pace {
             factor: args.get("speed").num().unwrap_or(0.0).max(0.0),
         };
@@ -972,6 +976,7 @@ impl Session {
             path: path.into(),
             image,
             seed,
+            engine,
             out_dir: Default::default(),
         };
         let h = run::start(lib, req, &self.cfg.runs_dir, pace, self.tx.clone());

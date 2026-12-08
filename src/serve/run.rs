@@ -57,6 +57,11 @@ pub struct RunRequest {
     pub image: Option<ImageChoice>,
     /// The machine seed, if not the scenario's `seed`.
     pub seed: Option<u64>,
+    /// The engine the page chose for this run (`runScenario`'s `engine`);
+    /// `None`: the front end's own (`wltemu --engine`), else the scenario's
+    /// `engine` header, else the interpreter
+    /// ([`crate::drive::runner::engine_for`]).
+    pub engine: Option<crate::wallet::Engine>,
     /// Where the run's files go (`png`, `card get`, `final.png`); the server
     /// serves them at `/runs/<id>/<name>`.
     pub out_dir: PathBuf,

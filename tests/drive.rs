@@ -205,6 +205,31 @@ fn failures_carry_the_line_and_the_screen() {
     assert_eq!(o.steps.len(), 1, "stops at the first failure");
 }
 
+/// The `engine` header: `interp` or `jit`, one value; an included file's
+/// applies where the including one names none; the front end's choice wins
+/// over it ([`wltemu::drive::runner::engine_for`]).
+#[test]
+fn the_engine_header() {
+    use wltemu::drive::runner::engine_for;
+    use wltemu::wallet::Engine;
+    let s = script::parse("engine jit\nrun 1ms\n").unwrap();
+    assert_eq!(s.engine, Some(Engine::Jit));
+    assert_eq!(engine_for(None, &s), Engine::Jit);
+    assert_eq!(engine_for(Some(Engine::Interp), &s), Engine::Interp);
+    let none = script::parse("run 1ms\n").unwrap();
+    assert_eq!(none.engine, None);
+    assert_eq!(engine_for(None, &none), Engine::Interp);
+    for bad in ["engine warp\n", "engine\n", "engine jit interp\n"] {
+        let e = script::parse(bad).unwrap_err();
+        assert_eq!(e[0].msg, "engine interp | jit", "{bad}");
+    }
+    let mut read = |_: &str| Ok(String::from("engine jit\nrun 1ms\n"));
+    let inc = script::parse_with("include a.wlt\n", &mut read).unwrap();
+    assert_eq!(inc.engine, Some(Engine::Jit));
+    let own = script::parse_with("engine interp\ninclude a.wlt\n", &mut read).unwrap();
+    assert_eq!(own.engine, Some(Engine::Interp));
+}
+
 #[test]
 fn touch_and_hashes() {
     let mut d = Driver::new(Box::new(Counter::new("trezor-t2t1", 0)));
@@ -463,6 +488,74 @@ mod run_states {
         run(&trzf(1), &s, &mut host);
         assert!(!resumed(&host, log));
         assert_eq!(host.prefixes.as_ref().unwrap().len(), 3);
+    }
+
+    /// The engine is not part of a prefix state's identity: a `checkpoint`
+    /// kept by a run on one engine resumes a run on the other, and either
+    /// way the run is the one that went straight through on the
+    /// interpreter. The engine each run asked for comes from
+    /// [`runner::engine_for`]: the front end's choice over the scenario's
+    /// `engine` header.
+    #[test]
+    fn a_checkpoint_kept_on_one_engine_resumes_on_the_other() {
+        use wltemu::drive::runner;
+        use wltemu::wallet::Engine;
+        let img = trzf(0);
+        // The header asks for the JIT; the front end may say otherwise.
+        let s = script::parse(&format!("engine jit\n{PREFIX}checkpoint p\n{SUFFIX}")).unwrap();
+        assert_eq!(s.engine, Some(Engine::Jit));
+        let on = |chosen: Option<Engine>, host: &mut MemoryHost| {
+            let engine = runner::engine_for(chosen, &s);
+            let (mut d, used) =
+                runner::open_driver(&s, "trezor-t1b1", &img, None, None, None, engine, host)
+                    .unwrap();
+            assert_eq!(used.asked, engine);
+            let jit = cfg!(feature = "jit") && Engine::Jit.native();
+            assert_eq!(
+                used.running,
+                if engine == Engine::Jit && !jit {
+                    Engine::Interp
+                } else {
+                    engine
+                }
+            );
+            assert_eq!(used.why.is_some(), used.running != used.asked);
+            let o = script::run(&s, &mut d, host);
+            ((o, d), used)
+        };
+        // Everything but the JIT's own statistics in `diag`.
+        let same_run = |a: &(Outcome, Driver), b: &(Outcome, Driver), what: &str| {
+            let diag = |d: &Driver| {
+                let d = d.wallet().diag();
+                d.find(" jit=").map_or(d.clone(), |i| d[..i].into())
+            };
+            assert_eq!(steps(&a.0), steps(&b.0), "{what}: steps");
+            assert_eq!(a.0.log, b.0.log, "{what}: log");
+            assert_eq!(a.0.virtual_ns, b.0.virtual_ns, "{what}: virtual time");
+            assert_eq!(a.0.final_hash, b.0.final_hash, "{what}: final screen");
+            assert_eq!(diag(&a.1), diag(&b.1), "{what}: diag");
+            assert_eq!(
+                a.1.save_state().unwrap(),
+                b.1.save_state().unwrap(),
+                "{what}: the whole state"
+            );
+        };
+        let (straight, _) = on(Some(Engine::Interp), &mut MemoryHost::default());
+        assert!(straight.0.passed(), "{:#?}", straight.0.steps);
+        for (keep, resume) in [(None, Some(Engine::Interp)), (Some(Engine::Interp), None)] {
+            let mut host = MemoryHost {
+                prefixes: Some(Vec::new()),
+                ..MemoryHost::default()
+            };
+            let (first, _) = on(keep, &mut host);
+            assert!(!resumed(&host, 0));
+            assert_eq!(host.prefixes.as_ref().unwrap().len(), 1);
+            same_run(&straight, &first, "the run that kept the prefix");
+            let log = host.log.len();
+            let (again, _) = on(resume, &mut host);
+            assert!(resumed(&host, log), "{:?}", host.log);
+            same_run(&straight, &again, "the run resumed on the other engine");
+        }
     }
 
     #[test]

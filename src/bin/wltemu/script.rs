@@ -12,6 +12,7 @@ use wltemu::drive::Attachment;
 use wltemu::drive::glyph::Font;
 use wltemu::drive::script::{self, Host, Observer, Outcome, Scenario, StepResult};
 use wltemu::drive::{Driver, frame_hash};
+use wltemu::wallet::{Engine, EngineUsed};
 
 use super::fw::{self, Cache, take_flag, take_opt};
 
@@ -649,14 +650,16 @@ pub fn run_one(
     host: &mut dyn Host,
     obs: &mut dyn Observer,
 ) -> Result<(Outcome, Driver), String> {
-    let mut d = open_driver(s, model, image, boot, resources, font, host)?;
+    let mut d = open_driver(s, model, image, boot, resources, font, None, host)?.0;
     let o = script::run_observed(s, &mut d, host, obs);
     Ok((o, d))
 }
 
 /// Build the wallet a scenario runs on: the model, image and boot code, its
-/// `seed`, the font. `wltemu script`, `wltemu matrix` and `wltemu serve`'s
-/// scenario runs all start here.
+/// `seed`, the font, the cores on `engine` (the page's per-run choice), else
+/// `--engine`, else the scenario's `engine` header. `wltemu script`, `wltemu
+/// matrix` and `wltemu serve`'s scenario runs all start here.
+#[allow(clippy::too_many_arguments)]
 pub fn open_driver(
     s: &Scenario,
     model: &str,
@@ -664,8 +667,9 @@ pub fn open_driver(
     boot: Option<&[u8]>,
     resources: Option<&[u8]>,
     font: Option<Font>,
+    engine: Option<Engine>,
     host: &mut dyn Host,
-) -> Result<Driver, String> {
+) -> Result<(Driver, EngineUsed), String> {
     // `WLTEMU_BOOTLOADER=<file>`, as for `wltemu run`: boot code for an
     // image that carries none (CatCard on a stock Coldcard bootloader), when
     // the scenario names none.
@@ -681,16 +685,13 @@ pub fn open_driver(
         _ => None,
     };
     let resources = resources.or(env_res.as_deref());
-    wltemu::drive::runner::open_driver(
-        s,
-        model,
-        image,
-        boot,
-        resources,
-        font,
-        super::engine(),
-        host,
-    )
+    let engine = wltemu::drive::runner::engine_for(engine.or(super::engine_given()), s);
+    let r =
+        wltemu::drive::runner::open_driver(s, model, image, boot, resources, font, engine, host)?;
+    if r.1.running == Engine::Jit {
+        host.log("engine: jit");
+    }
+    Ok(r)
 }
 
 /// MMIO accesses by region since tracing was enabled, busiest first.

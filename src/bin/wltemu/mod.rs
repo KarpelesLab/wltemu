@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 
 use wltemu::wallet::Engine;
 
-/// The run's engine, set once by `main` ([`take_engine`]).
+/// The run's engine, set once by `main` ([`take_engine`]) when one is named.
 static ENGINE: OnceLock<Engine> = OnceLock::new();
 
 /// Take `--engine interp|jit` out of `args` (any subcommand), or else read
@@ -28,10 +28,10 @@ pub fn take_engine(args: &mut Vec<String>) -> Result<(), String> {
             .ok()
             .filter(|v| !v.is_empty()),
     };
-    let engine = match name {
-        None => Engine::Interp,
-        Some(n) => Engine::parse(&n).ok_or(format!("--engine {n:?}: `interp` or `jit`"))?,
+    let Some(n) = name else {
+        return Ok(());
     };
+    let engine = Engine::parse(&n).ok_or(format!("--engine {n:?}: `interp` or `jit`"))?;
     if engine == Engine::Jit && !cfg!(feature = "jit") {
         return Err(
             "--engine jit: this wltemu was built without the `jit` feature (cargo build --release --features jit)"
@@ -47,5 +47,12 @@ pub fn take_engine(args: &mut Vec<String>) -> Result<(), String> {
 
 /// The engine `--engine` chose ([`take_engine`]); the interpreter if none.
 pub fn engine() -> Engine {
-    ENGINE.get().copied().unwrap_or_default()
+    engine_given().unwrap_or_default()
+}
+
+/// The engine `--engine` or `WLTEMU_ENGINE` named, if either did: a
+/// scenario's `engine` header applies only when neither does
+/// (`wltemu::drive::runner::engine_for`).
+pub fn engine_given() -> Option<Engine> {
+    ENGINE.get().copied()
 }

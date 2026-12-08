@@ -313,14 +313,17 @@ fn prepare(
             }),
         });
     }
-    let driver = runner::open_driver(
+    // The browser build has no JIT: a scenario's `engine jit` header runs
+    // on the interpreter, and the run says so.
+    let engine = runner::engine_for(None, &scenario);
+    let (driver, engine) = runner::open_driver(
         &scenario,
         &model,
         &image,
         boot.as_deref(),
         resources.as_deref(),
         font,
-        crate::wallet::Engine::Interp,
+        engine,
         &mut host,
     )?;
     Ok(Prepared {
@@ -328,6 +331,7 @@ fn prepare(
         model,
         image: image_label.into(),
         driver,
+        engine,
         host: Box::new(host),
     })
 }
