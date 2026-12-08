@@ -28,14 +28,6 @@
   object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
   wire card.cd -> gpiog.in2 { pull = "up" }
 
-  # -- STOP-GAP (rsemu#188): the core's software reset ------------------------
-  #
-  # rsemu 0.0.28's stm32f469 does not wire SYSRESETREQ to the RCC, so
-  # NVIC_SystemReset spins forever (the firmware's "Reboot required" after a
-  # communication setting). The wire its stm32f205 has; goes when the MCU
-  # file has it.
-  wire cpu.sysresetreq -> rcc.sftrst
-
   # -- USB VBUS sense: PA9 (OTG_FS_VBUS) --------------------------------------
   #
   # The micro-USB socket's VBUS reaches PA9 (UM1932's OTG FS circuit; the

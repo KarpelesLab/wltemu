@@ -42,13 +42,19 @@ const EDITS: &[crate::board::Edit] = &[
         replace: "object usart6 \"st.usart\" { clock = uartclk / 160, variant = \"f4\", link = \"qr\" }",
         why: "USART6 wired to the QR scanner",
     },
-    // STOP-GAP (rsemu#188): a reset cause on the RCC resets the machine, so
-    // the fragment's `cpu.sysresetreq -> rcc.sftrst` is a software reset,
-    // as `stm32f205` has it. Goes with the fragment's wire.
+    // STOP-GAP (rsemu#188 follow-up): rsemu 0.0.29's stm32f469 wires
+    // SYSRESETREQ (and both watchdogs) to `cpu.reset` alone, so a software
+    // reset restarts the core with every peripheral as it was. On the part
+    // it is a system reset, "all registers to their reset values except the
+    // reset flags in the clock controller CSR register and the registers in
+    // the Backup domain" (RM0386 §6.1.2); the RCC's `system-reset` resets
+    // the machine that way, as `stm32f205` has it. Without it the firmware
+    // comes back from its "Reboot required" with its QR scanner dead
+    // (docs/wallets/specter.md, *Stop-gaps*).
     crate::board::Edit {
         find: "    rtcclk  = \"rtcclk\"\n  }",
         replace: "    rtcclk  = \"rtcclk\"\n    system-reset = true\n  }",
-        why: "the RCC's system reset behind the SYSRESETREQ stop-gap",
+        why: "a software reset resets the peripherals too (the RCC's system reset)",
     },
 ];
 
