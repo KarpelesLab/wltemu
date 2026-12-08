@@ -343,6 +343,9 @@ const TESTS = [
       await t.logged("Coldcard Mk3: running mk3-release.dfu");
       await t.firmware(app);
       await t.logged("running mk3-app.dfu on the bootloader already in flash");
+      // Stop only once an animation frame has run it: a stop before the
+      // first slice halts a machine that has not left reset (cycles=0).
+      await t.until(`parseFloat(document.querySelector(".stage-head .speed")?.textContent.slice(1)) > 0`, "the app to run");
       await t.click(".stage-head .stop");
       await t.logged("halted:");
       const h = await t.eval(`__t.log().find((l) => l.includes("halted:"))`);
