@@ -20,12 +20,20 @@
 //!
 //! | frame | who | answer |
 //! |---|---|---|
-//! | `04 01 01`, `05 01 01`, `06 01 01` | Classic bootloader, repeated | none modelled |
-//! | `06 01 01` | 1S application, six tries, then "FATAL ERROR, Expr: ble_get_version…" | none modelled |
+//! | `04 01 01`, `05 01 01` | Classic bootloader, repeated | none modelled |
+//! | `06 01 01` | get version | `06 05 "1.5.3"` [?] |
+//! | `0B 00` | 1S application, first boot: get the public key | `0B 40` + X ‖ Y |
+//! | `0B 01` | 1S application, first boot: lock the public key | `0B 01 00` (status 0: done) |
+//! | `0C` + 16 bytes | 1S application, every boot: sign a challenge | `0C 40` + r ‖ s |
+//! | `0F 01 01` | 1S application, version 1.5.3 on: get the hardware version | `0F 02` + 3300 LE [?] |
 //!
-//! **Not modelled yet**: any answer. The model records the frames
-//! ([`Ble::take_log`]) and a bring-up tool can answer by hand
-//! ([`Ble::script_answer`]).
+//! The key is a secp256k1 key minted by the emulator from the board's
+//! `seed` ([`Ble::public_key`]); the signature is ECDSA over the SHA-256 of
+//! the 16 bytes, which the application checks against the public key it
+//! pinned in its flash OTP on first boot (*from the image's code*;
+//! docs/wallets/onekey.md, *BLE co-processor*). Everything else is not
+//! modelled: the model records the frames ([`Ble::take_log`]) and a bring-up
+//! tool can answer by hand ([`Ble::script_answer`]).
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -34,6 +42,8 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use purecrypto::ec::secp256k1_ecdsa::Secp256k1EcdsaPrivateKey;
+use purecrypto::hash::{Sha256, sha256};
 use rsemu::bus::uart::{LinkEnd, Side, links};
 use rsemu::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
 use rsemu::core::props::{Props, ValueKind};
@@ -54,6 +64,9 @@ const MAX_FRAME: usize = 1024;
 
 #[derive(Debug, Default)]
 struct State {
+    /// The co-processor's signing key (secp256k1, big-endian), minted from
+    /// the board's seed.
+    key: [u8; 32],
     /// Bytes from the MCU not yet framed.
     rx: Vec<u8>,
     /// Bytes on their way to the MCU.
@@ -92,7 +105,7 @@ impl State {
             let (body, check) = frame.split_at(frame.len() - 1);
             if xor(body) == check[0] {
                 let payload = frame[4..frame.len() - 1].to_vec();
-                let reply = answer(&payload);
+                let reply = answer(&self.key, &payload);
                 if self.log.len() < 4096 {
                     self.log.push(payload);
                 }
@@ -114,18 +127,72 @@ impl State {
 /// beside its "Please update BLE"; 1.5.3 is the newest it names.
 pub const VERSION: &str = "1.5.3";
 
-/// The model's answer to a request (`CMD LEN ARG..`), as a payload.
+/// The hardware version the model reports [?]. The 1S application takes
+/// only 984, 2072 or 3300 (anything else and it asks again); 984 selects
+/// other assets in a few places (*from the image's code*). Which one a
+/// given device reports is not known.
+pub const HW_VERSION: u16 = 3300;
+
+/// The co-processor's key from the board's seed: the SHA-256 of a label and
+/// the seed, re-hashed until it is a valid scalar. Minted, never a real
+/// device's (CLAUDE.md).
+fn mint_key(seed: u64) -> [u8; 32] {
+    let mut m = b"wltemu onekey ble key".to_vec();
+    m.extend_from_slice(&seed.to_le_bytes());
+    let mut k = sha256(&m);
+    while Secp256k1EcdsaPrivateKey::from_bytes(&k).is_err() {
+        k = sha256(&k);
+    }
+    k
+}
+
+/// The public key (X ‖ Y) of `key`; `None` for a key out of range.
+fn public_key(key: &[u8; 32]) -> Option<[u8; 64]> {
+    let sec1 = Secp256k1EcdsaPrivateKey::from_bytes(key)
+        .ok()?
+        .public_key()
+        .to_sec1();
+    let mut out = [0u8; 64];
+    out.copy_from_slice(&sec1[1..]);
+    Some(out)
+}
+
+/// The model's answer to a request, as a payload.
 ///
-/// Requests carry `CMD LEN ARG..` and so do answers: the 1S application
-/// reads an answer's byte 4 as its command, byte 5 as the length of what
-/// follows (docs/wallets/onekey.md, *BLE co-processor*).
-fn answer(request: &[u8]) -> Option<Vec<u8>> {
+/// Answers carry `CMD LEN DATA..`: the 1S application reads an answer's
+/// byte 4 as its command, byte 5 as the length of what follows
+/// (docs/wallets/onekey.md, *BLE co-processor*). Requests are `CMD LEN
+/// ARG..` for the queries, `CMD ARG..` for the key commands.
+fn answer(key: &[u8; 32], request: &[u8]) -> Option<Vec<u8>> {
     match request {
         // Get version: the version string, at most 14 bytes.
         [0x06, 0x01, 0x01] => {
             let mut a = vec![0x06, VERSION.len() as u8];
             a.extend_from_slice(VERSION.as_bytes());
             Some(a)
+        }
+        // Get the public key: 64 bytes.
+        [0x0B, 0x00] => {
+            let mut a = vec![0x0B, 0x40];
+            a.extend_from_slice(&public_key(key)?);
+            Some(a)
+        }
+        // Lock the public key: a one-byte status, 0 for done.
+        [0x0B, 0x01] => Some(vec![0x0B, 0x01, 0x00]),
+        // Sign: ECDSA over SHA-256 of the bytes, r ‖ s.
+        [0x0C, msg @ ..] => {
+            let sig = Secp256k1EcdsaPrivateKey::from_bytes(key)
+                .ok()?
+                .sign::<Sha256>(msg)
+                .ok()?;
+            let mut a = vec![0x0C, 0x40];
+            a.extend_from_slice(&sig.to_bytes());
+            Some(a)
+        }
+        // Get the hardware version: two bytes, little-endian.
+        [0x0F, 0x01, 0x01] => {
+            let [lo, hi] = HW_VERSION.to_le_bytes();
+            Some(vec![0x0F, 0x02, lo, hi])
         }
         _ => None,
     }
@@ -156,12 +223,25 @@ impl Ble {
         let mut r = props.reader();
         let link = r.require_str("link")?.to_string();
         let side = r.or_enum("side", "b", &["a", "b"])?;
+        let seed = r.or("seed", 0x626c_655f_6b65_7931u64)?;
         r.finish()?;
         let side = Side::parse(side).unwrap_or(Side::B);
         Ok(Ble {
             line: links::attach(props, &link)?.end(side),
-            state: Mutex::with_rank(LockRank::DEVICE, State::default()),
+            state: Mutex::with_rank(
+                LockRank::DEVICE,
+                State {
+                    key: mint_key(seed),
+                    ..State::default()
+                },
+            ),
         })
+    }
+
+    /// The co-processor's public key (X ‖ Y, secp256k1), minted from the
+    /// board's seed: what the 1S application pins in its flash OTP.
+    pub fn public_key(&self) -> [u8; 64] {
+        public_key(&self.state.lock().key).expect("minted in range")
     }
 
     /// Bring-up: send `payload` (framed here) after the next frame from the
@@ -221,6 +301,12 @@ static CLASS: DeviceClass = DeviceClass {
             kind: ValueKind::Str,
             required: false,
             summary: "which end of the link this is (default \"b\")",
+        },
+        PropertySpec {
+            name: "seed",
+            kind: ValueKind::Uint,
+            required: false,
+            summary: "mints its signing key (by the emulator, per device)",
         },
     ],
     construct: |props| Ok(Box::new(Ble::new(props)?)),
@@ -288,7 +374,8 @@ pub fn install(
     classes.insert(
         ClassSchema::new(CLASS_NAME)
             .prop(PropSchema::new("link", ValueKind::Str).required())
-            .prop(PropSchema::new("side", ValueKind::Str)),
+            .prop(PropSchema::new("side", ValueKind::Str))
+            .prop(PropSchema::new("seed", ValueKind::Uint)),
     );
     bindings.bind(CLASS_NAME, move |props| {
         let dev = Arc::new(Ble::new(props)?);
@@ -338,6 +425,34 @@ mod tests {
         assert_eq!(&tx[..6], &[0x5A, 0xA5, 0x00, 0x08, 0x06, 0x05]);
         assert_eq!(&tx[6..11], VERSION.as_bytes());
         assert_eq!(tx[11], xor(&tx[..11]));
+        // The key commands: the public key, its lock, a signature that
+        // verifies against it over SHA-256 of the challenge.
+        let key = mint_key(1);
+        let pk = answer(&key, &[0x0B, 0x00]).unwrap();
+        assert_eq!(&pk[..2], &[0x0B, 0x40]);
+        assert_eq!(answer(&key, &[0x0B, 0x01]), Some(vec![0x0B, 0x01, 0x00]));
+        let sig = answer(
+            &key,
+            &[0x0C, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        )
+        .unwrap();
+        assert_eq!(&sig[..2], &[0x0C, 0x40]);
+        let mut sec1 = vec![0x04];
+        sec1.extend_from_slice(&pk[2..]);
+        let pubkey =
+            purecrypto::ec::secp256k1_ecdsa::Secp256k1EcdsaPublicKey::from_sec1(&sec1).unwrap();
+        let sig = purecrypto::ec::secp256k1_ecdsa::Secp256k1EcdsaSignature::from_bytes(
+            sig[2..].try_into().unwrap(),
+        );
+        assert!(
+            pubkey
+                .verify::<Sha256>(&(1..=16).collect::<Vec<u8>>(), &sig)
+                .is_ok()
+        );
+        assert_eq!(
+            answer(&key, &[0x0F, 0x01, 0x01]),
+            Some(vec![0x0F, 0x02, 0xE4, 0x0C])
+        );
         // Requests the model does not know get no answer.
         let mut s = State::default();
         s.rx.extend_from_slice(&frame(&[0x04, 0x01, 0x01]));

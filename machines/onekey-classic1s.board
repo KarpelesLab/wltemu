@@ -83,4 +83,4 @@
   # -- Bluetooth / power co-processor on USART2 (PA2/PA3, AF7): frames
   # `5A A5 len cmd .. xor` (src/wallet/onekey/ble.rs). A protocol-level
   # model; its firmware is not run.
-  object ble "onekey.ble" { link = "ble", clock = hse }
+  object ble "onekey.ble" { link = "ble", clock = hse, seed = seed }

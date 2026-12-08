@@ -13,6 +13,7 @@
 
 #![cfg(feature = "onekey")]
 
+use wltemu::drive::trezor::{Reassembly, frame};
 use wltemu::wallet::onekey::OneKey;
 use wltemu::wallet::{InputEvent, Wallet, open, open_with};
 
@@ -224,27 +225,39 @@ fn a_stock_classic_takes_its_keys() {
 }
 
 /// The Classic 1S application draws its logo, walks its SE handshake on the
-/// model and then asks the co-processor for its version. The answer reaches
-/// its receive ring by DMA, but a character short (rsemu#189), so it asks
-/// again and in the end powers off.
+/// model and then its co-processor's: the version (the answer reaches its
+/// receive ring whole by DMA since rsemu 0.0.29, rsemu#189), the public key
+/// it pins in its flash OTP on first boot, the key's lock, a signature over
+/// its challenge that it checks against that key, and the hardware version.
+/// Then it goes on to its SE session (`00 84`, a challenge), where the model
+/// stops (docs/wallets/onekey.md, *Classic 1S*).
 #[test]
-fn a_stock_classic1s_application_reaches_its_coprocessor() {
+fn a_stock_classic1s_application_passes_its_coprocessor_check() {
     let Some(path) = std::env::var_os("WLTEMU_ONEKEY_CLASSIC1S") else {
         return;
     };
     let mut w = OneKey::open("onekey-classic1s", &std::fs::read(path).unwrap()).unwrap();
     w.run_for(3_000_000_000).unwrap();
     assert!(lit(&w) > 100, "its logo: {}", w.diag());
-    w.run_for(2_000_000_000).unwrap();
-    let se = w.se_log();
+    let (mut se, mut ble) = (Vec::new(), Vec::new());
+    for _ in 0..7 {
+        w.run_for(1_000_000_000).unwrap();
+        se.extend(w.se_log());
+        ble.extend(w.ble_log());
+    }
     assert!(
         se.iter().any(|l| l.starts_with("W 10: 00 05 00 f5 00 06")),
         "{se:?}"
     );
-    assert!(w.ble_log().iter().any(|l| l == "06 01 01"), "{}", w.diag());
-    // DMA1 stream 5 (USART2 RX) has taken the answer's bytes into its ring.
-    let ndtr = w.peek32(0x4002_608C).unwrap();
-    assert!(ndtr < 0x100, "NDTR {ndtr:#x}: nothing received");
+    for req in ["06 01 01", "0b 00", "0b 01", "0f 01 01"] {
+        assert!(ble.iter().any(|l| l == req), "{req}: {ble:?}");
+    }
+    assert!(ble.iter().any(|l| l.starts_with("0c ")), "{ble:?}");
+    // Past the co-processor: the SE session's challenge.
+    assert!(
+        se.iter().any(|l| l.starts_with("W 10: 00 07 00 84")),
+        "{se:?}"
+    );
 }
 
 /// A stock Classic 1S release runs the bootloader it carries.
@@ -294,8 +307,11 @@ fn a_stock_pro_bootloader_reaches_its_update_mode() {
 /// flash sector past the image and draws its colour bars (red, green and
 /// blue thirds); a tap on its CST3xx moves it to a checkerboard, a factory
 /// touch test, whose red squares it waits to be tapped. Then it provisions
-/// its ATECC on PD13 and stops when rsemu's model refuses its lock of slot
-/// 0 (rsemu#195; docs/wallets/onekey.md, *Touch*).
+/// its ATECC on PD13 (slot 0's lock goes through since rsemu 0.0.29,
+/// rsemu#195), runs its factory tests (two of them wait for a tap on
+/// *Yes*), and shows "Factory Mode" on USB: the OTG_HS on its ULPI PHY
+/// attaches (rsemu#199) and it answers `Initialize` with its factory
+/// `Features` and takes a serial number (docs/wallets/onekey.md, *Touch*).
 #[test]
 fn a_stock_touch_bootloader_runs_its_touch_test() {
     let (Some(app), Some(boot)) = (
@@ -338,6 +354,38 @@ fn a_stock_touch_bootloader_runs_its_touch_test() {
     }
     w.run_for(1_000_000_000).unwrap();
     assert_ne!(px(&w, 40, 40), (0xFF, 0, 0), "past the touch test");
+    // The ATECC provisioned, "SE test done" and the others, then "BEEP
+    // test" and "MOTOR test", each waiting for *Yes*.
+    w.run_for(8_000_000_000).unwrap();
+    for _ in 0..4 {
+        tap(&mut w, 384, 672);
+        w.run_for(700_000_000).unwrap();
+    }
+    w.run_for(2_000_000_000).unwrap();
+    assert!(w.diag().contains("configured"), "{}", w.diag());
+    // Factory Mode, on the Trezor wire framing.
+    let mut rx = Reassembly::default();
+    let mut ask = |w: &mut OneKey, id: u16, payload: &[u8]| {
+        w.usb_send(&frame(id, payload));
+        for _ in 0..2000 {
+            w.run_for(1_000_000).unwrap();
+            if let Some(m) = rx.feed(&w.usb_take()).pop() {
+                return m;
+            }
+        }
+        panic!("no answer to {id}: {}", w.diag());
+    };
+    let (id, features) = ask(&mut w, 0, &[]);
+    assert_eq!(id, 17, "Features");
+    let has = |b: &[u8], n: &[u8]| b.windows(n.len()).any(|x| x == n);
+    assert!(has(&features, b"onekey.so") && has(&features, b"factory"));
+    let mut serial = vec![0x0a, 16];
+    serial.extend_from_slice(b"WLTEMU0000000001");
+    let (id, ok) = ask(&mut w, 10001, &serial);
+    assert_eq!(id, 2, "Success");
+    assert!(has(&ok, b"Set applied"));
+    // OTP block 12 holds it now.
+    assert_eq!(w.peek32(0x081E_01A0), Some(u32::from_le_bytes(*b"WLTE")));
 }
 
 /// A board's state (the SE and co-processor models included) survives a
