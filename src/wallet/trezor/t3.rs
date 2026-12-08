@@ -41,10 +41,11 @@
 //! # How far it gets (rsemu 0.0.28)
 //!
 //! Both reach their lock screens on their stock bootloaders, with USB
-//! enumerated (docs/wallets/trezor.md has the account). No stop-gaps remain:
-//! rsemu 0.0.28 fixed the OPTIGA's HMAC authorization (rsemu#155), the CRS
-//! (rsemu#156) and the IPS glass's polarity (rsemu#151, `glass` in the
-//! Safe 5's board file).
+//! enumerated (docs/wallets/trezor.md has the account). rsemu 0.0.28 fixed
+//! the OPTIGA's HMAC authorization (rsemu#155), the CRS (rsemu#156) and the
+//! IPS glass's polarity (rsemu#151, `glass` in the Safe 5's board file). One
+//! stop-gap is back: the OPTIGA's reset pin (`super::board::ResetPin`),
+//! which rsemu 0.0.29's model lacks.
 
 use alloc::boxed::Box;
 use alloc::vec;

@@ -549,11 +549,102 @@ bootloader's final `Success` or `Failure` reaches the scenario. Results
 (2026-12-08): Model T 2.13.0 updated to 2.13.1 (`RebootToBootloader`
 path), Safe 5 2.13.0 to 2.13.1, Safe 3 rev. B 2.12.5 to 2.13.0 and Model
 One 1.14.2 to 1.14.3 (power-on paths), each then reporting the new version
-in `Features`. The Safe 3's 2.13.1 names bootloader 2.1.18: on 2.1.16 it
-stops on "Incompatible embedded bootloader" when booted directly, and,
-installed through 2.1.16, on "INTERNAL ERROR / SO @ 0x0C06AA74" at its
-first start (not looked into: whether the device does the same, or
-updates its bootloader there). Safe 3 rev. A (T2B1) not tried.
+in `Features`. 2026-12-09: Safe 3 rev. A and rev. B 2.12.5 (bootloader
+2.1.16) to 2.13.1, which names 2.1.18 and installs it itself at its first
+start (below); `bootloader-update.wlt` in `scenarios/trezor-t2b1/` and
+`-t3b1/`.
+
+#### Firmware that installs its own bootloader
+
+Found 2026-12-09, from the image's code (Safe 3 rev. B 2.13.1, loaded at
+`0x0C050000`; the same strings and reader in every Safe 3, Safe 5 and
+Model T firmware from 2.6; the decompression messages from 2.9.0)
+and black-box. A firmware carries the bootloader it names. At its first
+start (in a syscall from the app, `0x0C055E50`) it compares the carried
+one with the one in flash and, when they differ:
+
+1. decompresses the carried header and checks it ("Bootloader header
+   decompression failed", "Invalid embedded bootloader"), its signature
+   ("Invalid embedded bootloader signature") and the hash of its contents
+   ("Invalid bootloader contents"), and the installed one's header
+   ("Invalid bootloader header", "Incompatible bootloader found");
+2. refuses a downgrade: a lower byte at +29 of the header than the
+   installed one's ("Bootloader downgrade rejected"; 2 in every Safe 3 rev.
+   B bootloader published, 2 in rev. A's 2.1.4 and 3 in its 2.1.16 and
+   2.1.18). An older bootloader with the same byte is installed;
+3. checks the board's model against the one the carried bootloader is for
+   ("Incompatible embedded bootloader");
+4. erases the bootloader's area and writes it, then goes on.
+
+The model in step 3 is the **boardloader's board-capabilities block**
+(`0x0C055638`): `TRZC` in the last 256 bytes of the boardloader's area
+(`0x0C00FF00` on the U5 boards, `0x0800BF00` on the F4 ones), then
+entries of a tag byte, a length byte and the value up to tag 0; tag 2 (4
+bytes) the model, tag 3 (4 bytes) the boardloader's version. With no
+block the firmware takes the board for a Model T (it compares with `T2T1`).
+Our boardloader stand-in left none, so a firmware that had a bootloader to
+install stopped on "Incompatible embedded bootloader": the Safe 3's 2.13.1
+on 2.1.16, the rev. A's 2.8.7–2.10.0 and the Safe 5's 2.10.0 on 2.1.16.
+The stand-in now leaves one (`boot::capabilities`: the model's tag, and
+version 1.0.0.0 for itself [?], which no firmware seen does more with than
+keep a copy).
+
+Past that the firmware starts the OPTIGA a second time, and resets the
+part first by pulsing a GPIO low for 10 ms (PE13 on the rev. B, PD9 on the
+rev. A, PB1 on the Safe 5; from the image's code, the part's reset or its
+supply [?]). rsemu 0.0.29's OPTIGA has no such input, kept the link state
+of the first session, answered the second `OpenApplication` with a bare
+acknowledge, and the firmware stopped on "Cannot initialize optiga /
+optiga_init.c:62"; a stop-gap gives it the reset (*Stop-gaps in wltemu*,
+below; the issue for rsemu is in *rsemu work*).
+
+With both, checked 2026-12-09:
+
+| board | firmware | on bootloader | result |
+|---|---|---|---|
+| Safe 3 rev. B | 2.13.1 | 2.1.16 at power-on, or installed through it | 2.1.18 in flash from about 0.5 s (`0x0C010010`), then the lock screen and `Features` 2.13.1 |
+| Safe 3 rev. A | 2.13.1 | 2.1.16, the same two ways | sector 5 erased and 2.1.18 written in about 2 s (`0x08020010`), then `Features` 2.13.1 |
+| Safe 3 rev. A | 2.8.7 – 2.10.0 | 2.1.4 (2.8.0's) | each runs (`Features`; the five scenarios, *Safe 3 rev. A, What runs*); 2.8.7 and 2.10.0 seen writing their 2.1.8 (`0x08020010`) |
+| Safe 3 rev. B | 2.8.9 | 2.1.10 (2.8.10's) | writes its 2.1.8 (same byte at +29) and runs |
+| Safe 3 rev. B | 2.8.3, 2.8.7 | 2.1.10 | stop on "Cannot initialize optiga." without touching I2C1 (2.8.7 after writing its 2.1.8, 2.8.3 leaving 2.1.10); before the stand-in turned the FPU on, a NOCP UsageFault and a lockup. Not looked into further |
+| Safe 5 | 2.10.0 | 2.1.16 | writes its 2.1.10 (`0x0C010010`) and enumerates on USB; the scenarios not run |
+
+So a release naming an unpublished bootloader runs as it does on a device
+that was updated to it from an earlier release: on that release's
+bootloader, replaced at the first start by the one it carries. `bootloader
+auto` does exactly that for the Safe 3's 2.1.8 (docs/firmware.md, *Model T,
+Safe 5 and Safe 3 rev. B bootloaders*): the nearest earlier release's
+bootloader (rev. A: 2.8.0's 2.1.4), or with none, the nearest later one's
+(rev. B: 2.8.10's 2.1.10, as on a device downgraded from 2.8.10).
+
+**"INTERNAL ERROR / SO @ 0x0C06AA74"** (Safe 3 rev. B, 2.13.1 installed
+through 2.1.16, `bootloader-update.wlt` with seeds 1 and 7 of 1–7): a
+stack-limit UsageFault (`CFSR.STKOF`) at the `SUB SP, #204` of the
+function at `0x0C06AA70`. It is the firmware's own stack running out, not
+an emulation fault. From the image's code and black-box:
+
+- the update in step 1–4 runs in the SVCall handler (priority 0xF0), on
+  the 8 KiB kernel stack (`0x30030000`–`0x30032000`, `MSPLIM` =
+  `0x30030080`, set by the reset handler); its frame is 3472 bytes, and the
+  ed25519 check of the carried signature (`0x0C06DEF0`) goes below
+  `0x30030300`;
+- SysTick (priority 0x80) preempts it; its timer dispatch (`0x0C066D18`)
+  runs a random-delay callback (`0x0C059274`) that takes a byte from a
+  64-byte pool and, when the pool is spent, refills it with a ChaCha DRBG
+  (`0x0C06B6DC`, whose block function is `0x0C06AA70`): 496 bytes more,
+  the 8-word exception frame included (`EXC_RETURN` `0xFFFFFFF1`, no FP
+  context);
+- the fault needs that refill to land while the verification is at its
+  deepest (it preempted at `SP` = `0x30030298`). In a run where it
+  preempted at `0x30030350` instead, the stack bottomed out at `0x30030118`,
+  inside the limit.
+
+The exception frame, the stack-limit check and the priorities (read back:
+SVCall 0xF0, SysTick 0x80, `PRIGROUP` 3) are as the firmware programs and
+RM0456/ARMv8-M define them, so whether a device hits it depends on its
+timing alone, which the emulator does not reproduce cycle for cycle. On
+the device a replug would start the update again. The T3B1 scenario uses
+seed 2.
 
 ### Not working yet
 
@@ -608,11 +699,13 @@ into Secure SRAM (`0x30032000` for the firmware).
   left **erased**, as a factory leaves them (below).
 - **Boardloader**: not published. Our direct-boot stub (`direct.rs`) sits
   right after the secret area, at `0x0C004000`, and the core resets there
-  (SECBOOTADD0, an edit of the MCU file's `boot`). It replays **no**
-  hand-off table: with and without one (FSMC enable, BCR1, the panel's
-  SLPOUT/COLMOD/TEON/DISPON) the screens are the same, because both the
-  bootloaders and the firmware set up their clocks, pins, the FSMC and the
-  panel themselves.
+  (SECBOOTADD0, an edit of the MCU file's `boot`). Its hand-off table is
+  short: the RNG running, the FPU on, and on the Safe 3 the OLED up
+  (below); on the Safe 5 the FSMC and the panel make no difference (with
+  and without FSMC enable, BCR1, the panel's SLPOUT/COLMOD/TEON/DISPON the
+  screens are the same). In the last 256 bytes before the bootloader
+  (`0x0C00FF00`) it leaves the board-capabilities block the firmware reads
+  the model from (*Firmware that installs its own bootloader*, above).
 
 `WLTEMU_BOOTLOADER=<file>` (or `bootloader auto` in a scenario) runs a stock
 bootloader behind the stub, as on the Model T; without one the stub enters
@@ -670,12 +763,16 @@ was shared with other work):
 | Safe 3 | 2.11.0 – 2.13.1 (10) | 2.1.16, 2.1.18 | **pass** (1–2 min) | **pass** (6.5–9.5 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.10, 2.9.1, 2.9.4, 2.10.0 | 2.1.10 | **pass** (1–1.5 min) | **pass** (6.5–8 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.9.0 | 2.1.10 | stops on first boot (below) | | | | |
-| Safe 3 | 2.8.3 – 2.8.9 (3) | 2.1.8, not published (404) | not runnable | | | | |
+| Safe 3 | 2.8.9 | 2.1.10 (2.8.10's; 2.1.8 is not published), replaced by its own 2.1.8 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| Safe 3 | 2.8.3, 2.8.7 | the same | stop on "Cannot initialize optiga." | | | | |
 
 Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time). Safe 3: 74
 of 75 (2275 s of wall time); 2.8.10's onboarding first failed on an `x` the font lacked (its
 words included "express") and passes with it learned. The scenarios
-passing from a prefix state took 1–2 min each.
+passing from a prefix state took 1–2 min each. The Safe 3's 2.8.x rows
+are of 2026-12-09 (rsemu 0.0.29; *Firmware that installs its own
+bootloader*): 2.8.9 and 2.13.1, 10 of 10, `--jobs 2`, an empty prefix
+cache, 372 s of wall time.
 
 **Safe 3 2.9.0** stops at first boot on "INTERNAL ERROR / MM @ 0x0C05F5E4"
 (a MemManage fault, `mmfar = 0x40022020`). From the image's code: the
@@ -709,8 +806,12 @@ takes a hold, not a press.
 Older releases:
 
 - **Safe 5 before 2.11** name bootloaders 2.1.6–2.1.10, none published
-  (404). On 2.1.16 instead, 2.8.10 and 2.10.0 stop on "Internal error /
-  Incompatible embedded bootloader": they run only on their own.
+  (404). On 2.1.16 instead, 2.8.10 and 2.10.0 stopped on "Internal error /
+  Incompatible embedded bootloader": our stand-in left no
+  board-capabilities block. With one (2026-12-09) 2.10.0 installs the
+  2.1.10 it carries over 2.1.16 and enumerates on USB (*Firmware that
+  installs its own bootloader*); `bootloader auto` does not borrow for
+  the Safe 5 yet and the scenarios were not run.
 - **Safe 3 2.8.10–2.10.0** run on their bootloader 2.1.10, which reads the
   RNG first thing without setting it up (it spins on `RNG_SR.DRDY` at
   `0x520C0804`): the boardloader must leave it clocked and enabled, and our
@@ -718,7 +819,10 @@ Older releases:
   and the firmware never sets up the display either (below, *The display
   hand-off*). With both in the stand-in, all five scenarios pass on 2.8.10,
   2.9.1, 2.9.4 and 2.10.0 (2.9.0: its first-boot crash, above).
-  2.8.3–2.8.9 name bootloader 2.1.8, not published.
+  2.8.3–2.8.9 name bootloader 2.1.8, not published: `bootloader auto` runs
+  them on 2.8.10's 2.1.10, over which they install the 2.1.8 they carry.
+  2.8.9 runs; 2.8.3 and 2.8.7 stop on "Cannot initialize optiga." (*Firmware
+  that installs its own bootloader*).
 
 #### The display hand-off (Safe 3 rev. B, 2.8.10–2.10.0)
 
@@ -812,6 +916,7 @@ Safe 5 (T3T1):
 | Touch: an FT6x06-class part [?] at **0x38 on I2C1** (PB6/PB7, AF4, open drain) | the bootloader's `I2C1_CR2.SADD = 0x70`; with nothing there it stops on "Touch screen panel was not loaded properly"; with rsemu's FT6x06 it goes on |
 | Touch /INT on **PC4** [?] | input with pull-up, EXTICR2 = 2 (line 4 from port C), rising edge, as on the Model T; IRQ 15 (EXTI4) is *not* handled, so it is polled |
 | OPTIGA at **0x30 on I2C3** (PC0/PC1, AF4, open drain) | `I2C3_CR2.SADD = 0x60`; with nothing there the firmware stops on "Cannot initialize optiga" (`optiga_init`); with rsemu's model it goes on |
+| OPTIGA reset (or supply) on **PB1** [?], PF13 (open drain) held low with it | from the image's code (2.13.1, `0x0C05C45C`): as on the Safe 3 rev. B, with PB1 in PE13's place |
 | I2C2 (PB13/PB14, AF4) is set up | it is enabled and its pins configured; no transfer seen before the firmware stops. The haptic driver is the likeliest part [?] |
 | Backlight PWM on **PE1** [?] | PE1 on AF14 with TIM17 clocked (APB2ENR bit 18) |
 | PC5, PC14: outputs held high | function unknown [?] |
@@ -823,14 +928,26 @@ Safe 3 rev. B (T3B1):
 |---|---|
 | Display on **SPI1**: PG2 (SCK), PG4 (MOSI), AF5; master, 8-bit, 128-byte transfers | `SPI1_CFG1 = 0x30000007`, `CFG2 = 0x20420000`, `CR2.TSIZE = 128` (a page of a 128×64 OLED: SSD1306-class [?]); no SPI interrupt is handled, so it is polled |
 | The select is the SPI's own NSS | `CFG2 = 0x20420000`: SSOE, MASTER, COMM = 01 (simplex transmit); on rsemu's transactional bus, chip select 0 |
-| OLED **D/C on PC8** | of the outputs the firmware drives around its transfers (PG5, PG8, PC8, PE13, PF13), PC8 is the one that gives a picture: every screen reads with the SSD1306 command set and the default mounting. PG8, PE13 (high) and PF13 (open drain, low) are the reset and supply lines [?], not wired |
+| OLED **D/C on PC8** | of the outputs the firmware drives around its transfers (PG5, PG8, PC8, PE13, PF13), PC8 is the one that gives a picture: every screen reads with the SSD1306 command set and the default mounting. PG8 (high) is the OLED's reset or supply line [?], not wired |
+| OPTIGA reset (or supply) on **PE13** [?], PF13 (open drain) held low with it | from the image's code (2.13.1, `0x0C0590DC`): the OPTIGA's start-up makes PF13 an open-drain output and drives it low, then PE13 low for 10 ms and high, and waits 20 ms. Wired to the part by a stop-gap (*Stop-gaps in wltemu*) |
 | OPTIGA at **0x30 on I2C1**: PG13 (SDA), PG14 (SCL) [?], AF4, open drain | `I2C1_CR2.SADD = 0x60`; GPIOG AFRH = `04400000`, OTYPER bits 13/14; I2C1 is the only I2C either image handles |
 | Buttons on **PC11** (left) and **PD10** (right), to ground [?] | inputs with pull-ups; left floating, both bootloaders stay in their menu ("BOOTLOADER 2.1.18 … CONNECT", as with a button held at power-on); pulled up, they start the firmware. Which is left and which right: right moves on in every screen of the scenarios, and both together select |
 | PA5 on AF1 with TIM2 clocked | a PWM, function unknown [?] |
 
 ### Stop-gaps in wltemu
 
-None since rsemu 0.0.28. rsemu 0.0.27 placed the U5's I2C1–4, SPI1–3,
+- **The OPTIGA's reset pin** (`board::ResetPin`, since 2026-12-09; PE13
+  on the Safe 3 rev. B, PB1 on the Safe 5, PD9 on the rev. A): rsemu
+  0.0.29's `infineon.optiga` has no reset or supply input. Between slices
+  of at most a millisecond the board reads the pin as a debugger would
+  (`MODER` an output, `ODR` low) and, while it is low, gives the part a
+  warm reset through its `SOFT_RESET` register (0x88), which the model
+  documents as the same reset as the pin's. Needed by a firmware that
+  starts the OPTIGA twice (after installing its bootloader, above); the
+  firmware drives the pin low for 10 ms, so a millisecond's look does not
+  miss it. Goes when the model takes a reset input (*rsemu work*).
+
+Before that, none since rsemu 0.0.28. rsemu 0.0.27 placed the U5's I2C1–4, SPI1–3,
 OTG_FS, GPDMA1's request lines (HASH at request 89), TAMP and SAES
 (rsemu#149); 0.0.28 fixed the last three this board worked around: the
 OPTIGA's HMAC authorization (rsemu#155, re-framed by `tap.rs` before), the
@@ -888,7 +1005,7 @@ STM32F427 datasheet's.
 | OLED select on **PE4**, D/C on **PD0**, RESET on **PD1** [?] | PE4, PD0, PD1 are the outputs the firmware drives around its transfers (`ODR`: PE4 high, PD1 high between them); with D/C on PD0 every screen reads with the SSD1306 command set |
 | The OLED: SSD1306-class [?], 128×64, mounted turned (A1, C8) | the command set fits, the 25-byte initialisation above; the part is not read off a board |
 | OPTIGA at **0x30 on I2C2**: PB10 (SCL), PB11 (SDA), AF4, open drain | GPIOB `AFRH = 0x00004400`, `OTYPER` bits 10/11; I2C2 the only I2C clocked; with nothing there the firmware stops on "Cannot initialize optiga" |
-| PD9: an output driven high once the OPTIGA is up | its reset or supply [?]; not wired |
+| PD9: the OPTIGA's reset or supply [?] | from the image's code (2.13.1, `0x08048F50`): the OPTIGA's start-up drives it low for 10 ms, then high, and waits 20 ms. Wired to the part by a stop-gap (*Safe 5 and Safe 3 rev. B, Stop-gaps in wltemu*) |
 | Buttons on **PC10** (left) and **PE15** (right), to ground [?] | inputs with pull-ups (`PUPDR`); floating, the bootloader stays in its menu ("CONNECT"); right moves on in every scenario screen, both together select |
 | USB on **OTG HS** (`1209:53C1`) | the shared host on the machine's `usbhs` enumerates it; `Features` says model "Safe 3", internal_model `T2B1` |
 | PC6 on AF3 with TIM8 clocked | a PWM (TIM8_CH1), function unknown [?] |
@@ -902,7 +1019,7 @@ rsemu 0.0.28) sits on the named bus `i2c2`.
 | firmware | bootloader | result |
 |---|---|---|
 | 2.11.0 – 2.13.1 | 2.1.16, 2.1.18 | lock screen ("Trezor Safe 3"), USB configured, the wire protocol |
-| 2.8.7 – 2.10.0 | 2.1.8 named, not published (404) | on 2.1.16 instead: "Incompatible embedded bootloader" (as on the Safe 5) |
+| 2.8.7 – 2.10.0 | 2.1.8 named, not published (404); `bootloader auto` gives 2.8.0's 2.1.4 | each installs the 2.1.8 it carries at its first start, then lock screen, USB, the wire protocol (since 2026-12-09: before, our stand-in left no board-capabilities block and they stopped on "Incompatible embedded bootloader"; *Firmware that installs its own bootloader*) |
 | 2.6.3 – 2.8.0 | 2.1.4 | lock screen, USB, the wire protocol: since rsemu 0.0.28 (#182, below) |
 
 Scenarios (`scenarios/trezor-t2b1/`: the rev. B's five, the model and
@@ -916,9 +1033,13 @@ with other work):
 |---|---|---|---|---|---|---|
 | 2.11.0 – 2.13.1 (10 releases) | 2.1.16 / 2.1.18 | **pass** (1.5–3 min) | **pass** (7–10.5 min) | **pass** | **pass** | **pass** |
 | 2.6.3, 2.6.4, 2.7.0, 2.7.2, 2.8.0 | 2.1.4 | **pass** (1.5–2.5 min) | **pass** (7–10.5 min) | **pass** | **pass** | **pass** |
-| 2.8.7 – 2.10.0 (7) | 2.1.8 (unpublished) | not runnable | | | | |
+| 2.8.7 – 2.10.0 (7) | 2.1.4 (2.8.0's; 2.1.8 is not published), replaced by their own 2.1.8 at first start | **pass** (1–1.5 min) | **pass** (5–6 min) | **pass** | **pass** | **pass** |
 
-70 of the 70 runnable runs pass. Three first failed on the scenarios or
+70 of the 70 runnable runs pass. The 2.8.7 – 2.10.0 row is of 2026-12-09
+(rsemu 0.0.29, `bootloader auto` borrowing 2.8.0's bootloader, *Firmware
+that installs its own bootloader*): with 2.13.1 again, 40 of 40, `--jobs
+2`, an empty prefix cache, 1748 s of wall time. `bootloader-update.wlt`
+(2.12.5 on 2.1.16 to 2.13.1, which installs its 2.1.18) passes too. Three first failed on the scenarios or
 the font, not the emulation, and pass since:
 
 - 2.6.x let a right press on "RECOVER WALLET" 2/2 pass unseen now and then,
@@ -958,6 +1079,11 @@ everything, above.
 
 ## rsemu work
 
+- Safe 3 rev. A and B, Safe 5: `infineon.optiga` has no reset (or supply)
+  input, so a firmware that resets the part by its pin keeps talking to a
+  part with a stale link layer (*Firmware that installs its own
+  bootloader*). Not filed yet (2026-12-09); the stop-gap is
+  `board::ResetPin`.
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
   DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
   0.0.27; #151 (ST7789 glass polarity), #155 (OPTIGA HMAC authorization)
@@ -1004,8 +1130,14 @@ everything, above.
   fitted (Features says `sd_card_present: true`); the Safe 3's OLED
   controller part and its reset/supply pins; whether releases after 2.13.1
   need THP. Every `[?]` in their board files.
+- Safe 3 rev. A and B, Safe 5: what the boardloader's board-capabilities
+  block holds besides the model and its version (the firmware skips tags it
+  does not know), the entries' order, and the boardloader's real version;
+  whether PD9 / PE13 / PB1 are the OPTIGA's reset or its supply switch, and
+  PF13's part in it; why the rev. B's 2.8.3 and 2.8.7 stop on "Cannot
+  initialize optiga." on 2.1.10 without touching I2C1.
 - Safe 3 rev. A: the exact MCU part (an F42x/F43x), the OLED controller,
-  PE4/PD0/PD1 and the buttons against a board, PD9 and PC6's functions,
+  PE4/PD0/PD1 and the buttons against a board, PC6's function,
   whether the boardloader leaves SysTick running (bootloader 2.1.4 needs
   it, *Safe 3 rev. A, Boot*) and sends the panel the same 25 bytes as the
   firmware.
