@@ -557,8 +557,11 @@ in DIR ("Prefix states").
 
 Exit status 0 if every step passed, 1 otherwise. `show` lines and the step
 list go to stderr; `png`, `card get`/`card save` files and `final.png` (the
-last screen, passed or failed) to `--out` (default `.`). Files a scenario reads (`card insert`, `card put`) are found
-relative to the scenario file. `WLTEMU_BOOTLOADER=<file>` gives boot code to
+last screen, passed or failed) to `--out` (default `.`). Files a scenario
+reads (`include`, an `image`/`bootloader`/`resources` path, `trezor
+upload`, `card insert`, `card put`, `camera`, `ckcc`, `btc
+multisig-address`) are found relative to the scenario file; a step's file
+name has its `$NAME` variables expanded. `WLTEMU_BOOTLOADER=<file>` gives boot code to
 an image that carries none, as for `wltemu run` (CatCard on a stock
 Coldcard bootloader).
 
@@ -575,8 +578,8 @@ for them.
   scenario's variables in their environment plus `WLT_OUT` (the `--out`
   directory, absolute). The command line is passed as written, quotes and
   all; `$NAME` there is the shell's. wltemu itself expands `$NAME` and
-  `${NAME}` in `host send`/`type`, `type`, `png` names and the text of
-  conditions.
+  `${NAME}` in `host send`/`type`, `type`, `png` names, the names of the
+  files steps read and the text of conditions.
 - Output (standard output and error together) is kept per process; it goes
   to the log when the process is seen to exit, and failures quote its tail.
 - `host wait` and `host run` count **virtual** time: the wallet keeps running
@@ -863,29 +866,45 @@ server: open the **scenarios** tab, pick one, run it. What it runs:
   A run without it fails before booting, saying which font it needs.
 - **The state** a `state` header names: picked by the user, a file or a
   state kept in the browser ("Scenarios from a state").
-- **Files a run reads**: the images `trezor upload` steps name, the
-  `resources` header's package, and a OneKey's `bootloader auto`. The
+- **Files a run reads**: what the CLI reads beside the scenario or from
+  its firmware cache. An `include` the bundle lacks (a text kept out of
+  the repository), an `image`, `bootloader` or `resources` header's file
+  named by a path, the `resources auto` package and a OneKey's
+  `bootloader auto`, and the files steps read: `trezor upload`, `card
+  insert`, `card put`, `camera <file.png>`, `ckcc sign-psbt`/`enroll`/
+  `restore`/`multisig-addr`/`msck` and `btc multisig-address`. The
   library lists them (`wltemu_scenario`'s `needs` call,
-  `wasm::scenarios::needs`, from `drive::script::uploads` and the rules the
-  CLI fetches by: `firmware::sources::resources_auto` and
-  `onekey_bootloader_auto`), each with the key the page keeps a chosen file
-  under (`<model>/<name>`) and where it is published: `fw:VERSION` (the
+  `wasm::scenarios::needs`, from `drive::library::Bundle::load_gathering`,
+  `drive::script::reads` and the rules the CLI fetches by:
+  `firmware::sources::resources_auto` and `onekey_bootloader_auto`), each
+  with the key the page keeps a chosen file under (`<model>/<name>`; an
+  include's is its path in the bundle) and where it is published: `fw:VERSION` (the
   model's published image, found in the same listings as the image) or a
   pinned URL and SHA-256. The panel shows a box per file: *fetched when the
   run starts*, or *needed* for a file only the user can supply (a path; the
-  page bundles no binaries), and a chooser. A file chosen is kept in the
+  page bundles the repository's scenario texts and the text files beside
+  them, `.psbt` and `.txt`, which need no box, but no binaries), and a
+  chooser. A file chosen is kept in the
   browser's IndexedDB (`files` store, checked against its pinned SHA-256
   where it has one) and wins over a download. Before the run the page takes
   each from there, else fetches and checks it as the firmware panel does
   (Cache Storage keeps downloads). OneKey's asset host allows no other
   origin (no CORS), so in the tab the Touch's resource package has to be
   chosen once (`~/.cache/wltemu/fw/files/onekey/touch-res-<v>.zip` after a
-  CLI run). A `trezor upload` file the page cannot get is staged as missing
+  CLI run). A step's file the page cannot get is staged as missing
   (`wltemu_stage` kind 7): the step that reads it fails saying why and where
-  to choose it; a resource package or bootloader it cannot get fails the
-  run before it boots. A name with a `$` variable is known only when the
-  step runs, so it is not gathered (the step fails, saying the file is not
-  in the bundle).
+  to choose it; an include, an image, a resource package or a bootloader it
+  cannot get fails the run before it boots. Includes come first: a kept
+  include is read into the scenario (`needs`' `extra`, and staged as a
+  bundle file), and the page asks again, since its headers, steps, nested
+  includes and variables change what the run reads; the listing counts the
+  kept ones too. A `$` variable in a step's file name is expanded as the
+  run expands it when it is known before the run: set by `env` steps
+  earlier in the file, always to the same value, from constants, and by no
+  other step (`drive::script::reads`). One set by `capture`, `nth`,
+  `qrparts` and the like, or not set before the step, is known only when
+  the step runs: the panel says so and does not gather it (the step reads
+  the bundle, and fails saying the file is not in it).
 - **Prefix states** from the page's IndexedDB ("Prefix states").
 - **The host** is `drive::library::BundleHost`: files the run saves (`png`,
   `final.png`, `report.json`) stay in memory and are shown inline (object
@@ -901,7 +920,7 @@ it in a **Web Worker** (`web/src/scenario-worker.js`) with its own instance
 of the module (compiled once, posted to the worker): the tab stays
 responsive and the screen updates live. The worker stages the inputs
 (`wltemu_stage`: bundle files, image, boot code, font, a `state` header's
-file and the `trezor upload` images the page gathered, the resource
+file and the files the steps read that the page gathered, the resource
 package, the names it could not get with why, the prefix states the page
 found) and calls
 `wltemu_scenario_run({id, path, image, seed, speed, prefix})`, which runs
@@ -1133,11 +1152,9 @@ and skip without it.
   talk ckcc before their checkpoint keep nothing yet. Only the Model One's
   `recover-abandon.inc` ends with a `checkpoint` so far; the other Trezor
   models' includes would take one the same way.
-- A browser run's `include`d files and `card insert`, `card put`, `camera`
-  and `ckcc` files are still only the bundled texts: the page gathers a
-  `state` header's file, `trezor upload` images and the `resources`
-  package, not those yet. `image` and `bootloader` paths relative to the
-  scenario are not gathered either (give `fw:` or upload).
+- A browser run cannot gather a file whose name a step's variable gives
+  only while the run goes (`capture`d text, a loop's `$N`): the page asks
+  for files before the run starts.
 - `usb` steps are raw payloads; vendor tools go through bridges (`ckcc`,
   `udp`). The web UI has no bridge or card controls yet (the local server
   has the `bridge` call).
