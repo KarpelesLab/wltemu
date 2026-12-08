@@ -170,3 +170,19 @@ how `/qspi` is mounted and read.
   `replug` step). The DISCO's reset (NRST) and user (PA0) buttons are not
   inputs yet.
 - The Shield / Shield Lite (smartcard, battery) are not modelled.
+- rsemu's JIT (`wltemu --engine jit`, docs/automation.md "Engines") makes
+  this board slower, not faster: 3 s of virtual time from power-on took
+  13.2 s on the interpreter and 18.2 s on the JIT (the same final state).
+  Draft rsemu issue (not filed): **`cpu.arm.v7m` `jit-host`: code run
+  through the SRAM-at-`0x0` remap is never translated, and the hand-back
+  costs more than interpreting.** STM32F469 (`stm32f469`, rsemu 0.0.29),
+  Specter DIY `initial_firmware_v1.10.5.bin`: the start-up code copies the
+  bootloader into SRAM and remaps SRAM to `0x00000000` (SYSCFG `MEMRMP`);
+  the bootloader then runs there (pc `0x0000078e` at 3 s). `jit_stats`
+  after 3 s: `lifted:63 compiled:138838 retired:887780
+  interpreted:277625190`, so nearly every instruction is run by the
+  interpreter in a block's place (the page at `0x0` is presumably not a
+  plain `ReadCache` span, so `admissible` refuses it), and that path is
+  1.38 times the interpreter's own cost. Wanted: blocks through the remap
+  alias (it is plain SRAM behind it), and in any case a refused page
+  remembered so it costs no more than the interpreter.

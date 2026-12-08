@@ -131,9 +131,16 @@ Generic, so upstream
 and no scenario runs: `scenarios/passport/restore.wlt` stays a draft.
 
 About x0.01 of real time on the interpreter (3 s of virtual time in five to
-ten minutes on an idle machine); x0.02 with rsemu's lifter and host JIT
-(`--features rsemu/cpu-arm-v7m-lift,rsemu/jit,rsemu/jit-arm64` and the
-machine parameter `engine = "jit-host"`, not wired in).
+ten minutes on an idle machine). rsemu's JIT is wired in (`--features jit`,
+`wltemu --engine jit`; docs/automation.md, "Engines") and gives the same
+state byte for byte, but does not make the Passport faster: 2 s of virtual
+time from power-on took 234 s on the interpreter and 252 s on the JIT
+(x0.93; measured 2026-12-09 under load). It pays only while the firmware
+computes (the first 150 ms: 0.82 s against 0.55 s, x1.5); after that the
+core waits in `WFI` between SysTick ticks while MicroPython starts, and 70 %
+of the host's time is rsemu's scheduler (`Scheduler::run_quantum_bounded`,
+`visit_lazy`, `turn_line`, the lazy devices' `next_event_tick`), not the
+core. An earlier note here said x0.02 with the JIT; that is not reproduced.
 
 Verified by `tests/passport.rs` (synthetic image in CI; a release with
 `WLTEMU_PASSPORT_BIN`, which prints the UART log, the entropy counts and
@@ -162,6 +169,33 @@ read with a decoder on the wire (a local bring-up patch, not committed).
    inside one flag) or a resync rule (what the silicon does when it comes
    out of busy in the middle of a host byte) would fix it; wltemu clocks
    the part at 1 GHz meanwhile.
+
+### Draft rsemu issue (not filed)
+
+**Scheduler overhead dominates the STM32H753 board, so `jit-host` cannot
+pay.** rsemu 0.0.29, `stm32h753` with the Passport's wiring
+(machines/passport-founders.board: `sharp.memlcd` on SPI1 with EXTCOMIN
+from TIM1, ADP5587 on I2C2, `atmel.atecc` on a UART single wire clocked
+at 1 GHz, SPI NOR). Foundation's v2.4.0 image, 2 s of virtual time from
+power-on: 234 s on `engine = "interp"`, 252 s on `engine = "jit-host"`
+(aarch64 macOS; identical final state). The core is not the cost: in the
+150-400 ms stretch it retires about 21 M instructions per 100 ms of
+virtual time (`jit_stats`), which either engine runs in well under a
+second, yet the stretch takes about 15 s per 100 ms. A host profile
+(`sample`, interpreter) puts about 70 % of the time in
+`Scheduler::run_quantum_bounded` (804 of ~3 000 samples at the top of the
+stack), `Scheduler::visit_lazy` (426), `Scheduler::turn_line` (345),
+`LazySlot::disarm`, `Scheduler::stop_view`, `publish_lazy_positions`,
+`LazySlot::sync`, `LazyAdapter::next_event_tick`, `ClockForest::units_at_global`,
+with `Exec::execute_one` at 97. So rounds are very short (something on
+the board has an event every few core cycles: the SPI's `publish_lines`
+and `current_tick`, TIM's `advance_to`, the I2C v2 controller's
+`next_event_tick` show up), and the translated engine's per-round cost
+(entering `advance`, the block chain cut at every round end) then makes
+`jit-host` slower than the interpreter, against `Engine::effective`'s
+promise of never being slower. Wanted: longer rounds where no device needs
+the core (or a cheaper round), and a JIT entry that costs nothing on a
+round of a few instructions.
 
 ## Open questions
 

@@ -31,6 +31,11 @@ cargo run --release -- script scenarios/coldcard-mk3-boot.wlt   # drive a wallet
 Automation (firmware fetcher, scenarios, the version matrix):
 [`docs/automation.md`](docs/automation.md).
 
+Native builds can run the Cortex-M3/M4/M7 boards on rsemu's JIT, which
+reaches the same state byte for byte and is 1.5 to 2.5 times faster on most
+of them: `cargo build --release --features jit`, then `wltemu --engine jit
+...` (docs/automation.md, *Engines*).
+
 The web UI: see [`web/README.md`](web/README.md).
 
 ## Documents

@@ -23,7 +23,8 @@ The library part (`wltemu::drive`) is `no_std + alloc` and does no I/O; the
 CLI does the files and the network. The emulator runs at about ×0.05 of real
 time today (rsemu#87), so a scenario that waits 10 s of virtual time takes
 over three minutes. Keep scenarios short; the matrix runs versions in
-parallel.
+parallel; and a build with the `jit` feature runs most Cortex-M boards
+1.5 to 2.5 times faster with `--engine jit` ("Engines" below).
 
 ## Firmware: `wltemu fw`
 
@@ -312,6 +313,92 @@ state and applies the cap at once (alone it does only that; with
 states whenever it keeps one (a page runs one build) and the least
 recently used above 512 MiB; the *Save state* panel's *storage* view lists
 them (how many, how much) and *clear* forgets them all.
+
+## Engines: the interpreter, or the JIT
+
+rsemu runs a Cortex-M core on its interpreter or on its translated engine:
+Thumb-2 lifted into rsemu's IR and compiled to host code
+(`engine = "jit-host"`; x86-64 Linux, aarch64 Linux and macOS). wltemu
+offers the second as an opt-in feature, `jit`, chosen per run:
+
+```sh
+cargo build --release --features jit
+wltemu --engine jit run trezor-t1b1 trezor-t1b1-1.14.3.bin 3000
+wltemu --engine jit script scenarios/trezor-t1b1/sign-btc.wlt
+wltemu --engine jit matrix ...          # every job
+wltemu --engine jit serve               # the page's wallets and runs
+WLTEMU_ENGINE=jit wltemu script ...     # the same, from the environment
+```
+
+In Rust it is `OpenOptions { engine: Engine::Jit, .. }`
+(`wallet::Engine`); `BootMemory::open_on` and `runner::open_driver` take
+one too. The browser build has no JIT (rsemu's host code generators are
+native) and stays on the interpreter.
+
+**The same run.** rsemu holds its translated engine to the interpreter's
+state hash: registers, memory, the cycle count, SysTick and `DWT_CYCCNT`,
+where every exception and fault is taken, where each scheduler round ends.
+So the engine is a speed knob and nothing else: a scenario passes or fails
+the same way at the same virtual instants, a recording replays on either,
+and a save state taken on one loads and runs on the other (the engine is
+not part of a state's identity). `tests/jit.rs` checks the whole state's
+bytes after runs on both engines and across a save taken on one and loaded
+on the other, on a synthetic Model One running a hand-assembled workload
+(shifted operands, register-offset loads and stores, a divide, SysTick
+interrupts), and on a published one with `WLTEMU_T1_FW`. Checked by hand on
+the published images below: the state after the run is byte-identical on
+both engines on every board measured, and `scenarios/trezor-t1b1/sign-btc.wlt`
+passes on both with the same virtual time (27 560 ms) and final screen.
+
+The one thing that differs is the diagnostics line, which gains the
+engine's statistics on the JIT: ` jit=lifted:<blocks> compiled:<blocks run
+as host code> retired:<instructions in blocks> interpreted:<instructions
+the interpreter ran in a block's place>`. A scenario's `diag` step logs it.
+
+**Which cores.** The lifter translates ARMv7-M: the Cortex-M3, M4 and M7
+of the Coldcards, Trezor Model One, Model T and Safe 3 rev. A, OneKeys,
+Passport, BitBox02, Specter DIY and KeepKey. Another core on such a board
+stays on the interpreter (the Coldcard Q's Cortex-M0+ GPU co-processor). A
+model with no ARMv7-M core (Trezor Safe 3 rev. B, Safe 5 and Safe 7, a
+Cortex-M33; the Ledger Nano S; Krux's K210) refuses `Engine::Jit` with
+`Error::Unimplemented`; the CLI's scenario runs, the matrix and `serve` then
+run it on the interpreter with a note. A build without the feature refuses
+`--engine jit`. On a host rsemu has no code generator for (Windows, Intel
+macOS) rsemu runs the interpreter in the JIT's place, which is faster there;
+`wltemu` says so on stderr (`Engine::native`).
+
+**How much faster.** Wall time for 3 s of virtual time from power-on
+(`wltemu run`, 2 s for the Passport), release build, an M-series Mac under
+heavy load from other jobs (load average about 20), so the ratios matter
+more than the seconds:
+
+| board | image | interpreter | JIT | |
+|---|---|---|---|---|
+| KeepKey | 7.14.2 | 6.0 s | 2.3 s | ×2.6 |
+| OneKey Classic 1S | 3.21.0 | 3.6 s | 1.5 s | ×2.5 |
+| Trezor Model One | 1.14.3 | 8.7 s | 4.8 s | ×1.8 |
+| Coldcard Mk4 | 5.6.3 (factory) | 6.3 s | 3.9 s | ×1.6 |
+| BitBox02 | 9.29.0 multi | 4.4 s | 3.0 s | ×1.5 |
+| Trezor Model T | 2.9.4 (direct boot) | 3.4 s | 2.8 s | ×1.2 |
+| Coldcard Mk3 | 4.2.0 | 5.5 s | 5.1 s | ×1.07 |
+| Coldcard Q | 1.5.3Q (factory) | 33.8 s | 32.4 s | ×1.04 |
+| Passport | 2.4.0 | 234 s | 252 s | ×0.93 |
+| Specter DIY | initial 1.10.5 | 13.2 s | 18.2 s | ×0.72 |
+
+A scenario: `scenarios/trezor-t1b1/sign-btc.wlt` without prefix states,
+60.5 s on the interpreter, 42.3 s on the JIT.
+
+Where the JIT does not pay, the core is not where the time goes, or the
+code does not run in blocks. The Mk3, the Q and the Passport spend most of
+their time in rsemu's scheduler and devices rather than executing
+instructions (on the Passport, 70 % of the host's samples are in
+`Scheduler::run_quantum_bounded`, `visit_lazy` and `turn_line`; the Mk3's
+core retires 127 M instructions in 3 s, all in blocks). On the Specter DIY
+the firmware ends up executing at `0x0000078e`, where nearly every
+instruction is handed back to the interpreter (`interpreted:277M`
+against `retired:0.9M`), and the hand-back costs more than interpreting
+outright. Both are rsemu's to improve (the draft issues are in
+docs/wallets/passport.md and docs/wallets/specter.md).
 
 ## Reading text: glyph templates
 
@@ -1131,7 +1218,9 @@ state; it checks the cache misses on another prefix or image and the
 refusal of another image's state, and, given `WLTEMU_T1_FW`, does it with
 `scenarios/trezor-t1b1/restore.wlt` on the published image.
 `tests/serve.rs` covers the server's `saveState`/`loadState`/`stateInfo`
-and `camera`. No test needs firmware or the network.
+and `camera`. `tests/jit.rs` (with `--features jit`; CI runs it) compares
+the whole state after runs on both engines and across a save taken on one
+and loaded on the other ("Engines"). No test needs firmware or the network.
 
 **The web UI** has browser tests (`web/e2e/`, `npm run test:browser`; web/README.md,
 *Browser tests*): a headless Chrome driven over the DevTools protocol uses
