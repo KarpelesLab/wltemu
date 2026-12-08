@@ -102,8 +102,8 @@ start of a byte, never realigns, and the firmware gives up
 own at 1 GHz (the model counts its times in ticks of a 1 MHz domain) every
 command ends within a token frame (39 µs) and the first flag is read whole.
 The watchdog and the I/O timeout are given in those ticks, so they keep the
-data sheet's 1.3 s and 65 ms. To go when the model realigns (draft issue
-below).
+data sheet's 1.3 s and 65 ms. To go when the model realigns
+([rsemu#214](https://github.com/rsemu/rsemu/issues/214)).
 
 ## Status
 
@@ -126,7 +126,8 @@ line's header) and the UI waits for input.
 out with address *n*, 0 to 302), and rsemu's `sharp.memlcd` takes
 addresses from 1 for every part and ends the frame at one it does not know,
 so the first line, address 0, ends every frame and the glass stays white.
-Generic, so upstream (draft issue below). Until then no screen can be read
+Generic, so upstream
+([rsemu#213](https://github.com/rsemu/rsemu/issues/213)). Until then no screen can be read
 and no scenario runs: `scenarios/passport/restore.wlt` stays a draft.
 
 About x0.01 of real time on the interpreter (3 s of virtual time in five to
@@ -141,9 +142,9 @@ and `_FRAMES` for bring-up), the provisioning's unit tests, and
 `tests/save_state.rs` (section `passport-founders/1`). The SE traffic was
 read with a decoder on the wire (a local bring-up patch, not committed).
 
-### Draft rsemu issues
+### rsemu issues filed
 
-1. **`sharp.memlcd`: LS018B7DH02 line addresses.** Foundation Passport
+1. [rsemu#213](https://github.com/rsemu/rsemu/issues/213) **`sharp.memlcd`: LS018B7DH02 line addresses.** Foundation Passport
    v2.4.0 (a shipping LS018B7DH02 product) writes its 303 lines with
    addresses 0 to 302 in the 9-bit field after the four dummy bits; the
    model accepts 1..=303 (`State::address`) and ends the frame at address
@@ -151,7 +152,7 @@ read with a decoder on the wire (a local bring-up patch, not committed).
    part's address range; and either way, a line whose address is out of
    range should probably cost its data period and go on to the next
    header (as the glass would clock it), not end the frame.
-2. **`atmel.atecc` (SWI): a host that polls with the transmit flag while a
+2. [rsemu#214](https://github.com/rsemu/rsemu/issues/214) **`atmel.atecc` (SWI): a host that polls with the transmit flag while a
    command runs loses byte alignment.** The Passport firmware sends `0x88`
    every 0.42 ms after a command, up to 101 times, with no wake between.
    With the maximum execution times the command ends mid-flag, the part
