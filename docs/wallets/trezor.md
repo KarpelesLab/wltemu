@@ -1082,8 +1082,8 @@ everything, above.
 - Safe 3 rev. A and B, Safe 5: `infineon.optiga` has no reset (or supply)
   input, so a firmware that resets the part by its pin keeps talking to a
   part with a stale link layer (*Firmware that installs its own
-  bootloader*). Not filed yet (2026-12-09); the stop-gap is
-  `board::ResetPin`.
+  bootloader*): [rsemu#221](https://github.com/rsemu/rsemu/issues/221);
+  the stop-gap is `board::ResetPin`.
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
   DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
   0.0.27; #151 (ST7789 glass polarity), #155 (OPTIGA HMAC authorization)

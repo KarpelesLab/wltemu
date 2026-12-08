@@ -67,7 +67,7 @@ pub(crate) struct Spec<'a> {
 
 /// A GPIO output that holds the OPTIGA in reset while it is driven low.
 ///
-/// **Stop-gap** for a gap in rsemu 0.0.29: its `infineon.optiga` has no
+/// **STOP-GAP** (rsemu#221) for a gap in rsemu 0.0.29: its `infineon.optiga` has no
 /// reset or supply input (only SCL and SDA), so a firmware that resets the
 /// part by its pin, as 2.13.1 does each time it starts the OPTIGA, would
 /// find it keeping its link state, and fail on "Cannot initialize optiga"
