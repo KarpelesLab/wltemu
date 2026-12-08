@@ -801,16 +801,26 @@ pub static MODELS: &[Model] = &[
             role: "Cortex-M7",
             trng: true,
         },
+        // Four THD89s on I2C4 (0x10-0x13, named in the images' asserts).
+        // Their applet is published only encrypted: `onekey.thd89`
+        // (variant `pro`) is a protocol-level stand-in
+        // (src/wallet/onekey/sepro.rs), and so is the co-processor
+        // (`onekey.ble`, variant `pro`, src/wallet/onekey/blepro.rs).
         secure: &[Chip {
-            part: "THD89 [?]",
-            role: "secure element(s): seed, PIN, fingerprint template",
+            part: "4 x THD89 (I2C4 0x10-0x13; protocol-level stand-in)",
+            role: "secure elements: seed, PIN, signing (0x10), fingerprint templates (0x13)",
             trng: true,
         }],
         other: &[
             Chip {
-                part: "nRF52 [?]",
-                role: "Bluetooth LE",
+                part: "nRF52 [?] (UART4; protocol-level stand-in)",
+                role: "Bluetooth LE, battery and charger reports",
                 trng: true,
+            },
+            Chip {
+                part: "GalaxyCore GC2145 (I2C4 0x3C, DCMI)",
+                role: "camera (QR codes)",
+                trng: false,
             },
             Chip {
                 part: "fingerprint sensor [?]",
@@ -829,13 +839,13 @@ pub static MODELS: &[Model] = &[
             height: 800,
             format: PixelFormat::Rgb565,
         },
-        input: &[Input::Touch("capacitive [?]")],
+        input: &[Input::Touch("Goodix GT911-class, I2C1 0x5D")],
         firmware: &[FirmwareSource::GithubReleases {
             label: "OneKey",
             repo: "OneKeyHQ/firmware-pro",
             prefix: "pro.",
         }],
-        status: Status::Boots,
+        status: Status::Runs,
     },
     // ---- Foundation Devices Passport -------------------------------------
     // The firmware derives from Coldcard's (MIT + Commons Clause) and is

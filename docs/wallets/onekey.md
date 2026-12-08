@@ -20,7 +20,7 @@ code* below; no source).
 |---|---|---|---|
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
 | Classic 1S | **scenarios run** (native: onboarding, restore, passphrase, signing; every loadable release, 3.7.1 to 3.21.0) | the stock **bootloader the 3.21.0 application carries**, then the 3.21.0 application (and each earlier one, with the session of *Before 3.21.0*): its SE handshake, its **BLE co-processor's** check (version, the public key it pins in OTP, its lock, a signature over a challenge, the hardware version: *BLE co-processor*), then its **SE session** (an ECDH key agreement with the SE key it pins in OTP, SHA-256-derived keys, an HMAC confirmation) and every wallet operation through the **encrypted, MAC'd envelope**, answered by `onekey.thd89`'s protocol-level stand-in for OneKey's encrypted applet: settings storage, PIN, mnemonic, the BIP-39 seed (with a passphrase), BIP-32 derivation, ECDSA signing (*Classic 1S: the SE protocol*). The Classic's five scenarios run, adapted to its screens (`scenarios/onekey-classic1s/`) | — (the applet's commands the scenarios do not use, see *Classic 1S: the SE protocol*) |
-| Pro | **bootloader reaches its UI** | the published **bootloader 2.8.4** on the *boardloader stand-in* (below), on rsemu's **`stm32h747`**, with 4.21.0's tail as `data/fw_p2.bin` on the FAT-formatted eMMC: it restarts the DSI host, configures its GT911, mounts the eMMC, asks its four SEs for their state and draws its **"Update Mode"** screen ("SE 1st 2nd 3rd 4th in boot, please install se firmware", "SafeOS 4.21.0") | its SEs are rsemu's `tmc.thd89` stand-ins, which answer only `GET DATA`, with "in boot" (`00`). Told `55` (wltemu's THD89 model), it goes on to `00 F5 00 05 01 01` and refuses a 64-byte answer ("se 0x10 receive buffer too small"): the Pro's SE protocol is not modelled, so neither the application nor a scenario runs: a secure channel to each of four SEs, whose application (seed, PIN, derivation and signing) runs in the SE (*Pro: the SE protocol*, below) |
+| Pro | **application reaches its first screen; onboarding on the device** | the published **bootloader 2.8.4** on the *boardloader stand-in*, on rsemu's **`stm32h747`**: its first boot pins its four SEs' keys in OTP (`onekey.thd89`, variant `pro`: the 1S's pre-3.21.0 session and envelope, a key minted per SE), then **Factory Mode** on USB (serial number, a stand-in certificate written into the master SE, reboot); rebooted, it checks its **BLE co-processor** on UART4 (version, key pinned, a signed challenge) and starts **application 4.21.0**, which opens its SE sessions, mounts the two FAT volumes of its eMMC with OneKey's resource package and draws **"Language"**; on the device: a PIN, a new wallet's 12 words, the quiz, "Wallet is Ready" (*Pro bootloader 2.8.4* and the sections after it, below) | the application's own factory tests (NFC, fingerprint, flash LED) and burn-in are passed by a declared stand-in (their OTP records and `0:test_res`); the unlock after onboarding and USB (soft-disconnected: `DCTL.SDIS`) are not reached yet, so no `trezor`/`btc` check runs; JPEG wallpapers are not decoded (rsemu#216) |
 | Touch | **scenarios run** (onboarding, restore, passphrase, signing; from a blank board, through the bootloader's factory flow; every release from 4.0.0 to 4.12.0) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out; it signs a transaction (reviewed on its screen, "Slide to Sign") and a message, and takes a passphrase typed on its keyboard (*Touch: onboarding*, *Touch: signing and the passphrase*, *Touch: across releases*, below) | its JPEG codec and MDMA are not in rsemu (a RAM stop-gap lets their initialisation through and nothing is decoded: *Touch: MDMA and JPEG*); 3.4.0, the one release of the first UI, has no fonts in the package OneKey pairs with it |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
@@ -57,14 +57,17 @@ Tests: `tests/onekey_boards.rs` (synthetic images in CI, a save/load round
 trip, SysTick left as programmed, the H7 stand-in and image split; real
 releases, which check the Classic application's first SE command and its
 keys, the 1S's logo, its co-processor check passed, its SE session opened
-and its first commands through the envelope answered, the Pro bootloader's Update Mode screen with no fault, the Touch
+and its first commands through the envelope answered, the Pro bootloader's SE keys pinned and its Factory Mode on USB, the Touch
 bootloader's first-boot record, colour bars, touch test, factory tests,
 Factory Mode `Features` over USB and a serial number set, and with the
 resource package the certificate, the reboot and the application's first
 screen, with `WLTEMU_ONEKEY_CLASSIC1S`,
 `WLTEMU_ONEKEY_CLASSIC` + `WLTEMU_ONEKEY_CLASSIC_BOOT`, `WLTEMU_ONEKEY_PRO` +
 `WLTEMU_ONEKEY_PRO_BOOT`, `WLTEMU_ONEKEY_TOUCH` + `WLTEMU_ONEKEY_TOUCH_BOOT`
-(+ `WLTEMU_ONEKEY_TOUCH_RES`)). The eMMC's factory image and its save and
+(+ `WLTEMU_ONEKEY_TOUCH_RES`)). The Pro's SE session and envelope, played
+from the MCU's side, are a unit test of `src/wallet/onekey/sepro.rs`, its
+co-processor's signature one of `blepro.rs`; its scenarios are in
+`scenarios/onekey-pro/`. The eMMC's factory image and its save and
 load are unit tests of `src/wallet/onekey/emmc.rs`. The Touch's scenarios
 are in `scenarios/onekey-touch/` (*Touch: onboarding*). The 1S's SE
 session and envelope, played from the MCU's side, and its BIP-39/32 are
@@ -293,38 +296,160 @@ part's size is not known) with the tail as `data/fw_p2.bin`, and no
 QUADSPI NOR is fitted [?]. Over a blank eMMC the bootloader stops on
 "FATAL ERROR: emmc_fs_mount(true, false)".
 
-**Pro bootloader 2.8.4**, on the stand-in, on `stm32h747` (2026-12-07):
+**Pro bootloader 2.8.4**, on the stand-in, on `stm32h747` (2026-12-09):
 it stops and restarts the DSI host, reads and writes its GT911's
-configuration (I2C1, 0x5D), identifies the eMMC and mounts its FAT volume,
-asks its four SEs (I2C4, 0x10-0x13) for their state, and at 2.0 s draws
-its "Update Mode" screen: "SE 1st 2nd 3rd 4th in boot / please install se
-firmware", "SafeOS 4.21.0", and a "..." menu, with no fault. The SEs are
-rsemu's `tmc.thd89` stand-ins, which answer `GET DATA` with `00` (boot
-state) and nothing else. Answered `55` instead (wltemu's THD89 model, tried
-2026-12-07), the bootloader goes on to `00 F5 00 05 01 01` and `… 01 02`
-(two bytes of data: a key index [?]), refuses the 64-byte point the 1S
-takes ("se 0x10 receive buffer too small"), and stops. The Pro's SE
-protocol is the blocker for its application: rsemu's notes have the MCU
-pin each SE's public key in its OTP at the factory and set up an ECDH
-session with it, which a model would have to reproduce.
+configuration (I2C1, 0x5D), identifies the eMMC and mounts its first FAT
+volume, and asks its four SEs (I2C4, 0x10-0x13) for their state (`80 CA
+00 00`, `55`). On its first boot it reads each SE's ECDH key (`00 F5 00 05
+01 01`), locks it (`… 01 02`) and pins it in flash-OTP blocks 16-23 (two
+per SE: X, then Y). With no serial number in OTP block 12 or no
+certificate in the master SE (the check at 0x0802D05A), it draws
+**"Factory Mode"** and waits on USB (`1209:4f4a`, `Features` vendor
+`onekey.so`, 2.8.4, model `factory`), where the factory's messages are
+the Touch's: **10001** sets the serial number, **10006** writes the
+certificate, here into the master SE (`00 F6 00 01`, *from the image's
+code*: the handler at 0x0802E9C8; read back by `00 F5 00 02`), 10004 reads
+the SE's attestation key (`00 F5 00 01`), 10012 has the SE sign
+(`00 F5 00 03` + a SHA-256), and **30000** reboots (it answers `Success`
+and resets at once). Rebooted, it checks its Bluetooth co-processor
+(*Pro: the BLE co-processor*, below), pins that key in OTP blocks 24/25
+on the first pass, has it sign a challenge, and starts the application.
+`scenarios/onekey-pro/factory.inc` does the USB part: serial
+`WLTEMU-20240601-0001` (ours), a 300-byte stand-in certificate.
 
-**Pro: the SE protocol** (*from the image's strings and code*, bootloader
-2.8.4, 2026-12-08). The four SEs are THD89s at I2C4 0x10-0x13
-(`THD89_MASTER_ADDRESS`, `_2ND_`, `_3RD_`, `_FINGER_`, in the asserts).
-On first boot the bootloader reads each one's ECDH public key
-(`se_get_ecdh_pubkey`, the `00 F5 00 05 01 01` above), locks it in the SE
-(`se_lock_ecdh_pubkey`) and keeps it in two flash-OTP blocks
-(`FLASH_OTP_BLOCK_THD89_n_PUBKEY1`/`2`, 32 bytes each). Every later
-exchange goes through a session (`_se_sync_session_key`,
-`_se_fp_sync_session_key` for the fingerprint SE): answers carry a MAC
-and a padded, encrypted body ("se_recv_buffer mac error", "… pad error",
-`se_transmit_mac_ex`, `se_random_encrypted_ex`), and the wallet itself
-(seed, PIN, derivation, signing) runs in the SEs. The "receive buffer too
-small" refusal of the 64-byte answer is the transport's (the routine at
-0x08043194: a receive status `0x80` there), so the framing of this answer
-differs from the 1S's. A model that lets the application run would have
-to be the SE application, at protocol level, behind that channel: much
-more than the 1S's or the Classic's handful of commands, and not started.
+Before 2026-12-09 the SEs were rsemu's `tmc.thd89` stand-ins, which
+answer only `GET DATA` (`00`, "in boot"), and the bootloader drew its
+"Update Mode" screen ("SE 1st 2nd 3rd 4th in boot / please install se
+firmware").
+
+**Pro: the SE protocol** (*from the image's code*, bootloader 2.8.4: the
+routines at 0x08043194 (transport), 0x080437F0 (session), 0x080439A4
+(nonce), 0x08043ADC (envelope), 0x0804373C (MAC); application 4.21.0
+holds the same `se_thd89.c` at 0x08119880-0x0811A40C, checked against
+the bootloader's, 2026-12-09). The four SEs are THD89s at I2C4 0x10-0x13
+(`THD89_MASTER_ADDRESS`, `_2ND_`, `_3RD_`, `_FINGER_`, in the asserts);
+the firmware opens sessions with the master (the wallet) and the
+fingerprint SE (its templates) only. The transport is the 1S's (`LEN APDU
+XOR`, answered `LEN DATA SW1 SW2 XOR`); the "se 0x10 receive buffer too
+small" seen earlier was the receive buffer the caller sizes per command
+meeting the old model's answer to another command. The session and the
+envelope are, byte for byte, those of the 1S releases before 3.21.0
+(*Classic 1S: the SE protocol*, *Before 3.21.0*): `00 84 00 00 02 00 10`
+a challenge `cs`; `00 FA 00 00 60` + `ch ‖ AES-128-ECB(K, cs) ‖ Q`, `K`
+the first 16 bytes of the ECDH point's X, answered by the SE's ECDSA
+signature of SHA-256(`ch`), which the MCU checks against the key it
+pinned (secp256k1: the curve table at 0x08049028); then each command is
+`A4 84 00 00 02 00 10` (a nonce `n`, AES-ECB under `K`, MAC'd) and `84
+INS P1 P2 Lc` AES-128-CBC(`K`, iv `n`, pad(data)) with a 4-byte
+AES-CBC-MAC under `K` over the header and ciphertext (none for a command
+without data); an answer's MAC covers its ciphertext only. The wallet
+behind it sends the 1S applet's instructions (`E3`/`E4` storage, `E5` PIN,
+`E2` mnemonic, `E6` sessions, `E7` derivation with the same 176-byte node,
+`E8` signing; their wrappers at 0x0811A980 ...), so
+`onekey.thd89` (variant `pro`, src/wallet/onekey/sepro.rs) is the 1S's
+model with a key minted per SE (from the board's seed and the address),
+and what is the Pro's own:
+
+| command | data → answer | the model |
+|---|---|---|
+| raw `80 CA 00 00 00` | → state | `55` (application) |
+| raw `00 F7 00 P2 00` | → `P2` 0 the applet's version, 1 its build id, 2 its hash, 3-5 its boot's (0x080436F0) | "1.1.7" (the applet OneKey ships with 4.21.0, in the update service's file name), the rest ours [?] |
+| raw `00 F5 00 05 01 01` / `01 02` | → the ECDH key, X ‖ Y / lock it | minted per SE |
+| raw `00 F5 00 01 00` | → the attestation key, 64 bytes | minted, secp256k1 [?] |
+| raw `00 F6 00 01 Lc` | the certificate | stored |
+| raw `00 F5 00 02 00` | → the certificate (`6A 88` without) | |
+| raw `00 F5 00 03 20` | SHA-256 → ECDSA `r ‖ s` by the attestation key | |
+| raw `00 84 00 00 02 HH LL` | → that many random bytes (the factory "SE test" asks 32) | |
+| raw `00 F8 00 00 00` | → `55` once a seed is stored | the 1S's |
+| `E3`/`E4 00 02` | the fingerprint SE's template store: offset and length (BE16 each, or offset BE32, two bytes, length BE16), then the bytes (0x0811D090, 0x0811CF30) | a third area, reading `FF` where unwritten [?], 1 MiB |
+
+Not modelled: `EF 00 00` (asked at start-up, answered `6D 00`), the other
+families the application holds wrappers for (`E9`-`EC`, `EF 00 01/02`:
+fingerprint matching, FIDO and the like), the SE firmware update
+(`80 FC …`, the bootloader's), and `00 F5 00 04 20`, `00 F6 00 02`/`03`.
+
+**Pro: the BLE co-processor** (*from the image's code*: the bootloader's
+sender at 0x0803ED54, its receiver at 0x0803E880 and dispatch at
+0x0803EF68, the requests at 0x0803F1C8-0x0803F48C). On UART4, by DMA both
+ways: requests framed as the Classic's (`5A A5 LEN CMD … XOR`), answers
+starting `A5 5A` (the receiver hunts for that pair, then checks `LEN`
+(1-252) and the XOR) and taken on the USART's receiver timeout
+(`RTOR` = 250 bit times). An answer is a type byte the MCU dispatches on,
+then its data:
+
+| request | answer | |
+|---|---|---|
+| `83 02` | `05` + 5 bytes | the version; below "2.2.3" the bootloader stops on "Please upgrade the Bluetooth." |
+| `87 01` | `0E 02` + 64 bytes | the public key (secp256k1, X ‖ Y), pinned in OTP blocks 24/25 on first boot |
+| `87 02` | `0E 00` | lock it |
+| `87 03` + 16 bytes | `0E 03` + 64 bytes | ECDSA `r ‖ s` of their SHA-256, checked against the pinned key at every start |
+| `83 01`, `83 05`-`07`, `81 04` | `01` + 17, `10` + 8, `11` + 32, `12` + 6, `02 01` | name, build id, hash, MAC address, radio on [?] |
+
+`onekey.ble` (variant `pro`, src/wallet/onekey/blepro.rs) answers these
+with a key minted from the board's seed; `82 04`/`82 05` (power and
+charging states, not waited for) get no answer. rsemu's `stm32h747` wires
+no USART's DMA requests yet: the board wires UART4's to DMAMUX1 63/64, the
+lines the firmware selects (an rsemu gap, below), and runs it under
+`timing = "brr"` on its kernel clock (`pclk1`), the only mode in which
+rsemu counts the receiver timeout.
+
+**Pro: the factory's tests.** The application, not the bootloader, runs
+the Pro's factory tests on its first start (*from the image's code*: the
+routine at 0x0811F600): the colour bars and touch checkerboard of the
+Touch's bootloader, then "SE test", "EMMC test", "MOTOR test" (*Yes*),
+"CAMERA test" (it reads the camera's 0xFB register over I2C4 and wants
+0x78, a GalaxyCore **GC2145**'s `I2C_device_ID`: rsemu's `camera.sensor`
+model `gc2145` at 0x3C, fitted on the board), "NFC test" (a OneKey Lite
+card, `onekey.backup`), "FINGERPRINT test" and "FLASHLED test", and
+records "test passed" in OTP block 13 (`FLASH_OTP_FACTORY_TEST`). Then a
+burn-in (`device_burnin_test`, 0x0811FAE0: the fingerprint sensor among
+others) records "device burn-in test done" in OTP block 7 and its state
+in `0:test_res` (`22222222` in its first and third words). Both are
+skipped once recorded. The emulator has no NFC reader, card, fingerprint
+sensor or LED, so the board writes the three records as the factory
+leaves them: a **declared stand-in** for steps the factory passes
+(src/wallet/onekey.rs, `factory_otp`, `factory_files`). With the touch
+test passed by taps and these tests failing, the application stops on
+"NFC test" / "Fingerprint init failed" otherwise.
+
+**Pro: the eMMC** is the Touch's layout (two FAT volumes, "0:Onekey Data"
+and "1:User Data": the application's strings name `f_fdisk(0, plist,
+work)` and both labels) with OneKey's resource package in `0:res/`, plus
+the image's tail as `0:data/fw_p2.bin` and `0:test_res`. OneKey's update
+service pairs 4.21.0 with `res-4.19.0.zip` (`pro.firmware-v8[].fullResource`,
+`https://web.onekey-asset.com/hardware/pro/resource/`, 83.9 MB, 550 files:
+the Geist fonts, PNG icons, GIF animations, JPEG wallpapers), fetched by
+`resources auto` (`firmware::sources::onekey_pro_resources`, SHA-256
+pinned). Over a single 16 MiB volume (what the board gave it before) the
+application's MicroPython main ended at once and the core shut down.
+
+**Pro application 4.21.0** (2026-12-09): after the bootloader's checks it
+opens sessions with the master and fingerprint SEs, reads its settings
+(`E3`), asks for a PIN (`E5 00 00`), writes a device UUID (`E4`), and at
+7.5 s of virtual time (from a blank board, the factory steps included)
+draws its first screen, **"Language"**, with the resource package's fonts.
+Its JPEG wallpapers are not decoded (rsemu#216): the lock screen shows
+LVGL's "No data" where the wallpaper goes.
+
+**Pro: onboarding** (`scenarios/onekey-pro/onboarding.wlt`, 2026-12-09):
+English, "Set a PIN" (1234 twice: `E5 00 01` in the master SE), the
+fingerprint skipped, "Create New Wallet": 12 words from the SE's random
+bytes, read off "Recovery Phrase" (two columns, GeistMono) and checked a
+valid BIP-39 mnemonic by wltemu's own code; the quiz asks three of them
+("Word #N", one of three choices) and "Verified", "Wallet is Ready"
+follow. After the introduction (Download, Connect Wallet) the lock screen
+comes up (its wallpaper not decoded: "No data"); the PIN unlocks in the
+SE (`E5 00 03` answers `01`; the fingerprint SE's template store is read,
+`E3 00 02`, blank), but the screen stays on the lock page and USB stays
+soft-disconnected (`DCTL.SDIS`; the application's "USB Lock" [?]), so no
+address is checked over USB yet and `restore`/`sign-*` are not written.
+The pad shows "Incorrect PIN, 10 attempts left" before any entry: the
+model's `E5 00 05` (10 left) read some other way [?].
+
+`fw:4.21.0` names the full build: OneKey lists the Bitcoin-only
+`pro.4.21.0-Stable-btc-…` first, and `fw::find` took it until
+2026-12-09; a version now takes the build without the `btc` note when
+there is one.
 
 **Touch bootloader 2.5.2** (the last published; release `touch/v4.10.0`),
 on the stand-in, on `stm32h747`, with application 4.12.0 (2026-12-07):
@@ -910,11 +1035,20 @@ ignores the Summary CRC: the Touch bootloader provisions its ATECC),
 Mode on USB) and **#201** (GPIO edges reach a lazy ATECC where the core
 wrote them: the Touch application talks to its ATECC).
 
+Not filed yet (2026-12-09): **`stm32h747` wires no USART's DMA requests to
+DMAMUX1** (the Pro sends to and receives from its co-processor on UART4 by
+DMA, lines 63/64: `machines/onekey-pro.board` wires them), and its USARTs
+are clocked from `uartclk`, an 11 520 Hz stand-in, which under `timing =
+"brr"` makes a 115 200-baud frame take most of a second (the board clocks
+UART4 from `pclk1`, its RM0399 kernel clock by default).
+
 Open, [rsemu#216](https://github.com/rsemu/rsemu/issues/216): **MDMA and the JPEG codec** on
 `stm32h747`/`stm32h743` (no class: a BusFault). The Touch application
 initialises both before its first screen and decodes its JPEG wallpapers
 with them; `machines/onekey-touch.board` maps the two register blocks as
-RAM until then (*Touch: MDMA and JPEG*). What stops the 1S (its SE
+RAM until then (*Touch: MDMA and JPEG*), and so does
+`machines/onekey-pro.board` (the Pro application's first write, MDMA_C7CR,
+was a BusFault and its HardFault screen). What stops the 1S (its SE
 session) is wltemu's own modelling.
 
 The H7 boards fit a 32 MiB SDRAM on SDNE1 [?] (the frame buffers are at
@@ -1108,14 +1242,6 @@ answered "not supported", and the Classic's glyph font, copied as the
 1S's, reads every screen the scenarios read on every release: no glyph
 had to be learned.
 
-**The Pro** (pro 4.21.0, bootloader 2.8.4, strings only): its
-`se_thd89.c` has the same shape (an ECDH key read and locked in OTP at
-first boot, `se_sync_session_key`, `se_random_encrypted_ex`, answers with
-a MAC and padding, `se_transmit_mac_ex(…, SE_INS_PIN, 0x00, 0x00, …,
-&hasPin, …)`), but none of the 1S's "THD89 SESSION …" labels, and its
-transport refuses the 1S's 64-byte key answer: the session's KDF and the
-framing differ, so this model does not carry the Pro as it is.
-
 ## Open questions
 
 - Licence.
@@ -1138,10 +1264,17 @@ framing differ, so this model does not carry the Pro as it is.
 - The Touch and Pro boardloader: unpublished. What the stand-in does is what
   was seen to be needed; the clock tree it leaves, the SDRAM's geometry,
   the panel's timings, its DSI set-up and its controller are not known.
-- The Pro's SE protocol past `GET DATA` (`00 F5 00 05 01 01` …), and the
-  ECDH session with keys pinned in OTP; its board-identity voltage (2000 mV
-  here, in the band the bootloader needs); whether it has a QUADSPI NOR;
-  the eMMC's size and factory layout.
+- The Pro: its SEs' real versions, boot versions, build ids and hashes
+  (`00 F7`), its attestation key's curve and OneKey's certificate over it,
+  what a blank fingerprint store reads (`FF` here), `EF 00 00` and the
+  fingerprint, FIDO and SE-update commands; its co-processor's name, MAC,
+  battery and charger answers (ours) and its real version (2.2.3 here, the
+  lowest accepted; OneKey ships 2.3.x); what the factory's NFC, fingerprint
+  and LED tests and the burn-in really record beyond what the application
+  checks; the serial number's real form; its board-identity voltage (2000
+  mV here, in the band the bootloader needs); whether it has a QUADSPI NOR;
+  the eMMC's size and `plist`; when the application leaves USB
+  soft-disconnected (its "USB Lock" setting [?]).
 - The Touch's factory state: the serial number's prefix (7 characters
   before the date of manufacture) and what follows the date, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),
