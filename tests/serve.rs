@@ -1038,17 +1038,17 @@ mod prefix_runs {
             .unwrap_or_else(|| panic!("no resumed event: {again:#?}"));
         assert!(
             resumed.ends_with(
-                "\"event\":\"resumed\",\"index\":4,\"line\":6,\"checkpoint\":\"booted\",\"atMs\":225}"
+                "\"event\":\"resumed\",\"index\":4,\"line\":6,\"checkpoint\":\"booted\",\"atMs\":1125}"
             ),
             "{resumed}"
         );
         assert!(again.last().unwrap().contains(
-            "\"resumed\":{\"index\":4,\"line\":6,\"checkpoint\":\"booted\",\"atMs\":225}"
+            "\"resumed\":{\"index\":4,\"line\":6,\"checkpoint\":\"booted\",\"atMs\":1125}"
         ));
         assert!(
             again
                 .iter()
-                .any(|m| m.contains("checkpoint booted: resumed from the prefix state at 225 ms"))
+                .any(|m| m.contains("checkpoint booted: resumed from the prefix state at 1125 ms"))
         );
         assert_eq!(essence(&straight), essence(&again));
         let _ = std::fs::remove_dir_all(&runs);
