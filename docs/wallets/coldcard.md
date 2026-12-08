@@ -552,12 +552,22 @@ the end:
   default) and external power pulled.
 - **"Test failed: missing" was the QR scanner**, and with the scanner
   modelled (below) the self-test goes on: "All pixels are RED?", GREEN?,
-  BLUE?, each confirmed with ENTER. The step after the colours fails,
-  **"Test failed: selftest.py:60"**, and "GPU Test okay?" is drawn over it:
-  the GPU co-processor (absent then; on 0.0.28 present but taken for dead,
-  rsemu#192, "The Q's GPU" below). So the unit
-  cannot bag ("Bag Me Now" says "Cannot Bag / Not tested yet"); it leaves
-  the factory with "Ship W/O Bag" and a power cycle, and then runs the
+  BLUE?, each confirmed with ENTER. Up to rsemu 0.0.28 the step after the
+  colours failed, **"Test failed: selftest.py:60"**: the GPU co-processor
+  (absent at first; on 0.0.28 present but taken for dead, rsemu#192, "The
+  Q's GPU" below), and the unit could not bag ("Bag Me Now" said "Cannot
+  Bag / Not tested yet"). **On 0.0.29 the self-test runs to its end**
+  (2026-12-08): "GPU Test okay?" over the GPU's own test pattern (ENTER),
+  "NFC light green?" (ENTER, the operator's word), "Tap phone to reader"
+  (`nfc tap`: "NFC is working"), "Keyboard Test. Press:" asking for keys
+  one at a time in an order that differs between runs (1, W, D, V, G, Y,
+  QR, ... seen; a key other than the one asked is ignored; the QR key was
+  not taken when pressed straight after another), the lights ("^^--
+  Red?", "<-- SD A is ON?" ...), "USB light is on?", and the microSD test:
+  slot A passes (card out, in, out), then "MicroSD Card B: Insert", and
+  slot B is not modelled, so the test ends "FAIL / MicroSD test aborted".
+  The scenarios leave the factory with "Ship W/O Bag" and a power
+  cycle, and then the unit runs the
   normal firmware: the terms, "NOT BAGGED", Choose PIN (the Q enters both
   halves on one screen, its anti-phishing words under them), and the Empty
   Wallet menu.
@@ -596,11 +606,13 @@ the end:
   bar shows **73C5DA0A**, the fingerprint of that seed. On master the save
   then never finished; on 0.0.28 it was the Mk4's USB interrupt storm
   (rsemu#190, the Q also switches USB off after its first seed), and with
-  wltemu's STOP-GAP for it the seed is saved.
+  wltemu's STOP-GAP for it the seed was saved. 0.0.29 fixes the storm and
+  the STOP-GAP is gone.
 - **On rsemu 0.0.28 (2026-12-08) the Q's scenarios run**
   (`scenarios/coldcard-q1/`, read with a learned Q font, README there):
-  factory.inc (battery test, colours, the GPU step's failure, Ship W/O
-  Bag), pin.inc (the one-screen PIN entry, the anti-phishing words checked
+  factory.inc (battery test, colours, then on 0.0.28 the GPU step's
+  failure, on 0.0.29 the GPU, NFC, keyboard, lights and slot A steps,
+  failing at slot B; Ship W/O Bag), pin.inc (the one-screen PIN entry, the anti-phishing words checked
   on the confirm) and `restore-qr.wlt` pass on 1.5.3Q: the 12 words
   scanned, "Applying...", "Welcome! Your COLDCARD has been configured for
   best security" (USB, NFC, VirtDisk disabled), the main menu, and View
@@ -617,10 +629,13 @@ the end:
   CI. With `WLTEMU_Q1_FACTORY_DFU` it also runs the stock factory flow to
   the replug and checks the second boot's screen and its colours.
 
-**The Q's GPU** (STM32C011F4, gpu.md), on rsemu 0.0.28, 2026-12-07.
+**The Q's GPU** (STM32C011F4, gpu.md): wired on rsemu 0.0.28
+(2026-12-07), working as on the bench on 0.0.29 (2026-12-08).
 
 - **Wired** (rsemu#184: two chips, one machine). The Q board instantiates
-  rsemu's `stm32c011` template as `gpu`, its flash blank (`gpu-firmware`
+  rsemu's `stm32c011` chip template (`stm32c011-chip.machine`, shipped
+  and served by `catalog::ShippedIncludes` since 0.0.29, rsemu#186) as
+  `gpu`, its flash blank (`gpu-firmware`
   slot, empty), so it boots ST's ROM bootloader (`st.sysboot`, AN4221, at
   0x64). An `i2c.bridge` joins the main MCU's bit-banged PB6/PB7 (shared
   with the ST25DV) to the C011's I2C1 bus. The panel's SCK, MOSI, CS and
@@ -636,36 +651,65 @@ the end:
   it sets VTOR to its flash, runs a polled main loop (I2C, then a frame
   when G_CTRL is low and TEAR high), and makes PA1-PA4 outputs only while
   it draws.
-- **STOP-GAP (rsemu#186)**: rsemu ships the C011 only as a whole catalog
-  machine; its chip template is derived from that text in `coldcard.rs`.
-  G_RESET (PE6, the C011's NRST) is not wired: the template has no reset
-  input (#186 too).
+- **G_RESET** (PE6, open-drain, pulled up, gpu.md) drives the template's
+  `rcc.nrst` (0.0.29, rsemu#186; RM0490 §6.1.2): low holds the whole C011
+  in reset. On 0.0.28 the template had no reset pad, so wltemu derived
+  the template from the catalog machine's text (a STOP-GAP, gone) and
+  left G_RESET unwired. Seen on 0.0.29: when `get_version` failed (below,
+  before the quantum change) the firmware held G_RESET low from then on.
 - **What the stock 1.5.3Q factory image does with it** (bus traffic from
   `WLTEMU_GPU_I2C=1`, a go-between that prints every address, byte and
-  acknowledge): at boot it writes 0x65 (NACK), then probes 0x64 with Get:
-  write `00 FF`, read the ACK (`79`), read 20 bytes, read one more and
-  expect the final ACK. rsemu's Get answer is N = 0x11, the version, 17
-  codes and the ACK, all inside those 20 bytes, so the last read is `FF`
-  and the firmware calls the GPU "FAIL" (**rsemu#192**). The self-test's
-  GPU step then fails, "Test failed: selftest.py:60" (as with no GPU), and
-  Advanced/Tools -> I Am Developer. -> Reflash GPU says "Current GPU
-  version is: FAIL / We have version: 1.3.3 / Continue?" and then "GPU
-  Flash Failed!".
-- **With a Get answer of N = 0x12** (a go-between inserting one code, tried
-  and not kept), the firmware takes the C011 for "BL" and **programs it by
-  itself at boot**: Erase (`44`/`45`), Write Memory No-Stretch (`32`) in
-  256-byte blocks, BUSY polls, then Go (`21`) to `0x08000000`. The C011
-  then runs the GPU firmware (`gpu=app` in the diagnostics), acknowledges
-  0x65 and takes the firmware's commands (`c`, `a`, ...). But every byte
-  it sends back reads `FF`: rsemu's wired target engine takes the byte
-  before honouring the C011's clock stretch, so its `st.i2c-v2` slave
-  underruns (`OVR`) while the firmware is still loading `TXDR`
-  (**rsemu#193**). `get_version` never sees "1.3.3", and the self-test
-  dies on "Yikes!! ... selftest.py:60 test-gpu, gpu.py:222 get-version,
-  ValueError". With #192 and #193 fixed the GPU should come up as on the
-  bench; until then the C011 stays blank, the firmware's writes to 0x65
-  go unacknowledged, and it runs its documented "co-MCU absent" path (no
-  cursor, no busy bar).
+  acknowledge, stamped with the C011's cycle count): at boot it writes
+  0x65 (NACK: blank part), then probes 0x64 with Get: write `00 FF`, read
+  the ACK (`79`), read 20 bytes, read one more and expect the final ACK.
+  On 0.0.28 rsemu let the 20-byte read run on into the closing ACK
+  frame, so the last read was `FF` and the firmware called the GPU "FAIL"
+  (**rsemu#192**; the self-test then failed at selftest.py:60, and Reflash
+  GPU said "GPU Flash Failed!"). 0.0.29 serves one AN4221 frame per read,
+  and the firmware **programs the C011 by itself at boot**: Erase (`44`,
+  mass), Write Memory No-Stretch (`32`) in 256-byte blocks with BUSY
+  (`76`) polls, block 0 last, then Go (`21`) to `0x08000000`. The C011
+  runs the GPU firmware (`gpu=app`), and `v` to 0x65 reads back
+  `31 2E 33 2E 33 00` ("1.3.3") then `FF` padding. On 0.0.28 with the
+  Get answer patched, every byte the GPU sent read `FF` (rsemu's wired
+  target took the byte before honouring the clock stretch, **rsemu#193**);
+  0.0.29 loads it when the stretch ends.
+- **The scheduler quantum** (wltemu, `GPU_QUANTUM_NS`). With rsemu's
+  default 1 ms quantum the two chips run in 1 ms turns, and on 0.0.29 the
+  boot's first `v` read `FF`, the second "1.3.3", and in the self-test
+  three `v`s 7 ms apart all read `FF` with the C011's own state unchanged
+  (its command byte, response pointer and `I2C_ISR` as the boot left
+  them: it never saw those transactions), so the self-test died in
+  `gpu.py:222 get-version, ValueError` and the firmware then held the
+  C011 in reset. The C011 serves I2C by polling (from the GPU image's
+  code: one routine reads `I2C_ISR` for ADDR, STOPF, RXNE and TXIS in
+  turn, executes a command at STOPF, and answers `FF` when it has nothing
+  to send) and stretches SCL while it has not got round to it, which a
+  1 ms turn makes 1 ms long. With a 20 us quantum on the Q board every
+  `v` is answered on the first read, the self-test's GPU step draws the
+  GPU's test pattern and asks "GPU Test okay?", and host time is no
+  worse. A follow-up rsemu issue is drafted for this (the bridge cannot
+  bring the target chip up to date while a stretch holds the bus).
+- **What it draws is not right yet** (0.0.29 with the 20 us quantum,
+  2026-12-08, not explained). With the GPU running, the panel picks up
+  runs of striped pixels in the brand orange and in purple (the same
+  RGB565 colour with its bytes swapped, `0x60FD` against `0xFD60`): inside
+  the first PIN box while the second half is entered, over words of the
+  first-seed story, over the last digit of the status bar's fingerprint,
+  over the top of a letter of a typed passphrase. They look like the busy
+  bar's stripes and the cursor written into windows the main MCU set, or
+  a byte off. The handover itself reads as gpu.md describes it: while the
+  GPU owns the bus, G_CTRL (PE5) is low and the main MCU has SCK and MOSI
+  as inputs and CS (PA4) and D/C (PA8) as open-drain outputs left high,
+  that is released (`GPIOA_MODER`/`OTYPER`/`ODR` read back). The frame is
+  the same with a 2 us quantum, so it is not the turn length. Not traced
+  yet: whether the C011's D/C changes (PA3, a GPIO) and its SPI bytes
+  (`st.spi` half-duplex transmitter, `spi1-link = "wired"`) reach the
+  panel in the order the GPU firmware issues them. `passphrase.wlt` stops
+  on this: "TREZOR" is typed, but a stray run over the Z makes the line
+  read "TRE?OR".
+- **The rest of the bench behaviour** (gpu.md) is not checked yet: `b` +
+  G_RESET to re-enter the ROM bootloader (Reflash GPU).
 - Diagnostics: `gpu=blank|rom|app gpu-pc=...`; `WLTEMU_GPU_PEEK=<hex>,...`
   reads words of the C011's address space.
 
@@ -912,6 +956,14 @@ Open:
   starts its GPU, "The Q's GPU" above), **#197** (`st.tsc`: Mk3 v3.0.6
   runs its self-test), **#200** (SSD1309 scroll setups: the Mk5 board is
   an `ssd1309`).
+- Two chips on one machine (the Q): the C011 polls its I2C and stretches
+  SCL until it gets round to it, and with rsemu's 1 ms quantum the main
+  firmware's transactions to it are lost; wltemu runs the Q at a 20 us
+  quantum (`GPU_QUANTUM_NS`). A follow-up for rsemu is drafted (the
+  bridge, or the scheduler, could bring the target chip up to the
+  initiator's time while a stretch holds the bus), not filed.
+- The Q's GPU draws stray striped runs (above, "The Q's GPU"); not traced
+  to rsemu or the board yet.
 - ST25DV: check the -64K variant's memory size.
 - USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
   I/O above); not filed until the cause is traced to the model or the

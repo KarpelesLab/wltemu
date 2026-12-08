@@ -9,7 +9,7 @@ and the scanner (`qr TEXT`), read off the LCD with `coldcard-q1.glyphs`.
 
 | file | what it does |
 |---|---|
-| `factory.inc` | a blank unit: SE provisioning and the power-off the replug stands for, the factory self-test (the battery test with the USB plug pulled, the three colours), which fails at the GPU step (below); "Ship W/O Bag", the unplug; the terms |
+| `factory.inc` | a blank unit: SE provisioning and the power-off the replug stands for, the factory self-test (the battery test with the USB plug pulled, the three colours, the GPU's test pattern, the NFC light and a phone's tap, the keyboard test, the lights, microSD slot A; slot B is not modelled, so it ends in FAIL) to the Factory Menu; "Ship W/O Bag", the unplug; the terms |
 | `pin.inc` | terms, "NOT BAGGED", Choose PIN Code, the warning read to the end and 6, PIN 12-3456 on the Q's one-screen entry (first part, anti-phishing words, second part; again to confirm); ends on the Empty Wallet menu |
 | `restore-qr.inc` | the QR key at the Empty Wallet menu ("Scan XPRV/Words/Codex32, or CANCEL"), "abandon ... about" held up to the scanner as text (`qr`), "Applying...", the first-seed story (USB, NFC, VirtDisk disabled), the main menu |
 | `identity.inc` | Advanced/Tools -> View Identity: "Master Key Fingerprint:" and the fingerprint, in `FP` |
@@ -21,15 +21,36 @@ and the scanner (`qr TEXT`), read off the LCD with `coldcard-q1.glyphs`.
 
 ## What runs, and on what
 
-rsemu 0.0.28, 2026-12-08, 1.5.3Q factory image: factory.inc and pin.inc
-pass, and `restore-qr.wlt` and `passphrase.wlt` pass (the seed is saved, with wltemu's
-rsemu#190 STOP-GAP as on the Mk4; the Q also switches USB off after its
-first seed). The self-test cannot pass the GPU step yet: the
-C011 is on the board (rsemu#184), blank as from ST, and the firmware takes
-its ROM bootloader for dead because rsemu's Get answer is one command short
-(rsemu#192); with that corrected, the firmware programs the C011 by itself,
-but every byte the GPU sends back reads `FF` (rsemu#193).
-docs/wallets/coldcard.md, "The Q's GPU", has the bus traffic.
+**rsemu 0.0.29**, 2026-12-08, 1.5.3Q factory image: factory.inc, pin.inc
+and `restore-qr.wlt` pass (73C5DA0A); `passphrase.wlt` types TREZOR and
+then fails to read it back, because the GPU's stray pixels (below) land
+on the Z.
+
+The GPU co-processor (STM32C011) works as gpu.md describes the bench:
+blank from ST, the firmware programs it through ST's ROM I2C bootloader at
+boot (0.0.29 fixed the bootloader's framing, rsemu#192, and the I2C
+transmitter's clock stretch, rsemu#193), and it answers `v` with "1.3.3".
+That needed one more change in wltemu: a 20 us scheduler quantum on this
+board, so the two chips run in short enough turns for the C011 to serve
+each I2C command (docs/wallets/coldcard.md, "The Q's GPU"). So the
+self-test goes on, and factory.inc answers its new steps: "GPU Test okay?",
+"NFC light green?", the phone tap, the keyboard test (it asks for keys in
+an order that changes from run to run, so factory.inc sweeps every key
+until it is over), the lights and the microSD test. Slot A passes; slot B
+is not modelled, so the test ends "FAIL / MicroSD test aborted" and the
+unit still leaves by "Ship W/O Bag". G_RESET is wired to the C011's NRST
+(rsemu#186). The seed save needs no stop-gap any more (rsemu#190).
+
+The GPU also draws the blinking text cursor on menus, so a `settle` on a
+screen with a cursor never ends; factory.inc waits with `run` there. And
+it draws wrong: runs of orange and purple stripes appear over text the
+main MCU drew (the PIN box, the first-seed story, the status bar, a typed
+passphrase). Not traced yet (docs/wallets/coldcard.md, "The Q's GPU");
+`passphrase.wlt` stays as it is rather than reading around them.
+
+On rsemu 0.0.28 factory.inc and pin.inc passed and `restore-qr.wlt` and
+`passphrase.wlt` passed with wltemu's rsemu#190 STOP-GAP, the self-test
+failing at the GPU step.
 
 ## The font
 

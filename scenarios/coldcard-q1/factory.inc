@@ -11,17 +11,29 @@
 #    plug (NOT_BATTERY low), and the test reads VIN_SENSE and goes on.
 #  * "All pixels are RED?", GREEN?, BLUE?: ENTER to each.
 #  * the GPU co-processor: a part fresh from ST is blank (its ROM I2C
-#    bootloader answers at 0x64, nothing at 0x65), so the test fails,
-#    "Test failed: selftest.py:60". The firmware installs the GPU's own
-#    firmware only when asked (Advanced/Tools -> I Am Developer. -> Reflash
-#    GPU, gpu.wlt); whether Coinkite's line programs the C011 before the
-#    self-test is not in the clean-room material (docs/wallets/coldcard.md,
-#    open questions).
+#    bootloader answers at 0x64). The firmware programs it at boot through
+#    that bootloader and starts it (docs/wallets/coldcard.md, "The Q's
+#    GPU"); the test then asks it for its version and has it draw its test
+#    pattern: "GPU Test okay?", ENTER.
+#  * "NFC light green?" (not modelled; the operator's word), ENTER; then
+#    "Tap phone to reader", a phone's read of the tag (`nfc tap`).
+#  * "Keyboard Test. Press:" and a key, several in turn, in an order that
+#    changes from run to run. A key other than the one asked is ignored, so
+#    the operator's side is a sweep over every key until the test is done
+#    (`press` takes no variable, so the asked key cannot be read and typed),
+#    each key followed by 300 ms (pressed back to back, the QR key was not
+#    taken). CANCEL is left out of the sweep.
+#  * the lights ("^^-- Red?", "<-- SD A is ON?" ...; the operator's word),
+#    ENTER to each; the USB light.
+#  * "MicroSD Card A: Remove", in, out, as on the Mk4; then "MicroSD Card
+#    B: Insert". The board models slot A only (SD_MUX and slot B are not
+#    modelled), so ENTER there aborts the test: "FAIL / Test failed:
+#    MicroSD test aborted", and the Factory Menu.
 #
-# A unit that failed cannot be bagged ("Cannot Bag / Not tested yet"), so it
-# leaves the factory by "Ship W/O Bag": "Are you SURE ?!?", ENTER, "No Bag.
-# DONE", and the unplug and POWER press (`power usb on`, `power cycle`).
-# The next boot is a shipped unit's: the terms of sale.
+# So the unit leaves the factory by "Ship W/O Bag" (pin.inc expects the
+# "NOT BAGGED" story): "Are you SURE ?!?", ENTER, "No Bag. DONE", and the
+# unplug and POWER press (`power usb on`, `power cycle`). The next boot is
+# a shipped unit's: the terms of sale.
 #
 # The Q's screens are read with `coldcard-q1.glyphs` in 22-pixel bands below
 # the status bar: `region 0 Y 310 22` with Y = 16 + 22 k (the scroll bar is
@@ -45,12 +57,213 @@ wait    screen changed                               within 10s
 settle  1s within 10s
 png     factory-blue.png
 press   enter
-wait    region 0 16 310 224 ~ "Test failed"          within 30s
+wait    region 0 16 310 224 ~ "GPU Test okay"        within 30s
 settle  1s within 10s
-expect  region 0 16 310 224 ~ "selftest.py:60"
-png     factory-selftest.png
-power   usb on
+png     factory-gpu.png
 press   enter
+wait    region 0 16 310 224 ~ "NFC light green"      within 30s
+run     1s
+press   enter
+run     3s
+nfc     tap "NFC is working"
+wait    region 0 16 310 224 ~ "Keyboard Test"        within 30s
+repeat  6
+  press   1
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   2
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   3
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   4
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   5
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   6
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   7
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   8
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   9
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   0
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   q
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   w
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   e
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   r
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   t
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   y
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   u
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   i
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   o
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   p
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   a
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   s
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   d
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   f
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   g
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   h
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   j
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   k
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   l
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   '
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   z
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   x
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   c
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   v
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   b
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   n
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   m
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   ,
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   .
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   /
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   space
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   nfc
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   tab
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   qr
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   left
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   up
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   down
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   right
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   enter
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   lamp
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   shift
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   symbol
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+  press   delete
+  run     300ms
+  break if region 0 16 310 224 !~ "Keyboard Test"
+end
+wait    region 0 16 310 224 !~ "Keyboard Test"       within 5s
+# The lights ("^^-- Red?", "<-- SD A is ON?" and the rest, the operator's
+# word), ENTER to each, up to the microSD test. (Not `settle` on this
+# stretch: on the Factory Menu the GPU blinks the cursor, so the screen
+# never stays still.)
+power   usb on
+repeat  12
+  run     1500ms
+  break if region 0 16 310 224 ~ "Remove"
+  png     factory-light-$N.png
+  press   enter
+  wait    screen changed                             within 30s
+end
+# The microSD test, slot A: the card out, in (tested), out, as on the Mk4.
+wait    region 0 16 310 224 ~ "Remove"               within 15s
+repeat  4
+  card    eject
+  run     1500ms
+  break if region 0 16 310 224 !~ "Insert"
+  card    insert blank
+  repeat  60
+    run   500ms
+    break if region 0 16 310 224 ~ "Remove"
+    break if region 0 16 310 224 ~ "Test failed"
+  end
+  break if region 0 16 310 224 ~ "Test failed"
+end
+# Slot B ("Insert": not modelled) and the FAIL that follows, ENTER to each,
+# up to the Factory Menu.
+repeat  8
+  run     1500ms
+  break if region 0 16 310 224 ~ "Ship W/O Bag"
+  png     factory-end-$N.png
+  press   enter
+  wait    screen changed                             within 30s
+end
 wait    region 0 16 310 224 ~ "Ship W/O Bag"         within 30s
 run     500ms
 press   down
