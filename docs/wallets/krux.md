@@ -1,8 +1,10 @@
 # Krux (Kendryte K210 boards)
 
-Catalog id `krux-m5stickv`; the board is rsemu's own `m5stickv` machine
-(the `k210-soc` base and the StickV's parts, from M5Stack's schematic);
-glue `src/wallet/krux.rs`; release format `src/firmware/krux.rs`.
+Catalog ids `krux-m5stickv` and `krux-amigo`; the boards are rsemu's own
+`m5stickv` and `maix-amigo` machines (the `k210-soc` base and each board's
+parts); glue `src/wallet/krux.rs`; release format `src/firmware/krux.rs`.
+Scenarios: `scenarios/krux/` (M5StickV, buttons) and
+`scenarios/krux-amigo/` (Maix Amigo, touch).
 
 ## Provenance
 
@@ -30,6 +32,58 @@ schematic (`k210_CAMv2.pdf`); wltemu adds nothing to it.
 
 Buttons: `a` (front) = enter, `b` (side) = next, `power` = previous, as Krux
 uses them.
+
+## Hardware: Maix Amigo
+
+rsemu's `machines/maix-amigo.machine` (rsemu 0.0.29, rsemu#196) carries the
+board; wltemu adds nothing to it. Sipeed's schematic was not to hand
+upstream either: the wiring is MaixPy's Amigo config and Krux's
+`maixpy_amigo` `board.py`, so the machine file marks it `[?]` where no
+drawing confirms it.
+
+| part | wiring | in the model |
+|---|---|---|
+| Kendryte K210 | as the StickV | rsemu `k210-soc` |
+| ILI9486, 3.5" 320 x 480 IPS | SPI0 in octal frame format as the 8080 8-bit bus, CS IO36, WR IO39, RST IO37, D/CX IO38 | `ilitek.ili9488` (`variant = "ili9486"`, `mirror = true`) |
+| AXP173 | I2C0 at 0x34 (SCL IO24, SDA IO27) | `xpowers.axp192` (`variant = "axp173"`) |
+| FT6x36 touch panel | I2C0 at 0x38, INT IO33 | `focaltech.ft6x06` (`mirror-x = true`), host port `touch` |
+| OV7740 (rear) | the DVP, SCCB from I2C2 `[?]` | `camera.sensor` (`ov7740`), scene `camera` |
+| buttons A, B, C | IO16 (enter), IO20 (next), IO23 (back), to ground | a 1 x 3 `keypad.matrix` |
+| TF card, ESP8285, front camera, speaker, microphones, LEDs | | not modelled |
+
+The catalog lists the buttons `a`, `b`, `c` and the touch panel; a touch
+is a `Wallet::input` `Touch` in the display's pixels (the web face's
+screen takes clicks, scripts use `touch x y`). The AXP173's power key is
+not wired to a host input (upstream does not model it as one).
+
+Krux on a touchscreen lays every menu out as full-width bands (a tap
+anywhere in a band selects it) and its keypads as grids of cells, so the
+Amigo's scenarios tap instead of counting presses.
+
+### The panel's mirror
+
+Krux's Amigo setting "Mirror X Coordinates" (`flipped_x`, on by default)
+makes its `Display` draw every string, rectangle and line at `width - x -
+w` (`krux.display`), and it sets the ILI9486's MADCTL MX (`lcd.mirror`).
+On rsemu's Amigo the glyphs are upright, but every position Krux mirrors
+stays mirrored on the glass: Krux's "Esc | Go" shows as "Go | Esc", the
+mnemonic's words are right-aligned, the keypads' rows run right to left
+("e d c b a", Go bottom left), progress bars fill from the right, and
+where Krux draws a highlighted prefix or an address's alternate groups
+over a centred line (address screens, the PSBT summary's headings) the
+overlay lands at the mirrored place and scrambles the text. The touch
+panel's `mirror-x` matches this picture, so a tap lands on the key drawn
+under it, and every flow works.
+
+A real Amigo cannot show that: the overlays would scramble the address
+screen of every unit on default settings. So on the device positions are
+mirrored and glyphs upright, which a full MX mirror (positions and pixel
+order together) plus a mirrored module cannot produce; the ILI9486 model's
+MX, or what the glass does, differs from the part. Upstream question
+(rsemu, drafted in the Amigo bring-up report). Until then the scenarios
+tap where things are drawn, read addresses from their QR codes (whole),
+and check only the summary lines that are drawn whole; the signed PSBT
+carries every amount and address and `btc psbt` checks it.
 
 ## Firmware and boot
 
@@ -132,6 +186,47 @@ to the wallet card, `checkpoint krux-abandon-card`), `load-abandon.inc`
 summary, spend and change, Sign to QR code), so `--prefix-state` skips
 the boot.
 
+### Maix Amigo
+
+v26.11.0's `maixpy_amigo` build boots the same real chain on rsemu's
+`maix-amigo` (Kboot, MaixPy, the disclaimer at 3.2 s of virtual time, the
+login menu at 5.8 s), and every Krux flow the StickV runs runs here, driven
+by taps on the touch panel. About x0.05 of real time on the interpreter
+(30 s of virtual time in 9 minutes), less on a busy host. The seven
+scenarios in `scenarios/krux-amigo/` are the StickV's, ported (14 to 23 s
+of virtual time each, the dice one 55 s; each run's final screen hash is
+the same from a cold boot and from a prefix state):
+
+- `restore-camera.wlt` **runs**: the abandon words as a QR code through
+  the camera, the fingerprint read off the words screen, Load Wallet, and
+  the first BIP-84 address from its QR code, checked against the words.
+- `new-mnemonic-camera.wlt` **runs**: Via Camera with a `camera noise`
+  scene, the Shannon and snapshot SHA-256 screens, the twelve words read
+  off the screen (a valid mnemonic), their fingerprint and first address
+  (QR).
+- `new-mnemonic-dice.wlt` **runs**: the StickV's 50 rolls, each a tap on
+  the 3 x 3 keypad, the rolls read back in the grey panel, the entropy
+  (126) and the SHA-256 of the rolls on screen, and the words checked
+  against BIP-39 of that hash (fingerprint and address). 55 s of virtual
+  time, about 21 minutes on a busy host; `checkpoint
+  krux-amigo-dice-rolled` keeps the state after the rolls.
+- `passphrase.wlt` **runs**: TREZOR tapped on the keypad ("ABC", then six
+  keys), the passphrase seed's fingerprint on the passphrase screen, the
+  card's "Passphrase (6)", and the passphrase wallet's first address (QR).
+- `sign-psbt.wlt`, `sign-psbt-ur.wlt`, `sign-psbt-bbqr.wlt` **run**: the
+  same PSBT in as pMofN, UR and BBQr, the summary lines drawn whole, the
+  spend and change amounts and the spend address's groups, Sign to QR
+  code, and the signed PSBT read off the screen in the same format and
+  finalized by `btc psbt` (input verifies, outputs as asked).
+
+The Amigo's shared prefixes are `boot.inc` (`checkpoint krux-amigo-login`),
+`words-abandon.inc` (`krux-amigo-abandon-card`), `load-abandon.inc`
+(`krux-amigo-abandon`), `address.inc` (Address -> List Addresses ->
+Receive -> the first address's QR screen), `sign-start.inc` and
+`sign-review.inc`. Krux does not apply lens correction on the Amigo (the
+StickV's `lens_corr` is StickV-only in `render_image`), so the preview is
+the camera's whole QVGA frame.
+
 ### A single code of a whole PSBT
 
 A single camera code of the 488-character PSBT (version 14 at level M) is
@@ -171,6 +266,22 @@ panel's colour; the scenario reads those with `capture ... region`.
 Krux takes a button press only once a page has settled: the scenario waits
 for the text, then `settle 700ms`, before each press.
 
+`krux-amigo.glyphs` is the Amigo's own (Krux's larger font there: 12
+pixels wide, 16 rows above the baseline, a menu line every 30): learned
+the same way from the disclaimer, "I understand", the login, Load
+Mnemonic and New Mnemonic menus, the words screens (the abandon words and
+a camera mnemonic), the wallet card's panel (`--region 20,10,280,120`),
+the home menu, the address menus and list, the entropy and SHA-256
+screens, the passphrase screen (Z), the upper-case keypad's title (the
+guillemets) and the PSBT summary (the bitcoin sign, `%`, `~`). Two things
+do not read: the keypads (their cells' outlines join the letters into one
+blob, so the scenarios read the typed text above them, not the keys), and
+cyan text on the grey status bar and card panel (the fingerprint there:
+cyan's luminance is within a quarter of the grey's, so the reader's
+binarisation sees no ink); the fingerprint is read where Krux draws it on
+black (the words screen, the passphrase screen). The menu dividers read as
+dashes or `?`, which `~` matches ignore.
+
 ## Open questions
 
 - The last BBQr part of the signed PSBT (`sign-psbt-bbqr.wlt`, version
@@ -182,17 +293,20 @@ for the text, then `settle 700ms`, before each press.
   known: a photo of a real StickV showing a version-2 BBQr part with mask
   5, 6 or 0 would settle it.
 
+- The Amigo's panel mirror ("The panel's mirror"): how the ILI9486 on
+  the Amigo maps MADCTL MX (the window's place, the order of its pixels)
+  and whether its glass is mounted mirrored. A photo of a real Amigo on
+  Krux's defaults showing an address screen or the "Esc | Go" prompt,
+  with the ILI9486 data sheet's MX figures, would settle it; then the
+  touch panel's `mirror-x` follows.
+
 ## Next
 
-- The Maix Amigo (`krux-amigo`): MaixPy's board config (`amigo.config.json`,
-  `builtin_py/board.py`, Krux's fork) has an ILI9486 480 x 320 panel
-  (`lcd_type: 1`) on SPI0 in octal mode (RST IO37, D/CX IO38, CS IO36,
-  SCLK IO39), an AXP173 PMU, buttons on IO16 / IO20 / IO23 (A, B, C), an
-  FT6x36 touch panel on I2C (SDA IO27, SCL IO24, IRQ IO33) and an OV7740 or
-  GC0328 camera [?]. rsemu has the K210, the AXP173 (`xpowers.axp192`,
-  `variant = "axp173"`), the FT6x06 and both sensors, but no ILI9486:
-  [rsemu#196](https://github.com/rsemu/rsemu/issues/196). The
-  machine file waits on it; then the other boards in the release.
+- The other boards in the release (Dock, Cube, Yahboom, WonderMV, ...),
+  each as rsemu gains its machine.
+- The Amigo's panel mirror upstream (rsemu; "The panel's mirror" above);
+  then the Amigo scenarios can read addresses as text and every summary
+  line, as the StickV's do.
 - The TF card on SPI with a GPIO select.
 - Checking the release signature (`SHA256SUMS.sig`, Krux's key
   `selfcustody.pem`) for zips without a GitHub digest.
