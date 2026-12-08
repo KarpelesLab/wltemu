@@ -20,7 +20,7 @@ code* below; no source).
 |---|---|---|---|
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
 | Classic 1S | **scenarios run** (native: onboarding, restore, passphrase, signing; every loadable release, 3.7.1 to 3.21.0) | the stock **bootloader the 3.21.0 application carries**, then the 3.21.0 application (and each earlier one, with the session of *Before 3.21.0*): its SE handshake, its **BLE co-processor's** check (version, the public key it pins in OTP, its lock, a signature over a challenge, the hardware version: *BLE co-processor*), then its **SE session** (an ECDH key agreement with the SE key it pins in OTP, SHA-256-derived keys, an HMAC confirmation) and every wallet operation through the **encrypted, MAC'd envelope**, answered by `onekey.thd89`'s protocol-level stand-in for OneKey's encrypted applet: settings storage, PIN, mnemonic, the BIP-39 seed (with a passphrase), BIP-32 derivation, ECDSA signing (*Classic 1S: the SE protocol*). The Classic's five scenarios run, adapted to its screens (`scenarios/onekey-classic1s/`) | — (the applet's commands the scenarios do not use, see *Classic 1S: the SE protocol*) |
-| Pro | **application reaches its first screen; onboarding on the device** | the published **bootloader 2.8.4** on the *boardloader stand-in*, on rsemu's **`stm32h747`**: its first boot pins its four SEs' keys in OTP (`onekey.thd89`, variant `pro`: the 1S's pre-3.21.0 session and envelope, a key minted per SE), then **Factory Mode** on USB (serial number, a stand-in certificate written into the master SE, reboot); rebooted, it checks its **BLE co-processor** on UART4 (version, key pinned, a signed challenge) and starts **application 4.21.0**, which opens its SE sessions, mounts the two FAT volumes of its eMMC with OneKey's resource package and draws **"Language"**; on the device: a PIN, a new wallet's 12 words, the quiz, "Wallet is Ready" (*Pro bootloader 2.8.4* and the sections after it, below) | the application's own factory tests (NFC, fingerprint, flash LED) and burn-in are passed by a declared stand-in (their OTP records and `0:test_res`); the unlock after onboarding and USB (soft-disconnected: `DCTL.SDIS`) are not reached yet, so no `trezor`/`btc` check runs; JPEG wallpapers are not decoded (rsemu#216) |
+| Pro | **runs: onboarding, restore, passphrase, signing** | the published **bootloader 2.8.4** on the *boardloader stand-in*, on rsemu's **`stm32h747`**: its first boot pins its four SEs' keys in OTP (`onekey.thd89`, variant `pro`: the 1S's pre-3.21.0 session and envelope, a key minted per SE), then **Factory Mode** on USB (serial number, a stand-in certificate written into the master SE, reboot); rebooted, it checks its **BLE co-processor** on UART4 (version, key pinned, a signed challenge) and starts **application 4.21.0**, which opens its SE sessions, mounts the two FAT volumes of its eMMC with OneKey's resource package and draws **"Language"**; on the device: a PIN, a new wallet's 12 words and the quiz, or "abandon x11 about" typed in; the lock screen, the PIN, the home screen; **USB** up (`1209:53C1`): addresses, an account key, a passphrase entered on the device, a transaction and a message signed (*Pro bootloader 2.8.4* and the sections after it, below; `scenarios/onekey-pro/`) | the application's own factory tests (NFC, fingerprint, flash LED) and burn-in are passed by a declared stand-in (their OTP records and `0:test_res`); stop-gaps: `OTG_HS_GPVNDCTL` and the ULPI PHY behind it (rsemu's dwc2 lacks it, *Pro: USB*), the JPEGs left off the eMMC (rsemu#216: no JPEG codec or MDMA), UART4's DMA wiring (rsemu#222); no fingerprint sensor, NFC or camera image |
 | Touch | **scenarios run** (onboarding, restore, passphrase, signing; from a blank board, through the bootloader's factory flow; every release from 4.0.0 to 4.12.0) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out; it signs a transaction (reviewed on its screen, "Slide to Sign") and a message, and takes a passphrase typed on its keyboard (*Touch: onboarding*, *Touch: signing and the passphrase*, *Touch: across releases*, below) | its JPEG codec and MDMA are not in rsemu (a RAM stop-gap lets their initialisation through and nothing is decoded: *Touch: MDMA and JPEG*); 3.4.0, the one release of the first UI, has no fonts in the package OneKey pairs with it |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
@@ -362,8 +362,11 @@ and what is the Pro's own:
 | raw `00 84 00 00 02 HH LL` | → that many random bytes (the factory "SE test" asks 32) | |
 | raw `00 F8 00 00 00` | → `55` once a seed is stored | the 1S's |
 | `E3`/`E4 00 02` | the fingerprint SE's template store: offset and length (BE16 each, or offset BE32, two bytes, length BE16), then the bytes (0x0811D090, 0x0811CF30) | a third area, reading `FF` where unwritten [?], 1 MiB |
+| `E5 00 05` | → PIN attempts left, one byte | 5 fresh: the application's `PIN_MAX_ATTEMPTS` (*Pro: onboarding*) |
+| `EB 00 00` | → the session seed's SLIP-21 master node, 64 bytes (`se_thd89.slip21_node`, 0x08065474 -> 0x0811CBFC; the Bitcoin keychain asks it before every address) | HMAC-SHA512(`Symmetric key seed`, seed) |
 
-Not modelled: `EF 00 00` (asked at start-up, answered `6D 00`), the other
+Not modelled: `EF 00 00` (asked at start-up, answered `6D 00`), `EB 00
+01` (`slip21_fido_node`), the other
 families the application holds wrappers for (`E9`-`EC`, `EF 00 01/02`:
 fingerprint matching, FIDO and the like), the SE firmware update
 (`80 FC …`, the bootloader's), and `00 F5 00 04 20`, `00 F6 00 02`/`03`.
@@ -441,7 +444,7 @@ valid BIP-39 mnemonic by wltemu's own code; the quiz asks three of them
 follow. After the introduction (Download, Connect Wallet) the lock screen
 comes up; "Tap to unlock", the PIN (`E5 00 03` in the master and the
 fingerprint SE, both answering `01`) and the home screen follow, and USB
-is up (*Pro: USB*, below). Until 2026-12-09 four things of ours stopped
+is up (*Pro: USB*, below). Until 2026-12-09 five things of ours stopped
 it there, each found *from the image's code*:
 
 - **USB never connected**: *Pro: USB*, below.
@@ -473,12 +476,19 @@ it there, each found *from the image's code*:
   file fails at once (`f_open`, 0x081209F0), LVGL draws its "No data"
   placeholder or the screen's black, as it already did for the lock
   screen's wallpaper.
+- **SLIP-21**: every Bitcoin address asks the SE for the session seed's
+  SLIP-21 master node (`EB 00 00`, *Pro: the SE protocol*) after the
+  derivation; the model refused it (`6D 00`) and the host got "Firmware
+  error".
 
-These were learned by running: a breakpoint on `nlr_jump` (0x080B3C40,
-patched into the flash image of a scratch build) printed each Python
-exception's type and the frozen functions on the stack (the bytecode in
-SDRAM names them), and the MicroPython heap's allocation table
-(`mp_state_ctx` at 0x200094E0) its fill.
+These were learned by running, with a scratch probe outside the tree: a
+`b .` written over `nlr_jump`'s first instruction (0x080B3C40) by a
+debugger write stopped the core at each Python exception, whose type and
+message it printed with the frozen functions on the stack (each frame's
+bytecode, in SDRAM, names its function), and the MicroPython heap's
+allocation table (`mp_state_ctx` at 0x200094E0) gave its fill. The frozen
+modules are MicroPython 1.18 bytecode (qstrs in a second pool chained to
+the flash one at 0xD1E29470), readable with a small disassembler.
 
 **Pro: USB.** The application connects USB (`usb.bus.connect_ctrl(True)`,
 which clears `DCTL.SDIS`: 0x08087C10) only from its `handle_usb_state`
@@ -495,6 +505,26 @@ SessValid | IdGnd`: the cable in, as wltemu's host always is). The same
 task locks the device on a USB event when "USB Lock" is on
 (`is_usb_lock_enabled`), which needs a change of state the emulator never
 makes. Over USB the device answers as `1209:53C1`.
+
+**Pro: restore, signing and the passphrase** (`scenarios/onekey-pro/`,
+2026-12-09; docs/scenarios.md). "Import Wallet", "Recovery Phrase", 12
+Words: the keyboard is the Touch's, key for key, and "abandon x11 about"
+typed on it gives the vector's addresses and BIP-84 account key over USB.
+A P2WPKH transaction is reviewed on the screen ("Send 0.0009 BTC" and its
+destination; the fee box; "Confirm Transaction", "Slide to Sign") and its
+signature verifies under Bitcoin Core's script rules; a message is shown
+("Sign Bitcoin Message") and its signature recovers to the address; a
+passphrase turned on over USB and typed on the device's keyboard
+(`PassphraseAck on_device`) gives that passphrase's seed. Each address
+derives its full path in the master SE (`E7 00 00`), asks the SLIP-21
+node (`EB 00 00`); a signature derives the input's path, then the master
+node (an empty path, for the keychain's root fingerprint), then signs
+(`E8 00 01`) with the input's key: so the model keeps the node it signs
+with across a master derivation [?] (the 1S's never asks one there), and
+keeps it in a save state. Not read off the screen: an address the device
+shows (its regular face kerns, so the matcher would need many cut pairs);
+the transaction's outputs and the message's address are checked from
+what the device signed instead.
 
 `fw:4.21.0` names the full build: OneKey lists the Bitcoin-only
 `pro.4.21.0-Stable-btc-…` first, and `fw::find` took it until
@@ -1323,8 +1353,10 @@ had to be learned.
   and LED tests and the burn-in really record beyond what the application
   checks; the serial number's real form; its board-identity voltage (2000
   mV here, in the band the bootloader needs); whether it has a QUADSPI NOR;
-  the eMMC's size and `plist`; when the application leaves USB
-  soft-disconnected (its "USB Lock" setting [?]).
+  the eMMC's size and `plist`; which ULPI PHY it fits (a USB3300's IDs
+  here); whether its SE wipes at the fifth wrong PIN, what `EB 00 01`
+  (FIDO's SLIP-21 node) derives from; the co-processor's real name form
+  ("Pro XXXX" here, unpadded).
 - The Touch's factory state: the serial number's prefix (7 characters
   before the date of manufacture) and what follows the date, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),

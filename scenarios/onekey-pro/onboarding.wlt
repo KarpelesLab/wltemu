@@ -7,11 +7,10 @@
 # numbered columns, in the monospaced font) and checked by wltemu's own
 # BIP-39 (a valid mnemonic); then the device's quiz ("Word #N", the right
 # one of three, found on the screen) for the three words it asks, and
-# "Verified", "Wallet is Ready".
-#
-# Not yet: the unlock after the introduction (the lock screen comes back)
-# and USB, so the addresses are not checked here (docs/wallets/onekey.md,
-# *Pro application 4.21.0*).
+# "Verified", "Wallet is Ready"; the introduction (Download, Connect
+# Wallet), the lock screen, "Tap to unlock" and the PIN, the home screen.
+# Then over USB (the Trezor wire protocol) the BIP-84 and BIP-44 addresses
+# the device reports, checked against the words by wltemu's own BIP-32.
 
 model      onekey-pro
 image      fw:4.21.0
@@ -76,3 +75,17 @@ png     verified.png
 touch   240 744                       # Continue
 settle  1s within 30s
 png     wallet-ready.png
+# "Wallet is Ready": Continue, the introduction, the lock screen, the PIN,
+# the home screen.
+include unlock.inc
+# The device's own account of it, over USB (the Trezor wire protocol).
+trezor  send   Initialize
+trezor  expect Features initialized=true pin_protection=true unlocked=true within 10s
+trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS
+trezor  expect Address within 30s
+capture ADDR84 trezor address
+btc     address "$WORDS" m/84h/0h/0h/0/0 $ADDR84
+trezor  send   GetAddress address_n=m/44h/0h/0h/0/0 script_type=SPENDADDRESS
+trezor  expect Address within 30s
+capture ADDR trezor address
+btc     address "$WORDS" m/44h/0h/0h/0/0 $ADDR
