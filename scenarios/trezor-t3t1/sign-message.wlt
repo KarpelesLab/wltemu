@@ -15,12 +15,12 @@ trezor  send SignMessage address_n=m/44h/0h/0h/0/0 "message=$MSG" script_type=SP
 wait    screen ~ "$FROM" within 60s
 settle  300ms within 10s
 png     sign-message-address.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 wait    screen ~ "emulated" within 30s
 settle  300ms within 10s
 expect  screen ~ "$MSG"
 png     sign-message-text.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 settle  300ms within 10s
 png     sign-message-hold.png
 touch   120 130 3000ms          # Hold to confirm

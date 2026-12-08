@@ -16,7 +16,7 @@ trezor  send   ApplySettings use_passphrase=true
 wait    screen ~ "passphrase" within 30s
 settle  300ms within 10s
 png     passphrase-on.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 settle  300ms within 10s
 touch   120 130                 # Tap to confirm: the circle
 trezor  expect Success within 30s
@@ -28,11 +28,11 @@ trezor  send   GetAddress address_n=m/84h/0h/0h/0/0 script_type=SPENDWITNESS
 wait    screen ~ "next screen" within 30s
 settle  300ms within 10s
 png     passphrase-next.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 wait    screen ~ "TREZOR" within 30s
 settle  300ms within 10s
 png     passphrase-shown.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 settle  300ms within 10s
 png     passphrase-confirm.png
 touch   120 130                 # Tap to confirm: the circle

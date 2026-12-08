@@ -40,9 +40,9 @@ wltemu matrix --model trezor-t3t1 --versions 2.11.1,2.12.5,2.13.1 --jobs 4 \
    that are not published (2.1.6–2.1.10 answer 404); `bootloader auto`
    runs them on 2.11.0's 2.1.16, over which they install the one they
    carry, as on a device downgraded from 2.11.0. All five scenarios pass
-   on 2.8.9, 2.8.10, 2.9.1, 2.9.4 and 2.10.0; 2.9.0 crashes on first boot
-   (the release's own bug), 2.8.7 draws an older UI the scenarios do not
-   follow, and 2.7.2–2.8.3 wait on a SysTick that 2.1.16 stopped
+   on 2.8.7, 2.8.9, 2.8.10, 2.9.1, 2.9.4 and 2.10.0; 2.9.0 crashes on first
+   boot (the release's own bug), and 2.7.2–2.8.3 wait on a SysTick that
+   2.1.16 stopped
    (docs/wallets/trezor.md, *Safe 5, What runs*).
 3. The glyph font `trezor-t3t1.glyphs`, learned from emulator renders of
    the vendor's fonts, so not in the repository; looked up beside the
@@ -68,7 +68,11 @@ A run takes 50 to 200 s of virtual time and 2 to 5 minutes of host time
 
 ## Touch and regions (2.13.1)
 
-- "Tap to continue" is anywhere; the scenarios tap `120 228`. "Tap to
+- "Tap to continue" is anywhere; the scenarios tap `120 228`. 2.8.7 (the
+  older UI) says "Swipe up" instead and ignores the tap: `next.inc`, which
+  every scenario uses to move on, taps and then swipes up (`swipe 120 200
+  120 40`) while the screen still says "Swipe up". The rest is where
+  2.13.1 has it. "Tap to
   confirm" and "Hold to confirm" / "Hold to sign" are the circle in the
   middle: `touch 120 130` (held: `touch 120 130 3000ms`).
 - The word pages: the word `10 90 220 60`, its number `0 72 30 18`. The

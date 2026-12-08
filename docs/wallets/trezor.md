@@ -844,7 +844,7 @@ was shared with other work):
 | Safe 5 | 2.11.0 – 2.13.1 (10 releases) | 2.1.16 | **pass** (up to 3.5 min) | **pass** (about 4 min) | **pass** | **pass** | **pass** |
 | Safe 5 | 2.8.9 – 2.10.0 but 2.9.0 (5) | 2.1.16 (2.11.0's; 2.1.10 is not published), replaced by its own 2.1.10 | **pass** (2–2.5 min) | **pass** (2.5–3 min) | **pass** | **pass** | **pass** |
 | Safe 5 | 2.9.0 | the same | stops on first boot, as the Safe 3's (below) | | | | |
-| Safe 5 | 2.8.7 | 2.1.16 (2.1.9 is not published) | runs; the older UI ("Swipe up"), which the scenarios do not follow | | | | |
+| Safe 5 | 2.8.7 | 2.1.16 (2.1.9 is not published) | **pass** (the older UI: "Swipe up") | **pass** | **pass** | **pass** | **pass** |
 | Safe 5 | 2.7.2 – 2.8.3 (4) | 2.1.16 (2.1.6, 2.1.8 are not published) | wait on a SysTick the bootloader stopped (*Firmware that installs its own bootloader*) | | | | |
 | Safe 3 | 2.11.0 – 2.13.1 (10) | 2.1.16, 2.1.18 | **pass** (1–2 min) | **pass** (6.5–9.5 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.10, 2.9.1, 2.9.4, 2.10.0 | 2.1.10 | **pass** (1–1.5 min) | **pass** (6.5–8 min) | **pass** | **pass** | **pass** |
@@ -909,8 +909,16 @@ Older releases:
   "INTERNAL ERROR / MM @ 0x0C05F924", the Safe 3 2.9.0's fault (from the
   image's code: the same flash-status poll through the Non-secure alias),
   taken as the release's own first-boot crash. 2.8.7 runs, on the older
-  UI ("Create wallet" with "Swipe up"), which the scenarios do not follow
-  yet. 2.7.2 – 2.8.3 wait on a SysTick bootloader 2.1.16 stopped (*Firmware
+  UI: its screens say "Swipe up" where 2.8.9 and later say "Tap to
+  continue", and a tap there does nothing; the rest of what the scenarios
+  touch (the word count, the keyboard and its suggestion, the word pages,
+  the backup check, the circle tapped or held) is where 2.8.9 has it. The
+  scenarios move on through `next.inc` (tap; swipe up if the screen still
+  says "Swipe up"), and all five pass on 2.8.7 (2026-12-09, rsemu 0.0.29,
+  `--jobs 3`, an empty prefix cache: 5 of 5, and 10 of 10 on 2.8.9 and
+  2.13.1 with the same scenarios). The older UI's strings ("Swipe up",
+  no "Tap to continue") are in every Safe 5 image before 2.8.9 (2.7.2 –
+  2.8.7); 2.8.9 is the first with the newer one. 2.7.2 – 2.8.3 wait on a SysTick bootloader 2.1.16 stopped (*Firmware
   that installs its own bootloader*): not runnable without their own
   bootloader.
 - **Safe 3 2.8.10–2.10.0** run on their bootloader 2.1.10, which reads the
@@ -1235,8 +1243,10 @@ everything, above.
   block holds besides the model and its version (the firmware skips tags it
   does not know), the entries' order, and the boardloader's real version;
   whether PD9 / PE13 / PB1 are the OPTIGA's reset or its supply switch, and
-  PF13's part in it; why the rev. B's 2.8.3 and 2.8.7 stop on "Cannot
-  initialize optiga." on 2.1.10 without touching I2C1.
+  PF13's part in it; that the boardloader leaves the clock at 160 MHz (the
+  rev. B's 2.8.3/2.8.7 and bootloader 2.1.10 rely on it, *Firmware that
+  installs its own bootloader*); where the rev. B 2.8.3's UsageFault
+  (INVSTATE) after its OPTIGA start comes from.
 - Safe 3 rev. A: the exact MCU part (an F42x/F43x), the OLED controller,
   PE4/PD0/PD1 and the buttons against a board, PC6's function,
   whether the boardloader leaves SysTick running (bootloader 2.1.4 needs

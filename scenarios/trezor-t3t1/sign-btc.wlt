@@ -21,16 +21,16 @@ trezor  sign-tx in m/84h/0h/0h/0/0 $IN 100000 out $TO 90000 change m/84h/0h/0h/1
 wait    screen ~ "$TO" within 60s
 settle  300ms within 10s
 png     sign-btc-recipient.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 wait    screen ~ "0.0009 BTC" within 30s
 settle  300ms within 10s
 png     sign-btc-amount.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 wait    screen ~ "0.00091 BTC" within 60s
 settle  300ms within 10s
 expect  screen ~ "0.00001 BTC"
 png     sign-btc-total.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 settle  300ms within 10s
 png     sign-btc-hold.png
 touch   120 120 3000ms          # Hold to sign

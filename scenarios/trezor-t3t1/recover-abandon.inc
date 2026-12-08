@@ -20,11 +20,10 @@ trezor  send   Initialize
 trezor  expect Features initialized=false within 30s
 trezor  send   RecoveryDevice word_count=12 label=wltemu enforce_wordlist=true
 settle  500ms within 30s
-touch   120 228                 # the terms: Tap to continue
-settle  500ms within 30s
+include next.inc                # the terms
 touch   60 78                   # "Select the number of words": 12
 settle  500ms within 30s
-touch   120 228                 # "Enter each word of your wallet backup in order"
+include next.inc                # "Enter each word of your wallet backup in order"
 repeat  12
   wait    region 30 10 180 30 ~ "of 12" within 60s
   settle  300ms within 10s      # a tap during the fade-in is lost
@@ -45,12 +44,12 @@ repeat  12
   end
 end
 png     words-entered.png
-# "Wallet recovered": tap on until the device says Success.
+# "Wallet recovered": move on until the device says Success.
 repeat  4
   settle  500ms within 120s
   break if trezor received Success
   png     after-recovery.png
-  touch   120 228
+  include next.inc
 end
 trezor  expect Success within 120s
 trezor  send   Initialize

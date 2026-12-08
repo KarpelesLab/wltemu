@@ -23,7 +23,7 @@ trezor  expect Features initialized=false within 30s
 trezor  send   ResetDevice strength=128 label=wltemu backup_type=Bip39
 settle  500ms within 20s
 png     terms.png
-touch   120 228                 # Tap to continue
+include next.inc                # Tap to continue
 settle  500ms within 20s
 png     create-wallet.png
 touch   120 120 3000ms          # Hold to confirm
@@ -36,7 +36,7 @@ png     wallet-created.png
 repeat  8
   settle  500ms within 30s
   break if region 0 72 30 18 ~ "1."
-  touch   120 228
+  include next.inc
 end
 
 env     WORDS ""
@@ -44,7 +44,7 @@ repeat  12
   settle  500ms within 30s
   append  WORDS region 10 90 220 60 nospace
   png     word-$N.png
-  touch   120 228
+  include next.inc
 end
 btc     mnemonic "$WORDS" count 12
 settle  500ms within 30s
@@ -52,7 +52,7 @@ png     wrote-down.png
 touch   120 130 3000ms          # Hold to confirm
 settle  500ms within 30s
 png     check-intro.png
-touch   120 228                 # "Let's do a quick check of your backup."
+include next.inc                # "Let's do a quick check of your backup."
 
 # Three questions for a 12-word backup: "Select word N of 12", three
 # answers one under the other.
@@ -70,7 +70,7 @@ repeat  6
   settle  500ms within 30s
   break if trezor received Success
   png     after-check-$N.png
-  touch   120 228
+  include next.inc
 end
 trezor  expect Success within 60s
 
