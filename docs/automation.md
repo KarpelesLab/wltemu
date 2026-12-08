@@ -1155,7 +1155,7 @@ scenario is ignored. Writes:
 
 | file | what |
 |---|---|
-| `report.json` | per version: SHA-256 and whether it was verified, pass/fail, the failing step, every step with its virtual time, the final frame hash, `show` lines, host time |
+| `report.json` | per version: SHA-256 and whether it was verified, pass/fail, the failing step, every step with its virtual time, the final frame hash, `show` lines, host time, the engine (`engine`, `engineAsked`, `engineNote` on a fallback) |
 | `junit.xml` | one test case per version |
 | `contact-sheet.png` | every final screen, framed green (pass) or red (fail), captioned with its version |
 | `<version>/final.png` and the scenario's `png` files | per version |

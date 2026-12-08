@@ -649,10 +649,10 @@ pub fn run_one(
     font: Option<Font>,
     host: &mut dyn Host,
     obs: &mut dyn Observer,
-) -> Result<(Outcome, Driver), String> {
-    let mut d = open_driver(s, model, image, boot, resources, font, None, host)?.0;
+) -> Result<(Outcome, Driver, EngineUsed), String> {
+    let (mut d, engine) = open_driver(s, model, image, boot, resources, font, None, host)?;
     let o = script::run_observed(s, &mut d, host, obs);
-    Ok((o, d))
+    Ok((o, d, engine))
 }
 
 /// Build the wallet a scenario runs on: the model, image and boot code, its
@@ -793,7 +793,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     if profile {
         wltemu::rsemu::core::trace::enable(wltemu::rsemu::core::trace::Channel::MMIO);
     }
-    let (o, d) = run_one(
+    let (o, d, _) = run_one(
         &l.scenario,
         &model,
         &img,

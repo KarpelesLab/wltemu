@@ -286,6 +286,7 @@ pub fn execute(
         outcome: Ok(o),
         wall_ms,
         screen: None,
+        engine: Some(engine),
     };
     let rep = report::json(&model, path, &[run]);
     let _ = sh.host.save("report.json", rep.as_bytes());

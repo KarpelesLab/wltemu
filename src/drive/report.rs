@@ -26,6 +26,9 @@ pub struct VersionRun {
     pub wall_ms: u64,
     /// The final screen as RGBA (for the contact sheet), with its size.
     pub screen: Option<(u32, u32, Vec<u8>)>,
+    /// The engine the run's cores ran on, asked for and in effect (`None`
+    /// when the wallet never opened).
+    pub engine: Option<crate::wallet::EngineUsed>,
 }
 
 impl VersionRun {
@@ -77,6 +80,9 @@ pub fn json(model: &str, scenario: &str, runs: &[VersionRun]) -> String {
             r.passed(),
             r.wall_ms
         );
+        if let Some(e) = &r.engine {
+            e.json_fields(&mut s);
+        }
         if let Some(f) = r.failure() {
             s += ",\"failure\":";
             json::string(&mut s, &f);
@@ -319,6 +325,7 @@ mod tests {
             }),
             wall_ms: 1500,
             screen: Some((4, 2, alloc::vec![255; 32])),
+            engine: Some(crate::wallet::EngineUsed::INTERP),
         }
     }
 
@@ -338,6 +345,10 @@ mod tests {
         assert!(j.contains("\"passed\":1,\"failed\":2"), "{j}");
         assert!(j.contains("\"final_hash\":\"0000000000001234\""), "{j}");
         assert!(j.contains("\"failure\":\"download failed\""), "{j}");
+        assert!(
+            j.contains("\"engine\":\"interp\",\"engineAsked\":\"interp\""),
+            "{j}"
+        );
         let x = junit("coldcard-mk3", "boot.wlt", &runs);
         assert!(x.contains("tests=\"3\" failures=\"2\""), "{x}");
         assert!(x.contains("&lt;A&amp;B&gt;"), "{x}");

@@ -313,8 +313,10 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                     }
                     let resumed = host.prefix_hit;
                     drop(host);
+                    let mut engine = None;
                     let (outcome, screen) = match outcome {
-                        Ok((o, d)) => {
+                        Ok((o, d, e)) => {
+                            engine = Some(e);
                             let f = d.frame();
                             let scr = (u32::from(f.width), u32::from(f.height), f.rgba.to_vec());
                             let _ = std::fs::create_dir_all(&dir);
@@ -330,6 +332,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                         outcome,
                         wall_ms: started.elapsed().as_millis() as u64,
                         screen,
+                        engine,
                     };
                     eprintln!(
                         "  {:<18} {}{}  {:.1?}{}",

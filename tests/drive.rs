@@ -261,6 +261,7 @@ fn matrix_reports() {
                 outcome: Ok(o),
                 wall_ms: 1,
                 screen: Some((u32::from(f.width), u32::from(f.height), f.rgba.to_vec())),
+                engine: None,
             }
         })
         .collect();
