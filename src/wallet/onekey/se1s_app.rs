@@ -410,7 +410,14 @@ impl App {
         };
         let mut out = node.parent_fp.to_le_bytes().to_vec();
         out.extend_from_slice(&hdnode(&node));
-        self.node = Some(node);
+        // The master node (an empty path) answers without becoming the
+        // node `E8` signs with [?]: the OneKey Pro 4.21.0 derives the
+        // input's path, then the master (its keychain's root
+        // fingerprint), then signs the input (seen running it), and the
+        // signature must be the input key's.
+        if !path.is_empty() {
+            self.node = Some(node);
+        }
         (SW_OK, out)
     }
 
@@ -645,6 +652,13 @@ mod tests {
         let (sw, sig) = a.command(0xE8, 0, 1, &msg);
         assert_eq!((sw, sig.len()), (SW_OK, 65));
         let pk = Secp256k1EcdsaPublicKey::from_sec1(&want.public_key()).unwrap();
+        let s = Secp256k1EcdsaSignature::from_bytes(&sig[1..].try_into().unwrap());
+        assert!(pk.verify_prehash(&digest, &s).is_ok());
+        // The master node (an empty path) between the derivation and the
+        // signature, as the Pro asks it: the input's key still signs.
+        let (sw, master) = a.command(0xE7, 0, 0, b"\x09secp256k1");
+        assert_eq!((sw, master.len()), (SW_OK, 4 + 176));
+        let (_, sig) = a.command(0xE8, 0, 1, &msg);
         let s = Secp256k1EcdsaSignature::from_bytes(&sig[1..].try_into().unwrap());
         assert!(pk.verify_prehash(&digest, &s).is_ok());
     }
