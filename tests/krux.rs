@@ -142,6 +142,31 @@ fn the_scenarios_parse() {
     ] {
         wltemu::drive::script::parse_with(text, &mut |name| inc(name)).expect("parses");
     }
+
+    // The Maix Amigo's, which tap the touch panel.
+    let amigo = |name: &str| -> Result<String, String> {
+        Ok(match name {
+            "boot.inc" => include_str!("../scenarios/krux-amigo/boot.inc"),
+            "words-abandon.inc" => include_str!("../scenarios/krux-amigo/words-abandon.inc"),
+            "load-abandon.inc" => include_str!("../scenarios/krux-amigo/load-abandon.inc"),
+            "address.inc" => include_str!("../scenarios/krux-amigo/address.inc"),
+            "sign-start.inc" => include_str!("../scenarios/krux-amigo/sign-start.inc"),
+            "sign-review.inc" => include_str!("../scenarios/krux-amigo/sign-review.inc"),
+            _ => return Err(format!("no {name}")),
+        }
+        .into())
+    };
+    for text in [
+        include_str!("../scenarios/krux-amigo/restore-camera.wlt"),
+        include_str!("../scenarios/krux-amigo/sign-psbt.wlt"),
+        include_str!("../scenarios/krux-amigo/sign-psbt-bbqr.wlt"),
+        include_str!("../scenarios/krux-amigo/sign-psbt-ur.wlt"),
+        include_str!("../scenarios/krux-amigo/new-mnemonic-camera.wlt"),
+        include_str!("../scenarios/krux-amigo/new-mnemonic-dice.wlt"),
+        include_str!("../scenarios/krux-amigo/passphrase.wlt"),
+    ] {
+        wltemu::drive::script::parse_with(text, &mut |name| amigo(name)).expect("parses");
+    }
 }
 
 /// A published release, when `WLTEMU_KRUX_ZIP` names one.

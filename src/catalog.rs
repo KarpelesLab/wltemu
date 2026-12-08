@@ -985,8 +985,9 @@ pub static MODELS: &[Model] = &[
             repo: "selfcustody/krux",
             prefix: "krux-v*.zip",
         }],
-        // docs/wallets/krux.md.
-        status: Status::Boots,
+        // The real boot chain to Krux's UI, driven by touch; the scenarios in
+        // scenarios/krux-amigo/ run. docs/wallets/krux.md.
+        status: Status::Runs,
     },
     // ---- BitBox Swiss BitBox02 ----------------------------------------------
     // Firmware Apache-2.0 (licence-safe to read; black-box first all the
