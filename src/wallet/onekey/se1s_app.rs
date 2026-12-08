@@ -59,6 +59,9 @@ pub struct App {
     /// code*: pro 4.21.0's 0x0811D090 / 0x0811CF30), addressed past 64 KiB.
     /// Only what was written is kept; the rest reads [`FP_BLANK`].
     fp: Vec<u8>,
+    /// Wrong PINs that wipe the wallet, and what `E5 00 05` answers on a
+    /// fresh count: [`PIN_TRIES`] on the 1S, [`PIN_TRIES_PRO`] on the Pro.
+    tries: u8,
 }
 
 /// What the fingerprint store reads where nothing was written [?].
@@ -99,7 +102,14 @@ fn hdnode(n: &keys::Node) -> Vec<u8> {
 }
 
 /// PIN attempts before the wallet is wiped [?].
-const PIN_TRIES: u8 = 10;
+pub const PIN_TRIES: u8 = 10;
+
+/// The OneKey Pro's: its PIN pad warns "Incorrect PIN, N attempts left"
+/// unless `E5 00 05` answers `storage.device.PIN_MAX_ATTEMPTS`, which is 5
+/// (*from the image's code*: pro 4.21.0's frozen `storage/device.py` and
+/// `request_pin_on_device`; `config.get_pin_rem`, 0x08064188, hands the
+/// SE's byte up as it is). Whether the SE wipes at the fifth [?].
+pub const PIN_TRIES_PRO: u8 = 5;
 
 /// `55` for yes, `00` for no [?] (the MCU takes only `55` as yes).
 fn yes(b: bool) -> u8 {
@@ -131,6 +141,15 @@ impl App {
             sessions: Vec::new(),
             node: None,
             fp: Vec::new(),
+            tries: PIN_TRIES,
+        }
+    }
+
+    /// A wallet that is wiped after `tries` wrong PINs.
+    pub fn with_tries(seed: u64, tries: u8) -> App {
+        App {
+            tries,
+            ..App::new(seed)
         }
     }
 
@@ -224,7 +243,7 @@ impl App {
             // Whether the PIN was verified in this power cycle.
             (0xE5, 0x00, 0x04) => (SW_OK, vec![yes(self.unlocked)]),
             // The PIN attempts left.
-            (0xE5, 0x00, 0x05) => (SW_OK, vec![PIN_TRIES - self.fails]),
+            (0xE5, 0x00, 0x05) => (SW_OK, vec![self.tries - self.fails]),
             // Lock: forget the verification.
             (0xE5, 0x00, 0x06) => {
                 self.unlocked = false;
@@ -331,6 +350,21 @@ impl App {
             // Sign a digest with the node derived last: `curve canonical
             // digest`; the recovery id and r ‖ s back.
             (0xE8, 0x00, 0x01) => self.sign(data),
+            // The session seed's SLIP-21 master node, 64 bytes (*from the
+            // image's code*: the OneKey Pro 4.21.0's
+            // `se_thd89.slip21_node`, 0x08065474 -> 0x0811CBFC, `EB 00
+            // 00` with no data and a 64-byte answer; its Bitcoin keychain
+            // asks it for every address, for SLIP-19's ownership key).
+            // `EB 00 01` (`slip21_fido_node`, FIDO's) is not modelled.
+            (0xEB, 0x00, 0x00) => {
+                if !self.unlocked {
+                    return (SW_SECURITY, Vec::new());
+                }
+                match self.session_seed() {
+                    Some(seed) => (SW_OK, keys::slip21_master(&seed).to_vec()),
+                    None => (SW_CONDITIONS, Vec::new()),
+                }
+            }
             _ => (UNKNOWN, Vec::new()),
         }
     }
@@ -435,7 +469,7 @@ impl App {
         }
         self.unlocked = false;
         self.fails += 1;
-        if self.fails >= PIN_TRIES {
+        if self.fails >= self.tries {
             self.wipe();
         }
         false
@@ -443,8 +477,7 @@ impl App {
 
     /// Everything the user put in goes; the storage areas too.
     fn wipe(&mut self) {
-        let seed = self.seed;
-        *self = App::new(seed);
+        *self = App::with_tries(self.seed, self.tries);
     }
 
     pub fn save(&self, w: &mut ChunkWriter<'_>) -> rsemu::Result<()> {
@@ -476,7 +509,7 @@ impl App {
             a.resize(AREA, 0);
         }
         self.pin = get_opt(r)?;
-        self.fails = r.read_u32()?.min(u32::from(PIN_TRIES)) as u8;
+        self.fails = r.read_u32()?.min(u32::from(self.tries)) as u8;
         self.unlocked = r.read_u32()? != 0;
         self.mnemonic = get_opt(r)?;
         self.rng = r.read_u64()?;

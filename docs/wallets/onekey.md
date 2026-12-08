@@ -383,11 +383,12 @@ then its data:
 | `87 01` | `0E 02` + 64 bytes | the public key (secp256k1, X ‖ Y), pinned in OTP blocks 24/25 on first boot |
 | `87 02` | `0E 00` | lock it |
 | `87 03` + 16 bytes | `0E 03` + 64 bytes | ECDSA `r ‖ s` of their SHA-256, checked against the pinned key at every start |
-| `83 01`, `83 05`-`07`, `81 04` | `01` + 17, `10` + 8, `11` + 32, `12` + 6, `02 01` | name, build id, hash, MAC address, radio on [?] |
+| `83 01`, `83 05`-`07`, `81 04` | `01` + the name (at most 16 bytes, unpadded: *Pro: onboarding*), `10` + 8, `11` + 32, `12` + 6, `02 01` | name, build id, hash, MAC address, radio on [?] |
+| `82 04`, `82 05` | `09` + percent, `08` + state + source | the battery's level; the charger's state (1, 3, 4: plugged in) and source (1 USB, 2 wireless: 0x0812057C) |
 
 `onekey.ble` (variant `pro`, src/wallet/onekey/blepro.rs) answers these
-with a key minted from the board's seed; `82 04`/`82 05` (power and
-charging states, not waited for) get no answer. rsemu's `stm32h747` wires
+with a key minted from the board's seed (the battery full, charging over
+USB). rsemu's `stm32h747` wires
 no USART's DMA requests yet: the board wires UART4's to DMAMUX1 63/64, the
 lines the firmware selects (an rsemu gap, below), and runs it under
 `timing = "brr"` on its kernel clock (`pclk1`), the only mode in which
@@ -438,13 +439,62 @@ bytes, read off "Recovery Phrase" (two columns, GeistMono) and checked a
 valid BIP-39 mnemonic by wltemu's own code; the quiz asks three of them
 ("Word #N", one of three choices) and "Verified", "Wallet is Ready"
 follow. After the introduction (Download, Connect Wallet) the lock screen
-comes up (its wallpaper not decoded: "No data"); the PIN unlocks in the
-SE (`E5 00 03` answers `01`; the fingerprint SE's template store is read,
-`E3 00 02`, blank), but the screen stays on the lock page and USB stays
-soft-disconnected (`DCTL.SDIS`; the application's "USB Lock" [?]), so no
-address is checked over USB yet and `restore`/`sign-*` are not written.
-The pad shows "Incorrect PIN, 10 attempts left" before any entry: the
-model's `E5 00 05` (10 left) read some other way [?].
+comes up; "Tap to unlock", the PIN (`E5 00 03` in the master and the
+fingerprint SE, both answering `01`) and the home screen follow, and USB
+is up (*Pro: USB*, below). Until 2026-12-09 four things of ours stopped
+it there, each found *from the image's code*:
+
+- **USB never connected**: *Pro: USB*, below.
+- **The PIN count**: the PIN pad says nothing above it only when
+  `config.get_pin_rem()` (`E5 00 05`, handed up as it is: 0x08064188)
+  equals `storage.device.PIN_MAX_ATTEMPTS`, which is **5** in the frozen
+  `storage/device.py`; below it, "Incorrect PIN, N attempts left" (2: a
+  confirmation first, 1: "this is your last attempt";
+  `request_pin_on_device`). The model answered 10, the 1S's, so the pad
+  warned before any entry; the Pro's SEs now count 5 (whether the SE
+  wipes at the fifth [?]).
+- **The Bluetooth name**: the application's push handler
+  (`trezor/uart.py`, `_retrieve_ble_name`) takes the whole payload of the
+  co-processor's name answer as the name, and `set_homescreen` stores it
+  (`store_ble_name`), which `storage.device.set_ble_name` refuses past 16
+  bytes (`BLE_NAME_MAXLENGTH`). The model padded it to 17 with NULs (the
+  bootloader copies at most 17: 0x0803EFCA): every `set_homescreen` ended
+  in that ValueError before the home screen, the lock screen stayed, and
+  the default workflow, restarted over and over, filled the MicroPython
+  heap (512 KiB at 0x24002F00) until a USB request died in a
+  MemoryError. The name is now sent unpadded ("Pro XXXX" [?]).
+- **JPEGs**: every JPEG the application draws (wallpapers, the app
+  drawer's icons) goes through the JPEG codec and MDMA
+  (`HAL_JPEG_Decode_DMA` from its LVGL image decoder: 0x080AB952 ->
+  0x08120F88), which rsemu lacks (rsemu#216; the board maps both as RAM):
+  each draw waited out the HAL's 500 ms timeout, on every redraw, so after
+  the unlock the screen never redrew. The board leaves the package's
+  JPEGs off the eMMC (a declared stop-gap, `omit_resources`): a missing
+  file fails at once (`f_open`, 0x081209F0), LVGL draws its "No data"
+  placeholder or the screen's black, as it already did for the lock
+  screen's wallpaper.
+
+These were learned by running: a breakpoint on `nlr_jump` (0x080B3C40,
+patched into the flash image of a scratch build) printed each Python
+exception's type and the frozen functions on the stack (the bytecode in
+SDRAM names them), and the MicroPython heap's allocation table
+(`mp_state_ctx` at 0x200094E0) its fill.
+
+**Pro: USB.** The application connects USB (`usb.bus.connect_ctrl(True)`,
+which clears `DCTL.SDIS`: 0x08087C10) only from its `handle_usb_state`
+task (`trezor/uart.py`), on an `io.USB_STATE` event that says a cable is
+in; the C side of that poll (0x08088640) reads the ULPI PHY's **USB
+Interrupt Status** register (0x13) through **`OTG_HS_GPVNDCTL`**
+(0x40040034: `RegAddr` 0x13 and `NewRegReq`, then waits for `VStsDone`;
+0x0811913C) and takes bit 2, **SessValid** (0x08117BF0). rsemu's dwc2 reads
+0 at 0x34, so no cable was ever seen and the device stayed
+soft-disconnected. `machines/onekey-pro.board` maps a stop-gap register
+over it (`wltemu.ulpi-vndctl`, src/wallet/onekey/ulpi.rs: a ULPI 1.1 PHY's
+immediate registers, the IDs a USB3300's [?], the status `VbusValid |
+SessValid | IdGnd`: the cable in, as wltemu's host always is). The same
+task locks the device on a USB event when "USB Lock" is on
+(`is_usb_lock_enabled`), which needs a change of state the emulator never
+makes. Over USB the device answers as `1209:53C1`.
 
 `fw:4.21.0` names the full build: OneKey lists the Bitcoin-only
 `pro.4.21.0-Stable-btc-…` first, and `fw::find` took it until

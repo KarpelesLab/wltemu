@@ -30,6 +30,15 @@ pub fn bip39_seed(mnemonic: &[u8], passphrase: &[u8]) -> [u8; 64] {
 }
 
 /// The compressed public key of a private key.
+/// SLIP-21's master node of a seed: HMAC-SHA512(`Symmetric key seed`,
+/// seed), all 64 bytes (the chain code, then the key).
+pub fn slip21_master(seed: &[u8]) -> [u8; 64] {
+    let i = HmacSha512::mac(b"Symmetric key seed", seed);
+    let mut o = [0u8; 64];
+    o.copy_from_slice(i.as_ref());
+    o
+}
+
 pub fn public_key(key: &[u8; 32]) -> [u8; 33] {
     let s = Scalar::from_bytes_be(key).expect("a valid private key");
     ProjectivePoint::mul_generator(&s)
@@ -123,6 +132,20 @@ mod tests {
         assert_eq!(
             n.key.to_vec(),
             hex("3c6cb8d0f6a264c91ea8b5030fadaa8e538b020f0a387421a12de9319dc93368")
+        );
+    }
+
+    /// SLIP-21's test vector: the seed of "all all all ... all" (12
+    /// words, no passphrase), whose master node's key is `dbf12b44...`.
+    #[test]
+    fn slip21_test_vector() {
+        let seed = hex(
+            "c76c4ac4f4e4a00d6b274d5c39c700bb4a7ddc04fbc6f78e85ca75007b5b495f74a9043eeb77bdd53aa6fc3a0e31462270316fa04b8c19114c8798706cd02ac8",
+        );
+        let n = slip21_master(&seed);
+        assert_eq!(
+            n[32..].to_vec(),
+            hex("dbf12b44133eaab506a740f6565cc117228cbf1dd70635cfa8ddfdc9af734756")
         );
     }
 

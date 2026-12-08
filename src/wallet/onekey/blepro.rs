@@ -13,7 +13,7 @@
 //!
 //! | request | answer | the firmware |
 //! |---|---|---|
-//! | `83 01` | `01` + 17 bytes | the advertised name [?] |
+//! | `83 01` | `01` + the name | the advertised name, at most 16 bytes, unpadded [?] |
 //! | `83 02` | `05` + 5 bytes | the version, ASCII; the bootloader wants at least "2.2.3" ("Please upgrade the Bluetooth" otherwise) |
 //! | `83 05` | `10` + 8 bytes | a build id, NUL-terminated [?] |
 //! | `83 06` | `11` + 32 bytes | a hash [?] |
@@ -52,11 +52,16 @@ pub fn answer(key: &[u8; 32], request: &[u8]) -> Option<Vec<u8>> {
     let tag = sha256(&[b"wltemu onekey pro ble".as_slice(), key].concat());
     match request {
         [0x83, 0x01] => {
-            // "Pro XXXX", the last four from the key's digest, NUL-padded.
+            // "Pro XXXX", the last four from the key's digest [?], as it
+            // is: no NUL padding. The bootloader copies at most 17 bytes
+            // (0x0803EFCA), and the application's push handler decodes
+            // the whole payload as the name (`trezor/uart.py`
+            // `_retrieve_ble_name`), which `storage.device.set_ble_name`
+            // refuses past 16 bytes (`BLE_NAME_MAXLENGTH`, *from the
+            // image's code*): padded to 17, its ValueError ended every
+            // `set_homescreen` before the home screen, which never came.
             let mut a = vec![0x01];
-            let mut name = alloc::format!("Pro {:02X}{:02X}", tag[0], tag[1]).into_bytes();
-            name.resize(17, 0);
-            a.extend_from_slice(&name);
+            a.extend_from_slice(alloc::format!("Pro {:02X}{:02X}", tag[0], tag[1]).as_bytes());
             Some(a)
         }
         [0x83, 0x02] => {

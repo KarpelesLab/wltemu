@@ -150,9 +150,11 @@ impl Pro {
     pub fn new(seed: u64, address: u8) -> Pro {
         let per = seed ^ (u64::from(address) << 56);
         let key = mint_key(seed, address, b"wltemu onekey pro thd89 ecdh key");
+        let mut secure = super::se1s::Secure::with_key(per, key);
+        secure.app = super::se1s_app::App::with_tries(per, super::se1s_app::PIN_TRIES_PRO);
         Pro {
             address,
-            secure: super::se1s::Secure::with_key(per, key),
+            secure,
             rng: per ^ 0x5052_4F53_4553_5300,
             attest: mint_key(seed, address, b"wltemu onekey pro thd89 attestation key"),
             cert: None,
@@ -298,6 +300,17 @@ mod tests {
     fn unpad(d: &[u8]) -> &[u8] {
         let i = d.iter().rposition(|&b| b == 0x80).unwrap();
         &d[..i]
+    }
+
+    /// A fresh PIN count answers the application's `PIN_MAX_ATTEMPTS`
+    /// (5), so its PIN pad shows no "Incorrect PIN, N attempts left".
+    #[test]
+    fn a_fresh_pin_count_is_the_applications_maximum() {
+        let mut se = Pro::new(7, 0x10);
+        assert_eq!(se.secure.app.command(0xE5, 0, 5, &[]), (0x9000, vec![5]));
+        assert_eq!(se.secure.app.command(0xE5, 0, 1, b"\x041234").0, 0x9000);
+        assert_ne!(se.secure.app.command(0xE5, 0, 3, b"\x041235\x00").0, 0x9000);
+        assert_eq!(se.secure.app.command(0xE5, 0, 5, &[]), (0x9000, vec![4]));
     }
 
     /// The MCU's side of the protocol, as the Pro's firmware does it
