@@ -8,7 +8,8 @@
 //! - Coldcard: Coinkite's `signatures.txt`, its clearsigned PGP signature
 //!   checked against the pinned key ([`super::pgp`]) on **every** read, cached
 //!   or not; only the signed text is used.
-//! - GitHub releases (CatCard, OneKey): the API's per-asset `digest`; bytes
+//! - GitHub releases (CatCard, OneKey): the API's per-asset `digest` (an asset
+//!   without one, from before mid-2025, is unverified: first-seen); bytes
 //!   through the gh-release proxy.
 //! - Trezor: `releases.json`, from Trezor's `trezor/data` GitHub repository
 //!   first and data.trezor.io as the fallback (lists and images); no checksum
@@ -260,9 +261,9 @@ fn github_list(
                 .str()
                 .and_then(|d| d.strip_prefix("sha256:"))
                 .filter(|d| d.len() == 64);
-            // No digest, no offer: it could not be checked. Encrypted SE
-            // apps are not MCU firmware.
-            let Some(digest) = digest else { continue };
+            // GitHub gives a digest from mid-2025 on; an older asset is
+            // offered unverified, its first-seen SHA-256 pinned (as for
+            // Trezor and KeepKey). Encrypted SE apps are not MCU firmware.
             let Some(flavour) = sources::asset_flavour(prefix, an) else {
                 continue;
             };
@@ -272,6 +273,9 @@ fn github_list(
             let flavour = flavour.trim_end_matches(".dfu").trim_end_matches(".bin");
             let has = |w: &str| flavour.split('-').any(|p| p == w);
             let mut notes = Vec::new();
+            if digest.is_none() {
+                notes.push("unverified");
+            }
             if has("bitcoin") || an.contains("-btc-") || tag.ends_with("-btc") {
                 notes.push("btc");
             }
@@ -295,7 +299,7 @@ fn github_list(
                     .into(),
                 url: sources::github_asset_url(repo, tag, an),
                 mirrors: Vec::new(),
-                sha256: Some(digest.to_ascii_lowercase()),
+                sha256: digest.map(|d| d.to_ascii_lowercase()),
                 note: notes.join(" "),
             });
         }
