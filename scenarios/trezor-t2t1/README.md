@@ -69,7 +69,9 @@ wltemu matrix --scenario restore.wlt --model trezor-t2t1 \
   --jobs 4 --out /tmp/t2-matrix
 ```
 
-All five pass on every runnable release, 2.0.10 to 2.13.1 (44 of 50;
+All five pass on 2.0.8 to 2.13.1 (47 of 50; 2.8.1, 2.0.8 and 2.0.9 on
+bootloaders borrowed for the unpublished 2.1.6 and 2.0.0; 2.0.5 – 2.0.7
+pass the onboarding but ask for a 13th word in the restore;
 docs/wallets/trezor.md, *Model T scenarios*). Older releases draw other screens (the older UI before 2.6; a
 passphrase question and a passphrase-state exchange before 2.3): the
 scenarios follow them with `repeat 1` / `break if not <screen>` blocks,
