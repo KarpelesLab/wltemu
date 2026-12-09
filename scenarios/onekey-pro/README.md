@@ -51,10 +51,11 @@ and the import run once and the others resume from them.
   (`fir[m:15 w]are`), the quiz's choices in a semibold one. The matcher's
   space width is 8 columns: a label in the light face reads without its
   spaces ("EnterPassphrase"), so the scenarios match a word of it.
-- **Not on the screen**: the JPEG wallpapers and the app drawer's JPEG
-  icons are left off the eMMC (a stop-gap for rsemu#216: the emulator has
-  no JPEG codec, and every draw of one waited out a 500 ms timeout), so
-  the lock and home screens show black where a wallpaper goes.
+- **Not on the screen**: since rsemu 0.0.30 the package's JPEGs are on
+  the eMMC and decode through rsemu's JPEG codec and MDMA (the app
+  drawer's icons draw), but the full-screen wallpaper still shows LVGL's
+  "No data" on the lock and home screens (docs/wallets/onekey.md, *Pro
+  application 4.21.0*); no scenario reads it.
 
 ## Prerequisites
 
@@ -82,4 +83,8 @@ The first screen comes 8 s of virtual time from a blank board (40 s of
 host time); the import to `checkpoint pro-restored` is 66 s of virtual
 time and about five minutes of host time; from that state the signing
 and passphrase scenarios take 13-37 s of host time each (2026-12-09, all
-six passing on 4.21.0). The prefix states are about 7 MiB each.
+six passing on 4.21.0). Re-run on rsemu 0.0.30 with no stop-gap
+(2026-12-10, a loaded machine): **all six pass** on 4.21.0; first screen
+8.0 s virtual (76 s host), onboarding 53 s virtual, the import 76 s
+virtual (6.4 minutes host), signing and passphrase 22-85 s host each
+from `pro-restored`. The prefix states are about 7 MiB each.
