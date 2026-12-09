@@ -1344,6 +1344,16 @@ with other work):
 | 2.6.3, 2.6.4, 2.7.0, 2.7.2, 2.8.0 | 2.1.4 | **pass** (1.5–2.5 min) | **pass** (7–10.5 min) | **pass** | **pass** | **pass** |
 | 2.8.7 – 2.10.0 (7) | 2.1.4 (2.8.0's; 2.1.8 is not published), replaced by their own 2.1.8 at first start | **pass** (1–1.5 min) | **pass** (5–6 min) | **pass** | **pass** | **pass** |
 
+**Re-run on rsemu 0.0.30** (2026-12-10, `--versions all --jobs 3`, the
+prefix cache on, 4189 s). The font is a copy of the rebuilt rev. B font,
+as before. The manifest lists 21 releases, 2.6.3 – 2.13.1; 2.9.0 runs
+here, since its first-boot crash is in the U5 boards' flash code.
+**98 of 105** pass in that run. The 7 failures were the onboarding on
+2.6.3 – 2.9.1: word-face `q` and `z`, and a boxed `q`, which the font
+had not met. With those learned, all 7 were re-run and passed. So
+**105 of 105**. `bootloader-update.wlt` passes too, with the OPTIGA
+reset stop-gap (*Stop-gaps in wltemu*).
+
 70 of the 70 runnable runs pass. The 2.8.7 – 2.10.0 row is of 2026-12-09
 (rsemu 0.0.29, `bootloader auto` borrowing 2.8.0's bootloader, *Firmware
 that installs its own bootloader*): with 2.13.1 again, 40 of 40, `--jobs
@@ -1457,7 +1467,24 @@ everything, above.
   whether the boardloader leaves SysTick running (bootloader 2.1.4 needs
   it, *Safe 3 rev. A, Boot*) and sends the panel the same 25 bytes as the
   firmware.
-- Safe 7 MCU part, display resolution, BLE part; its secure-monitor image.
+- Safe 7 MCU part (STM32U5G9-class [?], rsemu#229), display resolution,
+  BLE part (an nRF52-class part running a Zephyr image [?]) and its link,
+  the TROPIC01's bus and pins; its secure-monitor image; the `TRZQ`
+  bootloader header's fields.
+- Safe 5 2.7.2 – 2.8.3: on the 2.1.10 that 2.8.9 installs, the MemManage
+  fault at a NULL-based address right after the OPTIGA's
+  `OpenApplication` (*Firmware that installs its own bootloader*). Is it
+  something the boardloader or the 2.1.6 / 2.1.8 they name leave that our
+  stand-in does not? Also what bootloader 2.1.9 polls for good on the
+  stand-in.
+- The OPTIGA `rst` wire that did not reset the part on the F4 board
+  (rsemu#221 comment). On the U5 boards the second `OpenApplication`
+  succeeds even with no reset at all; why is not established.
+- Model T direct boot of 2.4+: what a bootloader leaves besides SysTick
+  that the firmware's DRBG start relies on.
+- The glyph fonts live outside the repository and can be lost (the Safe 5's
+  was, 2026-12-10): a way to keep them reproducibly (re-learnable from a
+  scripted tour) would make the matrices repeatable on another machine.
 
 ## Safe 7 (T3W1): inventory (2026-12-06)
 
