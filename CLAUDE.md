@@ -15,7 +15,7 @@ source is not.
 | what | licence | rule |
 |---|---|---|
 | Trezor firmware (`trezor/trezor-firmware`, incl. its `docs/`) | GPL-3.0 | **never read**. Learn formats black-box from published images (see `src/firmware/trezor.rs` for how) |
-| OneKey firmware (`OneKeyHQ/*`) | not yet established; derives from Trezor's GPL code | **treat as GPL: never read** until `docs/wallets/onekey.md` records a different finding |
+| OneKey firmware (`OneKeyHQ/*`) | GPL-3.0 (LGPL-3.0 for `legacy`): Trezor's monorepo `LICENSE.md` verbatim; the BLE repos carry no licence (docs/wallets/onekey.md, *Licence*) | **never read** |
 | Coinkite Coldcard firmware (`Coldcard/firmware`, `../coldcard/work/`) | MIT + Commons Clause | **never read** (the clean-room policy of `../coldcard/coldcard-emu/CLEANROOM.md`). Use `../coldcard/hw-reference/` and `../coldcard/coldcard-emu/docs/`, which are the extracted specification |
 | CatCard (`../coldcard/catcard`) | MIT, ours | readable; it is a firmware we run, not a source we copy from |
 | QEMU, Unicorn, any other emulator under a copyleft licence | GPL etc. | never read (rsemu's rule) |
