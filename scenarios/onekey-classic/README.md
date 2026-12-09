@@ -29,7 +29,10 @@ resume from it instead of setting the wallet up again (docs/automation.md,
 *Prefix states*). All five on every 3.x release, 3.0.0 to 3.12.0 (twelve;
 3.11.0 and 3.12.0 checked against their digest, the older ones unverified,
 their first-seen SHA-256 pinned): 60 of 60 pass, `--jobs 3`, 1212 s of
-wall time, 2026-12-09 (docs/wallets/onekey.md, *Across releases*). The
+wall time, 2026-12-09, and again on rsemu 0.0.30, 1356 s, 2026-12-10
+(docs/wallets/onekey.md, *Across releases*). The PIN pad's last step looks
+for its check mark (`✓`): the font needs that glyph (and `•` for the digits
+entered) on the releases before 3.12.0. The
 scenarios take the older releases' wording and page order, each checked
 where it shows. The 2.x releases stop at "Unknown bootloader detected" on
 bootloader 2.0.0, the only one published.

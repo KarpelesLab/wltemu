@@ -123,7 +123,13 @@ passes **60 of 60** in 1212 s of wall time (3 jobs, the prefix cache
 filled as it went: onboarding 116-171 s and restore 110-159 s each,
 passphrase, sign-btc and sign-message 3-23 s each from the restored
 state). 3.11.0 and 3.12.0 are verified against their digest, the others
-unverified.
+unverified (byte-identical to OneKey's update host's copies: *SHA-256 of
+the releases without a GitHub digest*). **Re-run on rsemu 0.0.30**
+(2026-12-10, the same command): **60 of 60** in 1356 s of wall time, a
+loaded machine. The glyph font had to be learned again (the old one was
+lost); the Model One's templates (`trezor-t1b1.glyphs`) read most of the
+Classic's 5 x 7 face unchanged, and the PIN wheel's check mark, which
+3.12.0 never needed read (its wheel lands on it), is in it now.
 
 | release | onboarding | restore | passphrase | sign-btc | sign-message |
 |---|---|---|---|---|---|
@@ -464,9 +470,13 @@ draws its first screen, **"Language"**, with the resource package's fonts.
 Since rsemu 0.0.30 its JPEGs go through rsemu's JPEG codec and MDMA: the
 app drawer's 216 x 216 icons (`app-*.jpg`, 4:2:0 and 4:4:4) draw, but
 the lock and home screens' full-screen wallpaper (`wallpaper-*.jpg`, 480 x
-800) still shows LVGL's "No data" on white (2026-12-10). Why is open
-(a 480 x 800 decode outlasting the HAL's 500 ms wait, the application's
-own limit, or rsemu's codec) [?]; it costs no scenario a step.
+800) still shows LVGL's "No data" on white (2026-12-10), where the Touch's
+480 x 800 wallpapers decode. Why is open [?]: the Touch's wallpapers and
+every icon seen drawn are 4:2:0 (`2x2,1x1,1x1`), while the Pro's
+`wallpaper-1.jpg` and `-2.jpg` (and `app-address.jpg`, `app-keys.jpg`)
+are 4:4:4 (`1x1,1x1,1x1`), so rsemu's `st.jpeg` with 4:4:4 is the first
+suspect; which wallpaper is the default, the application's own limit,
+or the HAL's 500 ms wait are the others. It costs no scenario a step.
 
 **Pro: onboarding** (`scenarios/onekey-pro/onboarding.wlt`, 2026-12-09):
 English, "Set a PIN" (1234 twice: `E5 00 01` in the master SE), the
@@ -800,7 +810,10 @@ plain RAM, a stop-gap that let the init through and decoded nothing
 ([rsemu#216](https://github.com/rsemu/rsemu/issues/216)). rsemu 0.0.30
 models both (`st.mdma`, `st.jpeg`: baseline decoding, the codec's FIFO
 requests served by the MDMA), the stop-gap is gone from both H7 boards,
-and the JPEG wallpapers (`res/wallpaper-*.jpg`) decode through them.
+and the Touch's JPEG wallpaper (`res/wallpaper-*.jpg`) decodes through
+them: its home screen shows it (2026-12-10, 4.12.0). On the Pro the
+icons decode but its full-screen wallpaper does not yet (*Pro application
+4.21.0*).
 
 ### Touch: onboarding
 
@@ -1468,6 +1481,10 @@ file OneKey itself serves.
   here); whether its SE wipes at the fifth wrong PIN, what `EB 00 01`
   (FIDO's SLIP-21 node) derives from; the co-processor's real name form
   ("Pro XXXX" here, unpadded).
+- Why the Pro's full-screen wallpaper reads "No data" on rsemu 0.0.30
+  while its icons and the Touch's wallpapers decode (4:4:4 sampling in
+  rsemu's `st.jpeg` suspected: *Pro application 4.21.0*); confirm, and
+  file it on rsemu if so.
 - The Touch's factory state: the serial number's prefix (7 characters
   before the date of manufacture) and what follows the date, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),
