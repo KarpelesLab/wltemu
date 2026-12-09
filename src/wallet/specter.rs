@@ -36,13 +36,11 @@ const CDC_DATA: u8 = 0x0a;
 
 /// What the board changes inside the MCU file: USART6 on the scanner's link
 /// rather than a host character port.
-const EDITS: &[crate::board::Edit] = &[
-    crate::board::Edit {
-        find: "object usart6 \"st.usart\" { clock = uartclk / 160, variant = \"f4\", port = \"usart6\" }",
-        replace: "object usart6 \"st.usart\" { clock = uartclk / 160, variant = \"f4\", link = \"qr\" }",
-        why: "USART6 wired to the QR scanner",
-    },
-];
+const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
+    find: "object usart6 \"st.usart\" { clock = uartclk / 160, variant = \"f4\", port = \"usart6\" }",
+    replace: "object usart6 \"st.usart\" { clock = uartclk / 160, variant = \"f4\", link = \"qr\" }",
+    why: "USART6 wired to the QR scanner",
+}];
 
 /// The layout of the board's save-state section.
 const STATE_TAG: &str = "specter-diy/3";
