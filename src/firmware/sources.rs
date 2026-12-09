@@ -437,6 +437,57 @@ pub fn asset_flavour<'a>(pattern: &str, name: &'a str) -> Option<&'a str> {
     }
 }
 
+/// Which of a GitHub release's assets (by name and size) are MCU firmware
+/// to offer, where a release also publishes secure-element apps (OneKey's
+/// `thd89_app_*`, encrypted: never offered). OneKey's 1S releases publish
+/// the MCU image bare and again with the SE app appended (`<stem>_thd89_…`
+/// or `<stem>.thd89_…`; 3.10.x only the latter). The image's own header
+/// bounds its MCU part, which is all a loader reads, so a combined file
+/// stands for the bare one: it is offered where there is no bare one, or
+/// where the bare one is not the combined one less an SE app of the same
+/// release (1S 3.14.0's bare file is one byte short; docs/wallets/onekey.md,
+/// *Classic 1S: across releases*). Otherwise the bare one is offered and
+/// the combined one is not.
+pub fn mcu_assets(assets: &[(&str, u64)]) -> alloc::vec::Vec<bool> {
+    let se: alloc::vec::Vec<u64> = assets
+        .iter()
+        .filter(|(n, _)| n.starts_with("thd89_app"))
+        .map(|&(_, s)| s)
+        .collect();
+    let combined_of = |bare: &str| {
+        let stem = bare.trim_end_matches(".bin").trim_end_matches(".signed");
+        assets.iter().position(|(c, _)| {
+            c.contains("thd89")
+                && c.strip_prefix(stem)
+                    .is_some_and(|r| r.starts_with(['_', '.']))
+        })
+    };
+    // A bare asset that is not its combined one less an SE app gives way.
+    let mut offer: alloc::vec::Vec<bool> =
+        assets.iter().map(|(n, _)| !n.contains("thd89")).collect();
+    for (i, &(name, size)) in assets.iter().enumerate() {
+        if name.contains("thd89") {
+            continue;
+        }
+        if let Some(c) = combined_of(name)
+            && !se.iter().any(|&s| size + s == assets[c].1)
+        {
+            offer[i] = false;
+            offer[c] = true;
+        }
+    }
+    for (i, &(name, _)) in assets.iter().enumerate() {
+        let is_combined = name.contains("thd89") && !name.starts_with("thd89_app");
+        let has_bare = assets
+            .iter()
+            .any(|(b, _)| !b.contains("thd89") && combined_of(b) == Some(i));
+        if is_combined && !has_bare {
+            offer[i] = true;
+        }
+    }
+    offer
+}
+
 /// One asset straight from GitHub's release download host (which redirects
 /// to its file store): the fallback when the proxy fails. Checked like the
 /// proxy's bytes.
@@ -747,6 +798,58 @@ mod tests {
         assert_eq!(asset_flavour(pp, "v2.4.0-founders-passport.bin.sig"), None);
         assert_eq!(asset_flavour("krux-v*.zip", "krux-v26.11.0.zip"), Some(""));
         assert_eq!(asset_flavour("krux-v*.zip", "krux-v24.11.1.zip.sig"), None);
+    }
+
+    /// OneKey 1S releases, by the sizes GitHub lists for them.
+    #[test]
+    fn onekey_combined_assets() {
+        // 3.15.0: the bare image is sound, the combined one is not offered.
+        let r = [
+            ("classic1s.3.15.0-Stable-c9ddd18.signed.bin", 1_509_896),
+            (
+                "classic1s.3.15.0-Stable-c9ddd18_thd89_app_PROD_20250813_1.1.7_353c593_0x10.signed.bin",
+                1_666_568,
+            ),
+            (
+                "thd89_app_PROD_20250813_1.1.7_353c593_0x10.align.signed.enc.bin",
+                156_672,
+            ),
+        ];
+        assert_eq!(mcu_assets(&r), [true, false, false]);
+        // 3.14.0: the bare image is one byte short; the combined one stands.
+        let r = [
+            ("classic1s.3.14.0-Stable-01d2929.signed.bin", 1_491_287),
+            (
+                "classic1s.3.14.0-Stable-01d2929_thd89_app_PROD_20250813_1.1.7_353c593_0x10.signed.bin",
+                1_647_960,
+            ),
+            (
+                "thd89_app_PROD_20250813_1.1.7_353c593_0x10.align.signed.enc.bin",
+                156_672,
+            ),
+        ];
+        assert_eq!(mcu_assets(&r), [false, true, false]);
+        // 3.16.0 joins with a dot.
+        let r = [
+            ("classic1s.3.16.0-Stable-be46692.signed.bin", 1_510_672),
+            (
+                "classic1s.3.16.0-Stable-be46692.thd89_app_PROD_20250813_1.1.7_353c593_0x10.signed.bin",
+                1_667_344,
+            ),
+            (
+                "thd89_app_PROD_20250813_1.1.7_353c593_0x10.align.signed.enc.bin",
+                156_672,
+            ),
+        ];
+        assert_eq!(mcu_assets(&r), [true, false, false]);
+        // 3.10.2: only the combined one.
+        let r = [(
+            "classic1s.3.10.2-Stable-0102-2519c34_thd89_0x10_app-1.1.4-0911-dc9ad61_aligned.signed.bin",
+            1_534_040,
+        )];
+        assert_eq!(mcu_assets(&r), [true]);
+        // No SE app at all: everything else as before.
+        assert_eq!(mcu_assets(&[("pro.4.21.0.bin", 9)]), [true]);
     }
 
     #[test]

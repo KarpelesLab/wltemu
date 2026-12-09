@@ -102,6 +102,36 @@ async function coldcardList() {
   }
 }
 
+/**
+ * Which of a release's assets are MCU firmware to offer (src/firmware/
+ * sources.rs `mcu_assets`, the same rule): never an SE app (`thd89_app_*`);
+ * an image published with one appended only where its bare image is
+ * missing (1S 3.10.x) or is not the combined one less the SE app (1S
+ * 3.14.0's is one byte short). The image's header bounds its MCU part.
+ */
+function mcuAssets(assets) {
+  const se = assets.filter((a) => a.name.startsWith("thd89_app")).map((a) => a.size);
+  const combinedOf = (bare) => {
+    const stem = bare.replace(/\.bin$/, "").replace(/\.signed$/, "");
+    return assets.findIndex((c) => c.name.includes("thd89") && c.name.startsWith(stem)
+      && /^[_.]/.test(c.name.slice(stem.length)));
+  };
+  const offer = assets.map((a) => !a.name.includes("thd89"));
+  assets.forEach((a, i) => {
+    if (a.name.includes("thd89")) return;
+    const c = combinedOf(a.name);
+    if (c >= 0 && !se.some((s) => a.size + s === assets[c].size)) {
+      offer[i] = false;
+      offer[c] = true;
+    }
+  });
+  assets.forEach((a, i) => {
+    const combined = a.name.includes("thd89") && !a.name.startsWith("thd89_app");
+    if (combined && !assets.some((b) => !b.name.includes("thd89") && combinedOf(b.name) === i)) offer[i] = true;
+  });
+  return offer;
+}
+
 // ---- public API -----------------------------------------------------------
 
 /**
@@ -141,10 +171,11 @@ export async function listVersions(model, src) {
     const out = [];
     for (const r of rel) {
       if (r.draft) continue;
-      for (const a of r.assets) {
+      const offer = mcuAssets(r.assets);
+      for (const [i, a] of r.assets.entries()) {
+        if (!offer[i]) continue;
         const digest = /^sha256:([0-9a-f]{64})$/.exec(a.digest ?? "");
-        // No digest, no offer: it could not be checked. Encrypted SE apps are
-        // not MCU firmware.
+        // No digest, no offer: it could not be checked.
         // `prefix` is a prefix, or `head*tail` (src/firmware/sources.rs
         // `asset_flavour`: Passport's `v*-founders-passport.bin`).
         const star = src.prefix.indexOf("*");
@@ -152,7 +183,7 @@ export async function listVersions(model, src) {
           ? a.name.startsWith(src.prefix)
           : a.name.startsWith(src.prefix.slice(0, star)) && a.name.endsWith(src.prefix.slice(star + 1))
             && a.name.length >= src.prefix.length - 1;
-        if (!matches || !digest || a.name.includes("thd89")) continue;
+        if (!matches || !digest) continue;
         // Tags: `touch/v4.12.0`, `v4.21.0`, `v4.21.0-btc`, `v7.0.0-beta1`.
         const version = r.tag_name.replace(/^.*\//, "").replace(/^v/, "").replace(/-btc$/, "");
         const flavour = star < 0 ? a.name.slice(src.prefix.length).replace(/\.(dfu|bin)$/, "") : "";

@@ -94,7 +94,15 @@ pub fn parse(b: &[u8]) -> Result<Option<TrezorImage>> {
         _ => return Ok(None),
     };
     let end = u64::from(img.code_offset) + u64::from(img.code_len);
-    if end != b.len() as u64 {
+    // OneKey publishes 1S images with the SE's encrypted app (`TF89`)
+    // appended (3.10.x only so; 3.14.0's bare file is damaged): the header
+    // bounds the MCU image, the rest is not loaded (docs/wallets/onekey.md,
+    // *Classic 1S: across releases*).
+    let se_app = usize::try_from(end)
+        .ok()
+        .and_then(|e| b.get(e..e + 4))
+        .is_some_and(|m| m == b"TF89");
+    if end != b.len() as u64 && !se_app {
         return Err(Error::BadImage(
             "Trezor header length does not match the file",
         ));

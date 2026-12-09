@@ -254,7 +254,19 @@ fn github_list(
             .trim_start_matches('v')
             .trim_end_matches("-btc")
             .to_string();
-        for a in r.get("assets").arr() {
+        let assets = r.get("assets").arr();
+        // Encrypted SE apps are not MCU firmware; an image published with
+        // one appended stands for its bare image only where that is missing
+        // or damaged (`sources::mcu_assets`).
+        let sized: Vec<(&str, u64)> = assets
+            .iter()
+            .map(|a| {
+                let n = a.get("name").str().unwrap_or("");
+                (n, a.get("size").num().unwrap_or(0.0) as u64)
+            })
+            .collect();
+        let offer = sources::mcu_assets(&sized);
+        for (a, _) in assets.iter().zip(offer).filter(|(_, o)| *o) {
             let an = a.get("name").str().unwrap_or("");
             let digest = a
                 .get("digest")
@@ -263,13 +275,10 @@ fn github_list(
                 .filter(|d| d.len() == 64);
             // GitHub gives a digest from mid-2025 on; an older asset is
             // offered unverified, its first-seen SHA-256 pinned (as for
-            // Trezor and KeepKey). Encrypted SE apps are not MCU firmware.
+            // Trezor and KeepKey).
             let Some(flavour) = sources::asset_flavour(prefix, an) else {
                 continue;
             };
-            if an.contains("thd89") {
-                continue;
-            }
             let flavour = flavour.trim_end_matches(".dfu").trim_end_matches(".bin");
             let has = |w: &str| flavour.split('-').any(|p| p == w);
             let mut notes = Vec::new();
