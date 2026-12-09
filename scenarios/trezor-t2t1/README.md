@@ -92,7 +92,13 @@ keyboard instead of chosen, and a typed word comes back in a green box
 that takes a second tap.
 The onboarding's backup check asks for a random word ("Select word N"): a
 font that has not met all ten digits of that bold face fails on `nth`
-until the missing one is learned from `final.png`.
+until the missing one is learned from `final.png`. Which N comes up is
+fixed by the seed and the entropy the scenario sends, so a release asks
+the same N on every run and a font only needs the digits the releases
+show (with `seed 1`, 2.1.6 – 2.5.3 ask for word 2 or 4 first). To learn
+one: `wltemu glyphs learn $FONT final.png --region 0,55,240,25 --text
+"Select word 7 of 12:"` with the digit read off the picture, then set
+`space 6` back (learning raises it).
 
 ## Touch and timing
 
@@ -124,9 +130,12 @@ line's glyph count does not match its label, the error prints each glyph's
 `l` are the same bitmap in the body font; keep it labelled `l`. The address
 and amount font is monospaced, with gaps between its letters as wide as
 the body font's space: learning a line of it raises the font's `space`, so
-set `space 5` back in the file afterwards (text conditions ignore
+set `space 6` back in the file afterwards (text conditions ignore
 whitespace when matching the whole screen, so `~ "0.0009 BTC"` still
-matches "0 . 0009 BTC").
+matches "0 . 0009 BTC"). 6, not 5 (2026-12-10, when the font was
+relearned): the older UI's word face leaves 5 columns between a `j` and
+the letter after it, which a space of 5 splits ("j ust", and the mnemonic
+check then counts 13 words).
 
 Useful regions on 2.13.1: the title `0 0 240 30`; the body `0 60 240 110`;
 the confirm button `72 195 160 30`; the restore's "Type word N of 12"

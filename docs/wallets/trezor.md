@@ -311,6 +311,29 @@ boardloader stand-in started leaving SysTick running):
 | 2.8.1 | 2.1.4 (2.7.2's; 2.1.6 is not published) | **pass** | **pass** | **pass** | **pass** | **pass** |
 | 2.0.5 – 2.0.9 | 2.0.2 (2.0.10's; 2.0.0 is not published) | **pass** | **pass** | **pass** | **pass** | **pass** |
 
+**Re-run on rsemu 0.0.30** (2026-12-10, `wltemu matrix --versions all`,
+`--jobs 7`, the prefix cache on, 3465 s of wall time on a loaded host).
+**206 of the 250 pass** in that run. All 44 failures were glyphs the font
+could not read:
+
+- the font in `~/.local/share/wltemu/glyphs` was a copy from 2026-12-06
+  and lacked what the 2026-12-08 runs had learned;
+- the older UI's "1." markers, "Select word N" digits and answer words,
+  "Where do you want to" and 2.6.0's renderings were among them.
+
+With those learned (from each run's `final.png`, 43 glyphs) every failing
+run was re-run and passed:
+
+- onboarding on 2.0.5 – 2.5.3 (27 releases);
+- passphrase on 2.0.5 – 2.1.8 (12);
+- all five on 2.6.0.
+
+So **all five pass on all 50 releases** on 0.0.30, with the 2.0.2 / 2.0.3
+bootloaders and the borrowed ones as before. One change to the font's
+`space`, 6 rather than 5 (README, *Learning the font*): the older UI's
+word face leaves 5 columns after a `j`, which read "just" as "j ust". No
+failure pointed at the emulation.
+
 **2026-12-09** (rsemu 0.0.29, `bootloader auto` now borrowing for the
 unpublished 2.0.0 and 2.1.6, docs/firmware.md): 2.8.1, 5 of 5; 2.0.5 –
 2.0.9, 13 of 25, the onboarding passing on all five and everything on
