@@ -77,8 +77,13 @@ fn a_release_runs() {
         .unwrap_or(2_000);
     let mut w = open_board(&bytes).expect("board builds");
     if let Some(state) = std::env::var_os("WLTEMU_PASSPORT_STATE") {
+        // A board built directly has no image identity, so the board
+        // section is loaded as it is: a state of this image from `wltemu
+        // script` (`state save`) or from this test.
         let file = std::fs::read(state).expect("WLTEMU_PASSPORT_STATE");
-        wltemu::wallet::state::load(&mut w, &file).expect("loads");
+        let file = wltemu::wallet::state::StateFile::decode(&file).expect("a save state");
+        let board = file.section("board").expect("a board section");
+        w.load_board(board).expect("loads");
     }
     let labels = [
         "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "up", "down", "left", "right", "back",

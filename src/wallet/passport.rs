@@ -108,6 +108,16 @@ const EDITS: &[Edit] = &[
         replace: "object spi4 \"stm32.spi-h7\" { clock = pclk2, link = \"wired\", fifo = 8 }",
         why: "the SPI NOR on SPI4 with a GPIO chip select",
     },
+    // STOP-GAP (rsemu#230): the MCU file's SDMMC1 has no address space to
+    // master, so every IDMA transfer ends at once with IDMATE and moves no
+    // data; v2.4.0 then spins writing its microSD backup. RM0433 §55.3:
+    // the IDMA is a bus master on the D1 matrix. (It reaches only AXI SRAM,
+    // QUADSPI and FMC there; `mem` is a superset.)
+    Edit {
+        find: "object sdmmc1 \"stm32.sdmmc\" { clock = hse * 25, slot = sd-slot }",
+        replace: "object sdmmc1 \"stm32.sdmmc\" { clock = hse * 25, slot = sd-slot, space = mem }",
+        why: "SDMMC1's IDMA masters the system bus (rsemu#230)",
+    },
     // The analog side (schematic SCH_FD-JL-PCB-MB_E1, and the ODB++ data
     // for which resistor is where): VREF+ is the MCP1501-25's 2.5 V (U20,
     // "2.5V VREF+"); PWRMON_V on PC4 (ADC12_INP4) is the supply through
