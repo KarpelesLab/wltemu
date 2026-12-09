@@ -39,8 +39,8 @@ expect  screen ~ "12. about"
 capture FP region 120 30 120 22 nospace
 btc     fingerprint $WORDS $FP
 
-# Go (bottom left): the wallet card.
-touch   80 447
+# Go (bottom right): the wallet card.
+touch   240 447
 wait    screen ~ "Load Wallet"            within 30s
 settle  700ms                             within 10s
 png     krux-amigo-card.png

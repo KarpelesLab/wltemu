@@ -1,12 +1,10 @@
 # Krux on the Maix Amigo, from the home menu of a loaded wallet to its
 # first native-segwit receive address shown as a QR code: Address -> List
 # Addresses -> Receive -> "0. bc1q...". Shared by the Amigo's Krux
-# scenarios (`include address.inc`); the caller checks `capture ... qr`.
-#
-# The address under the code is not read as text: Krux draws its groups of
-# four in alternating colours over the centred line, and on rsemu's Amigo
-# panel those overlays land mirrored (docs/wallets/krux.md, "The panel's
-# mirror"), so the text is scrambled. The QR code itself is whole.
+# scenarios (`include address.inc`). The address under the code, in groups
+# of four in alternating colours on three lines, is captured as $A1, $A2,
+# $A3 (the "0. " left out); the caller checks $A1$A2$A3 and `capture ...
+# qr`.
 
 model   krux-amigo
 image   fw:26.11.0
@@ -26,3 +24,6 @@ mark    screen
 touch   160 58
 wait    screen changed                    within 30s
 settle  700ms                             within 10s
+capture A1 region 56 336 264 25 nospace
+capture A2 region 0 361 320 24 nospace
+capture A3 region 0 385 320 24 nospace

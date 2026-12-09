@@ -5,7 +5,7 @@
 #
 # Checked by code that is not Krux's: the twelve words read off the screen
 # are a valid BIP-39 mnemonic, the fingerprint Krux shows under them is
-# theirs, and the first receive address (from its QR code) is their BIP-84
+# theirs, and the first receive address (text and QR code) is their BIP-84
 # address. The words themselves depend on the scene, which is seeded, so a
 # run is reproducible; they are not compared with constants.
 #
@@ -29,11 +29,11 @@ wait    screen ~ "Proceed?"               within 10s
 settle  700ms                             within 10s
 expect  screen ~ "entropy to"
 
-# Yes (the left of the two): the camera preview, noise in front of the
+# Yes (the right of the two): the camera preview, noise in front of the
 # lens. The preview moves, so it is given two seconds, then a tap takes
 # the snapshot.
 camera  noise
-touch   80 443
+touch   240 443
 run     2s
 png     krux-amigo-entropy-preview.png
 touch   160 240
@@ -56,7 +56,7 @@ capture FP region 120 30 120 22 nospace
 btc     fingerprint "$NEW" $FP
 
 # Go: the wallet card, then Continue (the first band under it).
-touch   80 447
+touch   240 447
 wait    screen ~ "Continue"               within 30s
 settle  700ms                             within 10s
 expect  region 20 10 280 120 ~ "No Passphrase"
@@ -65,8 +65,9 @@ wait    screen ~ "Backup Mnemonic"        within 60s
 settle  700ms                             within 10s
 png     krux-amigo-new-loaded.png
 
-# The first receive address, from its QR code.
+# The first receive address, as text and from its QR code.
 include address.inc
 png     krux-amigo-new-address.png
+btc     address "$NEW" m/84h/0h/0h/0/0 $A1$A2$A3
 capture QA qr
 btc     address "$NEW" m/84h/0h/0h/0/0 $QA

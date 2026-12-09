@@ -10,8 +10,8 @@
 #
 # The words are BIP-39's test mnemonic "abandon x11 about": the
 # fingerprint (read off the words screen) and the first BIP-84 address
-# (read from its QR code) are checked by `btc` steps, not compared with
-# constants.
+# (read as text and from its QR code) are checked by `btc` steps, not
+# compared with constants.
 #
 #   wltemu script scenarios/krux-amigo/restore-camera.wlt
 #
@@ -25,5 +25,6 @@ include load-abandon.inc
 png     krux-amigo-loaded.png
 include address.inc
 png     krux-amigo-address.png
+btc     address $WORDS m/84h/0h/0h/0/0 $A1$A2$A3
 capture QA qr
 btc     address $WORDS m/84h/0h/0h/0/0 $QA

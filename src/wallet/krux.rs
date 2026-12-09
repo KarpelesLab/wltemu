@@ -279,7 +279,8 @@ impl Wallet for Krux {
         let (index, down) = match ev {
             InputEvent::Button { index, down } => (index, down),
             // In the display's frame; the panel's own axes are the machine
-            // file's (`mirror-x` on the Amigo).
+            // file's (on the Amigo, X from the glass's left edge, as the
+            // picture runs: rsemu 0.0.30).
             InputEvent::Touch { x, y, down } => {
                 if let Some(p) = &self.touch {
                     p.set(0, down, x, y);

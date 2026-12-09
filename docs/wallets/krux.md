@@ -44,9 +44,9 @@ drawing confirms it.
 | part | wiring | in the model |
 |---|---|---|
 | Kendryte K210 | as the StickV | rsemu `k210-soc` |
-| ILI9486, 3.5" 320 x 480 IPS | SPI0 in octal frame format as the 8080 8-bit bus, CS IO36, WR IO39, RST IO37, D/CX IO38 | `ilitek.ili9488` (`variant = "ili9486"`, `mirror = true`) |
+| ILI9486, 3.5" 320 x 480 IPS | SPI0 in octal frame format as the 8080 8-bit bus, CS IO36, WR IO39, RST IO37, D/CX IO38 | `ilitek.ili9488` (`variant = "ili9486"`, `mirror = true`, `address-order = "window"`) |
 | AXP173 | I2C0 at 0x34 (SCL IO24, SDA IO27) | `xpowers.axp192` (`variant = "axp173"`) |
-| FT6x36 touch panel | I2C0 at 0x38, INT IO33 | `focaltech.ft6x06` (`mirror-x = true`), host port `touch` |
+| FT6x36 touch panel | I2C0 at 0x38, INT IO33 | `focaltech.ft6x06` (X from the glass's left edge), host port `touch` |
 | OV7740 (rear) | the DVP, SCCB from I2C2 `[?]` | `camera.sensor` (`ov7740`), scene `camera` |
 | buttons A, B, C | IO16 (enter), IO20 (next), IO23 (back), to ground | a 1 x 3 `keypad.matrix` |
 | TF card, ESP8285, front camera, speaker, microphones, LEDs | | not modelled |
@@ -65,25 +65,29 @@ Amigo's scenarios tap instead of counting presses.
 Krux's Amigo setting "Mirror X Coordinates" (`flipped_x`, on by default)
 makes its `Display` draw every string, rectangle and line at `width - x -
 w` (`krux.display`), and it sets the ILI9486's MADCTL MX (`lcd.mirror`).
-On rsemu's Amigo the glyphs are upright, but every position Krux mirrors
-stays mirrored on the glass: Krux's "Esc | Go" shows as "Go | Esc", the
-mnemonic's words are right-aligned, the keypads' rows run right to left
-("e d c b a", Go bottom left), progress bars fill from the right, and
-where Krux draws a highlighted prefix or an address's alternate groups
-over a centred line (address screens, the PSBT summary's headings) the
-overlay lands at the mirrored place and scrambles the text. The touch
-panel's `mirror-x` matches this picture, so a tap lands on the key drawn
-under it, and every flow works.
+On a real Amigo on those defaults the text is upright and every element
+sits where Krux lays it out ("Esc | Go", keypads "a b c d e", Go bottom
+right).
 
-A real Amigo cannot show that: the overlays would scramble the address
-screen of every unit on default settings. So on the device positions are
-mirrored and glyphs upright, which a full MX mirror (positions and pixel
-order together) plus a mirrored module cannot produce; the ILI9486 model's
-MX, or what the glass does, differs from the part. Upstream question
-(rsemu, drafted in the Amigo bring-up report). Until then the scenarios
-tap where things are drawn, read addresses from their QR codes (whole),
-and check only the summary lines that are drawn whole; the signed PSBT
-carries every amount and address and `btc psbt` checks it.
+Up to rsemu 0.0.29 the model followed the ILI9486 data sheet's §9.3 (MX
+moves the window to `319 - x` and reverses its pixels together), which
+with Krux's defaults left every position mirrored on the glass: "Go |
+Esc", rows right to left, and the overlays Krux draws over a centred line
+(an address's alternate groups, the PSBT summary's highlighted headings)
+landing at the mirrored place and scrambling the text. The scenarios then
+tapped mirrored positions (the touch panel had `mirror-x` to match) and
+read addresses only from their QR codes.
+
+Fixed in rsemu 0.0.30 ([rsemu#212](https://github.com/rsemu/rsemu/issues/212)):
+`ilitek.ili9488` takes `address-order = "frame" | "window"`, and
+`maix-amigo` sets `window` (MX reverses the pixels within a window that
+stays where CASET put it, on a mirrored module), the one reading under
+which Krux's defaults show as Krux's authors and users see them; the
+touch panel reports X from the glass's left edge. Krux's troubleshooting
+guide ("Buttons in the Wrong Order") says some Amigo panels behave the
+data sheet's way: `-p lcd-address-order=frame` models those. The
+scenarios now tap where Krux lays things out and read addresses and the
+summary as text, as the StickV's do.
 
 ## Firmware and boot
 
@@ -199,30 +203,45 @@ the same from a cold boot and from a prefix state):
 
 - `restore-camera.wlt` **runs**: the abandon words as a QR code through
   the camera, the fingerprint read off the words screen, Load Wallet, and
-  the first BIP-84 address from its QR code, checked against the words.
+  the first BIP-84 address read as text (its three lines of groups) and
+  from its QR code, both checked against the words.
 - `new-mnemonic-camera.wlt` **runs**: Via Camera with a `camera noise`
   scene, the Shannon and snapshot SHA-256 screens, the twelve words read
   off the screen (a valid mnemonic), their fingerprint and first address
-  (QR).
+  (text and QR).
 - `new-mnemonic-dice.wlt` **runs**: the StickV's 50 rolls, each a tap on
   the 3 x 3 keypad, the rolls read back in the grey panel, the entropy
   (126) and the SHA-256 of the rolls on screen, and the words checked
-  against BIP-39 of that hash (fingerprint and address). 55 s of virtual
-  time, about 21 minutes on a busy host; `checkpoint
+  against BIP-39 of that hash (fingerprint and address, text and QR).
+  55 s of virtual time, about 13 minutes on a busy host; `checkpoint
   krux-amigo-dice-rolled` keeps the state after the rolls.
 - `passphrase.wlt` **runs**: TREZOR tapped on the keypad ("ABC", then six
   keys), the passphrase seed's fingerprint on the passphrase screen, the
-  card's "Passphrase (6)", and the passphrase wallet's first address (QR).
+  card's "Passphrase (6)", and the passphrase wallet's first address
+  (text and QR).
 - `sign-psbt.wlt`, `sign-psbt-ur.wlt`, `sign-psbt-bbqr.wlt` **run**: the
-  same PSBT in as pMofN, UR and BBQr, the summary lines drawn whole, the
-  spend and change amounts and the spend address's groups, Sign to QR
+  same PSBT in as pMofN, UR and BBQr, every line of the summary (inputs,
+  spend, change, fee and rate) and the spend address's groups, Sign to QR
   code, and the signed PSBT read off the screen in the same format and
   finalized by `btc psbt` (input verifies, outputs as asked).
+
+Re-run on rsemu 0.0.30 (2026-12-10), with both fonts learned afresh from
+the boards' screens: all seven StickV and all seven Amigo scenarios pass.
+Virtual time, StickV: restore 14.6 s, sign-psbt 21.8 s, UR 30.3 s, BBQr
+22.9 s, passphrase 61.7 s, new-mnemonic-camera 21.1 s, dice 190.1 s;
+Amigo: restore 14.3 s, sign-psbt 19.0 s, UR 22.5 s, BBQr 20.3 s,
+passphrase 23.3 s, new-mnemonic-camera 20.4 s, dice 54.7 s. Wall time on
+a host at a load of 60 to 100 (64 cores): 3 to 15 minutes each from a
+prefix state or a cold boot, the dice ones 52 minutes (StickV) and 13
+minutes (Amigo). The Amigo's taps moved with the panel's fix (*The
+panel's mirror*): Go and Yes are on the right, keypad rows run left to
+right.
 
 The Amigo's shared prefixes are `boot.inc` (`checkpoint krux-amigo-login`),
 `words-abandon.inc` (`krux-amigo-abandon-card`), `load-abandon.inc`
 (`krux-amigo-abandon`), `address.inc` (Address -> List Addresses ->
-Receive -> the first address's QR screen), `sign-start.inc` and
+Receive -> the first address's screen, its text captured as `$A1$A2$A3`),
+`sign-start.inc` and
 `sign-review.inc`. Krux does not apply lens correction on the Amigo (the
 StickV's `lens_corr` is StickV-only in `render_image`), so the preview is
 the camera's whole QVGA frame.
@@ -271,6 +290,7 @@ pixels wide, 16 rows above the baseline, a menu line every 30): learned
 the same way from the disclaimer, "I understand", the login, Load
 Mnemonic and New Mnemonic menus, the words screens (the abandon words and
 a camera mnemonic), the wallet card's panel (`--region 20,10,280,120`),
+the address list and an address screen,
 the home menu, the address menus and list, the entropy and SHA-256
 screens, the passphrase screen (Z), the upper-case keypad's title (the
 guillemets) and the PSBT summary (the bitcoin sign, `%`, `~`). Two things
@@ -293,20 +313,16 @@ dashes or `?`, which `~` matches ignore.
   known: a photo of a real StickV showing a version-2 BBQr part with mask
   5, 6 or 0 would settle it.
 
-- The Amigo's panel mirror ("The panel's mirror"): how the ILI9486 on
-  the Amigo maps MADCTL MX (the window's place, the order of its pixels)
-  and whether its glass is mounted mirrored. A photo of a real Amigo on
-  Krux's defaults showing an address screen or the "Esc | Go" prompt,
-  with the ILI9486 data sheet's MX figures, would settle it; then the
-  touch panel's `mirror-x` follows.
+- The Amigo's panel (*The panel's mirror*): rsemu 0.0.30 models the
+  units Krux's defaults are right for (`lcd-address-order = "window"`);
+  which kind of module retail Amigos carry, and in what proportion, is
+  not known `[?]`. A photo of a real Amigo on Krux's defaults showing the
+  "Esc | Go" prompt would say which a given unit is.
 
 ## Next
 
 - The other boards in the release (Dock, Cube, Yahboom, WonderMV, ...),
   each as rsemu gains its machine.
-- The Amigo's panel mirror upstream (rsemu; "The panel's mirror" above);
-  then the Amigo scenarios can read addresses as text and every summary
-  line, as the StickV's do.
 - The TF card on SPI with a GPIO select.
 - Checking the release signature (`SHA256SUMS.sig`, Krux's key
   `selfcustody.pem`) for zips without a GitHub digest.

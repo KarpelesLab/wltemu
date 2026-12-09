@@ -3,20 +3,20 @@
 # format): the summary's amounts, the spend and the change, then Sign to
 # QR code. Each review page goes on with a tap.
 #
-# Krux draws a heading's highlighted prefix and an address's alternate
-# groups as overlays on the centred line; on rsemu's Amigo panel those land
-# mirrored (docs/wallets/krux.md, "The panel's mirror"), so the summary's
-# spend and fee amounts and the addresses are partly overwritten. The
-# lines that are whole are checked here; the signed PSBT, checked by
-# `btc psbt`, carries every amount and address.
+# Every line of the summary is checked (inputs, spend, change, fee and
+# rate); the signed PSBT, checked by `btc psbt`, carries every amount and
+# address again.
 
 wait    screen ~ "Fee:"                   within 10s
 settle  700ms                             within 10s
 png     krux-amigo-psbt-summary.png
 expect  screen ~ "Inputs (1):"
 expect  screen ~ "₿ 0.00 100 000"
+expect  screen ~ "Spend (1): ₿ 0.00 060 000"
 expect  screen ~ "Self-transfer or Change"
-expect  screen ~ "~7.1 sat/vB"
+expect  screen ~ "(1): ₿ 0.00 039 000"
+expect  screen ~ "Fee: ₿ 0.00 001 000"
+expect  screen ~ "(1.1%) ~7.1 sat/vB"
 touch   160 240
 wait    screen ~ "Spend:"                 within 10s
 settle  700ms                             within 10s

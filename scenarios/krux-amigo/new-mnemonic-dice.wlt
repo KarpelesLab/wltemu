@@ -7,14 +7,14 @@
 # Checked by code that is not Krux's: the words read off the screen are a
 # valid mnemonic, they and the expected mnemonic (BIP-39 of SHA-256 of the
 # roll string, computed outside the emulator: below) have the fingerprint
-# the device shows, and the first receive address (from its QR code) is
+# the device shows, and the first receive address (text and QR) is
 # the expected mnemonic's BIP-84 address. The rolls are the M5StickV
 # scenario's (scenarios/krux/new-mnemonic-dice.wlt).
 #
 # The keypad is a 3 x 3 grid of cells 103 x 129 pixels from row 82: "1 2 3
-# / 4 5 6 / < Esc Go", each row drawn right to left on rsemu's Amigo (docs/
-# wallets/krux.md, "The panel's mirror"): 1 at (265, 146), 2 at (160,
-# 146), 3 at (55, 146), 4 to 6 at y 275, Go at (55, 404). The script has
+# / 4 5 6 / < Esc Go", each row left to right as Krux lays it out (docs/
+# wallets/krux.md, "The panel's mirror"): 1 at (55, 146), 2 at (160,
+# 146), 3 at (265, 146), 4 to 6 at y 275, Go at (265, 404). The script has
 # no conditionals, so each of the 50 rolls is its own tap, then a wait for
 # Krux's count.
 #
@@ -46,16 +46,16 @@ touch   160 84
 wait    screen ~ "Proceed?"               within 10s
 settle  700ms                             within 10s
 expect  screen ~ "at least 50"
-touch   80 443
+touch   240 443
 wait    screen ~ "Rolls: 0"               within 10s
 settle  700ms                             within 10s
 png     krux-amigo-dice-keypad.png
 
 # The rolls, $ROLLS in order.
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 1"               within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 2"               within 10s
 settle  500ms                             within 10s
 touch   160 275
@@ -64,10 +64,10 @@ settle  500ms                             within 10s
 touch   160 275
 wait    screen ~ "Rolls: 4"               within 10s
 settle  500ms                             within 10s
-touch   55 275
+touch   265 275
 wait    screen ~ "Rolls: 5"               within 10s
 settle  500ms                             within 10s
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 6"               within 10s
 settle  500ms                             within 10s
 touch   160 146
@@ -82,7 +82,7 @@ settle  500ms                             within 10s
 touch   160 275
 wait    screen ~ "Rolls: 10"              within 10s
 settle  500ms                             within 10s
-touch   265 275
+touch   55 275
 wait    screen ~ "Rolls: 11"              within 10s
 settle  500ms                             within 10s
 touch   160 275
@@ -91,94 +91,94 @@ settle  500ms                             within 10s
 touch   160 275
 wait    screen ~ "Rolls: 13"              within 10s
 settle  500ms                             within 10s
-touch   55 275
+touch   265 275
 wait    screen ~ "Rolls: 14"              within 10s
 settle  500ms                             within 10s
-touch   265 275
+touch   55 275
 wait    screen ~ "Rolls: 15"              within 10s
 settle  500ms                             within 10s
 touch   160 275
 wait    screen ~ "Rolls: 16"              within 10s
 settle  500ms                             within 10s
-touch   265 275
+touch   55 275
 wait    screen ~ "Rolls: 17"              within 10s
 settle  500ms                             within 10s
 touch   160 146
 wait    screen ~ "Rolls: 18"              within 10s
 settle  500ms                             within 10s
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 19"              within 10s
 settle  500ms                             within 10s
 touch   160 275
 wait    screen ~ "Rolls: 20"              within 10s
 settle  500ms                             within 10s
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 21"              within 10s
 settle  500ms                             within 10s
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 22"              within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 23"              within 10s
 settle  500ms                             within 10s
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 24"              within 10s
 settle  500ms                             within 10s
-touch   265 275
+touch   55 275
 wait    screen ~ "Rolls: 25"              within 10s
 settle  500ms                             within 10s
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 26"              within 10s
 settle  500ms                             within 10s
-touch   55 275
+touch   265 275
 wait    screen ~ "Rolls: 27"              within 10s
 settle  500ms                             within 10s
-touch   265 275
+touch   55 275
 wait    screen ~ "Rolls: 28"              within 10s
 settle  500ms                             within 10s
-touch   55 275
+touch   265 275
 wait    screen ~ "Rolls: 29"              within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 30"              within 10s
 settle  500ms                             within 10s
 touch   160 146
 wait    screen ~ "Rolls: 31"              within 10s
 settle  500ms                             within 10s
-touch   265 275
+touch   55 275
 wait    screen ~ "Rolls: 32"              within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 33"              within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 34"              within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 35"              within 10s
 settle  500ms                             within 10s
-touch   265 275
+touch   55 275
 wait    screen ~ "Rolls: 36"              within 10s
 settle  500ms                             within 10s
-touch   55 275
+touch   265 275
 wait    screen ~ "Rolls: 37"              within 10s
 settle  500ms                             within 10s
 touch   160 275
 wait    screen ~ "Rolls: 38"              within 10s
 settle  500ms                             within 10s
-touch   55 275
+touch   265 275
 wait    screen ~ "Rolls: 39"              within 10s
 settle  500ms                             within 10s
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 40"              within 10s
 settle  500ms                             within 10s
-touch   55 275
+touch   265 275
 wait    screen ~ "Rolls: 41"              within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 42"              within 10s
 settle  500ms                             within 10s
-touch   265 146
+touch   55 146
 wait    screen ~ "Rolls: 43"              within 10s
 settle  500ms                             within 10s
 touch   160 275
@@ -187,19 +187,19 @@ settle  500ms                             within 10s
 touch   160 275
 wait    screen ~ "Rolls: 45"              within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 46"              within 10s
 settle  500ms                             within 10s
-touch   55 146
+touch   265 146
 wait    screen ~ "Rolls: 47"              within 10s
 settle  500ms                             within 10s
-touch   265 275
+touch   55 275
 wait    screen ~ "Rolls: 48"              within 10s
 settle  500ms                             within 10s
 touch   160 146
 wait    screen ~ "Rolls: 49"              within 10s
 settle  500ms                             within 10s
-touch   55 275
+touch   265 275
 wait    screen ~ "Rolls: 50"              within 10s
 settle  500ms                             within 10s
 png     krux-amigo-dice-rolled.png
@@ -208,7 +208,7 @@ checkpoint krux-amigo-dice-rolled
 
 # Go: the rolls, as Krux took them, in a grey panel (read a line at a
 # time inside it), then its menu.
-touch   55 404
+touch   265 404
 wait    screen ~ "Generate Mnemonic"      within 10s
 settle  700ms                             within 10s
 png     krux-amigo-dice-rolls.png
@@ -242,7 +242,7 @@ btc     fingerprint "$NEW" $FP
 btc     fingerprint "$EXPECT" $FP
 
 # Go, then Continue on the wallet card: the wallet loads.
-touch   80 447
+touch   240 447
 wait    screen ~ "Continue"               within 30s
 settle  700ms                             within 10s
 expect  region 20 10 280 120 ~ "No Passphrase"
@@ -250,8 +250,9 @@ touch   160 186
 wait    screen ~ "Backup Mnemonic"        within 60s
 settle  700ms                             within 10s
 
-# The first receive address, from its QR code.
+# The first receive address, as text and from its QR code.
 include address.inc
 png     krux-amigo-dice-address.png
+btc     address "$EXPECT" m/84h/0h/0h/0/0 $A1$A2$A3
 capture QA qr
 btc     address "$EXPECT" m/84h/0h/0h/0/0 $QA
