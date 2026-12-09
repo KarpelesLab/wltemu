@@ -58,24 +58,16 @@ Wall time is about 3.5× virtual on an M-series Mac with the interpreter.
 
 ## Stop-gaps (each goes when rsemu has the fix)
 
-- **The software reset resets the peripherals** (an `EDITS` entry in
-  `src/wallet/specter.rs`: the RCC's `system-reset = true`, as rsemu's
-  `stm32f205` has it). rsemu 0.0.29 wires the core's `SYSRESETREQ` to
-  `RCC_CSR.SFTRSTF` and the core's reset
-  ([rsemu#188](https://github.com/rsemu/rsemu/issues/188), 574e0fe9), so
-  `NVIC_SystemReset` no longer spins after its `AIRCR` store and the board
-  file's own `cpu.sysresetreq -> rcc.sftrst` wire is gone. But that reset
-  is of the core alone: every peripheral keeps its state, where the part
-  resets all registers but `RCC_CSR`'s flags and the backup domain (RM0386
-  §6.1.2). Checked 2026-12-08 on 1.10.5 without the edit: the firmware
-  comes back from "Reboot required! … reboot now?" to its PIN screen, USB
-  works (fingerprint, xpub, address all pass), but *Scan QR code* does
-  nothing and `restore.wlt` stops at "Parsing...". With the edit (a warm
-  reset of the whole machine) `restore.wlt` passes. Which peripheral's
-  leftover state the scanner path trips on is not established. The edit
-  also resets the board's GM65, which the MCU's reset does not reach on
-  the board (D0/D1, VCC and GND only). Goes when rsemu's F4 files make a
-  software reset a system reset ([rsemu#210](https://github.com/rsemu/rsemu/issues/210)).
+None open.
+
+Gone with rsemu 0.0.30: the software reset as a system reset
+([rsemu#210](https://github.com/rsemu/rsemu/issues/210)): `stm32f469`
+sets the RCC's `system-reset = true` itself, so the board's edit that did
+so is gone. Before it, 0.0.29 reset the core alone and *Scan QR code* was
+dead after the firmware's "Reboot required" (checked 2026-12-08 on 1.10.5).
+Whether the board's GM65 scanner, which the edit used to reset with the
+machine, still comes back the same way has to be re-checked with
+`restore.wlt` [?].
 
 Gone with rsemu 0.0.28: the core clock following the RCC
 ([rsemu#153](https://github.com/rsemu/rsemu/issues/153)), byte stores

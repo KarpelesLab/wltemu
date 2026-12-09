@@ -321,7 +321,8 @@ impl TrezorOne {
         });
         let mut options = BuildOptions::new()
             .with_classes(catalog::classes())
-            .with_bindings(bindings);
+            .with_bindings(bindings)
+            .with_includes(rsemu::machine::catalog::includes());
         options.realize.media.insert("firmware", flash);
         // The machine seed (rsemu's `seed` parameter of the MCU file): the
         // TRNG's stream and the UID derive from it.

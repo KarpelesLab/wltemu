@@ -154,7 +154,8 @@ impl Board {
         }
         let mut options = BuildOptions::new()
             .with_classes(classes)
-            .with_bindings(bindings);
+            .with_bindings(bindings)
+            .with_includes(rsemu::machine::catalog::includes());
         if let Some(s) = spec.seed {
             options
                 .resolve

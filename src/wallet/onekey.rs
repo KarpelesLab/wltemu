@@ -374,8 +374,8 @@ const PRO: Board = Board {
         // 250 bit times, `CR1.RTOIE`), which rsemu counts under `timing =
         // "brr"` only.
         Edit {
-            find: "  object uart4   \"st.usart\" { clock = uartclk, variant = \"u5\", port = \"uart4\" }",
-            replace: "  object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", link = \"ble\", timing = \"brr\" }",
+            find: "  object uart4   \"st.usart\" { clock = usart234578clk, timing = \"brr\", variant = \"u5\", port = \"uart4\" }",
+            replace: "  object uart4   \"st.usart\" { clock = usart234578clk, timing = \"brr\", variant = \"u5\", link = \"ble\" }",
             why: "UART4 runs to the co-processor (onekey.ble, variant pro), not a host port, with its bit time (answers are taken on the receiver timeout)",
         },
     ],
@@ -815,7 +815,8 @@ impl OneKey {
         ulpi::install(&mut registry, &mut classes, &mut bindings).map_err(rs)?;
         let mut options = BuildOptions::new()
             .with_classes(classes)
-            .with_bindings(bindings);
+            .with_bindings(bindings)
+            .with_includes(rsemu::machine::catalog::includes());
         options.realize.media.insert("firmware", flash);
         if let Tail::Qspi { .. } = board.tail
             && !external.is_empty()

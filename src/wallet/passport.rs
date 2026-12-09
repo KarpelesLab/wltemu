@@ -80,8 +80,8 @@ const EDITS: &[Edit] = &[
     // mode; the ATECC's data sheet DS40002249B §8 for the wire). The kernel
     // clock is D2's APB1 [?] at the rate the firmware sets it.
     Edit {
-        find: "object uart4   \"st.usart\" { clock = uartclk, variant = \"u5\", port = \"uart4\" }",
-        replace: "object uart4   \"st.usart\" { clock = pclk1, variant = \"u5\", swi = \"se\", timing = \"brr\", kernel-hz = 120000000 }",
+        find: "object uart4   \"st.usart\" { clock = usart234578clk, timing = \"brr\", variant = \"u5\", port = \"uart4\" }",
+        replace: "object uart4   \"st.usart\" { clock = usart234578clk, timing = \"brr\", variant = \"u5\", swi = \"se\", kernel-hz = 120000000 }",
         why: "the secure element's single-wire line on UART4",
     },
     // I2C1 (the camera's SCCB) and I2C2 (the keypad controller) carry
@@ -242,7 +242,8 @@ impl Passport {
         });
         let mut options = BuildOptions::new()
             .with_classes(catalog::classes())
-            .with_bindings(bindings);
+            .with_bindings(bindings)
+            .with_includes(rsemu::machine::catalog::includes());
         options.realize.media.insert("firmware", flash);
         options.realize.media.insert("se-config", unit.config());
         options.realize.media.insert("se-data", unit.data());

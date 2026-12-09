@@ -603,7 +603,8 @@ impl Coldcard {
         let tap = Arc::new(se::Se1Tap::new(wire, print));
         let mut options = BuildOptions::new()
             .with_classes(classes)
-            .with_bindings(bindings);
+            .with_bindings(bindings)
+            .with_includes(rsemu::machine::catalog::includes());
         for (name, value) in params {
             options = options.with_param(*name, *value);
         }

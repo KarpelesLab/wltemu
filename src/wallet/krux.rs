@@ -166,7 +166,8 @@ impl Krux {
         });
         let mut options = BuildOptions::new()
             .with_classes(catalog::classes())
-            .with_bindings(bindings);
+            .with_bindings(bindings)
+            .with_includes(rsemu::machine::catalog::includes());
         // The description includes the `k210-soc` base it extends, so the
         // text declares two machines: build the board.
         options.resolve.machine = Some(String::from(board.machine));
