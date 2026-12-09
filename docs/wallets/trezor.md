@@ -979,6 +979,44 @@ was shared with other work):
 | Safe 3 | 2.8.7 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.3 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
 
+**On rsemu 0.0.30 (2026-12-10): the Safe 5's scenarios were not re-run.**
+Its glyph font (`trezor-t3t1.glyphs`) is gone: it lived outside the
+repository, as every font does (CLAUDE.md), and no copy of it was left.
+The Safe 3's was down to a few dozen glyphs, and the rev. A's was missing
+too. A TFT font has to be learned again screen by screen and release by
+release (the text is anti-aliased, and 2.8.9 draws nearly every glyph a
+pixel apart from 2.8.10). That was not done here.
+
+What was checked on the Safe 5, with the stand-in's new hand-off
+(*Firmware that installs its own bootloader*):
+
+- `bootloader-update.wlt` passes, with a 1 s wait added before its
+  INSTALL tap (the screen now settles about 0.5 s sooner);
+- 2.13.1, 2.8.9 and 2.8.7 boot on `bootloader auto` and answer
+  `Features`;
+- 2.8.9 also runs on the 2.1.10 it installs.
+
+The Safe 3 rev. B and rev. A fonts were rebuilt (*Safe 3 rev. A*, and
+below).
+
+**Safe 3 rev. B on rsemu 0.0.30** (2026-12-10). The font was first
+rebuilt on 2.13.1: all five scenarios pass there, with the restore's
+"WORD N OF 12" digits learned run by run (the words come in order). Then
+`wltemu matrix --versions all --jobs 3` (the prefix cache on, 3704 s):
+**64 of 90**. The 26 failures:
+
+- the five on 2.9.0, its first-boot crash, as before;
+- the onboarding on 2.8.3 – 2.9.1 (5 releases): word-face letters (`y`,
+  `w`, `x`) the new font had not met;
+- `sign-btc.wlt` on 2.8.3 – 2.13.0 (16 releases): the fee screen's "Fee
+  rate:" and "sat/vB".
+
+With those learned, all 21 failures that were not 2.9.0 were re-run and
+passed (16 of 16 `sign-btc`, 5 of 5 onboarding; one boxed carousel `y`
+learned along the way). So **85 of the 85 runnable runs pass**, every
+release from 2.8.3 to 2.13.1 but 2.9.0. `bootloader-update.wlt` passes
+too. Nothing pointed at the emulation.
+
 Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time); the
 2.8.9 – 2.10.0 rows are of 2026-12-09 (rsemu 0.0.29, `--jobs 3`, the
 prefix cache on: 25 of 25, 2.8.10 – 2.10.0 in 723 s of wall time), once

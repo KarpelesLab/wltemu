@@ -41,14 +41,20 @@ wltemu matrix --model trezor-t3b1 --versions 2.8.10,2.10.0,2.12.5,2.13.1 --jobs 
    over which they install the 2.1.8 they carry (docs/wallets/trezor.md,
    *Firmware that installs its own bootloader*). All five pass on 2.8.9
    and 2.8.7 (2.8.7 since 2026-12-09, once the boardloader stand-in left
-   the clock at 160 MHz, as 2.8.7 expects); 2.8.3 stops on "INTERNAL ERROR
-   (UF)" after installing its 2.1.8 (not understood yet).
+   the clock at 160 MHz, as 2.8.7 expects); 2.8.3 since the stand-in also
+   leaves the SRAM unprivileged (docs/wallets/trezor.md).
 3. The glyph font `trezor-t3b1.glyphs` (not in the repository; beside the
    scenarios or in `~/.local/share/wltemu/glyphs/`), learned with
    `wltemu glyphs learn` from emulator renders. The OLED is 1-bit, so a
    letter is the same bitmap wherever it is drawn: the word face, the body
    face, the bold titles ("WORD N OF 12") and the boxed carousel letters
-   are what the scenarios read.
+   are what the scenarios read. It was rebuilt on 2026-12-10, after the
+   copy in `~/.local/share` had shrunk to a few dozen glyphs. The restore
+   asks the words in order ("WORD N OF 12"), so a missing digit in that
+   title is the one after the last word answered. The carousel's box
+   edges are learned as `!` (e.g. `--text "e!sample!g"` for a boxed word
+   with its neighbours' edges); a `~` match still finds the word. The Safe 3
+   rev. A's font is the same bitmaps (`trezor-t2b1.glyphs`, a copy).
 
 ## Buttons and regions (2.13.1)
 
