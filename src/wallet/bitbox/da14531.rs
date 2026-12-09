@@ -46,12 +46,13 @@ use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use rsemu::bus::uart::{LinkEnd, Side, UartLink, links};
 use rsemu::core::device::{Device, DeviceClass, PropertySpec, RealizeCtx, ResetKind};
 use rsemu::core::props::{Props, ValueKind};
 use rsemu::core::sched::{Budget, Consumed};
 use rsemu::core::state::{ChunkReader, ChunkWriter, Sink, Source};
 use rsemu::core::sync::{LockRank, Mutex};
-use rsemu::host::chardev::{CharPort, ports};
+use rsemu::host::chardev::CharDevice;
 use rsemu::machine::validate::{ClassSchema, PropSchema};
 use rsemu::machine::{Bindings, Instance};
 
@@ -157,8 +158,9 @@ struct State {
     rx: Vec<u8>,
     /// Bytes for the MCU, not yet on the line.
     tx: VecDeque<u8>,
-    /// The byte last put on the line, and whether it is still there.
-    in_flight: Option<u8>,
+    /// Bytes on the line to the MCU that its SERCOM has not taken yet
+    /// (refreshed from the link before each step).
+    line_busy: bool,
     /// The image's XOR so far, and its length.
     xor: u8,
     image_len: usize,
@@ -182,7 +184,7 @@ impl State {
             next_stx: STX_PERIOD_US,
             rx: Vec::new(),
             tx: VecDeque::new(),
-            in_flight: None,
+            line_busy: false,
             xor: 0,
             image_len: 0,
             started: false,
@@ -238,7 +240,7 @@ impl State {
                 }
                 if self.now >= self.next_stx {
                     self.next_stx = self.now + STX_PERIOD_US;
-                    if self.tx.is_empty() && self.in_flight.is_none() {
+                    if self.tx.is_empty() && !self.line_busy {
                         self.rx.clear();
                         self.tx.push_back(STX);
                         self.armed = true;
@@ -412,7 +414,9 @@ fn take_frame(rx: &mut Vec<u8>) -> Option<(u8, Vec<u8>)> {
 
 /// The device.
 pub struct Da14531 {
-    port: Arc<CharPort>,
+    /// The serial line to the MCU's SERCOM0 (end `a`); this is end `b`.
+    link: Arc<UartLink>,
+    end: Arc<LinkEnd>,
     state: Mutex<State>,
 }
 
@@ -426,10 +430,12 @@ impl core::fmt::Debug for Da14531 {
 impl Da14531 {
     fn new(props: &Props) -> rsemu::Result<Da14531> {
         let mut r = props.reader();
-        let port = r.require_str("port")?.to_string();
+        let name = r.require_str("link")?.to_string();
         r.finish()?;
+        let link = links::attach(props, &name)?;
         Ok(Da14531 {
-            port: ports::attach(props, &port)?,
+            end: link.end(Side::B),
+            link,
             state: Mutex::with_rank(LockRank::DEVICE, State::fresh()),
         })
     }
@@ -448,34 +454,53 @@ impl Da14531 {
         )
     }
 
-    /// Move the line: what the MCU sent into `rx`; the next byte out when
-    /// the line is free (one at a time, so only one is ever in the port).
+    /// Move the line: what the MCU sent into `rx`, and whether what the
+    /// model sent is still on its way (the SERCOM takes it at its own
+    /// character time).
     fn pull(&self, s: &mut State) {
-        self.port.drain_into(&mut s.rx);
-        if s.in_flight.is_some() && self.port.pending_input() == 0 {
-            s.in_flight = None;
+        let mut buf = [0u8; 64];
+        loop {
+            let n = self.end.read(&mut buf);
+            if n == 0 {
+                break;
+            }
+            s.rx.extend_from_slice(&buf[..n]);
         }
+        s.line_busy = !self.link.in_flight(Side::A).is_empty();
     }
 
+    /// Put the next byte queued for the MCU on the line once the SERCOM has
+    /// taken the last.
+    ///
+    /// STOP-GAP ([rsemu#226](https://github.com/rsemu/rsemu/issues/226)):
+    /// one byte at a time, at most one per run of the model. The MCU runs
+    /// SERCOM0 with RTS/CTS (`TXPO` = 2, PA06/PA07), so on the board the
+    /// chip stops while the MCU's receive buffer is full; rsemu 0.0.30's
+    /// SERCOM link has no handshaking, and the requests the chip sends back
+    /// to back after it starts are overrun and lost. With handshaking this
+    /// writes all of `tx` the link takes.
     fn push(&self, s: &mut State) {
-        if s.in_flight.is_none()
-            && let Some(b) = s.tx.pop_front()
+        if s.line_busy {
+            return;
+        }
+        if let Some(&b) = s.tx.front()
+            && self.end.write(&[b]) == 1
         {
-            self.port.feed(&[b]);
-            s.in_flight = Some(b);
+            s.tx.pop_front();
+            s.line_busy = true;
         }
     }
 }
 
 static CLASS: DeviceClass = DeviceClass {
     name: CLASS_NAME,
-    version: 1,
+    version: 2,
     summary: "the BitBox02 Nova's DA14531 at its UART: the boot ROM's UART boot, BitBox's BLE application as a protocol-level stand-in (a shortcut)",
     properties: &[PropertySpec {
-        name: "port",
+        name: "link",
         kind: ValueKind::Str,
         required: true,
-        summary: "the character port the MCU's USART talks to, by name",
+        summary: "the serial link to the MCU's USART, by name (this is its end `b`)",
     }],
     construct: |props| Ok(Box::new(Da14531::new(props)?)),
 };
@@ -492,7 +517,6 @@ impl Device for Da14531 {
     fn reset(&self, kind: ResetKind) {
         if kind.is_power_on() {
             *self.state.lock() = State::fresh();
-            self.port.clear();
         }
     }
 
@@ -523,8 +547,10 @@ impl Device for Da14531 {
         w.write_bytes(&s.rx)?;
         let tx: Vec<u8> = s.tx.iter().copied().collect();
         w.write_bytes(&tx)?;
-        w.write_bool(s.in_flight.is_some())?;
-        w.write_u8(s.in_flight.unwrap_or(0))?;
+        w.write_bool(s.line_busy)?;
+        // The bytes on the line on their way to this end (none: `pull`
+        // just took them; the SERCOM saves those on their way to it).
+        self.end.save_in_flight(w)?;
         w.write_u8(s.xor)?;
         w.write_u64(s.image_len as u64)?;
         w.write_bool(s.started)?;
@@ -547,9 +573,8 @@ impl Device for Da14531 {
         s.armed = r.read_bool()?;
         s.rx = r.read_bytes()?.to_vec();
         s.tx = r.read_bytes()?.iter().copied().collect();
-        let flying = r.read_bool()?;
-        let b = r.read_u8()?;
-        s.in_flight = flying.then_some(b);
+        s.line_busy = r.read_bool()?;
+        self.end.load_in_flight(r)?;
         s.xor = r.read_u8()?;
         s.image_len = r.read_u64()? as usize;
         s.started = r.read_bool()?;
@@ -558,12 +583,6 @@ impl Device for Da14531 {
         s.product = r.read_bytes()?.to_vec();
         for _ in 0..r.read_seq_len(1)? {
             s.log.push(r.read_string()?);
-        }
-        // The port is the host's, not the machine's: put back the byte that
-        // was on the line.
-        self.port.clear();
-        if let Some(b) = s.in_flight {
-            self.port.feed(&[b]);
         }
         *self.state.lock() = s;
         Ok(())
@@ -580,7 +599,7 @@ pub fn install(
 ) -> rsemu::Result<()> {
     registry.add(&CLASS)?;
     classes.insert(
-        ClassSchema::new(CLASS_NAME).prop(PropSchema::new("port", ValueKind::Str).required()),
+        ClassSchema::new(CLASS_NAME).prop(PropSchema::new("link", ValueKind::Str).required()),
     );
     bindings.bind(CLASS_NAME, move |props| Ok(Arc::new(Da14531::new(props)?)))
 }

@@ -1164,7 +1164,7 @@ pub static MODELS: &[Model] = &[
             },
         ],
         display: Display {
-            controller: "SSD1312 (128x64 OLED, SPI; the SH1107 stands in until its glass can be described, rsemu#208)",
+            controller: "SSD1312 (128x64 OLED, SPI; its glass bonded with the top row on the last common)",
             width: 128,
             height: 64,
             format: PixelFormat::Mono,

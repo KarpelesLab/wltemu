@@ -2,11 +2,15 @@
   # BitBox02 units built with it (model bitbox02-optiga [?]). Spliced in
   # after machines/bitbox02.board; same MCU, same pins (BitBox02 firmware
   # `src/platform/bitbox02_pins.h` serves both platforms, Apache-2.0). The
-  # flash's shared chunk says which chip it is (src/wallet/bitbox.rs), and
-  # src/wallet/bitbox.rs takes the ATECC608 out of rsemu's bitbox02 body.
+  # flash's shared chunk says which chip it is (src/wallet/bitbox.rs).
   #
   # The Nova's own parts (its SSD1312 glass, the SPI NOR, the DA14531)
   # follow in machines/bitbox02-nova.board.
+
+  # -- rsemu's bitbox02 carries the ATECC608A: not on this unit. `drop`
+  # (rsemu 0.0.30) takes it and its wake wire (PA23 to its SDA) out; the
+  # I2C pull-up on PA23 stays, as on the board.
+  drop object atecc
 
   # -- the secure chip: an OPTIGA Trust M V3 at 0x30 on SERCOM5's I2C
   # (`src/optiga/pal/pal_ifx_i2c_config.c`: slave address 0x30, its VDD and

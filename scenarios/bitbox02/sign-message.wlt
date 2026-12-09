@@ -16,7 +16,6 @@ png     sign-message-address.png                    # "Address / bc1q cr8t e4kr 
 touch   122 4
 run     2s
 png     sign-message-text.png                       # "Sign message / Hello from wltemu"
-run     500ms                                       # a pause before the gesture (rsemu#207)
 # Confirmed by the gesture: both sliders held at their right ends until
 # the arrows meet (`src/ui/components/confirm_gesture.c`).
 touch   122 4 down

@@ -6,12 +6,7 @@
 # xpub and first address checked against an independent derivation
 # (wltemu's `btc` steps, outscript). The DA14531 boots and takes its image
 # before the host speaks, and is powered down when it does.
-#
-# The words are typed one by one with a pause after each (not `bitbox
-# words`): at `bitbox words`' pace the device misses one of the host's
-# polls on this board and drops the request after 500 ms
-# (rsemu#207, a USB OUT packet acknowledged but never seen); this pace
-# dodges it. About 165 s virtual, 5 min.
+# About 165 s virtual, 5 min.
 
 model   bitbox02-nova
 image   fw:firmware-bitbox02nova-btconly.v9.29.0.signed.bin
@@ -45,50 +40,7 @@ touch   10 60                                       # 12
 run     1s
 touch   122 4                                       # "Enter 12 words" OK
 run     1s
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-bitbox word abandon
-touch   122 4
-run     500ms
-# the twelfth on the keyboard of the 128 words that complete the checksum:
-# "a" (left, left, middle), then "b" (left, middle), and "about" is the only
-# one left (the taps `drive::bitbox::mnemonic_taps` gives)
-touch   15 58
-touch   15 58
-touch   64 58
-touch   15 58
-touch   64 58
-touch   122 4                                       # "about"
-touch   122 4                                       # confirmed again
-run     500ms
+bitbox words $WORDS                                 # typed, each confirmed
 run     2s
 png     set-password.png
 

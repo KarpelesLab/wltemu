@@ -15,9 +15,28 @@
   #   - the DA14531 Bluetooth co-processor on SERCOM0's UART (PA04 TX, PA05
   #     RX, PA06 RTS, PA07 CTS): `bitbox.da14531` (src/wallet/bitbox/
   #     da14531.rs), its boot ROM's UART boot and a protocol-level stand-in
-  #     for BitBox's BLE application (a shortcut: no radio). SERCOM0's port
-  #     is "ble" for it (src/wallet/bitbox.rs, NOVA_EDITS). Its 1 MHz clock
-  #     only paces the model (the chip's 32 MHz crystal, divided).
+  #     for BitBox's BLE application (a shortcut: no radio), at end `b` of
+  #     the link "ble" that SERCOM0 is put on in place of the console
+  #     (rsemu 0.0.30, rsemu#204). Its 1 MHz clock only paces the model (the
+  #     chip's 32 MHz crystal, divided);
+  #   - the SSD1312 OLED controller in the SH1107's place, same bus, chip
+  #     select, D/C and reset (`src/ui/oled/ssd1312.c`; the shared chunk's
+  #     screen-type byte says SSD1312, src/wallet/bitbox.rs). The firmware
+  #     draws right way up with `A0h` and `C8h`, which is upright only on
+  #     glass bonded with its top row on the last common: `com-flip`
+  #     (rsemu 0.0.30, rsemu#208; rsemu's machines/bitbox02.machine, "The
+  #     screen").
+  replace object oled "solomon.ssd1306" {
+    variant   = "ssd1312"
+    interface = "spi4"
+    width     = 128
+    height    = 64
+    com-flip  = true
+    bus       = "sercom3-spi"
+    cs        = 0
+  }
+  replace object sercom0 "samd51.sercom" { clock = gclk_s0, link = "ble", spi = "sercom0-spi", i2c = "sercom0-i2c", pac = pac, perid = 12 }
+
   object spimem "flash.spinor" {
     family       = "w25q"
     size         = 2M
@@ -32,4 +51,4 @@
   wire port.pa14 -> sercom4.ss
 
   osc xtal32m = 32000000 Hz
-  object ble "bitbox.da14531" { port = "ble", clock = xtal32m / 32 }
+  object ble "bitbox.da14531" { link = "ble", clock = xtal32m / 32 }

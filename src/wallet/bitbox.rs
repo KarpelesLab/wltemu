@@ -58,85 +58,40 @@ pub mod da14531;
 const NOR_SIZE: usize = 2 << 20;
 
 /// rsemu's board: the MCU with the secure chip, the OLED, the sliders and
-/// the microSD socket's detect switch. The ATECC608 unit is this machine as
-/// rsemu ships it, our fragment added ([`board_source`]).
+/// the microSD socket's detect switch. Every unit is this machine as rsemu
+/// ships it with our fragments added ([`board_source`]).
 const BOARD: &str = "bitbox02";
-/// The MCU file it extends, which the OPTIGA boards are composed on.
-const MCU: &str = "samd51j20a";
 /// The wiring.
 const FRAGMENT: &str = include_str!("../../machines/bitbox02.board");
-/// The OPTIGA Trust M in the ATECC608's place (the Nova, a later BitBox02).
+/// The OPTIGA Trust M in the ATECC608's place (the Nova, a later BitBox02):
+/// rsemu's ATECC608 dropped, the OPTIGA declared.
 const OPTIGA_FRAGMENT: &str = include_str!("../../machines/bitbox02-optiga.board");
-/// The Nova's own parts: the SPI NOR and the DA14531.
+/// The Nova's own parts: the SSD1312 glass in the SH1107's place, the SPI
+/// NOR, and the DA14531 on SERCOM0's line.
 const NOVA_FRAGMENT: &str = include_str!("../../machines/bitbox02-nova.board");
 /// The TRNG's and the secure chip's device paths, in the catalog's order.
 const ENTROPY: &[&str] = &["trng", "atecc"];
 /// The same with the OPTIGA.
 const NOVA_ENTROPY: &[&str] = &["trng", "optiga"];
-/// rsemu's `bitbox02` body from its ATECC608 to the wire that wakes it,
-/// which the OPTIGA boards do not have ([`board_source`]).
-const ATECC_FROM: &str = "  object atecc \"atmel.atecc\" {";
-const ATECC_TO: &str = "  wire port.pa23 -> atecc.sda\n";
 /// ADC0's PTC touch port (rsemu's `samd51j20a.machine`).
 const PTC: &str = "ptc";
 /// SDHC0's card socket (rsemu's `samd51j20a.machine`).
 const SD_SLOT: &str = "sdhc0";
 
-/// The Nova's edit to the MCU file: SERCOM0's USART on the port the
-/// DA14531 model is the far end of ([`da14531`],
-/// `machines/bitbox02-nova.board`) rather than the console. STOP-GAP
-/// (rsemu#204): rsemu 0.0.29's SERCOM has no `link` to another device on
-/// the board; the fix is on rsemu's master, not in a release.
-const NOVA_EDITS: &[crate::board::Edit] = &[crate::board::Edit {
-    find: "object sercom0 \"samd51.sercom\" { clock = gclk_s0, port = console,",
-    replace: "object sercom0 \"samd51.sercom\" { clock = gclk_s0, port = \"ble\",",
-    why: "SERCOM0's USART runs to the DA14531 (bitbox.da14531), not a host port",
-}];
-
-/// What the board is composed on, and the fragment spliced into it.
-///
-/// The ATECC608 unit is rsemu's `bitbox02` machine itself, which `extends`
-/// the MCU file, with our fragment after its body. The OPTIGA boards (the
-/// Nova, a later BitBox02) cannot extend it, as a board cannot take an
-/// object out of its base: they are composed on the MCU file, with
-/// rsemu's `bitbox02` body taken from its catalog at run time less its
-/// ATECC608, then our fragments.
-fn board_source(optiga: bool, nova: bool) -> Result<(&'static str, alloc::string::String)> {
-    if !optiga {
-        return Ok((BOARD, alloc::string::String::from(FRAGMENT)));
+/// The fragment spliced into rsemu's `bitbox02` body: ours, then the
+/// OPTIGA's and the Nova's, whose `drop object` / `replace object` (rsemu
+/// 0.0.30) edit what rsemu's board declared before them.
+fn board_source(optiga: bool, nova: bool) -> alloc::string::String {
+    let mut s = alloc::string::String::from(FRAGMENT);
+    if optiga {
+        s.push('\n');
+        s.push_str(OPTIGA_FRAGMENT);
     }
-    let board = rsemu::machine::catalog::machine(BOARD)
-        .ok_or(Error::Unimplemented(
-            "rsemu's bitbox02 machine is not compiled in",
-        ))?
-        .source;
-    let head = alloc::format!("machine \"{BOARD}\" extends \"{MCU}\" {{");
-    let body = board
-        .find(&head)
-        .map(|at| at + head.len())
-        .zip(board.rfind('}'))
-        .and_then(|(open, close)| board.get(open..close))
-        .ok_or(Error::Emulator(alloc::format!(
-            "rsemu's {BOARD} machine is no longer `{head} ... }}`"
-        )))?;
-    let body = cut(body, ATECC_FROM, ATECC_TO).ok_or(Error::Emulator(alloc::format!(
-        "rsemu's {BOARD} machine no longer has its ATECC608 as the OPTIGA board expects"
-    )))?;
-    Ok((
-        MCU,
-        alloc::format!(
-            "  # ---- rsemu's machines/{BOARD}.machine, less its ATECC608 ----\n{body}\n{FRAGMENT}\n{OPTIGA_FRAGMENT}\n{}",
-            if nova { NOVA_FRAGMENT } else { "" }
-        ),
-    ))
-}
-
-/// `text` less the first span from `from` to the end of the first `to`
-/// after it.
-fn cut(text: &str, from: &str, to: &str) -> Option<alloc::string::String> {
-    let start = text.find(from)?;
-    let end = start + text[start..].find(to)? + to.len();
-    Some(alloc::format!("{}{}", &text[..start], &text[end..]))
+    if nova {
+        s.push('\n');
+        s.push_str(NOVA_FRAGMENT);
+    }
+    s
 }
 
 /// A firm touch, in femtofarads (rsemu's `samd51.adc`, "The PTC": about
@@ -241,11 +196,8 @@ pub mod factory {
     }
 
     /// The shared chunk's `screen_type` byte (`src/memory/memory_shared.h`:
-    /// erased the SH1107, `0x01` the SSD1312 a Nova carries). It stays
-    /// erased on the Nova while the SH1107 stands in for its glass: rsemu
-    /// 0.0.29 has the SSD1312 (rsemu#202) but no way to describe how the
-    /// Nova's glass is bonded (rsemu#208, on rsemu's master, not in a
-    /// release), and its frames would draw flipped (docs/wallets/bitbox02.md).
+    /// erased the SH1107, `0x01` the SSD1312 a Nova carries, which
+    /// `machines/bitbox02-nova.board` puts in the SH1107's place).
     pub const SCREEN_TYPE: usize = SHARED + 2;
 }
 
@@ -393,6 +345,7 @@ pub(crate) fn open(
     let mut media = Vec::new();
     if nova {
         flash[factory::PLATFORM] = 0x01;
+        flash[factory::SCREEN_TYPE] = 0x01;
         // The SPI NOR as the factory leaves it: the BLE image in its first
         // slot (a stand-in, `da14531::stand_in_image`), the rest erased;
         // the shared chunk says which image may be loaded.
@@ -403,11 +356,11 @@ pub(crate) fn open(
         media.push(("spimem", nor));
     }
     media.insert(0, ("firmware", flash));
-    let (base, fragment) = board_source(optiga, nova)?;
+    let fragment = board_source(optiga, nova);
     let board = Board::build(Spec {
         name: model.id,
-        mcu: base,
-        edits: if nova { NOVA_EDITS } else { &[] },
+        mcu: BOARD,
+        edits: &[],
         fragment: &fragment,
         media,
         entropy: if optiga { NOVA_ENTROPY } else { ENTROPY },

@@ -9,9 +9,21 @@ this page says what was used.
 
 | model | board | reaches | blocked on |
 |---|---|---|---|
-| `bitbox02` | rsemu's `bitbox02` machine as rsemu ships it (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC, the microSD socket), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted, driven on its sliders: pairing, a device name, `RestoreFromMnemonic` through to the end (the password stretched with the ATECC608's `KDF`, rsemu 0.0.29), a microSD backup restored, onboarding with a backup, messages and transactions signed | — (a host poll lost at some tap timings, [rsemu#207](https://github.com/rsemu/rsemu/issues/207), fixed on rsemu's master after 0.0.29: two scenarios pause once) |
-| `bitbox02-optiga` | the same board with rsemu's OPTIGA Trust M V3 in the ATECC608's place (`machines/bitbox02-optiga.board`), the flash saying so | firmware 9.29.0 restores a seed through to the end (the password stretched on the OPTIGA), derives the BIP-84 vector's fingerprint, xpub and address; signs messages and transactions (*Signing*); the optional passphrase, typed on the device at unlock (*The passphrase*); the multi edition speaks U2F on its second interface (*U2F*) | — |
-| `bitbox02-nova` | the OPTIGA board plus the Nova's SPI NOR, with the BLE image in its first slot, and the DA14531 at its UART (`machines/bitbox02-nova.board`; a protocol-level stand-in, *BitBox02 Nova*), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, loads its image into the DA14531 and answers its requests, pairs over USB (the DA14531 powered down then), restores a seed and derives the BIP-84 vector's keys | the SSD1312 glass: rsemu 0.0.29 has the part ([rsemu#202](https://github.com/rsemu/rsemu/issues/202)) but not a way to say how the Nova's glass is bonded ([rsemu#208](https://github.com/rsemu/rsemu/issues/208), fixed on rsemu's master after 0.0.29), so the SH1107 stands in; no radio, so no Bluetooth host |
+| `bitbox02` | rsemu's `bitbox02` machine as rsemu ships it (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC, the microSD socket), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted, driven on its sliders: pairing, a device name, `RestoreFromMnemonic` through to the end (the password stretched with the ATECC608's `KDF`, rsemu 0.0.29), a microSD backup restored, onboarding with a backup, messages and transactions signed | — |
+| `bitbox02-optiga` | the same board with rsemu's OPTIGA Trust M V3 in the ATECC608's place (`machines/bitbox02-optiga.board`: `drop object atecc`, rsemu 0.0.30), the flash saying so | firmware 9.29.0 restores a seed through to the end (the password stretched on the OPTIGA), derives the BIP-84 vector's fingerprint, xpub and address; signs messages and transactions (*Signing*); the optional passphrase, typed on the device at unlock (*The passphrase*); the multi edition speaks U2F on its second interface (*U2F*) | — |
+| `bitbox02-nova` | the OPTIGA board plus the Nova's SSD1312 glass, its SPI NOR, with the BLE image in its first slot, and the DA14531 on SERCOM0's link (`machines/bitbox02-nova.board`; a protocol-level stand-in, *BitBox02 Nova*), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, loads its image into the DA14531 and answers its requests, pairs over USB (the DA14531 powered down then), restores a seed and derives the BIP-84 vector's keys | no radio, so no Bluetooth host; the DA14531's bytes paced one at a time for want of RTS/CTS on the SERCOM link ([rsemu#226](https://github.com/rsemu/rsemu/issues/226), a stop-gap) |
+
+Re-run on rsemu 0.0.30 (2026-12-10, firmware 9.29.0; host times on a
+machine loaded about 80 deep, so slow): all seventeen scenarios pass,
+with the rsemu#207 pauses gone and the Nova on its SSD1312 and the SERCOM
+link. `pair.wlt` (10 s virtual), `restore.wlt` (168 s), `sdcard.wlt`
+(63 s), `onboarding.wlt` (66 s), `sign-message.wlt` (179 s), `sign-btc.wlt`
+(177 s), `bootloader.wlt` (2 s), `bootloader-refuses.wlt` (4 s),
+`usb-interfaces.wlt` (4 s); `restore-optiga.wlt` (156 s),
+`onboarding-optiga.wlt` (53 s), `passphrase-optiga.wlt` (213 s),
+`sign-btc-optiga.wlt` (165 s), `sign-message-optiga.wlt` (167 s),
+`u2f-optiga.wlt` (167 s); `nova.wlt` (9 s), `nova-restore.wlt` (156 s,
+`bitbox words`' pace).
 
 Re-run on rsemu 0.0.29 after the ATECC608 unit moved onto rsemu's own
 `bitbox02` machine (2026-12-08, firmware 9.29.0, all pass; host times on
@@ -36,10 +48,9 @@ and starts firmware 4.1.0, and refuses 9.29.0), and on rsemu 0.0.29 (the ATECC60
 `sdcard.wlt` (97 s: a host-written backup listed and restored, the
 fingerprint of its words checked), `onboarding.wlt` (102 s),
 `sign-message.wlt` (271 s), `sign-btc.wlt` (318 s). The ATECC unit's
-device password is `wltemu` (it opens on lowercase). `onboarding.wlt`
-and `sign-message.wlt` pause 500 ms once (before the second password
-entry, before the gesture): at the plain pace a host poll is lost
-(rsemu#207); `tests/bitbox.rs` (a synthetic application; with
+device password is `wltemu` (it opens on lowercase). On 0.0.29
+`onboarding.wlt` and `sign-message.wlt` paused 500 ms once for rsemu#207
+(*The sliders*); not since 0.0.30. `tests/bitbox.rs` (a synthetic application; with
 `WLTEMU_BITBOX02_BIN` the published image reaches the lit orientation
 screen and a tap moves it on); unit tests in `src/wallet/bitbox.rs` (image
 placement, factory chunks, the slider mapping), `src/wallet/bitbox/da14531.rs`
@@ -153,8 +164,9 @@ that complete the checksum, then confirmed again
 (`src/rust/bitbox02-rust/src/workflow/mnemonic.rs`). `drive::bitbox` follows
 those rules (`bitbox type`, `bitbox pin`, `bitbox word`, `bitbox words`).
 
-A long request (a restore typed on the device) is sensitive to the tap
-pace through [rsemu#207](https://github.com/rsemu/rsemu/issues/207): at
+A long request (a restore typed on the device) was sensitive to the tap
+pace through [rsemu#207](https://github.com/rsemu/rsemu/issues/207),
+fixed in rsemu 0.0.30: at
 some timings one of the host's 200 ms polls is acknowledged by the USB
 controller but never reaches the firmware, which cancels the request after
 500 ms without a packet (`USB_OUTSTANDING_OP_TIMEOUT_MS`) and goes back to
@@ -164,10 +176,9 @@ the Nova; with a 500 ms pause after each word it is the other way round.
 diagnosed it as a transaction landing between ASF4 arming a bank and the
 HID code recording it, and fixed the USB block to NAK a transaction whose
 bank was not ready since its token (35f7eaef); that fix is on rsemu's
-master, not in 0.0.29. Checked on 0.0.29 (2026-12-08): `onboarding.wlt`
-without its pause still loses the poll after the second password entry
-(`bitbox expect success` times out), so the pauses stay until a release
-carries the fix.
+master, not in 0.0.29. On 0.0.30 (2026-12-10) the pauses are gone and
+`nova-restore.wlt` types its words with `bitbox words`: every scenario
+passes at the plain pace.
 
 A password or passphrase keyboard has modes (`keyboard_switch.c`,
 `trinary_input_string.c`): lowercase, uppercase, digits, and for the
@@ -268,8 +279,9 @@ OPTIGA board, `machines/bitbox02-nova.board` and the shared chunk:
   BitBox's BLE firmware, which is not run and not in this repository. So
   `device_info` reports Bluetooth enabled, the stand-in's hash and version
   "0".
-- the **DA14531** on SERCOM0's UART (PA04 TX, PA05 RX; SERCOM0's port is
-  the line to it, `NOVA_EDITS`): `bitbox.da14531`
+- the **DA14531** on SERCOM0's UART (PA04 TX, PA05 RX, PA06 RTS, PA07
+  CTS; SERCOM0 replaced by one on the link `ble`, rsemu 0.0.30's `replace
+  object` and SERCOM `link`, [rsemu#204](https://github.com/rsemu/rsemu/issues/204)): `bitbox.da14531`
   (`src/wallet/bitbox/da14531.rs`), **a protocol-level model, a
   shortcut**, from the MCU's side of the line in BitBox's Apache-2.0
   sources (`src/da14531/`, `src/rust/bitbox-framed-serial-link`,
@@ -287,28 +299,28 @@ OPTIGA board, `machines/bitbox02-nova.board` and the shared chunk:
     every request the MCU answers) and reports "advertising"; it answers
     the MCU's status request, stops at its power-down and goes back to the
     ROM at its reset. No radio: no central connects, pairs or sends HWW
-    data. The model's own state goes in save states; the line is SERCOM0's
-    character port, which the model is the far end of, one byte in flight
-    at a time. STOP-GAP: rsemu 0.0.29's SERCOM has no UART `link` to
-    another device on the board
-    ([rsemu#204](https://github.com/rsemu/rsemu/issues/204), fixed on
-    rsemu's master after 0.0.29, df77a81c); with it the model moves to end
-    `b` of a link, the bytes on the line in the save state and timed by
-    the SERCOM, and `NOVA_EDITS` names the link instead of a port.
-- The **SSD1312** glass: rsemu 0.0.29 has it (`variant = "ssd1312"`,
-  [rsemu#202](https://github.com/rsemu/rsemu/issues/202)), and the Nova
-  was tried on it (the shared chunk's `screen_type`, `SHARED + 2`, at
-  `0x01`; the SH1107 object replaced): the firmware's right-way-up frames
-  (`src/ui/oled/ssd1312.c`: `A0h`, `C8h`) came out upside down with the
-  module mounted plain and mirrored with it rotated, and 0.0.29's variant
-  takes no `seg-flip` to say how the Nova's glass is bonded
-  ([rsemu#208](https://github.com/rsemu/rsemu/issues/208)). The fix
-  (`com-flip`, fc787a06) is on rsemu's master, after 0.0.29. Until a
-  release has it, the screen-type byte stays erased and the firmware
-  drives the SH1107 that stands in, which draws correctly. With it, the
-  Nova's fragment carries its own `object oled` (`variant = "ssd1312"`,
-  `com-flip = true`, the same bus and wires), `board_source` drops
-  rsemu's SH1107 object, and the byte is set.
+    data. The model is end `b` of the link; its state and the bytes on the
+    line go in save states, and the SERCOM times each character on the
+    wire. STOP-GAP: the model puts one byte on the line at a time, the next
+    once the SERCOM has taken the last
+    ([rsemu#226](https://github.com/rsemu/rsemu/issues/226)). The firmware
+    runs SERCOM0 with RTS/CTS (`CONF_SERCOM_0_USART_TXPO 2`, PA06/PA07 on
+    PAD2/PAD3), so on the board the chip waits while the MCU's receive
+    buffer is full; rsemu 0.0.30's link has no handshaking, and the six
+    requests the chip sends at once after it starts (51 bytes back to back,
+    ~0.6 s after power-on) were overrun and none answered (checked
+    2026-12-10). One byte at a time they all are.
+- The **SSD1312** (`variant = "ssd1312"`,
+  [rsemu#202](https://github.com/rsemu/rsemu/issues/202)) in the SH1107's
+  place, the shared chunk's `screen_type` (`SHARED + 2`) at `0x01`: the
+  firmware's right-way-up frames (`src/ui/oled/ssd1312.c`: `A0h`, `C8h`)
+  are upright only on glass whose top row is the last common, which
+  rsemu 0.0.30 describes with `com-flip = true`
+  ([rsemu#208](https://github.com/rsemu/rsemu/issues/208)); the Nova's
+  fragment `replace`s rsemu's `oled` with it, same bus and wires. The
+  screens of `nova.wlt` and `nova-restore.wlt` read upright (the
+  orientation screen's upper "Tap this side" upside down, as on the
+  device).
 
 Seen (`nova.wlt`, `diag`): the Nova firmware (9.29.0 btconly) answers the
 DA14531's `STX`, sends the 512-byte image, checks its XOR and starts it;
@@ -318,7 +330,8 @@ answers the identity address (6 bytes), the IRK (16), the bond database
 first speaks; pairs over USB and answers `device_info` with
 `OPTIGA_TRUST_M_V3` and Bluetooth enabled. `nova-restore.wlt`: the restore
 of `restore-optiga.inc` on the Nova (its words typed one by one with a
-pause, for rsemu#207, *The sliders*), then the BIP-84 vector's
+no longer typed one by one: rsemu#207 is fixed in 0.0.30, *The
+sliders*), then the BIP-84 vector's
 fingerprint, xpub and address.
 
 ## Signing
@@ -462,13 +475,9 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
 - The Nova's DA14531 is a protocol-level stand-in: the order and set of
   its start-up requests [?], its `STX` period [?], escaping `02` [?]; its
   image is a minted stand-in, so `device_info`'s BLE version and hash are
-  not a real unit's. No radio. Its SSD1312 waits for a way to describe
-  its glass (rsemu#208); its UART line for a `link` on the SERCOM
-  ([rsemu#204](https://github.com/rsemu/rsemu/issues/204)). Both are
-  fixed on rsemu's master, not in 0.0.29.
-- A host poll lost at some tap timings during a long request
-  ([rsemu#207](https://github.com/rsemu/rsemu/issues/207), *The sliders*;
-  fixed on rsemu's master, not in 0.0.29).
+  not a real unit's. No radio. Its line has no RTS/CTS, so the model
+  sends one byte at a time ([rsemu#226](https://github.com/rsemu/rsemu/issues/226),
+  *BitBox02 Nova*).
 - The bootloader path: where a bootloader expects the signing header and
   the boot data it leaves the firmware.
 - U2F's HID report descriptors are not read.

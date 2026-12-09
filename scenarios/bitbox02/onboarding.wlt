@@ -36,7 +36,6 @@ run     3s
 touch   122 4 up
 touch   122 60 up
 run     1s
-run     500ms                                       # a pause before the second entry (rsemu#207)
 bitbox type wltemu
 touch   122 4 down
 run     300ms
