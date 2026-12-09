@@ -138,7 +138,6 @@ fn the_scenarios_parse() {
         include_str!("../scenarios/krux/new-mnemonic-camera.wlt"),
         include_str!("../scenarios/krux/passphrase.wlt"),
         include_str!("../scenarios/krux/load-abandon.inc"),
-        include_str!("../scenarios/passport/restore.wlt"),
     ] {
         wltemu::drive::script::parse_with(text, &mut |name| inc(name)).expect("parses");
     }

@@ -58,6 +58,28 @@ fn the_firmware_starts_from_its_own_vector_table() {
 }
 
 #[test]
+fn the_scenarios_parse() {
+    let inc = |name: &str| -> Result<String, String> {
+        Ok(match name {
+            "setup.inc" => include_str!("../scenarios/passport/setup.inc"),
+            "abandon.inc" => include_str!("../scenarios/passport/abandon.inc"),
+            "about.inc" => include_str!("../scenarios/passport/about.inc"),
+            "address.inc" => include_str!("../scenarios/passport/address.inc"),
+            _ => return Err(format!("no {name}")),
+        }
+        .into())
+    };
+    for text in [
+        include_str!("../scenarios/passport/onboarding.wlt"),
+        include_str!("../scenarios/passport/restore.wlt"),
+        include_str!("../scenarios/passport/passphrase.wlt"),
+        include_str!("../scenarios/passport/sign-psbt.wlt"),
+    ] {
+        wltemu::drive::script::parse_with(text, &mut |name| inc(name)).expect("parses");
+    }
+}
+
+#[test]
 fn a_truncated_image_is_refused() {
     let mut img = image(&[0u8; 16]);
     img.pop();
@@ -101,9 +123,30 @@ fn a_release_runs() {
                 .collect()
         })
         .unwrap_or_default();
+    // `WLTEMU_PASSPORT_QR=<ms>:<file>`: from that many ms in, the lines of
+    // the file (QR texts, an animated code's parts) are held in front of
+    // the camera in turn, 400 ms each, round and round.
+    let qr: Option<(u64, Vec<String>)> = std::env::var("WLTEMU_PASSPORT_QR").ok().map(|v| {
+        let (at, file) = v.split_once(':').expect("<ms>:<file>");
+        let text = std::fs::read_to_string(file).expect("WLTEMU_PASSPORT_QR file");
+        let lines = text.lines().filter(|l| !l.is_empty()).map(String::from);
+        (at.parse().expect("ms"), lines.collect())
+    });
     let mut done = 0;
     let mut shown = u64::MAX;
     while done < ms {
+        if let Some((at, parts)) = &qr
+            && done >= *at
+            && !parts.is_empty()
+            && (done - at) % 400 < 50
+        {
+            let part = &parts[((done - at) / 400) as usize % parts.len()];
+            let symbol = wltemu::drive::qr::encode_auto(part.as_bytes(), wltemu::drive::qr::Ecc::M)
+                .expect("a QR code");
+            let grey = wltemu::drive::qr::render(&symbol, 640, 480);
+            w.camera(CameraImage::grey(640, 480, grey))
+                .expect("the board has a camera");
+        }
         for &(at, index) in &keys {
             if at == done {
                 w.input(InputEvent::Button { index, down: true });
