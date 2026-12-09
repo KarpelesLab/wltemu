@@ -162,5 +162,8 @@
 
   # -- microSD on SDMMC1 (D0-D3 PC8-PC11, CK PC12, CMD PD2); card detect on
   # PE3, 10 k pull-up, low with a card in [?].
-  object card "sd.card" { drive = "sd", slot = sd-slot }
+  # The socket is built holding a blank card of this size, so that a card
+  # put in later has one to load into; src/wallet/passport.rs takes it out
+  # before the first instruction (a unit starts with an empty socket).
+  object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
   wire card.cd -> gpioe.in3 { pull = "up" }

@@ -33,6 +33,8 @@ use rsemu::core::entropy::EntropyMeter;
 use rsemu::cpu::arm::v7m::ArmV7m;
 use rsemu::dev::camera::scene::{self, Scene};
 use rsemu::dev::keypad::{DEFAULT_KEYPAD_PORT, Keys, keys};
+use rsemu::dev::medium::{self, MediaPort};
+use rsemu::dev::sd::slots::{self, Slot};
 use rsemu::host::chardev::{CharPort, ports};
 use rsemu::host::display::panel::{PanelScanout, capture};
 use rsemu::host::display::{PixelFormat, Scanout, Surface};
@@ -57,6 +59,10 @@ const FLASH_BASE: u32 = 0x0800_0000;
 const FLASH_SIZE: usize = 2 << 20;
 /// The scene the camera looks at (the fragment's `scene`).
 const CAMERA: &str = "camera";
+/// The microSD socket: the MCU file's `sd-slot`, and the bay of rsemu's
+/// `sd.card`.
+const SD_SLOT: &str = "sd0";
+const SD_BAY: &str = "card";
 /// The TRNGs: the MCU's RNG and the secure element.
 const ENTROPY: &[&str] = &["rng", "se"];
 
@@ -202,6 +208,8 @@ pub struct Passport {
     /// The two `keypad.matrix` ports (`keypad`, `keypad2`).
     keys: [Arc<Keys>; 2],
     scene: Arc<Scene>,
+    /// The microSD socket's card slot and its door.
+    sd: (Arc<Slot>, MediaPort),
     uarts: Vec<(&'static str, Arc<CharPort>)>,
     log: Vec<u8>,
     meters: Vec<Option<Arc<EntropyMeter>>>,
@@ -253,6 +261,7 @@ impl Passport {
             keys::open(&options.realize.hosts, "keypad2").map_err(rs)?,
         ];
         let scene = scene::open(&options.realize.hosts, CAMERA).map_err(rs)?;
+        let sd_slot = slots::open(&options.realize.hosts, SD_SLOT).map_err(rs)?;
         let mut uarts = Vec::new();
         for name in UART_PORTS {
             uarts.push((
@@ -273,6 +282,16 @@ impl Passport {
                     .map_err(|_| Error::Emulator(alloc::format!("stand-in write at {addr:#x}")))?;
             }
         }
+        // The socket is built holding a blank card of the fragment's `size`,
+        // so that a card put in later has one to load into (rsemu's door
+        // copies an image into the card it has). A unit starts with an empty
+        // socket.
+        let door = medium::attached(&machine)
+            .into_iter()
+            .map(|a| a.port)
+            .find(|p| p.bay(SD_BAY).is_some())
+            .ok_or(Error::Unimplemented("the board has no microSD socket"))?;
+        door.eject(SD_BAY).map_err(rs)?;
         let cpu = cores
             .last()
             .ok_or(Error::Unimplemented("the board has no Cortex-M core"))?;
@@ -295,6 +314,7 @@ impl Passport {
             generation: 0,
             keys,
             scene,
+            sd: (sd_slot, door),
             uarts,
             log: Vec::new(),
             meters,
@@ -421,6 +441,38 @@ impl Wallet for Passport {
                     })
             })
             .collect()
+    }
+
+    /// The microSD socket (SDMMC1, its card-detect switch on PE3).
+    fn card_slots(&self) -> usize {
+        1
+    }
+
+    fn insert_card(&mut self, slot: usize, image: &[u8]) -> Result<()> {
+        if slot != 0 {
+            return Err(Error::Unimplemented("no such card slot on this board"));
+        }
+        // rsemu's door copies the image into the socket's card and powers it
+        // up, and the socket drives its card-detect switch.
+        self.sd
+            .1
+            .insert(SD_BAY, crate::wallet::card_medium(image)?, false)
+            .map_err(rs)
+    }
+
+    fn card(&self, slot: usize) -> Option<Vec<u8>> {
+        if slot != 0 {
+            return None;
+        }
+        self.sd.0.card().map(|c| c.contents())
+    }
+
+    fn eject_card(&mut self, slot: usize) -> Result<Vec<u8>> {
+        let bytes = self
+            .card(slot)
+            .ok_or_else(|| Error::Emulator("the card slot is empty".into()))?;
+        self.sd.1.eject(SD_BAY).map_err(rs)?;
+        Ok(bytes)
     }
 
     fn usb_take(&mut self) -> Box<[u8]> {

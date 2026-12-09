@@ -51,15 +51,25 @@ pub mod trezor;
 pub(crate) mod usb;
 
 /// The capacity of the microSD card in every board's socket (the Coldcard
-/// boards, Specter DIY, BitBox02): 32 MiB.
-#[cfg(any(feature = "coldcard", feature = "specter", feature = "bitbox"))]
+/// boards, Specter DIY, BitBox02, Passport): 32 MiB.
+#[cfg(any(
+    feature = "coldcard",
+    feature = "specter",
+    feature = "bitbox",
+    feature = "passport"
+))]
 pub(crate) const CARD_BYTES: usize = 32 << 20;
 
 /// The card [`Wallet::insert_card`] pushes into a socket: [`CARD_BYTES`]
 /// long, `image` at its start and the rest erased (zero). rsemu's socket
 /// door (0.0.29 on) takes a card as large as the medium it is given, so the
 /// fixed capacity is ours to keep; an image larger than the card is refused.
-#[cfg(any(feature = "coldcard", feature = "specter", feature = "bitbox"))]
+#[cfg(any(
+    feature = "coldcard",
+    feature = "specter",
+    feature = "bitbox",
+    feature = "passport"
+))]
 pub(crate) fn card_medium(image: &[u8]) -> Result<alloc::sync::Arc<rsemu::core::space::RamStore>> {
     if image.len() > CARD_BYTES {
         return Err(Error::BadImage(
