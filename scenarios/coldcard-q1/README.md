@@ -17,16 +17,28 @@ slot A, `card slot 1 ...` for slot B), read off the LCD with
 | `identity.inc` | Advanced/Tools -> View Identity: "Master Key Fingerprint:" and the fingerprint, in `FP` |
 | `restore-qr.wlt` | the restore by scan; the fingerprint shown is 73C5DA0A, checked against the words (`btc fingerprint`) |
 | `passphrase.wlt` | on that wallet, TREZOR typed on the keyboard (SHIFT held, as the firmware reads it from the matrix with the letters) in "Your BIP-39 Passphrase" and applied: the story titled "[B4E3F5ED]" and the main menu headed by it, checked against the derivation |
+| `onboarding.wlt` | New Seed Words -> 12 Words -> Dice Rolls (the entropy-source menu: Mash Keys, Dice Rolls, Coin Flips, View TRNG Words), 50 rolls typed, "Record these 12 secret words!" (all twelve on one screen, two columns) read off the LCD and checked as BIP-39 (`btc mnemonic`), the quiz ("Word N is?", three choices) answered from them, the first-seed story, the main menu; then View Identity's fingerprint checked against the words |
+| `sign-psbt.wlt` | on the restored wallet, `unsigned.psbt` (the Mk3's fixture, copied) from the card in slot A: Ready To Sign, "OK TO SEND?" (sending 0.00060000 BTC, fee 0.00001000 BTC, then "Change back: 0.00039000 BTC"), ENTER, "PSBT Signed"; the signed PSBT and the final transaction taken off the card and verified offline (txid 68dffdb4..., the one the Mk3 and Mk4 make from the same PSBT) |
 
 `checkpoint q1-blank` marks the end of the shipped, PIN-set unit and
 `checkpoint q1-abandon` the restored one.
 
 ## What runs, and on what
 
-**rsemu 0.0.29**, 2026-12-08, 1.5.3Q factory image, with wltemu's
-C011 APB-bridge STOP-GAP and slot B: factory.inc (self-test PASS, Bag Me
-Now), pin.inc, `restore-qr.wlt` (73C5DA0A) and `passphrase.wlt`
-(B4E3F5ED) pass, the screens clean.
+**rsemu 0.0.30**, 2026-12-10, 1.5.3Q factory image: factory.inc (self-test
+PASS, Bag Me Now), pin.inc, `restore-qr.wlt` (73C5DA0A), `passphrase.wlt`
+(B4E3F5ED), `onboarding.wlt` and `sign-psbt.wlt` pass, the screens clean
+(no stray GPU pixels on the PIN boxes, the stories, the status bar or the
+typed passphrase). The C011's APB peripherals are behind rsemu's own
+AHB-to-APB bridge, which holds an M0+'s writes, since 0.0.30 (rsemu#217);
+wltemu's stop-gap bridge is gone. SE1 runs with wltemu's tap STOP-GAP for
+rsemu#225 (tokens sent while the part is busy are not handed on;
+docs/wallets/coldcard.md). Host time: the factory flow and the restore take
+about 40 minutes (the Q with its GPU runs about 8x slower than real time);
+with a prefix cache each further scenario takes 2-8 minutes.
+
+On rsemu 0.0.29 (2026-12-08) factory.inc, pin.inc, `restore-qr.wlt` and
+`passphrase.wlt` passed with wltemu's C011 APB-bridge STOP-GAP.
 
 The GPU co-processor (STM32C011) works as gpu.md describes the bench:
 blank from ST, the firmware programs it through ST's ROM I2C bootloader at
@@ -42,12 +54,12 @@ lights and the microSD test, slot A and then slot B (the board's SD mux on
 SD_MUX, PC13). G_RESET is wired to the C011's NRST (rsemu#186). The seed
 save needs no stop-gap any more (rsemu#190).
 
-The GPU draws the text cursor and the busy bar. Until the STOP-GAP it drew
-wrong: runs of orange and purple stripes over text the main MCU drew,
-because its SPI bytes were cut by its own CS, which it raises as soon as
-the Tx FIFO reads empty; on silicon the C011's APB bridge gives the byte
-time to finish, and rsemu's C011 template has none (docs/wallets/coldcard.md,
-"Stray pixels, traced"). The cursor also blinks, so a `settle` on a screen
+The GPU draws the text cursor and the busy bar. On 0.0.29 without a bridge
+it drew wrong: runs of orange and purple stripes over text the main MCU
+drew, because its SPI bytes were cut by its own CS, which it raises as soon
+as the Tx FIFO reads empty; on silicon the C011's APB bridge gives the byte
+time to finish (docs/wallets/coldcard.md, "Stray pixels, traced"). rsemu
+0.0.30's template has the bridge. The cursor also blinks, so a `settle` on a screen
 with a cursor never ends; factory.inc waits with `run` there.
 
 On rsemu 0.0.28 factory.inc and pin.inc passed and `restore-qr.wlt` and
@@ -68,6 +80,10 @@ wltemu glyphs learn coldcard-q1.glyphs $S/final.png --region 0,38,310,22 --text 
 ```
 
 A highlighted menu item is dark on amber; its letters are separate
-templates, learned the same way from a screen where it is highlighted. The
+templates, learned the same way from a screen where it is highlighted.
+(Relearned 2026-12-10 from 1.5.3Q renders, about 170 templates.) A
+question mark reads like an unknown glyph, so `nth` is given the quiz
+title without it: `region 10 18 78 16`, inside the highlight bar, reads
+"Word 6 i" or "Word 10". The
 colour screens of the self-test put their question in black boxes, which
 the scenarios do not read.

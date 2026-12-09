@@ -728,6 +728,21 @@ the end:
   story titled "[B4E3F5ED]" ("... adding passphrase to master seed
   [73C5DA0A]"), checked against the derivation, then the main menu headed
   by that fingerprint.
+- **On rsemu 0.0.30 (2026-12-10) the four acceptance scenarios run on the
+  Q**, from a blank unit each: `onboarding.wlt` (New Seed Words, 12 words,
+  the entropy-source menu and 50 dice rolls, "Record these 12 secret
+  words!" in two columns read off the LCD and checked as BIP-39, the quiz,
+  the fingerprint under View Identity checked against the words),
+  `restore-qr.wlt`, `passphrase.wlt` and `sign-psbt.wlt` (the Mk3's
+  `unsigned.psbt` from slot A: "OK TO SEND?", 0.00060000 BTC, fee, change
+  0.00039000 BTC, "PSBT Signed"; the signed PSBT and final transaction
+  verified offline, txid 68dffdb4..., the one the Mk3 and Mk4 make). The
+  GPU's screens are clean with rsemu's own C011 bridge (the PIN boxes, the
+  stories, the status bar, the typed passphrase). The onboarding's words
+  differ between runs that resume from differently saved states (the
+  TRNG's position moves with the history), so the scenario checks
+  validity, not particular words. The Q font was re-learned on
+  2026-12-10.
 - **Slot B** (2026-12-08). storage.md (Q1 [C]): two slots on SDMMC1
   through an analog mux, select SD_MUX (PC13; 0 = slot A, top; 1 = slot B,
   bottom), detects SD_DETECT (PD3) and SD_DETECT2 (PD4), active low. The

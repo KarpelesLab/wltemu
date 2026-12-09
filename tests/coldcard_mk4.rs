@@ -146,6 +146,17 @@ fn the_mk4_sign_psbt_fixture_is_the_mk3_one() {
     );
 }
 
+/// The Q's `sign-psbt.wlt` signs the same PSBT, so it verifies against the
+/// same outputs.
+#[test]
+fn the_q_sign_psbt_fixture_is_the_mk3_one() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    assert_eq!(
+        std::fs::read(format!("{root}/scenarios/coldcard-q1/unsigned.psbt")).unwrap(),
+        std::fs::read(format!("{root}/scenarios/coldcard-mk3/unsigned.psbt")).unwrap(),
+    );
+}
+
 /// `nfc_tap` reaches the Mk4's ST25DV through its RF door. A synthetic
 /// image never sets the tag up, so the read may answer nothing, but the tap
 /// itself goes through.
