@@ -197,30 +197,33 @@ rsemu 0.0.25, as of 2026-12-05:
   `EN` is set and cleared by software only, and a channel whose `CNDTR`
   is zero serves no request. With `EN` left set at the end of a normal
   transfer (a local patch of 0.0.29) the same run passes. With the
-  scenarios' timing it hits 4.0.1 and 4.0.2 (below); any L4 firmware whose
-  DMA interrupt can be delayed past the end of a transfer can meet it.
+  scenarios' timing it hit 4.0.1 and 4.0.2 (below). **Fixed in rsemu
+  0.0.30** (rsemu#218 closed: a channel keeps `EN` at the end of a normal
+  transfer), and 4.0.1 and 4.0.2 now pass every scenario.
 - **From the factory to a wallet, on every fetchable Mk3 release** (first
   on 4.2.0 and 4.1.9 on rsemu 0.0.27/0.0.28, 2026-12-06/07). The eight
   scenarios in `scenarios/coldcard-mk3/` run end to end; their README has
-  what each proves and how it is checked. **rsemu 0.0.29, 2026-12-08**,
-  `wltemu matrix --model coldcard-mk3 --versions all` (prefix states, 2
-  jobs; sign-psbt on 3.x rerun after its wait was fixed): **104 of 104** on
-  the thirteen releases that run, 3.0.6 to 4.2.0 but 4.0.x:
+  what each proves and how it is checked. **rsemu 0.0.30, 2026-12-10**,
+  `wltemu matrix --model coldcard-mk3 --versions all` (prefix states, 3
+  jobs, 10,428 s of host time): **120 of 120** on the fifteen releases that
+  can be fetched, 3.0.6 to 4.2.0, 4.0.1 and 4.0.2 included (the other 24
+  of the 144 are the three releases the archive does not have):
 
   | release | onboarding | restore | passphrase | sign-psbt | usb | usb-backup | usb-multisig | restore-backup |
   |---|---|---|---|---|---|---|---|---|
   | 4.1.1 - 4.2.0 (10) | pass | pass | pass | pass | pass | pass | pass | pass |
-  | 4.0.1, 4.0.2 | self-test "Test failed:" at the SPI NOR (rsemu DMA re-arm, above; passes with it patched) | | | | | | | |
+  | 4.0.1, 4.0.2 | pass | pass | pass | pass | pass | pass | pass | pass |
   | 3.2.1, 3.2.2 | pass | pass | pass | pass | pass | pass | pass | pass |
   | 3.0.6 | pass | pass | pass | pass | pass | pass | pass | pass |
   | 4.1.0, 5.0.1, 5.0.3 | not in the archive (HTTP 404 from TibaneLabs/coldcard-firmware-archive; Coinkite's signed list names them) | | | | | | | |
 
-  4.0.1 and 4.0.2 test the SPI NOR right after the keys, and with the
-  Mk3's key timing the HAL's late DMA interrupt meets rsemu's re-arm of a
-  finished channel ("rsemu's L4 DMA re-arms a finished channel", above):
-  "Test failed:" with no message (the image's `test_sflash` asserts carry
-  none). With EN left set at the end of the transfer (a local patch of
-  rsemu 0.0.29), 4.0.1's restore.wlt passes.
+  On rsemu 0.0.29 (2026-12-08) the same matrix gave 104 of 104 on the
+  thirteen releases but 4.0.x, which failed their SPI NOR self-test
+  ("Test failed:" with no message) on the DMA re-arm above. The first
+  0.0.30 run failed usb, usb-backup and restore-backup on every release
+  for three glyphs the font lacked (the address font's `t`/`j`, the
+  backup story's title, and lines read without the font's `pitch 13`),
+  not for the emulator; learned, all pass.
 
   (passphrase.wlt first failed on 4.2.0 and 4.1.9 for a glyph: the fingerprint is
   shown in brackets, `[B4E3F5ED]`, and the font had no `[`/`]`; learned,

@@ -36,7 +36,10 @@ broadcast.
 ## Prerequisites
 
 1. A release build: `cargo build --release`.
-2. rsemu 0.0.29 or later, which wltemu's `Cargo.toml` asks for. It has the
+2. rsemu 0.0.30 or later, which wltemu's `Cargo.toml` asks for (0.0.30
+   fixed the L4 DMA re-arm, rsemu#218, that made 4.0.1 and 4.0.2 fail their
+   SPI NOR self-test; the matrix is 120 of 120 on the fifteen fetchable
+   releases, docs/wallets/coldcard.md). It has the
    three fixes these runs needed: rsemu#160 (`stm32.sdio` latched
    `DBCKEND`/`DATAEND` before the FIFO was read, so the firmware read an
    all-zero SCR and never mounted a card), rsemu#165 (`st.firewall` judged
@@ -92,7 +95,8 @@ insists on "C0" and eight characters.
 ## Reading the screens
 
 The Mk3's story text is set in a 13-pixel line pitch whose descenders touch
-the next line's ascenders, so a whole-screen read merges lines. The
+the next line's ascenders, so a whole-screen read merges lines unless the
+font says `pitch 13` (it does, for the few `screen ~` waits). The
 scenarios read story lines as bands: `region 0 Y 122 13` with
 `Y = 1 + 13 k` on a screen without a title, `22 + 13 k` under a title
 (rows 0-16). The rightmost columns hold the scroll bar (`122` excludes it),
