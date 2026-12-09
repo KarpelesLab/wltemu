@@ -43,7 +43,6 @@ pub mod se1s_app;
 pub mod se1s_keys;
 pub mod sepro;
 pub mod thd89;
-pub mod ulpi;
 
 // The boardloader stand-in's stub: the Trezor boards' direct-boot stub (MIT,
 // ours), compiled here too when a build has no Trezor boards.
@@ -139,10 +138,6 @@ struct Board {
     /// Files the factory leaves on the eMMC's first FAT volume
     /// (`EmmcKind::Factory`), by path, likewise stood in.
     factory_files: &'static [(&'static str, &'static [u8])],
-    /// Resource-package files (by suffix) the board leaves off the eMMC: a
-    /// declared stop-gap for a part the emulator lacks (the Pro's JPEGs,
-    /// rsemu#216).
-    omit_resources: &'static [&'static str],
 }
 
 /// The H7 boards' flash "OTP": 32-byte blocks in the sector at 0x081E0000,
@@ -260,7 +255,6 @@ const CLASSIC1S: Board = Board {
     touch: None,
     factory_otp: &[],
     factory_files: &[],
-    omit_resources: &[],
 };
 
 /// Classic: an STM32F205-class part. Its image is linked at 0x08010000 and
@@ -315,7 +309,6 @@ const CLASSIC: Board = Board {
     touch: None,
     factory_otp: &[],
     factory_files: &[],
-    omit_resources: &[],
 };
 
 /// Touch and Pro: an STM32H747 (the M7 side) with 150 IRQ vectors. The
@@ -425,17 +418,6 @@ const PRO: Board = Board {
         "/test_res",
         &[0x22, 0x22, 0x22, 0x22, 0, 0, 0, 0, 0x22, 0x22, 0x22, 0x22],
     )],
-    // STOP-GAP (rsemu#216): the resource package's JPEGs (wallpapers, the
-    // app drawer's icons) stay off the eMMC. rsemu's stm32h747 has no JPEG
-    // codec or MDMA (the board maps both as RAM), and the application
-    // decodes every JPEG it draws with them (HAL_JPEG_Decode_DMA from its
-    // LVGL image decoder, *from the image's code*: 0x080AB952 ->
-    // 0x08120F88), waiting 500 ms for a decode that never ends, on every
-    // redraw: after the unlock its home screen never drew again and USB
-    // requests timed out. A missing file fails at once (`f_open`,
-    // 0x081209F0), and LVGL draws its "No data" placeholder, as it already
-    // did for the lock screen's wallpaper. Remove when rsemu models them.
-    omit_resources: &[".jpg", ".jpeg"],
 };
 
 /// Touch: the same MCU, with its own parts in place of the Pro's.
@@ -482,7 +464,6 @@ const TOUCH: Board = Board {
     touch: Some(TouchCtl::Cst3xx),
     factory_otp: &[],
     factory_files: &[],
-    omit_resources: &[],
 };
 
 /// The STM32H7 boards' **boardloader stand-in**: what the published
@@ -812,7 +793,6 @@ impl OneKey {
             kept_ble.lock().push(Arc::clone(d));
         })
         .map_err(rs)?;
-        ulpi::install(&mut registry, &mut classes, &mut bindings).map_err(rs)?;
         let mut options = BuildOptions::new()
             .with_classes(classes)
             .with_bindings(bindings)
@@ -843,7 +823,7 @@ impl OneKey {
                 files.push((path, external));
             }
             let m = Arc::new(emmc::Emmc::new(
-                emmc::build_with(resources, &files, board.omit_resources)?,
+                emmc::build_with(resources, &files)?,
                 origin,
             ));
             rsemu::dev::medium::install(&options.realize.hosts, "emmc", m.clone()).map_err(rs)?;
