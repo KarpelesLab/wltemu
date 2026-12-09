@@ -46,8 +46,8 @@
 //! enumerated (docs/wallets/trezor.md has the account). rsemu 0.0.28 fixed
 //! the OPTIGA's HMAC authorization (rsemu#155), the CRS (rsemu#156) and the
 //! IPS glass's polarity (rsemu#151, `glass` in the Safe 5's board file). One
-//! stop-gap is back: the OPTIGA's reset pin (`super::board::ResetPin`),
-//! which rsemu 0.0.29's model lacks.
+//! stop-gap is back: the OPTIGA's reset pin (`super::board::ResetPin`): 0.0.30's
+//! model has the pin, but a board wire to it did not reset the part.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -205,6 +205,55 @@ fn sram_unprivileged() -> Vec<direct::Step> {
         .collect()
 }
 
+/// What the Safe 5's boardloader stand-in leaves on top of [`HANDOFF`]: the
+/// panel's FSMC pins set up and the panel awake with its TE on. Bootloader 2.1.10 (installed by firmware 2.8.9
+/// – 2.10.0 at their first start) programs the FSMC itself (`BCR1` =
+/// `0x80001081`, `BTR1` = `0x00100615`) but never clocks GPIOD or configures
+/// a pin of it (`RCC_AHB2ENR1` = `0x00060032`, `GPIOD_MODER` = 0 at 1 s:
+/// `WLTEMU_PEEK`), and then waits for good on a black screen polling a GPIO:
+/// so the boardloader must leave the pins so [?]. Taken from what
+/// bootloader 2.1.16 leaves (`WLTEMU_PEEK` once it has started 2.11.0), the
+/// Model T's FSMC wiring (RM0456 Rev 7 §13 for the registers):
+///
+/// * GPIOA–E clocked (`RCC_AHB2ENR1` bits 0–4, with the RNG's bit 18);
+/// * D0–D7 on PD14, PD15, PD0, PD1, PE7–PE10, NOE PD4, NWE PD5, NE1 PD7,
+///   A16 (the panel's D/CX) PD11, all AF12; PD12, the panel's TE, an input:
+///   `GPIOD_MODER` = `0xACBFBAFA`, `AFRL`/`AFRH` = `0xC0CC00CC`/`0xCC00C000`,
+///   PE7–PE10 alternate (`GPIOE_MODER` = `0xFFEABFFF`), `AFRH` = `0x00000CCC`;
+/// * the FSMC clocked (`RCC_AHB2ENR2.FSMCEN`) and NE1 as 2.1.10 and 2.1.16
+///   program it (`BCR1` = `0x80001081`, `BTR1` = `0x00100615`);
+/// * the panel awake, 16-bit colour, TE on in V-blank mode (ST7789VW:
+///   SLPOUT 11h, COLMOD 3Ah = 55h, TEON 35h with TEM = 0, DISPON 29h), as the
+///   Model T's stand-in leaves it (`super::t2::HANDOFF`): with the pins
+///   alone, 2.1.10 still waits on a black screen.
+///
+/// With these and [`CLOCK_T3B1`] and the SRAM unprivileged, 2.1.10 starts
+/// firmware 2.8.9 (docs/wallets/trezor.md, *Firmware that installs its own
+/// bootloader*). Bootloader 2.1.16 and the firmware it starts set the same
+/// values themselves.
+const HANDOFF_T3T1: &[direct::Step] = &[
+    direct::Step::Word(RCC + 0x8c, (1 << 18) | 0x1f),
+    direct::Step::Word(GPIOD + 0x20, 0xc0cc_00cc),
+    direct::Step::Word(GPIOD + 0x24, 0xcc00_c000),
+    direct::Step::Word(GPIOD, 0xacbf_bafa),
+    direct::Step::Word(GPIOE + 0x24, 0x0000_0ccc),
+    direct::Step::Word(GPIOE, 0xffea_bfff),
+    direct::Step::Word(RCC + 0x90, 1),
+    direct::Step::Word(FMC, 0x8000_1081),
+    direct::Step::Word(FMC + 4, 0x0010_0615),
+    direct::Step::Byte(LCD_CMD, 0x11),
+    direct::Step::Byte(LCD_CMD, 0x3a),
+    direct::Step::Byte(LCD_DATA, 0x55),
+    direct::Step::Byte(LCD_CMD, 0x35),
+    direct::Step::Byte(LCD_DATA, 0x00),
+    direct::Step::Byte(LCD_CMD, 0x29),
+];
+/// The FSMC's control registers at their Secure alias, and the panel's
+/// command and data addresses (NE1, A16 low or high).
+const FMC: u32 = 0x520d_0400;
+const LCD_CMD: u32 = 0x6000_0000;
+const LCD_DATA: u32 = 0x6001_0000;
+
 /// GTZC1's MPCBB1–3 at their Secure alias (RM0456 Rev 7 §5.3, Table 29).
 const MPCBB1: u32 = 0x5003_2c00;
 const MPCBB2: u32 = 0x5003_3000;
@@ -216,8 +265,10 @@ const RCC: u32 = 0x5602_0c00;
 const PWR: u32 = 0x5602_0800;
 const FLASH: u32 = 0x5002_2000;
 
-/// GPIOC, GPIOG and SPI1 at their Secure aliases (TZEN = 1).
+/// GPIOC–E, GPIOG and SPI1 at their Secure aliases (TZEN = 1).
 const GPIOC: u32 = 0x5202_0800;
+const GPIOD: u32 = 0x5202_0c00;
+const GPIOE: u32 = 0x5202_1000;
 const GPIOG: u32 = 0x5202_1800;
 const SPI1: u32 = 0x5001_3000;
 
@@ -254,6 +305,16 @@ fn t3b1_handoff() -> Vec<direct::Step> {
         v.push(Word(SPI1 + 0x18, (1 << 3) | (1 << 4)));
         v.push(Word(SPI1, 0));
     }
+    v
+}
+
+/// The Safe 5's: [`CLOCK_T3B1`], the SRAM unprivileged
+/// ([`sram_unprivileged`]), [`HANDOFF`], then [`HANDOFF_T3T1`].
+fn t3t1_handoff() -> Vec<direct::Step> {
+    let mut v = CLOCK_T3B1.to_vec();
+    v.extend(sram_unprivileged());
+    v.extend_from_slice(HANDOFF);
+    v.extend_from_slice(HANDOFF_T3T1);
     v
 }
 
@@ -299,7 +360,7 @@ const T3T1: Variant = Variant {
     fragment: include_str!("../../../machines/trezor-t3t1.board"),
     touch: Some("touch"),
     optiga: "i2c3",
-    handoff: || HANDOFF.to_vec(),
+    handoff: t3t1_handoff,
     // PB1; PF13, an open-drain output, is held low through it [?].
     optiga_reset: ResetPin {
         port: 0x5202_0400,

@@ -67,9 +67,12 @@ pub(crate) struct Spec<'a> {
 
 /// A GPIO output that holds the OPTIGA in reset while it is driven low.
 ///
-/// **STOP-GAP** (rsemu#221) for a gap in rsemu 0.0.29: its `infineon.optiga` has no
-/// reset or supply input (only SCL and SDA), so a firmware that resets the
-/// part by its pin, as 2.13.1 does each time it starts the OPTIGA, would
+/// **STOP-GAP** (rsemu#221): rsemu 0.0.29's `infineon.optiga` had no reset or
+/// supply input; 0.0.30's has `rst` and `vcc`, but a board wire from the
+/// GPIO the firmware pulses did not reset the part (the Safe 3 rev. A's
+/// second `OpenApplication` still met the old link state; reported on
+/// rsemu#221, docs/wallets/trezor.md, *Stop-gaps in wltemu*). Without it, a
+/// firmware that resets the part by its pin, as 2.13.1 does each time it starts the OPTIGA, would
 /// find it keeping its link state, and fail on "Cannot initialize optiga"
 /// once the part has been talked to before (docs/wallets/trezor.md, *Stop-gaps
 /// in wltemu*). Until the model has the pin, the board looks at the pin
@@ -509,6 +512,10 @@ impl Board {
         if std::env::var_os("WLTEMU_EXC").is_some() {
             use rsemu::core::device::Device as _;
             rsemu::core::trace::enable(rsemu::core::trace::Channel::EXC);
+            // SysTick's CSR and reload, and PRIMASK (the SCS is not on the
+            // debug read path).
+            let (csr, rvr) = self.cpu.with_sys(|sys| (sys.syst_csr, sys.syst_rvr));
+            s += &alloc::format!(" syst={csr:#x}/{rvr} primask={}", self.cpu.regs().primask);
             s += &alloc::format!(" asleep={} exc=", self.cpu.is_asleep());
             for e in self.cpu.exceptions().unwrap_or_default() {
                 s += &alloc::format!("{}:{} ", e.name, e.count);

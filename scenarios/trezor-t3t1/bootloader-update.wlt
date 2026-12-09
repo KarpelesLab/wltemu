@@ -31,6 +31,11 @@ trezor  expect Features bootloader_mode=true major_version=2 minor_version=1 fw_
 trezor  upload fw:2.13.1
 settle  500ms within 60s
 png     bootloader-update.png
+# A tap as soon as the screen has settled can be lost: with the
+# boardloader stand-in leaving the clock at 160 MHz (since 2026-12-10)
+# the screen settles about 0.5 s earlier, and a tap 200 ms after that was
+# ignored. Wait a second first.
+run     1s
 touch   180 220                     # INSTALL
 trezor  expect Success within 300s
 run     15s

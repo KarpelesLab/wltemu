@@ -157,6 +157,18 @@ same table as on 0.0.27):
 | `passphrase.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: `Failure: Can't encode address` (BIP-84); 1.3.6 – 1.4.2 answer the P2PKH address of the key, which wltemu's BIP-84 derivation rejects |
 | `sign-btc.wlt` | 1.6.0 – 1.14.3 (31) | 1.5.x: `Can't encode address` for the P2WPKH input's address; 1.3.6 – 1.4.2 take the P2WPKH `SignTx` and stay on "Signing transaction" |
 
+**Re-run on rsemu 0.0.30** (2026-12-10, `--jobs 6`, the prefix cache on,
+1919 s of wall time on a heavily loaded host). The manifest now lists 39
+releases: 1.15.0 is new. **174 of 195 pass**:
+
+- `onboarding.wlt` and `sign-message.wlt`: all 39;
+- `restore.wlt`, `passphrase.wlt` and `sign-btc.wlt`: 1.6.0 – 1.15.0
+  (32 each);
+- the 21 failures are the 1.3.6 – 1.5.2 rows of the table above, for the
+  same reasons.
+
+1.15.0 needed nothing new. The font needed no new glyph.
+
 Every failure is the release's own lack of native segwit (BIP-84
 addresses, P2WPKH spends), a device behaviour, not the emulator's. On
 0.0.28 1.3.6 – 1.4.2 connect with no help from wltemu (rsemu#157, below).
@@ -490,6 +502,24 @@ the firmware), as the Safe 3 rev. A's bootloader 2.1.4 was found to need
 their screen, check the firmware and start it. Bootloaders that program
 SysTick themselves overwrite it.
 
+Re-checked on rsemu 0.0.30 (2026-12-10): 2.0.10 on 2.0.2 and 2.1.0 on
+2.0.3 leave the bootloader and run the firmware within 6 s (PC profile in
+`0x0806xxxx`–`0x0807xxxx`, the USB core programmed). The black screen,
+with its loop polling RCC, PWR and the flash interface, is the state
+before the stand-in left SysTick running. The matrix below has them pass.
+
+**Direct boot of 2.4+** (2026-12-10). SysTick does not explain
+"drbg_initialized". With `WLTEMU_EXC=1` the diagnostics show SysTick's
+CSR and reload and PRIMASK. Bootloader 2.1.4 hands 2.4.3 a SysTick that
+is running with its interrupt on (`CSR` = `0x7`, reload 179 999) and
+PRIMASK clear, and 2.4.3 runs on it. The stub hands over the same apart
+from the reload (167 999), and 2.4.3 stops on "FATAL ERROR: expr:
+drbg_initialized, file: embed/trezorhal/random_delays.c:82, func:
+drbg_generate". With SysTick left off (tried, not kept), 2.4.3 runs no
+fatal but waits for good on a black screen in its first delay. So the
+bootloader leaves something else the firmware relies on, not found
+[?]. Direct boot is a fallback; with a bootloader these releases boot.
+
 ### Board facts and how each was established
 
 All black-box, from published images running here (MMIO profiles, register
@@ -620,7 +650,9 @@ supply [?]). rsemu 0.0.29's OPTIGA has no such input, kept the link state
 of the first session, answered the second `OpenApplication` with a bare
 acknowledge, and the firmware stopped on "Cannot initialize optiga /
 optiga_init.c:62"; a stop-gap gives it the reset (*Stop-gaps in wltemu*,
-below; the issue for rsemu is in *rsemu work*).
+below; the issue for rsemu is in *rsemu work*). rsemu 0.0.30 gave the
+model its `rst` and `vcc` pins (rsemu#221), but a board wire from the GPIO
+did not reset the part (2026-12-10, below), so the stop-gap stays.
 
 With both, checked 2026-12-09:
 
@@ -662,7 +694,45 @@ leaving SysTick running, as the 2.1.6 – 2.1.9 these releases name
 presumably did [?]; 2.8.7 and later start it themselves. So these
 releases are not runnable without the bootloader they name, which is
 not published; this is the stock pair's behaviour, not the emulator's
-(whether a device on 2.1.16 accepts them at all is not known [?]).
+(whether a device on 2.1.16 accepts them at all is not known [?]; the
+manifest gives every Safe 5 release `min_firmware_version` 2.7.2 and
+`min_bootloader_version` 2.1.6, which says nothing either way).
+
+**Trying them on a bootloader a later release installs** (2026-12-10,
+rsemu 0.0.30, black-box). A release that installs its own bootloader
+leaves it in flash, so the emulator itself produces the unpublished
+bootloaders: 2.8.9 on 2.1.16 writes its 2.1.10 to `0x0C010000` by 750 ms
+(`TRZB`, `T3T1`, 2.1.10, 0x400 + 0x1E000 bytes), 2.8.7 its 2.1.9. A
+device downgraded from 2.8.9 to 2.8.3 sits on exactly that 2.1.10. Read
+out of the emulated flash (never kept in the repository), and put back as
+the bootloader:
+
+- **2.1.10 needs more of the boardloader** than 2.1.16 does. It sets up
+  no clock (as the Safe 3's 2.1.10), never clocks GPIOD nor configures the
+  FSMC's pins (`RCC_AHB2ENR1` = `0x00060032`, `GPIOD_MODER` = 0 at 1 s),
+  and then waits for good on a black screen, polling the panel's TE. With
+  the stand-in leaving the Safe 3's clock (`t3::CLOCK_T3B1`), the SRAM
+  unprivileged, the FSMC's pins and the panel awake with TE on
+  (`t3::HANDOFF_T3T1`, the values bootloader 2.1.16 leaves), 2.1.10 starts
+  the firmware: **2.8.9 on its own 2.1.10** reaches its lock screen and
+  enumerates at 4 s, as a Safe 5 does at every power-on after its first
+  start. Firmware on 2.1.16 is unaffected (2.1.16 programs all of it
+  over the stand-in's values).
+- **2.8.3 on 2.1.10** then writes its 2.1.8 (`0x0C010010` = 2.1.8 by
+  1 s) and, at 909 ms, stops on a MemManage fault (`CFSR` = `0x82`,
+  `MMFAR` = `0x10`): a NULL-based read of 16 bytes, in code that allocates
+  from the heap in SRAM3 just after the OPTIGA's `OpenApplication` (which
+  succeeds). The screen shows only fragments. **2.7.2** stops the same way
+  (`MMFAR` = `0x10`) without installing its 2.1.6. Not understood: the
+  stand-in's hand-off is the suspect [?] (2.1.6 / 2.1.8 may leave more than
+  2.1.10, or the boardloader more than the stand-in); not an emulation
+  fault found so far.
+- **2.1.9** (from 2.8.7) does not start any firmware on the stand-in: it
+  polls RCC and three GPIO ports every 100 µs for good. Not looked into
+  further.
+
+So 2.7.2 – 2.8.3 stay unrunnable; `bootloader auto` still gives them
+2.11.0's 2.1.16, which they cannot run on.
 
 **Safe 3 rev. B 2.8.3 and 2.8.7 on 2.1.10: the clock.** (2026-12-09, from
 the image's code and black-box.) They stopped on "Cannot initialize
@@ -770,10 +840,12 @@ seed 2.
   firmware's device (`1209:53c1`, configured) while the bootloader sits on
   its menu with its USB off; on the device it would see none. A message
   sent then is lost. Nothing depends on it (the bootloader's own USB
-  initialization re-enumerates, *Bootloader mode*); rsemu#210, fixed on
-  rsemu's master after 0.0.29 (58586d1a: a warm machine reset). The
-  Specter DIY's QR scanner depends on it (docs/wallets/specter.md,
-  *Stop-gaps*).
+  initialization re-enumerates, *Bootloader mode*). rsemu#210 is fixed in
+  0.0.30 (58586d1a: `SYSRESETREQ` resets the whole F4 or U5 part).
+  `bootloader-update.wlt` still passes on the Model T, the Safe 5, the
+  Safe 3 rev. B and the Model One on it (2026-12-10); the Safe 3 rev. A's
+  needs the OPTIGA stop-gap (*Stop-gaps in wltemu*). Not re-checked: what
+  the host sees on the menu now.
 
 ### Stop-gaps in wltemu
 
@@ -812,11 +884,12 @@ into Secure SRAM (`0x30032000` for the firmware).
 - **Boardloader**: not published. Our direct-boot stub (`direct.rs`) sits
   right after the secret area, at `0x0C004000`, and the core resets there
   (SECBOOTADD0, an edit of the MCU file's `boot`). Its hand-off table is
-  short: the RNG running, the FPU on, and on the Safe 3 the clock at 160
-  MHz (*Firmware that installs its own bootloader*) and the OLED up
-  (below); on the Safe 5 the FSMC and the panel make no difference (with
-  and without FSMC enable, BCR1, the panel's SLPOUT/COLMOD/TEON/DISPON the
-  screens are the same). In the last 256 bytes before the bootloader
+  short: the RNG running, the FPU on, the clock at 160 MHz and the SRAM
+  unprivileged (*Firmware that installs its own bootloader*), and on the
+  Safe 3 the OLED up (below), on the Safe 5 the FSMC's pins and the panel
+  awake with TE on (since 2026-12-10: bootloader 2.1.10, which 2.8.9 –
+  2.10.0 install, needs all of it; 2.1.16 and the firmware it starts set
+  the same values themselves, so their screens did not change). In the last 256 bytes before the bootloader
   (`0x0C00FF00`) it leaves the board-capabilities block the firmware reads
   the model from (*Firmware that installs its own bootloader*, above).
 
@@ -910,6 +983,18 @@ peripherals (`0x50000000`–`0x60FFFFFF`), so the read faults. The
 manifest's changelog for 2.9.1 reads "Fix crash on first boot", and the
 emulated device is always on its first boot: this is taken as the
 release's own behaviour, not the emulator's. 2.9.1 and later pass.
+
+Re-checked on rsemu 0.0.30 (2026-12-10): the Safe 3's 2.9.0 on its own
+2.1.10 stops at the same place (`mmfar = 0x40022020` within 1 s); so does
+the Safe 5's 2.9.0, on 2.1.16 and also on **its own 2.1.10** (the one
+2.8.9 installs, *Firmware that installs its own bootloader*), so the
+bootloader it runs on plays no part. Things ruled out on the emulator's
+side: the flash's TrustZone watermarks read as a factory part's
+(`SECWM1R1` = `SECWM2R1` = `0x007F0000`, every page of both banks
+Secure), so no page the firmware touches is Non-secure. One caveat on the
+evidence: "Fix crash on first boot" is in the Safe 3's 2.9.1 changelog
+only; the Safe 5's 2.9.1 notes do not list it, though its 2.9.0 faults in
+the same function and 2.9.1 runs.
 
 Earlier, on rsemu 0.0.27 (2026-12-06, the Safe 5 on 2.11.1, 2.12.5,
 2.13.1, the Safe 3 on 2.8.10, 2.10.0, 2.12.5, 2.13.1, with the stop-gaps
@@ -1094,6 +1179,21 @@ Safe 3 rev. B (T3B1):
   starts the OPTIGA twice (after installing its bootloader, above); the
   firmware drives the pin low for 10 ms, so a millisecond's look does not
   miss it. Goes when the model takes a reset input (*rsemu work*).
+  **Still needed on rsemu 0.0.30** (2026-12-10). 0.0.30's model has an
+  active-low `rst` and a `vcc` input (rsemu#221). Wired in the board files
+  instead (`wire gpiod.p9 -> optiga.rst`, with and without
+  `pull = "up"`, with and without the tap), the Safe 3 rev. A's 2.13.1 on
+  2.1.16 still stopped on "Cannot initialize optiga":
+  - debug reads every 200 µs show PD9 driven low (`ODR` = `IDR` bit 9 = 0)
+    from 4794.6 to 4804.6 ms, before the second start;
+  - the second frame-0 `OpenApplication` is still answered as a repeat
+    (`80 00 00 0c ec`).
+
+  With the stop-gap it is answered. Reported on rsemu#221. On the U5
+  boards a wire could not be told from no wire: the Safe 3 rev. B's
+  2.13.1 on 2.1.16 has its second `OpenApplication` answered even with
+  neither the wire nor the stop-gap (why is not established). So the stop-gap stays on all
+  three boards.
 
 Before that, none since rsemu 0.0.28. rsemu 0.0.27 placed the U5's I2C1–4, SPI1–3,
 OTG_FS, GPDMA1's request lines (HASH at request 89), TAMP and SAES
@@ -1227,11 +1327,15 @@ everything, above.
 
 ## rsemu work
 
-- Safe 3 rev. A and B, Safe 5: `infineon.optiga` has no reset (or supply)
+- Safe 3 rev. A and B, Safe 5: `infineon.optiga` had no reset (or supply)
   input, so a firmware that resets the part by its pin keeps talking to a
   part with a stale link layer (*Firmware that installs its own
-  bootloader*): [rsemu#221](https://github.com/rsemu/rsemu/issues/221);
-  the stop-gap is `board::ResetPin`.
+  bootloader*): [rsemu#221](https://github.com/rsemu/rsemu/issues/221),
+  in 0.0.30 (`rst`, `vcc`). A board wire to `rst` did not reset the part on
+  the F4 board (reported on #221, 2026-12-10); the stop-gap
+  `board::ResetPin` stays.
+- Safe 7: [rsemu#229](https://github.com/rsemu/rsemu/issues/229), an
+  STM32U5G9-class machine (*Safe 7*).
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
   DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
   0.0.27; #151 (ST7789 glass polarity), #155 (OPTIGA HMAC authorization)
@@ -1266,8 +1370,9 @@ everything, above.
 - Model T: what its boardloader really hands over (the stand-in's table is
   what bootloaders 2.0.2–2.1.16 were seen to need; that it leaves SysTick
   running, and at what rate, is inferred from bootloaders 2.0.2 and 2.0.3
-  waiting on a tick they never start, *Version matrix*); what a
-  bootloader leaves in SysTick for direct boot of 2.4+; PD12 (TE), PC4
+  waiting on a tick they never start, *Version matrix*); what else a
+  bootloader leaves that 2.4+ need for direct boot (not SysTick: 2.1.4
+  leaves it running, as the stub does); PD12 (TE), PC4
   (touch /INT) and PC5 against a schematic or teardown; the touch panel's
   mounting transform.
 - Safe 5 and Safe 3 rev. B: the exact MCU part and its crystal; what the
@@ -1304,6 +1409,43 @@ Safe 3 rev. A's column, from the same day, before its board was built):
 | MCU | an **STM32F4 with CCM RAM** (initial SP `0x10002800`; RCC `0x40023800` and the flash interface `0x40023C00` among its literals; reset vector `0x08051655`, so the firmware runs from `0x0804xxxx` as on the Model T); F427/F429 like the Model T [?] | an **STM32U5-class** part: RCC at `0x46020C00` and its Secure alias `0x56020C00` among the most used literals, both Non-secure (`0x4xxxxxxx`) and Secure (`0x5xxxxxxx`) peripheral aliases; which U5 (the U5G with its larger SRAM and display blocks?) is not settled [?] |
 | bootloader | published: `bootloader-t2b1-2.1.16.bin`, `-2.1.18.bin` answer at data.trezor.io | `bootloader-t3w1-2.1.17.bin` (what the manifest names): 404, not published |
 | can it boot here | yes: built the same day (*Safe 3 rev. A (T2B1)* above): the F4 machine, the OLED on SPI4, the OPTIGA on I2C2 | not without a bootloader: direct boot would also have to stand in for the secure monitor's hand-off. TROPIC01 and BLE parts on top |
+
+**Re-evaluated on rsemu 0.0.30 (2026-12-10).** Still no board, and none is
+honest yet: the MCU is not one rsemu has.
+
+- **Bootloader 2.1.16 is published** (`bootloader-t3w1-2.1.16.bin`,
+  256 KiB, HTTP 200; 2.1.14, 2.1.15, 2.1.17 and 2.1.18 answer 404). It is
+  what 2.11.0 and 2.11.1 name. Later releases name 2.1.17 and would run
+  on it as the other models' do. Its header is a new format: `TRZQ`, the
+  tag `T3W1` at +4, version 2.1.16 at +12, `0x4000` at +0x1C, `0x3C000`
+  at +0x24, and `0x0C3C0000` at +0x28. That last value is a Secure flash
+  address only a 4 MiB part has.
+- **The MCU is a larger STM32U5 than the U585** (RM0456 Rev 7 memory map):
+  - the secure monitor's initial SP is `0x300D71D8`, past the U585's last
+    SRAM byte (`0x300C0000`);
+  - the Non-secure image's SP is `0x20263000`, and some forty vector-table-like
+    blocks point at `0x201A0200`, the start of SRAM5 on the U59x/5Ax/5Fx/5Gx;
+  - the bootloader references the LTDC, the DSI host, GFXMMU and the GTZC's
+    MPCBB5 and MPCBB6 blocks (literal counts, a hint only); the firmware
+    references the same and JPEG.
+
+  MPCBB6, GFXMMU and JPEG point at an **STM32U5G9-class** part [?].
+  `stm32u585-tz` would have to be edited out of shape to stand in for it
+  (memory map, SRAM, display path), which would not be the device. Filed
+  as [rsemu#229](https://github.com/rsemu/rsemu/issues/229).
+- **TROPIC01**: in rsemu 0.0.30 (`dev-tropic01`, rsemu#69). The firmware
+  names it (`tropic_ping`, `tropic_certificates`, `tropic_pin_stretch`,
+  ...). Which SPI and pins carry it is not established [?].
+- **BLE**: the image carries a Zephyr build for the radio
+  (`zephyr/subsys/bluetooth/host/hci_core.c`, `nrf_get_version`), so an
+  nRF52-class part [?]. rsemu 0.0.30 has `nrf52832` and `nrf52840`
+  machines; which part it is and its link to the U5 (a UART, from the
+  LPUART1/USART literals [?]) are not established.
+- Also named in the image: a fuel gauge, haptics, NFC. Not looked into.
+
+Next step once rsemu#229 lands: the board on that machine, bootloader
+2.1.16 behind the boardloader stand-in, and from there the TROPIC01 and
+the BLE part.
 
 ## Wire protocol
 
