@@ -51,17 +51,19 @@
   # published): the configuration and data zones are its media, the serial
   # number its own and also in the secrets page.
   #
-  # STOP-GAP (see the draft rsemu issue in docs/wallets/passport.md): the
-  # part's clock is its own oscillator at 1 GHz where the model assumes a
-  # 1 MHz domain, so every command finishes in a thousandth of the data
-  # sheet's maximum, under one token frame (39 us). The firmware polls for
-  # an answer with the transmit flag right after a command, up to 101 times
-  # without a wake in between; with the maximum times the command ends in
-  # the middle of a flag, the part (which ignores the wire while busy)
-  # takes the flag's tail for the start of a byte and never realigns, and
-  # the firmware gives up (`pin_setup_attempt() ERROR: 1`). The watchdog and
-  # the I/O timeout are given in this clock's ticks, so they keep the data
-  # sheet's 1.3 s and 65 ms.
+  # STOP-GAP (rsemu#225): the part's clock is its own oscillator at 1 GHz
+  # where the model counts in a 1 MHz domain, so every command finishes in a
+  # thousandth of the data sheet's maximum, before the host's first poll.
+  # The firmware polls for an answer with the transmit flag right after a
+  # command, every 0.42 ms, without a wake in between. rsemu 0.0.30 picks
+  # the stream up after a busy spell at the first token that follows an idle
+  # line (rsemu#214), but it stamps tokens from the UART with the part's
+  # last published tick, so some tokens inside a flag look two frames apart;
+  # the part then starts a byte mid-flag, reads every poll as 0x11, never
+  # answers, and the firmware gives up (`pin_setup_attempt() ERROR: 1`).
+  # With no token arriving while the part is busy, there is nothing to
+  # resynchronise. The watchdog and the I/O timeout are given in this
+  # clock's ticks, so they keep the data sheet's 1.3 s and 65 ms.
   osc se-osc = 1000000000 Hz
   object se "atmel.atecc" {
     clock     = se-osc

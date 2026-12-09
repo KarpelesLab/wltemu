@@ -91,25 +91,37 @@ never `Lock` or a configuration write), so it needs:
   output, high. `BOOT_LEFTOVERS` in `src/wallet/passport.rs` does that by
   bus writes before the first instruction.
 
-**STOP-GAP: the SE's 1 GHz oscillator.** rsemu's ATECC model takes each
-command's data-sheet *maximum* execution time (`Nonce` 29 ms) and, as the
-part does, ignores the wire while busy. The firmware asks for the answer
-with the transmit flag (`0x88`) right after a command, then again every
-0.42 ms, up to 101 times without a wake in between. The command ends in
-the middle of one of those flags, the part takes the flag's tail for the
-start of a byte, never realigns, and the firmware gives up
-(`pin_setup_attempt() ERROR: 1`). With the part on an oscillator of its
-own at 1 GHz (the model counts its times in ticks of a 1 MHz domain) every
-command ends within a token frame (39 µs) and the first flag is read whole.
-The watchdog and the I/O timeout are given in those ticks, so they keep the
-data sheet's 1.3 s and 65 ms. To go when the model realigns
-([rsemu#214](https://github.com/rsemu/rsemu/issues/214)).
+**STOP-GAP: the SE's 1 GHz oscillator
+([rsemu#225](https://github.com/rsemu/rsemu/issues/225)).** rsemu's ATECC
+model takes each command's data-sheet *maximum* execution time (`Nonce`
+29 ms) and, as the part does, ignores the wire while busy. The firmware asks
+for the answer with the transmit flag (`0x88`) right after a command, then
+again every 0.42 ms, up to 101 times without a wake in between, so the
+command ends in the middle of one of those flags. rsemu 0.0.30 handles that
+([rsemu#214](https://github.com/rsemu/rsemu/issues/214), fixed): after a
+busy spell the part starts its next byte only on a token that follows an
+idle line, at least two token frames after the last. But it stamps each
+token that comes from the UART with its own last published tick, not the
+instant the frame was on the wire, so inside one flag some tokens land on
+the same tick and the next two frames later (gaps of 39, 39, 0, 78 µs, read
+with a decoder on the wire, a local patch, not committed). The part takes a
+78 µs gap for the idle line, starts a byte on the fourth token of a flag,
+reads every poll as `0x11`, never answers, and the firmware gives up
+(`pin_setup_attempt() ERROR: 1`). Syncing the part before it stamps a token
+(as rsemu already does for the I2C wake pulse) fixes it; that is the
+issue. Meanwhile the part runs on an oscillator of its own at 1 GHz (the
+model counts its times in ticks of a 1 MHz domain), so every command ends
+before the host's first poll and no token reaches a busy part. The watchdog
+and the I/O timeout are given in those ticks, so they keep the data sheet's
+1.3 s and 65 ms. What this changes: the device answers each command at once
+instead of after its execution time (a PIN check is that much faster than
+on a unit).
 
 ## Status
 
-v2.4.0 on rsemu 0.0.29 (the Cortex-M7's double-precision FPU,
+v2.4.0 on rsemu 0.0.30 (the Cortex-M7's double-precision FPU,
 [rsemu#187](https://github.com/rsemu/rsemu/issues/187), fixed: the
-`vadd.f64` that stopped 0.0.28 runs): the board init prints its clocks on
+`vadd.f64` that stopped 0.0.28 runs since 0.0.29): the board init prints its clocks on
 USART2 (480/480/240/120/120 MHz), MicroPython starts `main.py`, reads its
 SPI NOR, probes the keypad controller and prints its banner; the SE
 answers (pair unlock by `CheckMac`, `MAC`/`GenDig` checks, encrypted reads
@@ -121,26 +133,30 @@ powered itself off (PWR_SHDN on PB2) 2.4 s in. LVGL then flushes its first
 full frame (303 lines through SPI1, `0x80` and the line address in each
 line's header) and the UI waits for input.
 
-**Nothing is drawn: the firmware addresses the panel's lines from 0**
-(from the image's code and the line buffer at `0x2403025C`: line *n* goes
-out with address *n*, 0 to 302), and rsemu's `sharp.memlcd` takes
-addresses from 1 for every part and ends the frame at one it does not know,
-so the first line, address 0, ends every frame and the glass stays white.
-Generic, so upstream
-([rsemu#213](https://github.com/rsemu/rsemu/issues/213)). Until then no screen can be read
-and no scenario runs: `scenarios/passport/restore.wlt` stays a draft.
+**The panel draws** since rsemu 0.0.30
+([rsemu#213](https://github.com/rsemu/rsemu/issues/213), fixed). The
+firmware addresses the panel's lines from 0 (from the image's code and
+the line buffer at `0x2403025C`: line *n* goes out with address *n*, 0 to
+302); the LS018B7DH02's gate lines are numbered 1 to 303 (LD-29604B Table
+6-4-1), and 0.0.30's `sharp.memlcd` skips a line whose address names none
+(it costs its data period) instead of ending the frame. The board keeps the
+data sheet's numbering (no `first-address = 0`): the firmware's line *n*
+lands on row *n* - 1, its line 0 is dropped and the bottom row is never
+written, as on glass numbered as the table says. A one-row shift of a
+frame whose top and bottom rows are background does not show; whether the
+part really is an LS018B7DH02 is still open (below). The first screen,
+"Welcome to Passport", is up 1.65 s after power-on.
 
-About x0.01 of real time on the interpreter (3 s of virtual time in five to
-ten minutes on an idle machine). rsemu's JIT is wired in (`--features jit`,
-`wltemu --engine jit`; docs/automation.md, "Engines") and gives the same
-state byte for byte, but does not make the Passport faster: 2 s of virtual
-time from power-on took 234 s on the interpreter and 252 s on the JIT
-(x0.93; measured 2026-12-09 under load). It pays only while the firmware
-computes (the first 150 ms: 0.82 s against 0.55 s, x1.5); after that the
-core waits in `WFI` between SysTick ticks while MicroPython starts, and 70 %
-of the host's time is rsemu's scheduler (`Scheduler::run_quantum_bounded`,
-`visit_lazy`, `turn_line`, the lazy devices' `next_event_tick`), not the
-core. An earlier note here said x0.02 with the JIT; that is not reproduced.
+**Speed: about x0.07 of real time** on the interpreter since rsemu 0.0.30
+(the welcome screen in 30 s; a key press and its screen in 5 to 15 s;
+measured 2026-12-10 on a loaded 64-thread host). 0.0.29 ran at about x0.01:
+the firmware leaves TIM3 running PWM with its interrupts off, and every
+compare match ended a scheduler round; 0.0.30 lets a timer that moves only
+its own registers end no round
+([rsemu#219](https://github.com/rsemu/rsemu/issues/219), still open for the
+SPI NOR on SPI4's wired link, about 12 000 rounds per virtual ms while the
+firmware reads it). The JIT (`--engine jit`) was not measured again on
+0.0.30.
 
 Verified by `tests/passport.rs` (synthetic image in CI; a release with
 `WLTEMU_PASSPORT_BIN`, which prints the UART log, the entropy counts and
@@ -151,7 +167,7 @@ read with a decoder on the wire (a local bring-up patch, not committed).
 
 ### rsemu issues filed
 
-1. [rsemu#213](https://github.com/rsemu/rsemu/issues/213) **`sharp.memlcd`: LS018B7DH02 line addresses.** Foundation Passport
+1. [rsemu#213](https://github.com/rsemu/rsemu/issues/213) (fixed in 0.0.30) **`sharp.memlcd`: LS018B7DH02 line addresses.** Foundation Passport
    v2.4.0 (a shipping LS018B7DH02 product) writes its 303 lines with
    addresses 0 to 302 in the 9-bit field after the four dummy bits; the
    model accepts 1..=303 (`State::address`) and ends the frame at address
@@ -159,7 +175,7 @@ read with a decoder on the wire (a local bring-up patch, not committed).
    part's address range; and either way, a line whose address is out of
    range should probably cost its data period and go on to the next
    header (as the glass would clock it), not end the frame.
-2. [rsemu#214](https://github.com/rsemu/rsemu/issues/214) **`atmel.atecc` (SWI): a host that polls with the transmit flag while a
+2. [rsemu#214](https://github.com/rsemu/rsemu/issues/214) (fixed in 0.0.30) **`atmel.atecc` (SWI): a host that polls with the transmit flag while a
    command runs loses byte alignment.** The Passport firmware sends `0x88`
    every 0.42 ms after a command, up to 101 times, with no wake between.
    With the maximum execution times the command ends mid-flag, the part
@@ -169,6 +185,15 @@ read with a decoder on the wire (a local bring-up patch, not committed).
    inside one flag) or a resync rule (what the silicon does when it comes
    out of busy in the middle of a host byte) would fix it; wltemu clocks
    the part at 1 GHz meanwhile.
+
+3. [rsemu#225](https://github.com/rsemu/rsemu/issues/225) **`atmel.atecc` (SWI): tokens from a UART host are stamped with the
+   part's last published tick, so the #214 resync fires mid-flag.** The
+   tokens of one flag arrive 39, 39, 0, 78 µs apart in the part's ticks;
+   after a busy spell the part starts a byte on the fourth token of a
+   transmit flag and reads every poll as `0x11`. Syncing the part in
+   `SwiSlave::token` before stamping fixes it (checked with a local patch:
+   the firmware then reaches its blank-unit path with the part on its own
+   1 MHz clock). wltemu keeps the 1 GHz stop-gap until it is fixed.
 
 ### Upstream: [rsemu#219](https://github.com/rsemu/rsemu/issues/219)
 
