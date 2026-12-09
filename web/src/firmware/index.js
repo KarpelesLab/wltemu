@@ -282,6 +282,7 @@ const KK_BOOT = {
   bl214: { label: "bootloader 2.1.4", url: `${KK_DIY}/bootloader.bin`, sha256: "645c93cf5dd0fb06c4974ff29029a572ca1be93268eb7d16b47817242586c596" },
   bl200: { label: "bootloader 2.0.0 (bl_v2.0.0 blupdater.bin)", url: `${KK_RELEASE}/bl_v2.0.0/blupdater.bin`, sha256: "d4e420756648d45ef804410f2a9e373c23bb88b0cf725ae04b6dcc68f0b9ed04" },
   bootstrap1: { label: "bootstrap 1.x (v4.0.1 bootstrap_main.bin)", url: `${KK_RELEASE}/v4.0.1/bootstrap_main.bin`, sha256: "410d29e9c13394c118021243534da53abfbbc39640626a5b93506d08b931afcb" },
+  bl10: { label: "bootloader 1.0.x (v4.0.1 bootloader_main.bin)", url: `${KK_RELEASE}/v4.0.1/bootloader_main.bin`, sha256: "275220c15246e988ef407540483cabb96e73b91e961edefd3a912a6435a07637" },
   bl110: { label: "bootloader 1.1.0 (bl_v1.1.0 blupdater.bin)", url: `${KK_RELEASE}/bl_v1.1.0/blupdater.bin`, sha256: "d7ce979601d2473fac7fbe35093edecf04fe9a1ef2fb8f8e94f1c6f762d9ae88" },
 };
 
@@ -289,14 +290,16 @@ const KK_BOOT = {
  * The boot code `bootloader auto` assembles for KeepKey release `version`
  * (src/firmware/sources.rs `keepkey_boot`, the same rule): bootloader 2.1.4
  * for 7.3 and later, 2.0.0 for 6.1 to 7.2, with the bootstrap and variant
- * built with 2.1.4; 1.1.0 behind the 1.x bootstrap for 5.6 to 6.0. Throws for a release no published bootloader is known
- * to run.
+ * built with 2.1.4; 1.1.0 behind the 1.x bootstrap for 5.5 to 6.0, 1.0.x
+ * (v4.0.1's) behind it for 1.0 to 5.0. Throws for a release no published
+ * bootloader is known to run (5.1 to 5.4).
  */
 export function keepkeyBootFiles(version) {
   const [major, minor] = version.split(".").map(Number);
   if (major > 7 || (major === 7 && minor >= 3)) return [KK_BOOT.bootstrap, KK_BOOT.bl214, KK_BOOT.variant];
   if (major === 7 || (major === 6 && minor >= 1)) return [KK_BOOT.bootstrap, KK_BOOT.bl200, KK_BOOT.variant];
-  if ((major === 6 && minor === 0) || (major === 5 && minor >= 6)) return [KK_BOOT.bootstrap1, KK_BOOT.bl110];
+  if ((major === 6 && minor === 0) || (major === 5 && minor >= 5)) return [KK_BOOT.bootstrap1, KK_BOOT.bl110];
+  if (major >= 1 && (major < 5 || (major === 5 && minor === 0))) return [KK_BOOT.bootstrap1, KK_BOOT.bl10];
   throw new Error(`KeepKey ${version}: no published bootloader known to run it (docs/wallets/keepkey.md)`);
 }
 

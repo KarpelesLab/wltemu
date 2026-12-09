@@ -14,7 +14,7 @@ deterministic.
 | scenario | what it proves | independent check |
 |---|---|---|
 | `onboarding.wlt` | `ResetDevice` (12 words): the seed is generated on the device (with the host's `EntropyAck`); the backup words are read off the OLED, page by page, each page confirmed by holding the button | the words are a valid BIP-39 mnemonic and derive the address the device then reports |
-| `restore.wlt` | `RecoveryDevice`: "abandon ×11 about" entered through the device's substitution cipher, read off the screen for every letter (6.3 on), or by the scrambled words each step names (5.6.1 to 6.2.2; `trezor cipher` does both); the BIP-84 and BIP-44 addresses shown on the OLED (read there) and confirmed | the BIP-84/BIP-44 vector addresses, derived again by wltemu; the account zpub |
+| `restore.wlt` | `RecoveryDevice`: "abandon ×11 about" entered through the device's substitution cipher, read off the screen for every letter (6.3 on), or by the scrambled words each step names (6.2.2 and before; `trezor cipher` does both); the BIP-84 and BIP-44 addresses shown on the OLED (read there) and confirmed | the BIP-84/BIP-44 vector addresses, derived again by wltemu; the account zpub |
 | `passphrase.wlt` | `ApplySettings use_passphrase` confirmed on the device; the passphrase `TREZOR` (sent on `PassphraseRequest`) shown by the device and confirmed; the BIP-44 address | derived from BIP-39's seed for that passphrase |
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input, an external output, change; on 5.6.1 and 5.7.0, which have no native segwit, the same plan as a P2PKH spend paying a legacy address); the session answers every `TxRequest` (legacy `TxAck`); the output address and amount, then the total and the fee, read on the OLED and confirmed | the input's signature verified against the spent output (BIP-143, or the legacy sighash for P2PKH; Bitcoin Core's standard script rules); outputs and fee compared |
 | `sign-message.wlt` | `SignMessage`: the message shown on the device and confirmed | the signature verified by public-key recovery against the address |
@@ -30,7 +30,9 @@ longer).
 2. The firmware: `image fw:7.14.2` and `bootloader auto` fetch the release
    from `keepkey/keepkey-firmware` and the bootstrap, bootloader 2.1.4 and
    variant from `keepkey/keepkey-diy` into wltemu's cache, each SHA-256
-   checked. Never commit them.
+   checked (for older releases bootloader 2.0.0, 1.1.0 or 1.0.x and the 1.x
+   bootstrap, from KeepKey's releases; none for 5.1 to 5.4,
+   docs/firmware.md). Never commit them.
 3. The glyph font `keepkey-k1-14.glyphs` (renders of KeepKey's fonts: not in
    the repository), beside the scenarios or in
    `~/.local/share/wltemu/glyphs/`. See *Learning the font*.
@@ -65,7 +67,8 @@ legacy address on the address screen is a bolder one; titles use a third
 - `Ping` with `button_protection=true` and a message of your choosing:
   `ABCDEFGHIJKLM`, `NOPQRSTUVWXYZ`, `0123456789`, punctuation;
 - backup pages (`1.essence 2.sport` ...) for the digits as drawn there;
-- the BIP-44 address screen of `restore.wlt` for the bold face;
+- the BIP-44 address screen of `restore.wlt` for the bold face
+  (`--line 1`);
 - 6.2.2's first scrambled-word step (`Enter the word "nose".`) for the
   double quote, two one-column marks learned as `''` each (`--line 2
   --text "Enter the word ''nose''."`).
@@ -88,7 +91,7 @@ wltemu glyphs learn ... ping.png --line 1 --text "ABCDEFGHIJKLM"
   *Release matrix*. Releases before 6.3 recover by scrambled words typed
   on the host, not the cipher: 24 steps, each naming a decoy (`Enter the
   word "nose".`) or a word of the seed by its place; the same step reads
-  and answers them. 5.6.1 and 5.7.0 have no native segwit (they answer
+  and answers them. Releases up to 5.7.0 have no native segwit (they answer
   the BIP-84 path with its P2PKH address, which `restore.wlt` checks as
   such) and take no bech32 address in a transaction, so `sign-btc.wlt`
   spends a P2PKH output there (the first BIP-44 address, BIP-44 change,

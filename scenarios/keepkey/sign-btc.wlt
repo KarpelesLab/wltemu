@@ -11,7 +11,7 @@
 # against the spent output under Bitcoin Core's script rules (`btc tx`:
 # BIP-143 sighash, ECDSA), and its outputs compared.
 #
-# 5.6.1 and 5.7.0 have no native segwit (asked for a BIP-84 address they
+# Releases up to 5.7.0 have no native segwit (asked for a BIP-84 address they
 # answer the path's P2PKH one) and cannot take a bech32 address in a
 # transaction (`TxAck` with one is refused, "Could not parse protocol
 # buffer message"): on them the same plan spends a legacy P2PKH output

@@ -8,7 +8,7 @@
 #   with the word's next letter through it: the first four letters of each
 #   word (the device completes it), a space between words, `done` after
 #   the last.
-# - 5.6.1 to 6.2.2, scrambled words typed on the host: 24 steps, each
+# - 6.2.2 and before, scrambled words typed on the host: 24 steps, each
 #   naming a word to type, a decoy outright ("Enter the word "nose".") or
 #   one of the seed by its place ("Enter the 12th word of your recovery
 #   sentence."); the same step reads it and answers `WordAck`.

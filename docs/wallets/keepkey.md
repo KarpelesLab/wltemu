@@ -46,8 +46,8 @@ boot code comes from:
 |---|---|---|
 | bootloader 2.1.4 | `keepkey-diy/build_bl2.1.4_release/bootloader.bin`; also carried verbatim by the `v7.3.2` release's `blupdater.bin` (at file offset `0x3204`) | byte-identical; double SHA-256 `fe98454e…02cf3eb` is the hash the 7.x firmware reports for it in `Features.bootloader_hash` |
 | bootloader 2.0.0 | carried by `bl_v2.0.0/blupdater.bin` (offset `0x2EDF`) | |
-| bootloader 1.1.0 | carried by `bl_v1.1.0/blupdater.bin` (offset `0x2738`, 175,872 bytes: the updater's literal pool holds the length `0x2AF00`, the destination `0x0802_0000` and the blob's end, where its SHA-256 follows) | runs 5.6 to 6.0 (`kk::carried_len` finds the length) |
-| bootloader 1.0.x | `v4.0.1/bootloader_main.bin` (152,264 bytes; shows "SALT", a white label) | boots; no release answers on it (*Firmware before 6.1*) |
+| bootloader 1.1.0 | carried by `bl_v1.1.0/blupdater.bin` (offset `0x2738`, 175,872 bytes: the updater's literal pool holds the length `0x2AF00`, the destination `0x0802_0000` and the blob's end, where its SHA-256 follows) | runs 5.5 to 6.0 (`kk::carried_len` finds the length) |
+| bootloader 1.0.x | `v4.0.1/bootloader_main.bin` (152,264 bytes; firmware before 5.1 shows the "SALT" logo on it, a white label) | runs 1.0.3 to 5.0.1 (*Firmware before 6.1*) |
 | bootstrap | `keepkey-diy/build_bl2.1.4_release/bootstrap.bin` (816 bytes); `v4.0.1/bootstrap_main.bin` (552 bytes) | |
 | variant (logo, name) | `keepkey-diy/build_bl2.1.4_release/variant.keepkey.bin` (`KKWL`) | the firmware shows the same screens without it |
 
@@ -64,26 +64,60 @@ first screen. USB is configured by then.
 Bootloader / firmware pairing: firmware that predates a bootloader refuses
 it with "Unknown bootloader. Contact support." (6.0.4 on 2.0.0 and 2.1.4;
 6.7.0, 7.0.3, 7.1.8 and 7.2.1 on 2.1.4; 5.1 to 5.4 on 1.1.0), as the
-device does. 6.1.0 to 7.2.1 run on 2.0.0, 7.3.2 and later on 2.1.4, 5.6.1
-to 6.0.4 on 1.1.0 (`bootloader auto` picks each).
+device does. 6.1.0 to 7.2.1 run on 2.0.0, 7.3.2 and later on 2.1.4, 5.5.0
+to 6.0.4 on 1.1.0, 1.0.3 to 5.0.1 on 1.0.x (`bootloader auto` picks each).
 
 ### Firmware before 6.1
 
 Tried on both 1.x bootloaders (boot, `Initialize`, `Features`), behind
-`v4.0.1/bootstrap_main.bin`:
+`v4.0.1/bootstrap_main.bin`; on rsemu 0.0.30 (2026-12-10):
 
 | firmware | bootloader 1.1.0 | bootloader 1.0.x (`v4.0.1`) |
 |---|---|---|
 | 5.6.1 - 6.0.4 | **runs**: home screen, `Features` | "Please update your bootloader." |
-| 5.5.0 | logo, no answer on USB | "Hotpatch failed. Contact support." |
+| 5.5.0 | **runs** | "Hotpatch failed. Contact support." |
 | 5.1.0 - 5.4.1 | "Unknown bootloader. Contact support." | "Hotpatch failed. Contact support." |
 | 5.0.0 (pre-release) | "BOOT ABORTED" | "UNOFFICIAL FIRMWARE" (asks to continue) |
-| 1.0.3 - 5.0.1 | logo, no answer on USB | the "SALT" logo, no answer on USB |
+| 1.0.3 - 5.0.1 | | **runs** (the "SALT" logo at start, then the same screens) |
 
-So `bootloader auto` covers 5.6 and later. The releases before answer no
-host message on either: unexplained (an older USB descriptor or transport
-the session does not speak, or a bootloader they need that KeepKey never
-published; *Open questions*).
+Up to rsemu 0.0.29 the rows marked *runs* for 1.0.3-5.0.1 and 5.5.0 drew
+their logo and answered nothing on USB; on 0.0.30 they enumerate
+(`2B24:0001`) and answer, and onboarding and restore pass on 1.0.3,
+4.0.3, 5.0.1 and 5.5.0 (*Release matrix*). The cause was not traced
+further; rsemu 0.0.30 changed the USB OTG control endpoint (a SETUP is
+taken whatever buffer the endpoint allocated), which is the likely one.
+`bootloader auto` now gives 5.5.0 bootloader 1.1.0 and 1.0.3 to 5.0.1
+bootloader 1.0.x.
+
+Which bootloaders a firmware accepts is a table in the image: the double
+SHA-256 of the 256 KiB bootloader sectors (the bootloader, `0xFF` to the
+end) sits beside the strings "Hotpatch failed. Contact support." and
+"Unknown bootloader. Contact support." (found by hashing the published
+bootloaders and searching the images for the digests, not by reading
+code). 5.1.0 to 5.4.1 hold `v4.0.1`'s and others that match no
+published file; 5.5.0 and later add 1.1.0's; 7.x 2.0.0's and 2.1.4's.
+The `binaries.tar.bz2` of the v5.1.0 release also holds a KeepKey-branded
+1.0.x build (`bin/release/keepkey/bootloader_main.bin`, 169,768 bytes, and
+a 736-byte bootstrap): 1.0.3 to 5.0.1 run on it with the KeepKey logo, and
+5.1-5.4 call it "Unknown bootloader" (its digest is in no table, so it is
+not a build that shipped). `bootloader auto` keeps to the single published
+`v4.0.1` files (no `tar.bz2` reader in wltemu).
+
+"Hotpatch failed" (5.1-5.5 on `v4.0.1`'s 1.0.x) is not a flash write the
+emulated part refuses. On 5.4.1, the firmware hashes the bootloader
+sectors (about 0.2 s, from ~1.72 s), clears `FLASH_SR` (its `EOP` from the
+bootloader's last write) and shows the message within about a
+millisecond; `FLASH_CR` reads `0x8000_0000` (locked, no `PSIZE`) at every
+20 µs sample through it, so no erase or program sequence was started.
+The same bootloader lets 4.0.3 unlock and program its storage
+(`ApplySettings`: `CR` left `0x8000_0200`, `EOP` set), so the interface is
+not latched by a wrong key. The bootloader itself sets read protection
+level 2 and write-protects sectors 0, 5 and 6 on its first start
+(`OPTCR` `0x0FFF_AAED` to `0xFF9E_CCFC`), which a device with it has as
+well; whether the hotpatch gives up because of that protection was not
+established (that would mean reading the firmware's code). So 5.1.0-5.4.1
+stay without boot code: no bootloader KeepKey published as a file runs
+them.
 
 The web page's firmware panel lists the same releases and fetches the same
 boot code (`web/src/firmware`, `keepkeyBootFiles`, pinned digests), in the
@@ -138,9 +172,9 @@ cipher; 6.3 and 6.4 ask no confirmation of the passphrase; 6.7 to 7.2 and
 face; 7.9.x and 7.10.0 draw marks under part of a signed message, 7.14.x
 show its spaces as `\x20` and scroll its second line in.
 
-### Scrambled-word recovery (5.6.1 to 6.2.2)
+### Scrambled-word recovery (1.0.3 to 6.2.2)
 
-Observed on 6.2.2 (and run on every release from 5.6.1 to 6.2.2), with
+Observed on 6.2.2 (and run on every release from 1.0.3 to 6.2.2 but 5.0.0 and 5.1-5.4), with
 `RecoveryDevice word_count=12 enforce_wordlist=true`:
 
 - One intro to confirm ("When entering your recovery seed, enter the words
@@ -180,13 +214,12 @@ does.
 ## Release matrix
 
 Goal: every scenario on every KeepKey release a published bootloader runs
-(`wltemu matrix --scenario X.wlt --model keepkey-k1-14 --versions all
---jobs 4`), the scenarios tolerant of what each release draws differently
-rather than pinned to one. Run 2026-12-07 on rsemu 0.0.28 (the board's
-display row flip gone, *Board*), all five
-scenarios in one `wltemu matrix --scenario onboarding.wlt,restore.wlt,...
---versions all --jobs 4` with the default prefix cache (61 releases
-listed; `bootloader auto` has boot code for the 44 from 5.6.1):
+(`wltemu matrix --scenario X.wlt --model keepkey-k1-14 --versions all`),
+the scenarios tolerant of what each release draws differently rather than
+pinned to one. Run 2026-12-10 on rsemu 0.0.30, all five scenarios in one
+`wltemu matrix --scenario onboarding.wlt,restore.wlt,... --versions all
+--jobs 3` with the default prefix cache (61 releases listed; `bootloader
+auto` has boot code for 56 of them: all but 5.1.0 - 5.4.1):
 
 | releases | onboarding | restore | passphrase | sign-btc | sign-message |
 |---|---|---|---|---|---|
@@ -195,37 +228,44 @@ listed; `bootloader auto` has boot code for the 44 from 5.6.1):
 | 6.3.0, 6.4.0 (bootloader 2.0.0) | pass | pass | pass | pass | pass |
 | 6.1.0 - 6.2.2 (4, bootloader 2.0.0) | pass | pass (scrambled words) | pass | pass | pass |
 | 5.8.0 - 6.0.4 (10, bootloader 1.1.0) | pass | pass (scrambled words) | pass | pass | pass |
-| 5.6.1, 5.7.0 (bootloader 1.1.0) | pass | pass (scrambled words; BIP-84 asked, P2PKH answered) | pass | pass (P2PKH spend: no native segwit) | pass |
-| 1.0.3 - 5.5.0 (17) | no boot code (*Firmware before 6.1*) | | | | |
+| 5.5.0 - 5.7.0 (3, bootloader 1.1.0) | pass | pass (scrambled words; BIP-84 asked, P2PKH answered) | pass | pass (P2PKH spend: no native segwit) | pass |
+| 1.0.3 - 5.0.1 (10 but the 5.0.0 pre-release, bootloader 1.0.x `v4.0.1`) | pass | pass (as 5.5.0) | pass | pass (P2PKH spend) | pass |
+| 5.0.0 (pre-release) | "UNOFFICIAL FIRMWARE / Do you want to continue booting?" on 1.0.x, which the scenarios do not answer: fail, as the device would stop there | | | | |
+| 5.1.0 - 5.4.1 (5) | no boot code (*Firmware before 6.1*) | | | | |
 
-So all 44 releases with boot code run all five: 220 of 220 runs pass
-(the 85 others are the 17 releases before 5.6, refused for want of a
-bootloader). That run (3756 s of wall time on a shared host) passed 218:
-5.11.0's `restore.wlt` and `sign-btc.wlt` took the address screen for
-drawn too early. Asked for an address with `show_display`, 5.11.0 fades
-the home screen out and leaves the panel dark for about a second before
-it draws the address; that gap outlasted the scenarios' 800 ms `settle`,
-which then settled on the dark panel (it fit inside it on rsemu 0.0.27;
-why it grew: *Investigated*, the dark second).
-Both now wait for the address itself (its text, or for the P2PKH one of
-5.6.1/5.7.0 the part the font reads) before settling, and a second run of
-those two scenarios on every release passed 88 of 88 (694 s). Onboarding
-and restore ran on every release, and passphrase, sign-btc and
-sign-message resumed from the restore's prefix state. 5.6.1 and 5.7.0 sign a P2PKH spend paying a
-legacy address (*Scrambled-word recovery* above: no native segwit, no bech32
-in a transaction); every later release the P2WPKH one.
-What is left: the releases before 5.6.
+So all 55 releases with boot code and a signed image run all five: 275
+of 275 runs pass (7534 s of wall time at `--jobs 3` on a loaded shared
+host); the 30 others are 5.0.0's five, stopped at its unofficial-firmware
+question, and 5.1.0 to 5.4.1's twenty-five, refused for want of a
+bootloader. Onboarding and restore ran on every release, and passphrase,
+sign-btc and sign-message resumed from the restore's prefix state.
+1.0.3 to 5.7.0 recover by scrambled words, answer the BIP-84 path with
+its P2PKH address and sign a P2PKH spend paying a legacy address
+(*Scrambled-word recovery* above: no native segwit, no bech32 in a
+transaction); every later release the P2WPKH one. 5.11.0's dark second
+before an address (*Investigated*) is waited out by waiting for the
+address itself.
+
+The glyph font was learned again for this run (rsemu 0.0.30), as the
+scenarios' README says: the `Ping` screens, the cipher rows, the bold
+BIP-44 address, the quotes of a scrambled-word step, 7.1.8's
+transaction face and 5.6.1's bold legacy address on the transaction
+screen.
+
+What is left: 5.1.0 - 5.4.1 (no bootloader KeepKey published as a file
+runs them) and the 5.0.0 pre-release.
 
 ## Open questions
 
 - The retail model name "K1-14AM" is from the white-label release tag
   (`wl_k114wlfox_v2`) and the strings in the image (`K1-14WL-*`), not a
   board photo; it is the name the board now writes to OTP block 1.
-- **Firmware before 5.6** (*Firmware before 6.1* above): whether the
-  "Hotpatch failed" of 5.1-5.5 on bootloader 1.0.x is what a device does
-  with that bootloader (it is the SALT-branded one) or a flash write the
-  emulated part refuses; which bootloader 1.0.x a KeepKey shipped with,
-  and where KeepKey published it.
+- **Firmware 5.1 to 5.4** (*Firmware before 6.1* above): which
+  bootloaders their tables' other digests are (KeepKey's shipped 1.0.x
+  builds, never published as files, by every sign), and whether "Hotpatch
+  failed" on `v4.0.1`'s 1.0.x is what a device with it shows (the
+  bootloader write-protects its own sectors and sets RDP level 2, as
+  observed; the firmware starts no flash operation before it gives up).
 
 ## Investigated: the first screen, the backup pages, the dark second
 

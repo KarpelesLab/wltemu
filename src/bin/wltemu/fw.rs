@@ -588,7 +588,7 @@ pub fn resources_auto(
 fn keepkey_boot_auto(cache: &Cache, image: &Entry) -> Result<(Entry, Vec<u8>), String> {
     let files = sources::keepkey_boot(&image.version).ok_or_else(|| {
         format!(
-            "{}: no published bootloader known to run it (KeepKey before 5.6; docs/wallets/keepkey.md, *Firmware before 6.1*)",
+            "{}: no published bootloader known to run it (KeepKey 5.1 to 5.4; docs/wallets/keepkey.md, *Firmware before 6.1*)",
             image.label()
         )
     })?;

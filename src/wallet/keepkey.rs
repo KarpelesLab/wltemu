@@ -492,6 +492,26 @@ impl Wallet for KeepKey {
         }
         s += &self.usb.describe();
         s += &crate::board::jit_diag(&self.cpu);
+        // WLTEMU_PEEK=<hex>,<hex>,...: the 32-bit words at those addresses,
+        // read as a debugger reads them (a bring-up aid, as on the Trezor).
+        #[cfg(feature = "std")]
+        if let Ok(list) = std::env::var("WLTEMU_PEEK") {
+            use rsemu::core::space::MemAttrs;
+            use rsemu::core::value::Width;
+            for a in list.split(',') {
+                let Ok(addr) = u32::from_str_radix(a.trim().trim_start_matches("0x"), 16) else {
+                    continue;
+                };
+                let v = self
+                    .machine
+                    .space("mem")
+                    .and_then(|mem| mem.read(u64::from(addr), Width::U32, MemAttrs::DEBUG).ok());
+                match v {
+                    Some(v) => s += &alloc::format!(" [{addr:x}]={:08x}", v as u32),
+                    None => s += &alloc::format!(" [{addr:x}]=-"),
+                }
+            }
+        }
         s
     }
 

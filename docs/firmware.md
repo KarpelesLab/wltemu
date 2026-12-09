@@ -242,10 +242,12 @@ and checks those digests. That `bootloader.bin` is byte for byte the
 bootloader `v7.3.2/blupdater.bin` carries. Bootloader 2.0.0 comes from
 `bl_v2.0.0/blupdater.bin` (no digest published; pinned at first download),
 which carries it. Firmware 7.3 and later gets 2.1.4, 6.1 to 7.2 (which refuse 2.1.4) 2.0.0;
-5.6 to 6.0 (which refuse 2.x) get bootloader 1.1.0 from `bl_v1.1.0/blupdater.bin`
+5.5 to 6.0 (which refuse 2.x) get bootloader 1.1.0 from `bl_v1.1.0/blupdater.bin`
 (175,872 bytes inside it) behind the 1.x bootstrap `v4.0.1/bootstrap_main.bin`,
-and no variant (both pinned at first download). Earlier releases have no
-`auto` (docs/wallets/keepkey.md, *Firmware before 6.1*). The web page lists
+and no variant (both pinned at first download); 1.0 to 5.0 the bootloader
+1.0.x `v4.0.1/bootloader_main.bin` behind the same bootstrap (pinned at first
+download). 5.1 to 5.4 have no `auto`: no published bootloader runs them
+(docs/wallets/keepkey.md, *Firmware before 6.1*). The web page lists
 and fetches the same, with the same digests (`web/src/firmware`,
 `keepkeyBootFiles`).
 

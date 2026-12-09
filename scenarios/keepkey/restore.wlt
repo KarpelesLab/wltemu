@@ -9,7 +9,7 @@
 
 include recover-abandon.inc
 
-# 5.6.1 and 5.7.0 have no native segwit: asked for SPENDWITNESS, they draw
+# Releases up to 5.7.0 have no native segwit: asked for SPENDWITNESS, they draw
 # and answer the P2PKH address of the path (1JaUQDVNRdhfNsVncGkXedaPSM5Gc54Hso),
 # checked as that; every later release the BIP-84 vector.
 env     KIND p2pkh

@@ -2,7 +2,7 @@
 #
 # With "abandon x11 about" restored, passphrase protection is turned on
 # (confirmed on the device), then the BIP-44 address is asked for (legacy:
-# 5.6.1 and 5.7.0 have no native segwit): the device asks the host for
+# releases up to 5.7.0 have no native segwit): the device asks the host for
 # the passphrase (`PassphraseRequest`; a KeepKey has no on-device entry)
 # and the session answers `TREZOR`. The address must be the one BIP-39's
 # seed for that passphrase derives (wltemu's own BIP-39/32), which differs
