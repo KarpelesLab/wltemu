@@ -12,6 +12,8 @@ communication, security model), UM1932 and the part datasheets.
 | what | state | verified by |
 |---|---|---|
 | boot chain | the published `initial_firmware_v1.10.5.bin` runs its start-up code and bootloader; first boot sets RDP level 1 and asks for a power cycle ("Read protection is now: Level 1 / Press power button to reboot"), as on the device; after `replug` the bootloader verifies and starts the main firmware (VTOR `0x08020000`); the firmware's own reboot (`NVIC_SystemReset`) goes through the same chain | `scenarios/specter-diy/boot.wlt`, `restore.wlt`; `tests/specter.rs` |
+| onboarding | "Generate new key": the twelve words read off the screen (glyph font), a valid BIP-39 mnemonic whose fingerprint, m/84h/0h/0h xpub and first address are the device's (over USB); "Show recovery phrase" after the PIN again, the words and the "Plaintext" QR code read off the screen derive the same fingerprint | `scenarios/specter-diy/onboarding.wlt` |
+| passphrase | Settings, "Enter passphrase", TREZOR typed (shift, letters), Done: fingerprint `b4e3f5ed`, the xpub and `bc1qv5rmq0kt9yz3pm36wvzct7p3x6mtgehjul0feu` checked against BIP-39's seed for the passphrase | `passphrase.wlt` |
 | wallet | "abandon x11 about" restored: master fingerprint `73c5da0a`, the m/84h/0h/0h xpub and the first receive address `bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu`, each checked against outscript; a PSBT signed through the scanner, the signed PSBT read off the screen and its transaction verified under Bitcoin Core's script rules | `restore.wlt` |
 | main firmware | runs (MicroPython), formats its internal flash file system on first start, then LVGL draws | see *Boot timeline* |
 | display | DSI → OTM8009A, LTDC + DMA2D: the bootloader's screens render exactly | PNGs of the scenario |
@@ -41,7 +43,7 @@ Layout of `initial_firmware_v1.10.5.bin` (black-box, from its contents):
 | `0x081C0000` – `0x081D8000` | the bootloader, linked to run at `0x0` (its vector table holds `0x0001xxxx` handlers): the start-up code copies it to SRAM and remaps SRAM to `0x0` |
 | `0x081DC000` – `0x081E0000` | integrity-check records (`INTG` at the end) |
 
-## Boot timeline (v1.10.5, rsemu 0.0.28, interpreter)
+## Boot timeline (v1.10.5, rsemu 0.0.30, interpreter)
 
 | virtual time | what |
 |---|---|
@@ -49,12 +51,19 @@ Layout of `initial_firmware_v1.10.5.bin` (black-box, from its contents):
 | ~0.3 s | first boot: "Read protection is now: Level 1", waits for the power button |
 | `replug` (at ~1.9 s in `boot.wlt`) | |
 | +0 – ~14 s | the bootloader checks the firmware, the main firmware starts and creates its file systems (internal flash, the QSPI NOR) |
-| ~16 s | LVGL draws "Choose your PIN code" |
+| 16.0 s | LVGL draws "Choose your PIN code" |
+| +7.7 s after the PIN is confirmed | "Processing... Setting up PIN code" (internal flash writes) |
 
-On rsemu 0.0.27 (with the stop-gaps 0.0.28 made unnecessary) the same
-took about 145 s of virtual time.
+The same on 0.0.28 and 0.0.30 (2026-12-10: `boot.wlt` 16 010 ms). On
+rsemu 0.0.27 (with the stop-gaps 0.0.28 made unnecessary) the first start
+took about 145 s of virtual time; the slow flash programming of
+[rsemu#175](https://github.com/rsemu/rsemu/issues/175) is gone (a word
+program at the datasheet's tPROG): setting up the PIN takes 7.7 s, where
+it took about 50 s. Of `restore.wlt`'s 195 s, 94 s is typing the twelve
+words at the keyboard's pace.
 
-Wall time is about 3.5× virtual on an M-series Mac with the interpreter.
+Wall time is about 3.5× virtual on an M-series Mac with the interpreter
+(6× on a heavily loaded 64-core host).
 
 ## Stop-gaps (each goes when rsemu has the fix)
 
@@ -65,9 +74,9 @@ Gone with rsemu 0.0.30: the software reset as a system reset
 sets the RCC's `system-reset = true` itself, so the board's edit that did
 so is gone. Before it, 0.0.29 reset the core alone and *Scan QR code* was
 dead after the firmware's "Reboot required" (checked 2026-12-08 on 1.10.5).
-Whether the board's GM65 scanner, which the edit used to reset with the
-machine, still comes back the same way has to be re-checked with
-`restore.wlt` [?].
+Re-checked on 0.0.30 (2026-12-10): `restore.wlt` passes, its PSBT read
+through the GM65 after that reboot, so the scanner comes back with the
+machine's system reset.
 
 Gone with rsemu 0.0.28: the core clock following the RCC
 ([rsemu#153](https://github.com/rsemu/rsemu/issues/153)), byte stores
@@ -107,6 +116,25 @@ wltemu glyphs learn $F choose-pin.png --region 160,220,160,120 --text 3
 # ... the other eight cells, then check:
 wltemu glyphs show choose-pin.png --font $F --region 0,220,480,480
 ```
+
+`onboarding.wlt` reads the generated recovery phrase with the same font
+file, which then also holds the phrase's lowercase letters (the table's
+typeface is anti-aliased, but binarises the same on every frame). Learn
+them from its `new-phrase.png`, one word cell at a time (the words at
+x = 60, rows of 34 px from y = 105; the TRNG gives the same twelve words
+on every run of the machine seed), and check with `wltemu glyphs show
+new-phrase.png --font $F --region 60,105,175,408`. The reader spaces
+narrow letters apart, so the scenario reads each cell with `nospace`.
+
+The passphrase keyboard (Settings, "Enter passphrase"): rows at y = 512
+(digits), 576 (q-p), 640 (`#@`, a-l), 702 (shift, z-m, erase), 765
+(Back, space, Done at (397, 765)), ten 48 px keys a row; the shift key
+(28, 702) turns the letters to capitals and stays. Its text field's
+cursor blinks, so the screen never settles while it is open.
+
+A key generated on the device makes its default wallet at the first host
+request: "Processing host data..." shows for a few seconds before the
+address of `showaddr`.
 
 Taps are 200 ms down and 800 ms apart (`keytime 200ms 800ms`): the firmware
 redraws after each key (the anti-phishing words, the phrase being typed)
@@ -162,10 +190,14 @@ how `/qspi` is mounted and read.
   `replug` step). The DISCO's reset (NRST) and user (PA0) buttons are not
   inputs yet.
 - The Shield / Shield Lite (smartcard, battery) are not modelled.
-- rsemu's JIT (`wltemu --engine jit`, docs/automation.md "Engines") makes
-  this board slower, not faster: 3 s of virtual time from power-on took
-  13.2 s on the interpreter and 18.2 s on the JIT (the same final state).
-  Filed as [rsemu#220](https://github.com/rsemu/rsemu/issues/220): **`cpu.arm.v7m` `jit-host`: code run
+- rsemu's JIT (`wltemu --engine jit`, docs/automation.md "Engines") made
+  this board slower, not faster, on 0.0.29: 3 s of virtual time from
+  power-on took 13.2 s on the interpreter and 18.2 s on the JIT (the same
+  final state). rsemu 0.0.30 closes
+  [rsemu#220](https://github.com/rsemu/rsemu/issues/220) (blocks through
+  the SRAM remap alias, refused pages stepped as the interpreter does);
+  not re-measured here yet (the default build has no `jit` feature).
+  As filed: **`cpu.arm.v7m` `jit-host`: code run
   through the SRAM-at-`0x0` remap is never translated, and the hand-back
   costs more than interpreting.** STM32F469 (`stm32f469`, rsemu 0.0.29),
   Specter DIY `initial_firmware_v1.10.5.bin`: the start-up code copies the

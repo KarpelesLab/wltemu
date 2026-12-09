@@ -325,7 +325,7 @@ OPTIGA board, `machines/bitbox02-nova.board` and the shared chunk:
 Seen (`nova.wlt`, `diag`): the Nova firmware (9.29.0 btconly) answers the
 DA14531's `STX`, sends the 512-byte image, checks its XOR and starts it;
 answers the identity address (6 bytes), the IRK (16), the bond database
-(none), sends its name ("BitBox SCFL") and product string
+(none), sends its name ("BitBox OFIF" on 0.0.30, "BitBox SCFL" in the 0.0.29 run; why it changed was not looked into) and product string
 (`{"p":"bb02p-btconly","v":"v9.29.0"}`); powers it down when the USB host
 first speaks; pairs over USB and answers `device_info` with
 `OPTIGA_TRUST_M_V3` and Bluetooth enabled. `nova-restore.wlt`: the restore
