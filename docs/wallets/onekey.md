@@ -474,9 +474,11 @@ the lock and home screens' full-screen wallpaper (`wallpaper-*.jpg`, 480 x
 480 x 800 wallpapers decode. Why is open [?]: the Touch's wallpapers and
 every icon seen drawn are 4:2:0 (`2x2,1x1,1x1`), while the Pro's
 `wallpaper-1.jpg` and `-2.jpg` (and `app-address.jpg`, `app-keys.jpg`)
-are 4:4:4 (`1x1,1x1,1x1`), so rsemu's `st.jpeg` with 4:4:4 is the first
-suspect; which wallpaper is the default, the application's own limit,
-or the HAL's 500 ms wait are the others. It costs no scenario a step.
+are 4:4:4 (`1x1,1x1,1x1`); but with those two re-encoded 4:2:0 in a
+scratch copy of the package (a diagnostic, never a scenario's input) the
+lock and home screens still read "No data", so sampling is not it. Which
+wallpaper is the default and where the application looks for it, its own
+limits, or the HAL's 500 ms wait remain. It costs no scenario a step.
 
 **Pro: onboarding** (`scenarios/onekey-pro/onboarding.wlt`, 2026-12-09):
 English, "Set a PIN" (1234 twice: `E5 00 01` in the master SE), the
@@ -1355,6 +1357,21 @@ as it went.
 3.7.1, 3.9.0 and 3.11.0 have no GitHub digest and run unverified (their
 first-seen SHA-256 pinned); the others are verified.
 
+**Re-run on rsemu 0.0.30** (2026-12-10, `--versions all --jobs 3`, the
+same five scenarios): the listing now offers **twenty images** of sixteen
+releases, 3.14.0 and 3.10.0-3.10.2 from their assets with the SE app
+appended (below), and **100 of 100** pass, 2125 s of wall time on a loaded
+machine. 3.10.x run unverified (no digest; byte-identical to OneKey's
+update host's copies).
+
+| release | build | onboarding | restore | passphrase | sign-btc | sign-message |
+|---|---|---|---|---|---|---|
+| 3.21.0, 3.20.0, 3.19.0, 3.17.0 | full, btc | pass | pass | pass | pass | pass |
+| 3.18.0, 3.16.0, 3.15.0, 3.14.0, 3.12.1, 3.12.0 | full | pass | pass | pass | pass | pass |
+| 3.11.0, 3.10.2, 3.10.1, 3.10.0, 3.9.0, 3.7.1 | full | pass | pass | pass | pass | pass |
+
+The table above is rsemu 0.0.29's (2026-12-09).
+
 | release | build | onboarding | restore | passphrase | sign-btc | sign-message |
 |---|---|---|---|---|---|---|
 | 3.21.0, 3.20.0, 3.19.0, 3.17.0 | full, btc | pass | pass | pass | pass | pass |
@@ -1482,9 +1499,9 @@ file OneKey itself serves.
   (FIDO's SLIP-21 node) derives from; the co-processor's real name form
   ("Pro XXXX" here, unpadded).
 - Why the Pro's full-screen wallpaper reads "No data" on rsemu 0.0.30
-  while its icons and the Touch's wallpapers decode (4:4:4 sampling in
-  rsemu's `st.jpeg` suspected: *Pro application 4.21.0*); confirm, and
-  file it on rsemu if so.
+  while its icons and the Touch's wallpapers decode (not the 4:4:4
+  sampling of two of them: *Pro application 4.21.0*); file it on rsemu
+  only once it is shown to be the codec's.
 - The Touch's factory state: the serial number's prefix (7 characters
   before the date of manufacture) and what follows the date, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),

@@ -35,8 +35,11 @@ the sixteen images that load, `--versions all --jobs 3`, 1042 s of wall
 time, 2026-12-09. The older
 releases' wording ("Use This Passphrase?", no full stops, "display 12
 words", a message's "sign this Bitcoin transaction?" on 3.7.1 and 3.9.0)
-is taken where it shows. 3.14.0's published file is one byte short and
-does not load (docs/wallets/onekey.md, *Classic 1S: the SE protocol*).
+is taken where it shows. On rsemu 0.0.30 (2026-12-10): 100 of 100 on
+twenty images, 2125 s: 3.14.0, whose bare file is one byte short, and
+3.10.0-3.10.2, published only so, load from their assets with the SE app
+appended, which the listing offers in their place (docs/wallets/onekey.md,
+*Classic 1S: the SE protocol*).
 
 ```sh
 wltemu matrix --model onekey-classic1s --versions all --jobs 3 \
