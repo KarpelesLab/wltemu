@@ -222,69 +222,18 @@ const GPU_QUANTUM_NS: u64 = 20_000;
 /// template, which it ships behind `machine-stm32c011` (rsemu#186) and
 /// serves through `catalog::ShippedIncludes`.
 const GPU_CHIP_FILE: &str = "stm32c011-chip.machine";
-/// The instance name the Q board gives the C011, which a `map`'s bridge
-/// inside the template has to be written with ([`gpu_template`]).
-const GPU_NAME: &str = "gpu";
-/// The `cycles` of the C011's APB bridge ([`gpu_template`]): 4, where the
-/// AMBA minimum is 2, because rsemu 0.0.29's `amba.apb-bridge` posts every
-/// write, as a Cortex-M3/M4 write buffer does, and a Cortex-M0+ has no
-/// write buffer: its store to `SPI_DR` holds the core for the whole
-/// transfer. Measured on the Q (2026-12-08): a 2-cycle bridge with writes
-/// held (a local rsemu change) and this 4-cycle posted one both leave every
-/// GPU byte whole; a 2- or 3-cycle posted one still cuts some.
-const GPU_APB_CYCLES: u32 = 4;
-
-/// rsemu's C011 chip template with its APB peripherals behind an AHB-to-APB
-/// bridge (rsemu's `amba.apb-bridge`).
-///
-/// STOP-GAP (rsemu#217): the shipped template maps every peripheral straight
-/// into the core's space, so a Cortex-M0+ load of an APB register costs
-/// what a load from SRAM does. On the C011 the APB is behind a bridge
-/// (RM0490 §2.1, Figure 1), and an APB transfer is two PCLK cycles at the
-/// least (AMBA APB, ARM IHI 0024 §3). The Q's GPU firmware depends on that
-/// cost: it releases the panel's CS as soon as its SPI Tx FIFO reads empty
-/// (`FTLVL` = 00, from the GPU image's code, not `BSY`), while the last
-/// byte is still shifting out, and the ST7789 drops a byte CS cuts short
-/// (ST7789VW §8.5). Without the bridge the CS edge lands five to seven bits
-/// into the byte and the GPU's CASET, RASET and RAMWR are lost, so its
-/// cursor and bar pixels go into whatever window the main MCU set last
-/// (docs/wallets/coldcard.md, "The Q's GPU"). Goes when rsemu's template
-/// has its bridge and the bridge holds an M0+'s writes.
+/// rsemu's C011 chip template. Its APB peripherals are behind its own
+/// AHB-to-APB bridge (`amba.apb-bridge`, writes held as on a Cortex-M0+,
+/// which has no write buffer) since rsemu 0.0.30 (rsemu#217), which retired
+/// wltemu's stop-gap bridge. The Q's GPU firmware depends on that cost: it
+/// releases the panel's CS as soon as its SPI Tx FIFO reads empty, while
+/// the last byte is still shifting out (docs/wallets/coldcard.md, "The Q's
+/// GPU").
 fn gpu_template() -> Result<String> {
     let text = catalog::template(GPU_CHIP_FILE).ok_or(Error::Unimplemented(
         "rsemu's stm32c011 chip template is not compiled in",
     ))?;
-    let mut out = String::with_capacity(text.len() + 2048);
-    let mut bridge = false;
-    for line in text.lines() {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        if let ["map", "mem", addr, ..] = words.as_slice() {
-            if !bridge {
-                out += &alloc::format!(
-                    "  object apb \"amba.apb-bridge\" {{ clock = pclk, cycles = {GPU_APB_CYCLES} }}\n"
-                );
-                bridge = true;
-            }
-            let apb = addr
-                .strip_prefix("0x")
-                .and_then(|h| u64::from_str_radix(h, 16).ok())
-                .is_some_and(|a| (0x4000_0000..0x4002_0000).contains(&a));
-            out += line;
-            if apb && !line.contains('{') {
-                out += &alloc::format!(" {{ bridge = \"{GPU_NAME}.apb\" }}");
-            }
-            out.push('\n');
-            continue;
-        }
-        out += line;
-        out.push('\n');
-    }
-    if !bridge {
-        return Err(Error::Unimplemented(
-            "rsemu's stm32c011 chip template has no memory map to bridge",
-        ));
-    }
-    Ok(out)
+    Ok(String::from(text))
 }
 
 /// The host port of the Q's power-path switch (machines/coldcard-q1.board).
@@ -1301,28 +1250,6 @@ impl Wallet for Coldcard {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_gpus_apb_peripherals_are_behind_its_bridge() {
-        let t = gpu_template().unwrap();
-        assert!(t.contains("object apb \"amba.apb-bridge\""));
-        let line = |name: &str| {
-            t.lines()
-                .find(|l| l.trim_start().starts_with("map mem") && l.trim_end().ends_with(name))
-                .or_else(|| {
-                    t.lines().find(|l| {
-                        l.trim_start().starts_with("map mem")
-                            && l.contains(&*alloc::format!("= {name} "))
-                    })
-                })
-                .unwrap_or_else(|| panic!("no map line for {name}"))
-        };
-        // SPI1 and I2C1 are on the APB; RCC and the GPIO ports are not.
-        assert!(line("spi1").contains("bridge = \"gpu.apb\""));
-        assert!(line("i2c1").contains("bridge = \"gpu.apb\""));
-        assert!(!line("rcc").contains("bridge"));
-        assert!(!line("gpioa").contains("bridge"));
-    }
 
     #[test]
     fn q1_keys_are_physical_positions() {
