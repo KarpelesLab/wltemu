@@ -23,8 +23,6 @@
   #     supply pin, so the Mk5 panel lights whether or not firmware raises it.
   #   * SD_DETECT (PC13), USB_ACTIVE (PC6) and SD_ACTIVE (PC7): rsemu has no
   #     LED or switch class to hang on them; they read their pulls.
-  #   * The genuine light: SE1's own GPIO, not an MCU pin (rsemu's ATECC has
-  #     it since 0.0.25; not wired yet).
 
   # The panel's glass: "rotated" on the Mk4 (segment remap A1h, COM scan C8h
   # put the picture upright), "normal" on the Mk5, whose panel is mounted the
@@ -97,6 +95,17 @@
     swi       = "se1"
     seed      = seed
   }
+
+  # -- The genuine light (hw-reference gpio.md, "Indicator LEDs"): not an MCU
+  # pin but SE1's own GPIO, which the bootloader configures as an
+  # authorisation output on slot 14 (secure-elements.md: GPIO Mode 1,
+  # SignalKey 14), so it goes green only on a matching firmware-checksum
+  # CheckMac and is red otherwise (bootloader-callgate-abi.md gate 4: 1 =
+  # green, 0 = red). The LED's own circuit is not in the clean-room material
+  # [?]; the `wire.not` is only a sink to hang the net on, and wltemu reads
+  # the pin's drive (`genuine=` in the diagnostics line).
+  object genuine "wire.not" { }
+  wire se1.gpio -> genuine.in
 
   # -- SE2: DS28C36B at 0x1B on I2C2 (SCL PB13, SDA PB14, external pull-ups;
   # gpio.md "I2C buses"), driven by the I2C2 peripheral. Blank, so a stock

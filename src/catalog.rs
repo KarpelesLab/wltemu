@@ -276,9 +276,11 @@ pub static MODELS: &[Model] = &[
         },
         secure: &[ATECC608],
         other: &[
+            // Macronix MX25L8006E, 8 Mbit (hw-reference storage.md, from the
+            // BOM; its datasheet in hw-reference/datasheets).
             Chip {
-                part: "SPI NOR flash [?]",
-                role: "settings and PSBT staging",
+                part: "MX25L8006E SPI NOR flash",
+                role: "settings, PSBT scratch and firmware staging",
                 trng: false,
             },
             Chip {

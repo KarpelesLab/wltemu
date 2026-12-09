@@ -600,7 +600,7 @@ impl Coldcard {
         let print = std::env::var_os("WLTEMU_SE1").is_some();
         #[cfg(not(feature = "std"))]
         let print = false;
-        let tap = Arc::new(se::Se1Tap::new(wire, print));
+        let tap = Arc::new(se::Se1Tap::new(wire, Arc::clone(&parts), print));
         let mut options = BuildOptions::new()
             .with_classes(classes)
             .with_bindings(bindings)
@@ -763,6 +763,27 @@ impl Coldcard {
                 self.replug_wait = Some(waited);
             }
         }
+    }
+
+    /// The genuine light: SE1's own GPIO pin (hw-reference gpio.md,
+    /// "Indicator LEDs"; the `genuine` net in the board), as the pin drives
+    /// it: `green` high, `red` low (bootloader-callgate-abi.md, gate 4: 1 is
+    /// green), `off` while the pin is still an input (before the part's
+    /// first wake reads its configuration, DS20005927A §7).
+    fn genuine_light(&self) -> Option<&'static str> {
+        use rsemu::core::wire::Drive;
+        let se1 = self.machine.device_index("se1")?;
+        self.machine.nets().iter().find_map(|net| {
+            let pin = net
+                .sources()
+                .iter()
+                .find(|p| p.device == se1 && p.port == "gpio")?;
+            Some(match net.wire().drive_of(pin.id) {
+                Some(Drive::High | Drive::WeakHigh) => "green",
+                Some(Drive::Low | Drive::WeakLow) => "red",
+                _ => "off",
+            })
+        })
     }
 
     /// The state of the pairing secret, by the acceptance rules the
@@ -979,6 +1000,10 @@ impl Wallet for Coldcard {
         if let Some(state) = self.secrets() {
             s += " secrets=";
             s += state;
+        }
+        if let Some(light) = self.genuine_light() {
+            s += " genuine=";
+            s += light;
         }
         s += &alloc::format!(
             " se1-commands={} se1-last=[{}]",

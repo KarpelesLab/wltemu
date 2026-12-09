@@ -187,6 +187,17 @@
     seed      = seed
   }
 
+  # -- The genuine light (hw-reference gpio.md, "Indicator LEDs"): not an MCU
+  # pin but SE1's own GPIO, which the bootloader configures as an
+  # authorisation output on slot 14 (secure-elements.md: GPIO Mode 1,
+  # SignalKey 14), so it goes green only on a matching firmware-checksum
+  # CheckMac and is red otherwise (bootloader-callgate-abi.md gate 4: 1 =
+  # green, 0 = red). The LED's own circuit is not in the clean-room material
+  # [?]; the `wire.not` is only a sink to hang the net on, and wltemu reads
+  # the pin's drive (`genuine=` in the diagnostics line).
+  object genuine "wire.not" { }
+  wire se1.gpio -> genuine.in
+
   # -- SE2: DS28C36B at 0x1B on I2C2 (PB13/PB14), blank, as on the Mk4.
   object se2 "maxim.ds28c36" {
     clock = hse / 8

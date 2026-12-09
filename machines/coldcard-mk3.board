@@ -12,8 +12,6 @@
   # ID is the Macronix MX25L8006E datasheet's (RDID: C2h, 20h, 14h).
   #
   # Not here yet:
-  #   * The genuine light: driven by SE1's own GPIO, not an MCU pin (rsemu's
-  #     ATECC has it since 0.0.25; not wired yet).
   #   * SD_ACTIVE (PC7), the card activity LED.
 
   # -- OLED: SSD1306 128x64 on SPI1 (SCK PA5, MOSI PA7), software CS PA4,
@@ -102,6 +100,17 @@
     swi       = "se1"
     seed      = seed
   }
+
+  # -- The genuine light (hw-reference gpio.md, "Indicator LEDs"): not an MCU
+  # pin but SE1's own GPIO, which the bootloader configures as an
+  # authorisation output on slot 14 (secure-elements.md: GPIO Mode 1,
+  # SignalKey 14), so it goes green only on a matching firmware-checksum
+  # CheckMac and is red otherwise (bootloader-callgate-abi.md gate 4: 1 =
+  # green, 0 = red). The LED's own circuit is not in the clean-room material
+  # [?]; the `wire.not` is only a sink to hang the net on, and wltemu reads
+  # the pin's drive (`genuine=` in the diagnostics line).
+  object genuine "wire.not" { }
+  wire se1.gpio -> genuine.in
 
   # The system memory and both option-byte areas, which the stock bootloader
   # hashes into its "world" digest on every boot (coldcard-emu

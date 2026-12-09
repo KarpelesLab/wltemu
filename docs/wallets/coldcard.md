@@ -86,6 +86,29 @@ se1   <- status 00 (ok)
 The diagnostics line carries `se1-commands=`, the last decoded line and the
 part's serial.
 
+**STOP-GAP (rsemu#225), in the tap.** On rsemu 0.0.30 the Mk4 (and any
+L4S5 Coldcard) stopped five seconds after its first reset on a blank
+screen: the bootloader provisions SE1 and keeps sending the transmit flag
+while `GenDig` (slot 3) runs; 0.0.30's part, having seen tokens while busy,
+starts its next byte only after an idle line (rsemu#214), but it stamps a
+token from the UART link with its own last published tick, so inside a flag
+it sees gaps of two token frames (47, 31, 78 ticks for tokens a frame
+apart), resynchronises mid-flag and never answers again (47 commands in
+instead of 87). The tap now holds back a token the host sends while the
+part is busy (`Atecc::busy`); the part ignores those anyway
+(DS40002249B §8.2), and framing starts with the next token as on 0.0.29.
+The evidence is on rsemu#225; the stop-gap goes when link tokens carry
+their frame's instant.
+
+**The genuine light** (hw-reference gpio.md, "Indicator LEDs") is SE1's
+own GPIO, configured as an authorisation output on slot 14: every board
+hangs the part's `gpio` pin on a `genuine` net, and the diagnostics line
+says `genuine=green|red|off` from the pin's drive (high is green,
+bootloader-callgate-abi.md gate 4; `off` while the pin is still an input).
+The LED's own circuit is not in the clean-room material `[?]`. A unit the
+emulator provisions is never blessed (slot 14 holds the zeros provisioning
+wrote), so it reads red, as the bootloader's own check says.
+
 ## Bring-up status
 
 **Mk3** (`machines/coldcard-mk3.board`, `src/wallet/coldcard.rs`), on
@@ -1151,6 +1174,5 @@ the local #91 fix (both in 0.0.25 since):
   pulls it down: 3.0.6 reads it to tell a Mk1 from a Mk2/Mk3, above). A
   real Mk3 on 3.0.6 would also show whether its PIN entry is as slow to
   redraw as the emulated one (two steps ~650 ms apart).
-- Mk3 SPI NOR part and size (marked `[?]` in the catalog). The Mk4 PSRAM is the ESP-PSRAM64H (hw-reference storage.md).
 - The Q's SD_MUX (PC13): what holds the select while the pin is an input
   (the board assumes a pull-down [?]), and the mux part.
