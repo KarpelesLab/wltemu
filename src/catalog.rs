@@ -923,9 +923,10 @@ pub static MODELS: &[Model] = &[
             repo: "Foundation-Devices/passport2",
             prefix: "v*-founders-passport.bin",
         }],
-        // The firmware runs (direct boot, a bootloader stand-in) to its UI,
-        // which does not reach the panel model yet; docs/wallets/passport.md.
-        status: Status::Boots,
+        // The firmware runs (direct boot, a bootloader stand-in) to its UI
+        // and is driven on its keypad: scenarios/passport/,
+        // docs/wallets/passport.md.
+        status: Status::Runs,
     },
     // ---- Krux (selfcustody) ------------------------------------------------
     // MIT/Apache-2.0 firmware (MaixPy with Krux frozen in) for Kendryte K210

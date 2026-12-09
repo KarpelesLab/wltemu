@@ -22,6 +22,7 @@ press   select
 wait    region 14 46 202 210 ~ "reusing addresses"     within 10s
 press   select
 wait    region 14 80 190 180 ~ "Receive Address 0"     within 10s
+settle  500ms                                          within 10s
 capture A1 region 14 155 190 16 nospace
 capture A2 region 14 172 190 16 nospace
 capture A3 region 14 189 190 16 nospace

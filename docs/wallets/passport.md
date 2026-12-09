@@ -30,7 +30,7 @@ as the Founder's Edition is inferred `[?]`: the repository never names it.
 | ADP5587 keypad controller | I2C2 (PB10, PB11), INT PB12, reset PE2 (ANDed with NRST); address 0x34 (data sheet, `-R7`) | `adi.adp5587`; every key a switch from one ADP5587 pin to ground (two `keypad.matrix`, 16 + 2 keys) |
 | OVM7690 camera | DCMI: D0-D7 PC6 PC7 PE0 PE1 PE4 PD3 PE5 PE6, PIXCLK PA6, HSYNC PA4, VSYNC PB7; SCCB on I2C1 (PB6, PB9); PWDN PE7; XCLK a 24 MHz oscillator on the camera board | `camera.sensor` (`ovm7690`) on I2C1, the MCU file's DCMI |
 | MX25V1635F, 16 Mbit SPI NOR | SPI4: NSS PE11, SCK PE12, MISO PE13, MOSI PE14 | `flash.spinor` on SPI4's wired link, selected by PE11 (black-box: a GPIO, `SSM`) |
-| microSD | SDMMC1 (D0-D3 PC8-PC11, CK PC12, CMD PD2); card detect PE3, 10 k pull-up | `sd.card`; `cd` on PE3, low with a card `[?]` |
+| microSD | SDMMC1 (D0-D3 PC8-PC11, CK PC12, CMD PD2); card detect PE3, 10 k pull-up | `sd.card` (a 32 MiB card; the slot starts empty, `Wallet::insert_card`); `cd` on PE3, low with a card (the firmware sees a card so wired) `[?]`; SDMMC1's IDMA given the system bus (STOP-GAP, below) |
 | power | push-button load switch (XC6192) with PWR_SHDN on PB2; 2 x AAA; no PMIC or fuel gauge; PWRMON_V on PC4 (ADC12_INP4) = supply x 47.5k/(22k+47.5k) (R6, R34); PWRMON_I on PC5 (ADC12_INP8) = 5 ohm x load current (R28 50 mohm, U14 x100); ADC reference VREF+ = 2.5 V (MCP1501-25, U20) | the ADC levels: VREF+ 2.5 V, PWRMON_V 2050 mV (3.0 V of cells), PWRMON_I 250 mV (50 mA `[?]`); the load switch is not modelled (PWR_SHDN high leaves the core spinning) |
 | avalanche noise source | two channels on PC0/PC1 (ADC), enables PD8-PD10 | not modelled (reads as the ADC's default) |
 | light sensor, board revision | PC2_C (ADC3_INP0); revision ladder PC3_C (ADC3_INP1) = 1.4 V ("Rev D1/E1", against the 2.5 V VREF+) | the ladder at 1400 mV; the light sensor mid-scale |
@@ -117,6 +117,16 @@ and the I/O timeout are given in those ticks, so they keep the data sheet's
 instead of after its execution time (a PIN check is that much faster than
 on a unit).
 
+**STOP-GAP: SDMMC1's IDMA has no bus
+([rsemu#230](https://github.com/rsemu/rsemu/issues/230)).** rsemu 0.0.30's
+`stm32h753` file gives `sdmmc1` no `space`, so every IDMA transfer ends at
+once with `IDMATE` and moves nothing. v2.4.0 writes its first microSD
+backup with CMD17/CMD24 under IDMA (single buffer in AXI SRAM) and spun in
+thread mode on `STA = 0x080C4000`. `src/wallet/passport.rs` adds
+`space = mem` to the MCU file's `sdmmc1` (RM0433 §55.3: the IDMA is a bus
+master on the D1 matrix; it reaches only AXI SRAM, QUADSPI and FMC there,
+and `mem` is a superset).
+
 ## Status
 
 v2.4.0 on rsemu 0.0.30 (the Cortex-M7's double-precision FPU,
@@ -147,8 +157,8 @@ frame whose top and bottom rows are background does not show; whether the
 part really is an LS018B7DH02 is still open (below). The first screen,
 "Welcome to Passport", is up 1.65 s after power-on.
 
-**Speed: about x0.07 of real time** on the interpreter since rsemu 0.0.30
-(the welcome screen in 30 s; a key press and its screen in 5 to 15 s;
+**Speed: about x0.07 to x0.12 of real time** on the interpreter since rsemu 0.0.30
+(the welcome screen in 30 s; the restore scenario, 95 s virtual, in 13 min;
 measured 2026-12-10 on a loaded 64-thread host). 0.0.29 ran at about x0.01:
 the firmware leaves TIM3 running PWM with its interrupts off, and every
 compare match ended a scheduler round; 0.0.30 lets a timer that moves only
@@ -157,6 +167,49 @@ its own registers end no round
 SPI NOR on SPI4's wired link, about 12 000 rounds per virtual ms while the
 firmware reads it). The JIT (`--engine jit`) was not measured again on
 0.0.30.
+
+### Scenarios
+
+`scenarios/passport/` drives v2.4.0 from a blank unit on its keypad, reads
+its screens with a font learned from the board's own frames
+(`passport-founders.glyphs`, kept out of the repository: `wltemu glyphs
+learn`, as docs/automation.md says), and checks what the device derives
+with wltemu's btc steps (outscript), never with Foundation's software.
+
+| scenario | what it does | checks | result (rsemu 0.0.30, 2026-12-10) |
+|---|---|---|---|
+| `setup.inc` | welcome, Manual Setup, Terms of Use, PIN 123456 set twice (stored by the ATECC608A), firmware update declined; `checkpoint passport-seed-menu` | the screens' texts | shared prefix |
+| `abandon.inc` | Import Seed -> Save Seed -> 12 Words; each word typed as its phone-keypad digits (abandon 2226366, about 22688) and the first match read before it is picked; the repeat-words warning; the first backup skipped; `checkpoint passport-abandon` | the match list | shared prefix |
+| `restore.wlt` | `abandon.inc`, then Settings -> Device -> About and Account Tools -> Explore Addresses -> Segwit -> Receive | master fingerprint 73C5DA0A; the first receive address read as text and from its QR code, both the words' m/84'/0'/0'/0/0 | **PASSED**, 95 s virtual, 13 min from power-on (the prefixes made on the way) |
+| `passphrase.wlt` | `abandon.inc`, More -> Enter Passphrase, `TREZOR` multi-tap in capitals (8, 777, 33, 9999, 666, 777) | the fingerprint the device shows (B4E3F5ED) is the words' with passphrase TREZOR; the passphrase wallet's first address (text and QR) | **PASSED**, 98 s virtual, 2.4 min from `passport-abandon` |
+| `onboarding.wlt` | a blank card in, Create New Seed -> 12 Words; the 20-digit Backup Code read off the screen and typed back for its quiz; the backup written to `/sd/backups/<fingerprint>-backup-001.7z`; the 12 words viewed and read | a valid BIP-39 mnemonic; the backup on the card; the About fingerprint and the first address (text and QR) derived from the words read | **PASSED**, 76 s virtual, 6 min from `passport-seed-menu` |
+| `sign-psbt.wlt` | `abandon.inc`, a card with `unsigned.psbt`, Sign with microSD; the device verifies the change, shows output, change and fee, signs, writes `unsigned-signed-001.psbt` (Base64, as it came) | the amounts and the destination read off the review; the signed PSBT finalized and extracted, its input verified under Bitcoin Core's script rules, the outputs paid | **PASSED**, 95 s virtual, 2 min from `passport-abandon` |
+
+Notes from driving it:
+
+- A page takes a key only once its slide-in is over, so the scenarios
+  press with `keytime 100ms 200ms settle 400ms` and settle before reading
+  numbers; digits for the word entry, the passphrase and the Backup Code
+  are typed without the settle.
+- The title bar sits on a dithered background, which the glyph reader
+  cannot binarise; text is read in the card (region `14 46 202 210`), its
+  black heading bar (`20 52 190 18`) and, on menu pages framed by the
+  scroll bar, `40 46 165 210`. A selected menu entry is a rounded bar,
+  which the reader does not take for a highlight bar (its corners have no
+  ink), so the scenarios wait for an entry that is not selected.
+- The font reads capital I as l (identical bitmaps: "PlN").
+- On top-level pages (Account, Settings, More) the back key is the power
+  key: Settings is left with `right`.
+- **Signing over QR does not work yet.** Sign with QR Code scans an
+  animated `crypto-psbt` UR (`qrparts`, outscript's encoder): with 60-byte
+  fragments it reports "The fragment size (66 bytes) is too big for the
+  decoder", with 30-byte fragments "Fountain decoding error: Part declares
+  13 fragments, this decoder supports at most 0". So the camera, the QR
+  decoder and the UR parser work, and the fountain decoder's capacity
+  reads 0. A single-part UR of the whole PSBT (one dense code) is not
+  read at all. Why the capacity is 0 is not known (open question below);
+  `sign-psbt.wlt` signs from the microSD card meanwhile, which is also a
+  path the device offers.
 
 Verified by `tests/passport.rs` (synthetic image in CI; a release with
 `WLTEMU_PASSPORT_BIN`, which prints the UART log, the entropy counts and
@@ -233,4 +286,10 @@ round of a few instructions.
   that drives the LEDs.
 - The load current on PWRMON_I.
 - Key labels of the navigation cluster and the bottom-right key.
-- Card-detect polarity.
+- Card-detect polarity (low with a card is what the firmware accepts).
+- Why the fountain decoder of Sign with QR Code reports a capacity of 0
+  fragments (and a fragment of 66 bytes as too big) on the board: a
+  resource the firmware sizes it from that the model gives as zero (a
+  memory region, a camera or QR-decoder limit, something the bootloader
+  leaves), or a model bug. A test with `WLTEMU_PASSPORT_QR`
+  (tests/passport.rs) reproduces it; the UART log says nothing.

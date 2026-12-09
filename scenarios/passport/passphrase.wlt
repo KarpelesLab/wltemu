@@ -24,7 +24,7 @@ press   right
 wait    region 40 46 165 210 ~ "Enter Passphrase"      within 10s
 press   down
 press   select
-wait    region 14 46 202 210 ~ "Type with care"        within 10s
+wait    region 14 46 202 210 ~ "with care"             within 10s
 press   select
 wait    region 20 52 190 18 ~ "Enter Passphrase"       within 10s
 keytime 100ms 200ms
@@ -33,6 +33,7 @@ keytime 100ms 200ms settle 400ms
 png     passport-passphrase.png
 press   select
 wait    region 14 46 202 210 ~ "Fingerprint correct"   within 30s
+settle  500ms                                          within 10s
 capture FP region 14 209 202 13 nospace
 btc     fingerprint $WORDS $FP passphrase TREZOR
 png     passport-passphrase-fingerprint.png

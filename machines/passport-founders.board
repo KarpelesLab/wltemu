@@ -13,11 +13,10 @@
   # datasheet (DS12117) pinout. Part behaviour from the parts' own data
   # sheets (in rsemu). Facts the repository does not state carry [?].
   #
-  # Not here yet: the SPI NOR on SPI4 (rsemu's H7 SPI with a GPIO select
-  # needs the wired link; to do), the frontlight (PB8, TIM4_CH3), the power
-  # latch (PB2 PWR_SHDN), the ADC inputs (supply monitor PC4/PC5, the two
-  # avalanche-noise channels PC0/PC1, the light sensor PC2_C, the board
-  # revision ladder PC3_C at 1.4 V), the noise source enables (PD8-PD10).
+  # Not here: the frontlight (PB8, TIM4_CH3), the power latch (PB2
+  # PWR_SHDN), the avalanche-noise channels (PC0/PC1) and their enables
+  # (PD8-PD10), the light sensor (PC2_C). The supply monitor and the board
+  # revision ladder are ADC levels set by src/wallet/passport.rs.
 
   # -- display: Sharp memory LCD on SPI1 [LS018B7DH02 ?] ---------------------
   #

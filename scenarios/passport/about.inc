@@ -11,6 +11,7 @@ press   down
 end
 press   select
 wait    region 14 46 190 210 ~ "Master Fingerprint"    within 10s
+settle  500ms                                          within 10s
 capture FP region 14 85 190 13 nospace
 png     passport-about.png
 press   back

@@ -41,6 +41,7 @@ press   select
 
 # The Backup Code, five rows of four digits, then its quiz.
 wait    region 20 52 190 18 ~ "Backup Code"            within 10s
+settle  500ms                                          within 10s
 png     passport-backup-code.png
 capture C1 region 14 98 202 13 nospace
 capture C2 region 14 131 202 13 nospace
@@ -57,17 +58,19 @@ type    $C3
 type    $C4
 type    $C5
 keytime 100ms 200ms settle 400ms
+press   select
 wait    region 14 46 202 210 ~ "correctly!"            within 10s
 press   select
 wait    region 14 46 202 210 ~ "-backup-001.7z"        within 60s
 png     passport-backup-saved.png
-card    expect *-backup-001.7z
+card    expect backups/*-backup-001.7z
 press   select
 
 # The words, now: 1-6 in the left column, 7-12 in the right.
 wait    region 14 46 202 210 ~ "view them now"         within 10s
 press   select
-wait    region 14 50 96 200 ~ "6"                      within 10s
+wait    region 116 50 96 200 ~ "12"                    within 10s
+settle  500ms                                          within 10s
 png     passport-words.png
 capture WORDS region 14 50 96 200 words
 append  WORDS region 116 50 96 200 words
