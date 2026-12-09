@@ -836,11 +836,12 @@ the end:
   template with a 4-cycle posted bridge on the APB range
   (0x4000_0000-0x4001_FFFF; RCC, EXTI, flash and CRC are AHB, the GPIO
   ports the IOPORT), `gpu_template` in src/wallet/coldcard.rs, a
-  **STOP-GAP (rsemu#217)**. The bridge's name inside the template has to be
-  written with the instance's prefix (`gpu.apb`): a `map`'s `bridge` is
-  not resolved in the template's scope. Since then the PIN boxes, the
-  stories, the status bar and the passphrase are clean, and the GPU's
-  cursor sits where the firmware asks (`passphrase.wlt` passes).
+  STOP-GAP for rsemu#217. Then the PIN boxes, the stories, the status bar
+  and the passphrase were clean, and the GPU's cursor sat where the
+  firmware asks (`passphrase.wlt` passed). **rsemu 0.0.30 ships the C011
+  behind its own AHB-to-APB bridge, with writes held as on a Cortex-M0+**
+  (rsemu#217, closed), and wltemu's derived template is gone
+  (`gpu_template` returns the shipped one).
 - **The rest of the bench behaviour** (gpu.md) is not checked yet: `b` +
   G_RESET to re-enter the ROM bootloader (Reflash GPU).
 - Diagnostics: `gpu=blank|rom|app gpu-pc=...`; `WLTEMU_GPU_PEEK=<hex>,...`
@@ -1028,21 +1029,24 @@ reset, ~15 min of host time), then Settings → Debug:
   /CATCARD.LOG", and `card ls` on the host listed `hello.txt` (16 bytes) and
   `CATCARD.LOG` (565 bytes); `card get CATCARD.LOG` read it back (it starts
   `boot: loader left NVIC ...`, and logs `usb: started`).
-- **USB does not enumerate yet, so ckcc cannot reach CatCard.** CatCard
+- **USB does not enumerate, so ckcc cannot reach CatCard: rsemu's
+  `usb.dwc2` reads one bit of `DIEPTSIZ0.PKTCNT`
+  ([rsemu#228](https://github.com/rsemu/rsemu/issues/228)).** CatCard
   attaches the OTG core at 36.4 s ("usb: started" in its log). The host
   reads the device descriptor at address 0 and sets address 1; at address 1
   the configuration descriptor's first 9 bytes come back, but the read of
-  the whole set (its wTotalLength) is NAKed from its first packet until the
-  host's 5 s timeout, on every try (three, with port resets; CatCard's own
-  self-heal re-initialises the core once, at 44.4 s, at its PIN prompt).
-  Short EP0 replies work and the long one does not: CatCard sends replies
-  over 127 bytes (its configuration with the CCID reader beside the HID
-  interface) through a second, held path, one packet per transfer, each
-  started on the previous one's XFRC. Whether that path or rsemu's `dwc2`
-  (variant `l4`, on master with local changes) is at fault is not
-  established; the next step is an rsemu trace of DIEPTSIZ0/DIEPCTL0 and
-  the TX FIFO writes during that request. Until it enumerates the bridge
-  drops ckcc's reports (`dropped` in its log line). CatCard's default USB
+  the whole set is NAKed until the host's 5 s timeout, on every try.
+  Traced on rsemu 0.0.30 (2026-12-10; a local build printing endpoint
+  zero's register writes and every IN token's verdict): CatCard answers
+  its 118-byte configuration in one transfer, `DIEPTSIZ0 = 0x0010_0076`
+  (`PKTCNT` 2, `XFRSIZ` 118), 120 bytes in the TX FIFO and `EPENA|CNAK`,
+  which RM0351 §47.15.48 allows (`PKTCNT[1:0]`, bits 20:19; only
+  `DOEPTSIZ0`'s is one bit, §47.15.53). rsemu masks both with one bit, so
+  it sees zero packets and NAKs every IN token (about 3,500, then the
+  timeout). With a two-bit mask the same run enumerates (`39f2:0401
+  configured`). The firmware is right and the model is not; filed, no
+  stop-gap (nothing in the scenarios sends a 65-127 byte control reply;
+  stock firmware's descriptors are 64 bytes or less). CatCard's default USB
   mode is its own protocol (`39F2:0401`); the stock protocol for `ckcc`
   needs Settings → Hardware → USB mode → ckcc (CatCard docs/USB.md).
 - **What runs now**: everything above about the card, the `card` scenario
@@ -1095,17 +1099,24 @@ Open:
   firmware's transactions to it are lost; wltemu runs the Q at a 20 us
   quantum (`GPU_QUANTUM_NS`): [rsemu#215](https://github.com/rsemu/rsemu/issues/215) (the
   bridge, or the scheduler, could bring the target chip up to the
-  initiator's time while a stretch holds the bus).
-- The C011 template has no APB bridge, and `amba.apb-bridge` posts every
-  write where a Cortex-M0+ has no write buffer: the Q's GPU cut its own SPI
-  bytes (above, "The Q's GPU"). wltemu's STOP-GAP (rsemu#217) derives the
-  template with a 4-cycle posted bridge: [rsemu#217](https://github.com/rsemu/rsemu/issues/217) (the
-  template's bridge, a held-write mode for M0+ masters, and a template's
-  `bridge` resolved in its own scope).
+  initiator's time while a stretch holds the bus). 0.0.30 closes it (a
+  stretching target answers within the round it was addressed), but on
+  0.0.30 with the default 1 ms quantum all six `v` of the first 30 s still
+  read `ff` (with 20 us: "1.3.3"), seen through `WLTEMU_GPU_I2C`'s
+  go-between, which may itself hide the fix from the bridge (noted on
+  #215). The 20 us quantum stays until that is settled.
+- Closed by rsemu 0.0.30 (2026-12-10): **#217** (the C011 behind its
+  APB bridge, writes held for an M0+: wltemu's derived template is gone),
+  **#218** (the L4 DMA no longer re-arms a finished channel: Mk3 4.0.1 and
+  4.0.2 pass their SPI NOR self-test, Mk3 above), **#215** (below).
 - ST25DV: check the -64K variant's memory size.
-- USB OTG FS (`dwc2`, `l4`): CatCard Mk3's long EP0 reply is NAKed (Host
-  I/O above); not filed until the cause is traced to the model or the
-  firmware.
+- USB OTG FS (`dwc2`): `DIEPTSIZ0.PKTCNT` read as one bit, so CatCard Mk3's
+  118-byte configuration is NAKed forever:
+  [rsemu#228](https://github.com/rsemu/rsemu/issues/228) (Host I/O above).
+- `atmel.atecc` (SWI): tokens from a UART link stamped with the part's last
+  published tick, so 0.0.30's resync (#214) fires mid-flag and the Mk4/Mk5/Q
+  bootloader's SE1 goes mute: [rsemu#225](https://github.com/rsemu/rsemu/issues/225),
+  wltemu's STOP-GAP in the SE1 tap ("Watching SE1").
 
 ## CatCard
 
