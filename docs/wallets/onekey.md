@@ -1,9 +1,8 @@
 # OneKey
 
-OneKey publishes its firmware source, but **its licence is not yet
-established**: the GitHub API reports "Other", and the Classic line derives
-from Trezor's GPL-3.0 code. Until someone records the licence finding here,
-treat the source as GPL: do not read it (CLAUDE.md). Everything below was
+OneKey publishes its firmware source **under Trezor's licences, GPL-3.0
+for the most part: never read it** (CLAUDE.md; *Licence*, below).
+Everything below was
 learned black-box: from the published images' headers and vector tables, a
 scan of the 32-bit constants they hold (peripheral base addresses, compared
 against the ST reference manuals' memory maps), what the firmware does when
@@ -14,14 +13,30 @@ board identity and tail, a disassembly of a few
 routines of the published image's machine code (marked *from the image's
 code* below; no source).
 
+## Licence
+
+Established 2026-12-10 from the repositories' licence files only (no
+source read). `OneKeyHQ/firmware` (Classic, Mini, Touch),
+`OneKeyHQ/firmware-pro` and `OneKeyHQ/firmware-classic1s` each carry a
+`LICENSE.md` that is Trezor's monorepo text word for word: `core` GPLv3,
+`storage` GPLv3, `legacy` LGPLv3, `common` and `python` LGPLv3, `crypto`
+mostly MIT, "all other files" GPLv3 (`COPYING`, the GPL-3.0 text). The
+GitHub API's "Other" is its classifier giving up on a multi-licence file.
+So the firmware is GPL (the Classic line's `legacy` LGPL, which is no
+better for an MIT crate): **never read it**, as Trezor's. The BLE
+co-processor repositories (`bluetooth-firmware-classic`, `-touch`,
+`-pro`) carry no licence file at all: all rights reserved, not readable
+either. Running the published images black-box is what this document
+does.
+
 ## Status
 
 | model | status | what runs | where it stops |
 |---|---|---|---|
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
 | Classic 1S | **scenarios run** (native: onboarding, restore, passphrase, signing; every loadable release, 3.7.1 to 3.21.0) | the stock **bootloader the 3.21.0 application carries**, then the 3.21.0 application (and each earlier one, with the session of *Before 3.21.0*): its SE handshake, its **BLE co-processor's** check (version, the public key it pins in OTP, its lock, a signature over a challenge, the hardware version: *BLE co-processor*), then its **SE session** (an ECDH key agreement with the SE key it pins in OTP, SHA-256-derived keys, an HMAC confirmation) and every wallet operation through the **encrypted, MAC'd envelope**, answered by `onekey.thd89`'s protocol-level stand-in for OneKey's encrypted applet: settings storage, PIN, mnemonic, the BIP-39 seed (with a passphrase), BIP-32 derivation, ECDSA signing (*Classic 1S: the SE protocol*). The Classic's five scenarios run, adapted to its screens (`scenarios/onekey-classic1s/`) | — (the applet's commands the scenarios do not use, see *Classic 1S: the SE protocol*) |
-| Pro | **runs: onboarding, restore, passphrase, signing** | the published **bootloader 2.8.4** on the *boardloader stand-in*, on rsemu's **`stm32h747`**: its first boot pins its four SEs' keys in OTP (`onekey.thd89`, variant `pro`: the 1S's pre-3.21.0 session and envelope, a key minted per SE), then **Factory Mode** on USB (serial number, a stand-in certificate written into the master SE, reboot); rebooted, it checks its **BLE co-processor** on UART4 (version, key pinned, a signed challenge) and starts **application 4.21.0**, which opens its SE sessions, mounts the two FAT volumes of its eMMC with OneKey's resource package and draws **"Language"**; on the device: a PIN, a new wallet's 12 words and the quiz, or "abandon x11 about" typed in; the lock screen, the PIN, the home screen; **USB** up (`1209:53C1`): addresses, an account key, a passphrase entered on the device, a transaction and a message signed (*Pro bootloader 2.8.4* and the sections after it, below; `scenarios/onekey-pro/`) | the application's own factory tests (NFC, fingerprint, flash LED) and burn-in are passed by a declared stand-in (their OTP records and `0:test_res`); stop-gaps: `OTG_HS_GPVNDCTL` and the ULPI PHY behind it (rsemu#223: rsemu's dwc2 lacks it, *Pro: USB*), the JPEGs left off the eMMC (rsemu#216: no JPEG codec or MDMA), UART4's DMA wiring (rsemu#222); no fingerprint sensor, NFC or camera image |
-| Touch | **scenarios run** (onboarding, restore, passphrase, signing; from a blank board, through the bootloader's factory flow; every release from 4.0.0 to 4.12.0) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out; it signs a transaction (reviewed on its screen, "Slide to Sign") and a message, and takes a passphrase typed on its keyboard (*Touch: onboarding*, *Touch: signing and the passphrase*, *Touch: across releases*, below) | its JPEG codec and MDMA are not in rsemu (a RAM stop-gap lets their initialisation through and nothing is decoded: *Touch: MDMA and JPEG*); 3.4.0, the one release of the first UI, has no fonts in the package OneKey pairs with it |
+| Pro | **runs: onboarding, restore, passphrase, signing** | the published **bootloader 2.8.4** on the *boardloader stand-in*, on rsemu's **`stm32h747`**: its first boot pins its four SEs' keys in OTP (`onekey.thd89`, variant `pro`: the 1S's pre-3.21.0 session and envelope, a key minted per SE), then **Factory Mode** on USB (serial number, a stand-in certificate written into the master SE, reboot); rebooted, it checks its **BLE co-processor** on UART4 (version, key pinned, a signed challenge) and starts **application 4.21.0**, which opens its SE sessions, mounts the two FAT volumes of its eMMC with OneKey's resource package and draws **"Language"**; on the device: a PIN, a new wallet's 12 words and the quiz, or "abandon x11 about" typed in; the lock screen, the PIN, the home screen; **USB** up (`1209:53C1`): addresses, an account key, a passphrase entered on the device, a transaction and a message signed (*Pro bootloader 2.8.4* and the sections after it, below; `scenarios/onekey-pro/`) | the application's own factory tests (NFC, fingerprint, flash LED) and burn-in are passed by a declared stand-in (their OTP records and `0:test_res`); no stop-gap since rsemu 0.0.30 (*rsemu issues*); the full-screen JPEG wallpapers still draw LVGL's "No data" (*Pro application 4.21.0*); no fingerprint sensor, NFC or camera image |
+| Touch | **scenarios run** (onboarding, restore, passphrase, signing; from a blank board, through the bootloader's factory flow; every release from 4.0.0 to 4.12.0) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out; it signs a transaction (reviewed on its screen, "Slide to Sign") and a message, and takes a passphrase typed on its keyboard (*Touch: onboarding*, *Touch: signing and the passphrase*, *Touch: across releases*, below) | no stop-gap since rsemu 0.0.30 (MDMA and the JPEG codec are rsemu's: *Touch: MDMA and JPEG*); 3.4.0, the one release of the first UI, has no fonts in the package OneKey pairs with it (*Touch: across releases*) |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
 classic.3.12.0…, classic-boot.2.0.0…)`, 16 s; 128 x 64, two pixel rows per
@@ -132,9 +147,23 @@ its first screen with "Unknown bootloader detected. Unplug your Trezor /
 contact our support." (2.9.0 shows "power off ..." by the 30 s mark):
 their own check of the bootloader in flash, which 2.0.0 does not pass.
 A device on 2.x shipped with an older bootloader, which OneKey has not
-published (*Open questions*), so the 2.x releases cannot be run as the
-device would; the scenarios' restore records it (`wltemu matrix --versions
+published, so the 2.x releases cannot be run as the device would; the
+scenarios' restore records it (`wltemu matrix --versions
 2.3.0,...,2.11.0 --scenario restore.wlt`, 9 runs, 108 s).
+
+Looked for, 2026-12-10, and not found anywhere OneKey publishes: (1) no
+2.x application carries a bootloader (no vector table for code linked at
+0x08000000 anywhere in 2.3.0 or 2.11.0, the shape the 1S's carried one
+is found by), unlike the 1S's; (2) the only Classic bootloader asset in
+`OneKeyHQ/firmware` is `classic-boot.2.0.0` (in `classic/v3.0.0`), and
+the tags before it (`legacy/bl1.*`, `onekey/v2.0.*`, `bixin/v1.9.*`) are
+source tags with no release or asset; (3) OneKey's update service
+(`data.onekey.so/config.json` and `pre-config.json`) names one Classic
+bootloader, the same 2.0.0 (`hw/legacy/bootloader/classic/2.0.0/`, a
+byte-identical copy), and guessed `1.x` paths beside it answer 404;
+(4) `mini-boot.2.0.0` is the Mini's (`MINI` magic). Running 2.x on a
+bootloader it accepts would need an unpublished image or a patched
+check, neither honest: **2.x stays out of the matrix**.
 
 **On rsemu 0.0.28** (2026-12-07), with its SysTick reference divider and
 the button pins' pull-ups the machine's own and every OneKey stop-gap gone:
@@ -432,8 +461,12 @@ opens sessions with the master and fingerprint SEs, reads its settings
 (`E3`), asks for a PIN (`E5 00 00`), writes a device UUID (`E4`), and at
 7.5 s of virtual time (from a blank board, the factory steps included)
 draws its first screen, **"Language"**, with the resource package's fonts.
-Its JPEG wallpapers are not decoded (rsemu#216): the lock screen shows
-LVGL's "No data" where the wallpaper goes.
+Since rsemu 0.0.30 its JPEGs go through rsemu's JPEG codec and MDMA: the
+app drawer's 216 x 216 icons (`app-*.jpg`, 4:2:0 and 4:4:4) draw, but
+the lock and home screens' full-screen wallpaper (`wallpaper-*.jpg`, 480 x
+800) still shows LVGL's "No data" on white (2026-12-10). Why is open
+(a 480 x 800 decode outlasting the HAL's 500 ms wait, the application's
+own limit, or rsemu's codec) [?]; it costs no scenario a step.
 
 **Pro: onboarding** (`scenarios/onekey-pro/onboarding.wlt`, 2026-12-09):
 English, "Set a PIN" (1234 twice: `E5 00 01` in the master SE), the
@@ -469,13 +502,11 @@ it there, each found *from the image's code*:
 - **JPEGs**: every JPEG the application draws (wallpapers, the app
   drawer's icons) goes through the JPEG codec and MDMA
   (`HAL_JPEG_Decode_DMA` from its LVGL image decoder: 0x080AB952 ->
-  0x08120F88), which rsemu lacks (rsemu#216; the board maps both as RAM):
-  each draw waited out the HAL's 500 ms timeout, on every redraw, so after
-  the unlock the screen never redrew. The board leaves the package's
-  JPEGs off the eMMC (a declared stop-gap, `omit_resources`): a missing
-  file fails at once (`f_open`, 0x081209F0), LVGL draws its "No data"
-  placeholder or the screen's black, as it already did for the lock
-  screen's wallpaper.
+  0x08120F88), which rsemu lacked then (rsemu#216; the board mapped both
+  as RAM): each draw waited out the HAL's 500 ms timeout, on every
+  redraw, so after the unlock the screen never redrew. Until rsemu 0.0.30
+  the board left the package's JPEGs off the eMMC (a stop-gap, gone
+  since: rsemu models both parts).
 - **SLIP-21**: every Bitcoin address asks the SE for the session seed's
   SLIP-21 master node (`EB 00 00`, *Pro: the SE protocol*) after the
   derivation; the model refused it (`6D 00`) and the host got "Firmware
@@ -496,12 +527,12 @@ task (`trezor/uart.py`), on an `io.USB_STATE` event that says a cable is
 in; the C side of that poll (0x08088640) reads the ULPI PHY's **USB
 Interrupt Status** register (0x13) through **`OTG_HS_GPVNDCTL`**
 (0x40040034: `RegAddr` 0x13 and `NewRegReq`, then waits for `VStsDone`;
-0x0811913C) and takes bit 2, **SessValid** (0x08117BF0). rsemu's dwc2 reads
-0 at 0x34 (rsemu#223), so no cable was ever seen and the device stayed
-soft-disconnected. `machines/onekey-pro.board` maps a stop-gap register
-over it (`wltemu.ulpi-vndctl`, src/wallet/onekey/ulpi.rs: a ULPI 1.1 PHY's
-immediate registers, the IDs a USB3300's [?], the status `VbusValid |
-SessValid | IdGnd`: the cable in, as wltemu's host always is). The same
+0x0811913C) and takes bit 2, **SessValid** (0x08117BF0). rsemu's dwc2 read
+0 at 0x34 before 0.0.30 (rsemu#223), so no cable was ever seen and the
+device stayed soft-disconnected; wltemu mapped a stop-gap register over
+it. Since rsemu 0.0.30 `usb.dwc2` models `GPVNDCTL` and the ULPI PHY behind
+it (`usb1-ulpi`, fitted by `stm32h747`, the cable in), and the stop-gap is
+gone. The same
 task locks the device on a USB event when "USB Lock" is on
 (`is_usb_lock_enabled`), which needs a change of state the emulator never
 makes. Over USB the device answers as `1209:53C1`.
@@ -764,11 +795,12 @@ HAL's MDMA init on 0x52000200 and 0x520001C0, requests 17 and 19; then
 the codec's own init at 0x52003000). rsemu's `stm32h747` has neither (an
 access is a BusFault): the first write, to `MDMA_C7CR` (0x5200020C), ended
 in its HardFault handler's "System problem detected. Internal error
-(HF)" screen. **Stop-gap**: the board maps both register blocks as plain
-RAM (`machines/onekey-touch.board`), which lets the init through and
-decodes nothing. The JPEG wallpapers (`res/wallpaper-*.jpg`) go through
-the codec, so a screen that shows one needs both parts modelled: an
-rsemu gap, [rsemu#216](https://github.com/rsemu/rsemu/issues/216).
+(HF)" screen. Until rsemu 0.0.30 the board mapped both register blocks as
+plain RAM, a stop-gap that let the init through and decoded nothing
+([rsemu#216](https://github.com/rsemu/rsemu/issues/216)). rsemu 0.0.30
+models both (`st.mdma`, `st.jpeg`: baseline decoding, the codec's FIFO
+requests served by the MDMA), the stop-gap is gone from both H7 boards,
+and the JPEG wallpapers (`res/wallpaper-*.jpg`) decode through them.
 
 ### Touch: onboarding
 
@@ -917,9 +949,26 @@ What differs between releases, as the scenarios see it:
   no `lv_font_*.bin`): an update for devices whose factory image already
   had them [?]. Given 4.0.0's package instead (`resources` naming the
   file), 3.4.0 draws its page whole: an icon, **Select Language**, the
-  list, a green **Continue**. Which fonts the factory put beside 3.4.0 is
-  not published; the scenarios, written for 4.x's set-up, do not drive
-  it.
+  list, a green **Continue**.
+
+  What 3.4.0 expects (2026-12-10, from the file paths the image holds as
+  strings, compared with the packages' member lists): its CJK-capable
+  LVGL fonts on the first volume, `/res/lv_font_scs_bold_26.bin`,
+  `_bold_38`, `_bold_72` and `_reg_26` (the title, the buttons, the
+  language names). `res-v1.0.0-without-font.zip` (209 PNGs and the other
+  pictures, no `.bin`) has none of them; `res-v1.1.0.zip`, 4.0.0's, has
+  all four (and the `_30` sizes 4.0.0 added), which is why 3.4.0 draws
+  whole on it. The image also names `A:/res/PlusJakartaSans-*.bin`,
+  `JetBrainsMono-*.bin` and `LANG-MIX*.bin`, which no published package
+  holds and which 4.0.0 names too while drawing whole without them:
+  not what stops it [?]. So 3.4.0 was paired with a package that leaves
+  the fonts already on the device alone: an update for devices whose
+  factory image had the four `lv_font_scs` files. No package with them
+  under 3.4.0's name is published (`res-v1.0.0.zip` and the like answer
+  404 on OneKey's asset host); `resources auto` keeps the package OneKey
+  pairs with it, and 3.4.0 stays out of the matrix: running it on 4.0.0's
+  fonts would be our pairing, not OneKey's, and the scenarios, written
+  for 4.x's set-up, do not drive its first UI.
 
 
 **Touch application, direct-booted** (no bootloader): it waits in `WFI` with
@@ -1115,21 +1164,19 @@ ignores the Summary CRC: the Touch bootloader provisions its ATECC),
 Mode on USB) and **#201** (GPIO edges reach a lazy ATECC where the core
 wrote them: the Touch application talks to its ATECC).
 
-[rsemu#222](https://github.com/rsemu/rsemu/issues/222): **`stm32h747` wires no USART's DMA requests to
-DMAMUX1** (the Pro sends to and receives from its co-processor on UART4 by
-DMA, lines 63/64: `machines/onekey-pro.board` wires them), and its USARTs
-are clocked from `uartclk`, an 11 520 Hz stand-in, which under `timing =
-"brr"` makes a 115 200-baud frame take most of a second (the board clocks
-UART4 from `pclk1`, its RM0399 kernel clock by default).
-
-Open, [rsemu#216](https://github.com/rsemu/rsemu/issues/216): **MDMA and the JPEG codec** on
-`stm32h747`/`stm32h743` (no class: a BusFault). The Touch application
-initialises both before its first screen and decodes its JPEG wallpapers
-with them; `machines/onekey-touch.board` maps the two register blocks as
-RAM until then (*Touch: MDMA and JPEG*), and so does
-`machines/onekey-pro.board` (the Pro application's first write, MDMA_C7CR,
-was a BusFault and its HardFault screen). What stops the 1S (its SE
-session) is wltemu's own modelling.
+In rsemu 0.0.30 (2026-12-10), and the boards' stop-gaps for them removed:
+**[#216](https://github.com/rsemu/rsemu/issues/216)** (`st.mdma` and
+`st.jpeg` on the H7s: the Touch's and Pro's RAM stand-ins for both went,
+and the Pro's JPEGs, left off its eMMC until then, are back: its lock and
+home screens draw their wallpapers, *Touch: MDMA and JPEG*),
+**[#222](https://github.com/rsemu/rsemu/issues/222)** (the H7 USARTs' DMA
+requests wired to DMAMUX1 and their kernel clocks, `usart234578clk` for
+UART4: the Pro board's own `uart4.dma-*` wires went) and
+**[#223](https://github.com/rsemu/rsemu/issues/223)** (`OTG_HS_GPVNDCTL`
+and the ULPI PHY behind it in `usb.dwc2`, `usb1-ulpi` fitted by default:
+wltemu's `wltemu.ulpi-vndctl` class went, *Pro: USB*). No OneKey board
+carries a stop-gap any more; what stops anything (the 1S's SE session,
+the Pro's SEs) is wltemu's own modelling.
 
 The H7 boards fit a 32 MiB SDRAM on SDNE1 [?] (the frame buffers are at
 0xD000xxxx and the image's tail is linked up to 0xD1FFFFFF), initialised by
@@ -1302,13 +1349,25 @@ first-seen SHA-256 pinned); the others are verified.
 | 3.11.0, 3.9.0, 3.7.1 | full | pass | pass | pass | pass | pass |
 | 3.14.0 | full | — | — | — | — | — |
 
-**3.14.0** is not loadable: its published `.signed.bin` (digest-verified,
-so the file GitHub serves) is 1,491,287 bytes, one short of what its
-`TRZF` header declares, and the byte is missing inside it, not at the
-end: the bootloader it carries starts at offset 549,823, not on a word
-boundary as in every other release. Padding the end does not help (the
-image then has no aligned bootloader to boot). wltemu refuses it as
-malformed.
+**3.14.0**'s bare `.signed.bin` (digest-verified, so the file GitHub
+serves) is 1,491,287 bytes, one short of what its `TRZF` header
+declares, and the byte is missing inside it, not at the end: a zero at
+offset 0x3BA, in the header's padding, is gone, so everything after it,
+the bootloader it carries included (at 549,823, not on a word boundary as
+in every other release), sits one byte early. Confirmed 2026-12-10 against
+the same release's other asset, the image with the SE's app appended
+(`classic1s.3.14.0-Stable-01d2929_thd89_app_PROD_20250813_…signed.bin`,
+digest-verified too): its first 1,491,288 bytes are the bare file with
+that byte in place, and the rest is the release's SE app, byte for byte.
+Every other release with both assets has bare + SE app = combined
+exactly. So the listing offers the combined asset for 3.14.0
+(`firmware::sources::mcu_assets`, the web page the same rule), and the
+image parser takes a `TRZF` image followed by an SE app (`TF89`): the
+header bounds what is loaded. The same rule reaches **3.10.0, 3.10.1
+and 3.10.2**, published only with the SE app appended (their MCU images
+byte-identical on OneKey's update host). On these, the board tests' real
+image checks pass (`a_stock_classic1s_*`: the logo, the co-processor's
+check, the SE session; 3.14.0 and 3.10.2, 2026-12-10).
 
 What the releases before 3.21.0 change, as the model and the scenarios
 see it: the SE session and envelope (*Before 3.21.0*, above); `E2 00 04`
@@ -1322,9 +1381,61 @@ answered "not supported", and the Classic's glyph font, copied as the
 1S's, reads every screen the scenarios read on every release: no glyph
 had to be learned.
 
+## OneKey Mini
+
+A catalog entry, `onekey-mini`, status *planned*: no board, because one
+cannot be composed honestly from what is known (2026-12-10, black-box
+from `mini.3.10.0`, `mini.2.11.0` and `mini-boot.2.0.0`, all in
+`OneKeyHQ/firmware`; the 3.x images byte-identical to OneKey's update
+host's copies):
+
+- **MCU**: `MINI` header magic, the Classic's 1 KiB `TRZF`-style header
+  otherwise; code linked at 0x08010000 (the bootloader at 0x08000000),
+  stack 0x2001FFF8 (128 KiB SRAM), a vector table of **16 + 81** entries:
+  the STM32F2's (RM0033 Table 25), as the Classic's. A vendor comparison
+  page says STM32F405RGT6, whose table has 82 IRQs (the FPU's at 81): not
+  what the images carry, so F2-class [?].
+- **Peripherals** (the 32-bit constants of 3.10.0, against RM0033's memory
+  map): SPI1, SPI2, SPI3, USART1, TIM2/TIM3, GPIOA-C, OTG FS and HS, the
+  CRYP/HASH block, the FSMC; **no I2C**. So the SE is not on I2C as the
+  Classic's THD89 is, but on SPI or a USART [?]; its strings ask for an
+  ECDH session and the SE's public key, as the 1S's do, but its protocol
+  is not known.
+- **Screen**: a 1.44-inch 128 x 128 IPS TFT per a review and a comparison
+  page [?], on SPI [?]; the controller is not known.
+- **No Bluetooth** (USB-C only, per the same pages).
+
+What a board needs before it can run: the display controller and its
+wiring, the SE's part, bus and protocol (an encrypted applet like the
+1S's would need a protocol-level stand-in learned from the images), and
+the buttons. Its 2.x images (2.3.0-2.11.0) would meet the same missing
+older bootloader as the Classic's 2.x.
+
+## SHA-256 of the releases without a GitHub digest
+
+GitHub shows a digest only for assets uploaded from mid-2025 on, so the
+older OneKey releases are listed **unverified** and pinned at their
+first download. On 2026-12-10 each was compared with the copy OneKey's
+own update hosts serve (`web.onekey-asset.com/hardware/<model>/firmware/
+v<version>/`, `common.onekey-asset.com/hw/...`, the paths its
+`config.json` uses): every one found there is **byte-identical** to the
+GitHub asset. That is a second, independent vendor copy, not a signature
+check (the images' own signatures are the bootloaders' to check, and
+they do, on every run).
+
+| model | releases, byte-identical on OneKey's host | no copy found there |
+|---|---|---|
+| Classic | 3.10.0, 3.9.0, 3.8.0, 3.7.1, 3.6.0, 3.4.0, 3.3.0, 3.2.0, 3.1.0, 3.0.0; 2.11.0, 2.10.0, 2.9.0, 2.8.0, 2.7.0, 2.6.0, 2.5.0, 2.4.0; `classic-boot.2.0.0` (also its pinned SHA-256) | 2.3.0 |
+| Touch | 4.10.0, 4.9.1, 4.9.0, 4.7.0, 4.6.0, 4.5.1, 4.5.0, 4.4.0, 4.3.0, 4.2.0, 4.1.0, 4.0.0, 3.4.0; bootloaders 2.5.2 (also its pinned SHA-256) and 2.4.9 | bootloaders 2.5.1, 2.4.8, 2.3.6 |
+| Classic 1S | 3.11.0 (bare and with the SE app), 3.10.2, 3.10.1, 3.10.0 (published only with the SE app), 3.9.0, 3.7.1 | — |
+| Mini | 3.10.0, 3.9.0, 3.7.1, 3.6.0, 3.4.0, 3.3.0, 3.2.0, 3.1.0, 3.0.0, 2.11.0, 2.10.1, 2.10.0, 2.8.0, 2.7.0, 2.6.0, 2.5.0, 2.4.0; `mini-boot.2.0.0` | 2.3.0 |
+
+wltemu still lists them unverified (the listing knows only GitHub's
+digest); this table is the record that each first-seen SHA-256 is the
+file OneKey itself serves.
+
 ## Open questions
 
-- Licence.
 - The power-sense pin, the pull-down input PC11, the outputs PA0/PB13/PC4/PC9.
 - The SE: what the Classic's `80 E1` / `00 FA` / `00 F8` exchange is (a
   pairing or a secure channel: if the firmware later checks a MAC or
@@ -1361,8 +1472,8 @@ had to be learned.
   before the date of manufacture) and what follows the date, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),
   its eMMC's capacity and partition split (`plist`) and the file
-  attributes the factory leaves, which resource package a factory put
-  beside 3.4.0 (the one OneKey pairs with it has no fonts) and whether
+  attributes the factory leaves, which `lv_font_scs_*` fonts a factory
+  put beside 3.4.0 (*Touch: across releases*) and whether
   4.1.0-4.3.0 and 4.5.x shipped their own, what OTP blocks 13 and 15 hold; what its
   factory touch test's pass records; the Touch's real core clock.
 - The exact MCU part numbers (H747 vs H757); the H7 boards' displays and
@@ -1375,7 +1486,8 @@ had to be learned.
 - Why the direct-booted Touch application waits in `WFI` with only the
   QUADSPI interrupt enabled.
 - What is on the Touch's UART4 (PA0/PA1), and PC1 / PK0.
-- The OneKey Mini (`mini.*`, STM32F2-class like the Classic) has no catalog
-  entry.
+- The OneKey Mini (*OneKey Mini*): its MCU part, screen, SE and its
+  protocol, buttons; no board until they are known.
 - The Classic's bootloaders before 2.0.0, which its 2.x releases check for
-  (on 2.0.0 they show "Unknown bootloader detected"): not published.
+  (on 2.0.0 they show "Unknown bootloader detected"): not published
+  anywhere OneKey publishes (*Classic: scenarios*, *The 2.x line*).

@@ -658,9 +658,10 @@ pub static MODELS: &[Model] = &[
         status: Status::Planned,
     },
     // ---- OneKey ------------------------------------------------------------
-    // Open-source firmware, but the licence is not yet established (the repos
-    // derive from Trezor's GPL-3.0 code): until docs/wallets/onekey.md settles
-    // it, the source is treated as off limits like Trezor's (CLAUDE.md). The
+    // Open-source firmware under Trezor's licences: the repos' LICENSE.md is
+    // Trezor's monorepo text (GPL-3.0 for `core`, `storage` and the rest,
+    // LGPL-3.0 for `legacy`; docs/wallets/onekey.md, *Licence*), so the
+    // source is off limits like Trezor's (CLAUDE.md). The
     // MCUs are established black-box from the images (vector-table length,
     // initial stack, link address, code size; docs/wallets/onekey.md) and by
     // running them; the rest is pending a source. The release repos and asset
@@ -739,7 +740,47 @@ pub static MODELS: &[Model] = &[
             repo: "OneKeyHQ/firmware",
             prefix: "classic.",
         }],
-        status: Status::Boots,
+        // The scenarios run on every 3.x release (docs/wallets/onekey.md).
+        status: Status::Runs,
+    },
+    // No board yet: what is known is black-box, from the published images
+    // (`mini.*` and `mini-boot.2.0.0` in OneKeyHQ/firmware). Their header
+    // magic is `MINI`; the vector table is 16 + 81 entries (the F2's,
+    // RM0033 Table 25; an F405 has 82) with the stack at 0x2001FFF8; the
+    // constants name SPI1-3, USART1, TIM2/3, OTG FS/HS and CRYP, and no
+    // I2C: so its SE is not the Classic's I2C THD89. Its screen, its SE's
+    // part and protocol, and its buttons (the Classic's four here [?]) are not known (docs/wallets/
+    // onekey.md, *OneKey Mini*).
+    Model {
+        id: "onekey-mini",
+        vendor: Vendor::OneKey,
+        name: "OneKey Mini",
+        internal: "mini",
+        year: 2022,
+        mcu: Chip {
+            part: "STM32F2-class [?] (a vendor listing says STM32F405RGT6)",
+            role: "Cortex-M3/M4",
+            trng: true,
+        },
+        secure: &[Chip {
+            part: "SE on SPI [?]",
+            role: "secure element: seed, PIN, signing",
+            trng: true,
+        }],
+        other: &[],
+        display: Display {
+            controller: "1.44-inch IPS TFT [?]",
+            width: 128,
+            height: 128,
+            format: PixelFormat::Rgb565,
+        },
+        input: &[Input::Buttons(&["up", "down", "back", "ok"])],
+        firmware: &[FirmwareSource::GithubReleases {
+            label: "OneKey",
+            repo: "OneKeyHQ/firmware",
+            prefix: "mini.",
+        }],
+        status: Status::Planned,
     },
     Model {
         id: "onekey-touch",
@@ -770,7 +811,7 @@ pub static MODELS: &[Model] = &[
             },
             Chip {
                 part: "MDMA and JPEG codec (in the MCU)",
-                role: "the application's JPEG decoding; a stop-gap: plain RAM until rsemu models them (rsemu#216)",
+                role: "the application's JPEG decoding (wallpapers, icons): rsemu's st.mdma and st.jpeg",
                 trng: false,
             },
         ],
@@ -834,7 +875,7 @@ pub static MODELS: &[Model] = &[
             },
             // The application reads its USB Interrupt Status through
             // OTG_HS_GPVNDCTL before it connects (docs/wallets/onekey.md,
-            // *Pro: USB*); the board's stop-gap answers for it.
+            // *Pro: USB*); rsemu's usb.dwc2 models the PHY behind it.
             Chip {
                 part: "ULPI USB PHY, USB3300-class [?] (OTG_HS)",
                 role: "USB high-speed transceiver; cable detection (SessValid)",
