@@ -88,7 +88,10 @@ scenarios take 15-35 s of host time each.
 Across releases (docs/wallets/onekey.md, *Touch: across releases*): all six
 pass on every published application from 4.0.0 to 4.12.0, each with the
 resource package OneKey pairs with it (`resources auto`); the releases
-before 4.11.0 are unverified (no GitHub digest). Two passes keep the
+before 4.11.0 are unverified (no GitHub digest; byte-identical to
+OneKey's update host's copies). Again on rsemu 0.0.30 with no stop-gap,
+2026-12-10: 84 of 84 (docs/wallets/onekey.md, *Touch: across releases*).
+Two passes keep the
 shared prefixes busy:
 
 ```sh

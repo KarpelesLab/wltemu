@@ -940,6 +940,15 @@ fourteen releases from 4.0.0 on; 3.4.0 stops at its first screen.
 | 4.0.0 | res-v1.1.0 | pass | pass | pass | pass | pass | pass |
 | 3.4.0 | res-v1.0.0-without-font | fail | fail | fail | — | — | — |
 
+**Re-run on rsemu 0.0.30** (2026-12-10, no stop-gap: MDMA and the JPEG
+codec are rsemu's, so the wallpapers decode), the same two passes, `--jobs
+3`, a loaded machine: **84 of 84** again on 4.0.0 - 4.12.0 (the first pass
+42 of 42 in 78 minutes; the second 37 of 42 in 16 minutes, then 4.2.0 -
+4.5.1's sign-btc, whose address wraps a character earlier, 5 of 5 once
+the font knew the `s` that wrap leaves alone on the second line); 3.4.0
+stops at its first screen as before. The glyph font was learned again
+(the old one was lost), from the emulator's renders.
+
 Host time per run (the prefix states cached as the matrix goes): the
 factory flow and first screen 2.6 minutes, onboarding 3.1 and restore 3.7
 from `touch-language`, sign-btc 30 s, sign-message 16-19 s, passphrase
