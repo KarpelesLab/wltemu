@@ -12,10 +12,12 @@ const props = defineProps({
   backend: Object,
   // A wallet is open (and so can be saved).
   live: Boolean,
-  // The image the open wallet runs, when the page holds its bytes:
-  // `{name, bytes, boot}`; null for one the server fetched.
+  // The image the open wallet runs: `{name, bytes, boot}` when the page
+  // holds its bytes, `{name, remote}` for a published one a local server
+  // fetched (App.vue's onImage: the server fetches it again to re-open it).
   image: Object,
-  // Open `{name, bytes, boot}` as onImage does; resolves true when it runs.
+  // Open `{name, bytes, boot}` or `{name, remote}` as onImage does;
+  // resolves true when it runs.
   reopen: Function,
 });
 const emit = defineEmits(["log", "loaded"]);
@@ -106,7 +108,8 @@ async function save() {
     downloadBytes(fileName(n), bytes);
     try {
       await putState({ name: n, model: info.model, image: info.image, bytes });
-      if (props.image) await putImage({ image: info.image, name: props.image.name, bytes: props.image.bytes, boot: props.image.boot ?? null });
+      if (props.image?.remote) await putImage({ image: info.image, name: props.image.name, bytes: null, boot: null, remote: { ...props.image.remote } });
+      else if (props.image) await putImage({ image: info.image, name: props.image.name, bytes: props.image.bytes, boot: props.image.boot ?? null });
     } catch (e) {
       emit("log", `the state downloaded but this browser did not keep it: ${e.message}`, "warn");
     }
@@ -133,7 +136,8 @@ async function load(bytes, label) {
       const img = await getImage(info.image).catch(() => null);
       if (!img) throw new Error(info.why ?? "open the firmware image it was taken on first");
       emit("log", `${label}: re-opening ${img.name}, the image it was taken on`);
-      if (!(await props.reopen({ name: img.name, bytes: img.bytes, boot: img.boot ?? undefined }))) return;
+      const again = img.remote ? { name: img.name, remote: img.remote } : { name: img.name, bytes: img.bytes, boot: img.boot ?? undefined };
+      if (!(await props.reopen(again))) return;
     }
     await props.backend.loadState(bytes);
     emit("log", `continued from ${label}`);
@@ -228,7 +232,7 @@ function when(t) {
         <li v-for="i in storage.images" :key="i.image">
           <div class="what">
             <span class="n">{{ i.name }}</span>
-            <span class="dim mono">{{ kib(i.size) }} · {{ i.refs }} state(s)</span>
+            <span class="dim mono">{{ i.remote ? "fetched by the server" : kib(i.size) }} · {{ i.refs }} state(s)</span>
           </div>
           <button class="ghost del" :title="i.refs ? 'delete it: its states then load only while it is open' : 'delete it'" @click="forgetImage(i)">×</button>
         </li>

@@ -28,6 +28,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statS
 import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { Browser, findChrome } from "./cdp.mjs";
 import * as fx from "./fixtures.mjs";
@@ -93,16 +94,29 @@ function serveStatic(dir) {
   return new Promise((r) => srv.listen(0, "127.0.0.1", () => r({ origin: `http://127.0.0.1:${srv.address().port}`, close: () => srv.close() })));
 }
 
-/** `wltemu serve` on a free port: the repository's scenarios, and e2e/scenarios as e2e/... (as the page bundles them). */
-function serveNative(bin) {
+/**
+ * `wltemu serve` on a free port: the repository's scenarios, and
+ * e2e/scenarios as e2e/... (as the page bundles them). `cache`: its
+ * firmware cache (else $WLTEMU_FW_CACHE, else the user's); `offline`: the
+ * network a dead proxy, so the server lists and fetches only what the cache
+ * holds.
+ */
+function serveNative(bin, { cache, offline = false } = {}) {
   const scen = join(work, "scenarios");
   cpSync(join(ROOT, "scenarios"), scen, { recursive: true });
   cpSync(join(WEB, "e2e/scenarios"), join(scen, "e2e"), { recursive: true });
   // Prefix states in the work directory, not the user's cache.
   const args = ["serve", "--listen", "127.0.0.1:0", "--web-dir", dist, "--scenarios", scen, "--runs-dir", join(work, "runs"), "--prefix-state", join(work, "prefix")];
-  if (process.env.WLTEMU_FW_CACHE) args.push("--cache", process.env.WLTEMU_FW_CACHE);
+  const fw = cache ?? process.env.WLTEMU_FW_CACHE;
+  if (fw) args.push("--cache", fw);
+  const env = { ...process.env };
+  if (offline) {
+    for (const k of ["HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"]) delete env[k];
+    env.https_proxy = "http://127.0.0.1:1";
+  }
   const p = spawn(bin, args, {
     stdio: ["ignore", "ignore", "pipe"],
+    env,
   });
   return new Promise((resolve, reject) => {
     let err = "";
@@ -478,9 +492,103 @@ const TESTS = [
       await t.logged("(fetched by the server)", 60_000);
       await t.logged("Trezor Model One: running Trezor 1.12.1");
       await t.until(`!!document.querySelector(".stage-head .stop")`, "it to run");
-      // A server-fetched image stays on the server: no restart from the page.
-      const restart = await t.eval(`!!__t.byText(".stage-head button", "restart")`);
-      assert(!restart, "no restart for an image the page does not hold");
+      // The bytes stay on the server; a restart has it fetch them again (from its cache).
+      await t.click(".stage-head button", "restart");
+      await t.until(`__t.log().filter((l) => l.includes("running Trezor 1.12.1")).length === 2`, "a second boot");
+      await t.noErrors();
+    },
+  ],
+  [
+    "firmware panel over the server: list, fetch, boot, restart, a state's image re-opened (offline)",
+    async (t) => {
+      if (t.mode !== "server") skip("the page fetches published images itself in the browser build (network)");
+      // A cache holding a CatCard list and its image, and no network: what
+      // the server lists and fetches comes from there (tests/serve.rs,
+      // the_binary_serves_its_firmware_cache).
+      const cache = join(work, "fwcache-offline");
+      const img = fx.mk3Release();
+      const sha = createHash("sha256").update(img).digest("hex");
+      const name = "catcard-mk3-9.9.9.dfu";
+      mkdirSync(join(cache, "lists"), { recursive: true });
+      mkdirSync(join(cache, "files/catcard"), { recursive: true });
+      writeFileSync(
+        join(cache, "lists/github-TibaneLabs-catcard.json"),
+        JSON.stringify([{ tag_name: "v9.9.9", draft: false, prerelease: false, published_at: "2026-12-06T00:00:00Z", assets: [{ name, digest: `sha256:${sha}` }] }]),
+      );
+      writeFileSync(join(cache, "files/catcard", name), img);
+      const srv = await serveNative(binary(), { cache, offline: true });
+      try {
+        const u = new T(t.p, "server", srv.origin);
+        await u.open("?model=coldcard-mk3");
+        const listed = `__t.all(".side .versions button").find((b) => b.querySelector(".mono")?.textContent === "9.9.9")`;
+        await u.until(`!!${listed}`, "9.9.9 in CatCard's list", 30_000);
+        // Coinkite's list needs the network: its error, in its place.
+        await u.until(`__t.all(".side .err").length === 1`, "Coinkite's list to fail offline", 30_000);
+        await u.eval(`${listed}.click()`);
+        await u.logged("CatCard 9.9.9: SHA-256 verified (fetched by the server)");
+        await u.logged("Coldcard Mk3: running CatCard 9.9.9");
+        await u.until(`document.querySelector(".side .report")?.textContent.includes("DfuSe")`, "the image's report");
+        await u.until(`!!document.querySelector(".stage-head .stop")`, "it to run");
+        // Restart: the server fetches it again.
+        await u.click(".stage-head button", "restart");
+        await u.until(`__t.log().filter((l) => l.includes("running CatCard 9.9.9")).length === 2`, "a second boot");
+        // A state of it, loaded after another image ran: the server fetches
+        // the image it was taken on again.
+        await u.fill(".states input.name", "e2e remote");
+        await u.click(".states button.act", "save");
+        await u.logged('saved state "e2e remote"');
+        await u.firmware(file("mk3-app.dfu", fx.mk3App()));
+        await u.logged("running mk3-app.dfu");
+        await u.eval(`__t.byText(".states .list li", "e2e remote").querySelector("button.act").click()`);
+        await u.logged("re-opening CatCard 9.9.9");
+        await u.logged('continued from "e2e remote"');
+        await u.until(`!!document.querySelector(".stage-head .stop")`, "the loaded state to run");
+        await u.click(".states button", "storage");
+        await u.until(`__t.all(".storage .images li").some((l) => l.textContent.includes("CatCard 9.9.9") && l.textContent.includes("fetched by the server"))`, "the image listed as the server's");
+        await u.noErrors();
+        const thrown = t.p.console.filter((l) => /^\[(error|exception)\]/.test(l));
+        assert(!thrown.length, `the page threw: ${thrown.join(" | ")}`);
+      } finally {
+        srv.close();
+      }
+    },
+  ],
+  [
+    "firmware from the server's cache, on its stock bootloader (cached OneKey Classic 3.12.0)",
+    async (t) => {
+      if (t.mode !== "server") skip("the page fetches published images itself in the browser build (network)");
+      if (!cached("onekey", "classic.3.12.0-Stable-0205-05bae9f.signed.bin") || !cached("onekey", "classic-boot.2.0.0-0510-6d616dc.signed.bin")) {
+        skip("no cached OneKey Classic 3.12.0 and bootloader 2.0.0 (`wltemu fw fetch onekey-classic 3.12.0 --bootloader`)");
+      }
+      await t.open("?model=onekey-classic");
+      const listed = `__t.all(".side .versions button").find((b) => b.querySelector(".mono")?.textContent === "3.12.0")`;
+      await t.until(`!!${listed}`, "3.12.0 in the list", 60_000);
+      // The idle face, to tell the firmware's first frame from it.
+      const sum = `(() => { const c = document.querySelector(".stage canvas") ?? document.querySelector("canvas"); const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let h = 0; for (let i = 0; i < d.length; i++) h = (h * 31 + d[i]) | 0; return h; })()`;
+      const idle = await t.eval(sum);
+      await t.eval(`${listed}.click()`);
+      await t.logged("classic-boot.2.0.0-0510-6d616dc.signed.bin: the stock bootloader (SHA-256 verified)", 60_000);
+      await t.logged("OneKey Classic: running OneKey 3.12.0");
+      await t.until(`${sum} !== ${idle}`, "the firmware to draw", 120_000);
+      await t.noErrors();
+    },
+  ],
+  [
+    "image reports: the panel describes every container",
+    async (t) => {
+      const cases = [
+        ["trezor-t1b1", "synthetic-t1b1.bin", fx.trzf(), "TRZF"],
+        ["passport-founders", "synthetic-passport.bin", fx.passport(), "Passport · 0.0.1"],
+        ["specter-diy", "synthetic-specter.bin", fx.specter(), "Specter DIY initial firmware"],
+        ["bitbox02", "synthetic-bitbox02.bin", fx.bitbox02(), "BitBox02 application · unsigned"],
+      ];
+      for (const [model, name, bytes, says] of cases) {
+        await t.open(`?model=${model}`);
+        await t.firmware(file(name, bytes));
+        await t.until(`document.querySelector(".side .report")?.textContent.includes(${JSON.stringify(says)})`, `${model}'s report to say ${JSON.stringify(says)}`);
+      }
+      const thrown = t.p.console.filter((l) => /^\[(error|exception)\]/.test(l));
+      assert(!thrown.length, `the page threw: ${thrown.join(" | ")}`);
     },
   ],
   [

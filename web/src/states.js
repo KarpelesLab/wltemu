@@ -5,7 +5,7 @@
 // Four stores:
 //   states    {id, name, model, image, created, size, bytes}   image: the
 //             state's image identity (src/wallet/state.rs, Identity::image)
-//   images    {image, name, bytes, boot}                       keyed by identity
+//   images    {image, name, bytes, boot, remote?}              keyed by identity
 //   prefixes  {name, salt, model, scenario, created, used, size, bytes}
 //             the prefix cache of in-tab scenario runs (`checkpoint`,
 //             docs/automation.md "Prefix states"), keyed by the name the
@@ -16,9 +16,11 @@
 //             image, a `resources` package: src/wasm/scenarios.rs `needs`),
 //             keyed `<model>/<name>` as the library gives the key
 //
-// An image is stored only when the page itself holds its bytes (a file or
-// a download in the tab); one the local server fetched stays on the server,
-// and its states load while that image is open.
+// An image's bytes are stored when the page itself holds them (a file or a
+// download in the tab). One a local server fetched (`wltemu serve`) stays
+// on the server: only where it came from is kept (`remote`, `{source, file,
+// bootloader}`, its `firmwareFetch`; bytes and boot null), and the server
+// fetches it again, from its cache, to re-open it.
 
 const DB = "wltemu";
 const VERSION = 3;
@@ -85,14 +87,15 @@ export async function allStates() {
 }
 
 /**
- * Every image kept, without its bytes: `{image, name, size, refs}`, `size`
+ * Every image kept, without its bytes: `{image, name, remote, size, refs}`, `size`
  * the bytes it holds (bootloader included), `refs` how many states need it.
  */
 export async function allImages() {
   const [imgs, states] = await Promise.all([tx("images", "readonly", (st) => st.getAll()), allStates()]);
-  return imgs.map(({ image, name, bytes, boot }) => ({
+  return imgs.map(({ image, name, bytes, boot, remote }) => ({
     image,
     name,
+    remote: !!remote,
     size: (bytes?.length ?? 0) + (boot?.length ?? 0),
     refs: states.filter((s) => s.image === image).length,
   }));
@@ -118,7 +121,7 @@ export async function estimate() {
   }
 }
 
-/** Keep the image a state was taken on: `{image, name, bytes, boot}`. */
+/** Keep the image a state was taken on: `{image, name, bytes, boot}` or `{image, name, remote}`. */
 export function putImage(img) {
   return tx("images", "readwrite", (st) => st.put(img));
 }

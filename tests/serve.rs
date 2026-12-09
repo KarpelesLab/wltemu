@@ -1524,6 +1524,7 @@ mod firmware {
                 verified: true,
                 note: "edge".into(),
                 boot: bootloader.then(|| ("boot.bin".to_string(), vec![1, 2, 3])),
+                boot_verified: bootloader,
             })
         }
     }
@@ -1581,7 +1582,7 @@ mod firmware {
             f.contains("\"name\":\"Coldcard Mk3 1.0 (factory)\"")
                 && f.contains(&format!("\"size\":{}", synthetic_mk3().len()))
                 && f.contains("\"verified\":true")
-                && f.contains("\"boot\":{\"file\":\"boot.bin\",\"size\":3}")
+                && f.contains("\"boot\":{\"file\":\"boot.bin\",\"size\":3,\"verified\":true}")
                 && f.contains("\"report\":{\"format\":\"dfuse\""),
             "{f}"
         );

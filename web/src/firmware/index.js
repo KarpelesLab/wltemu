@@ -302,7 +302,7 @@ export function keepkeyBootFiles(version) {
 
 /** Whether a model's releases from `src` boot on stock boot code `bootCode` fetches. */
 export function needsBootCode(model, src) {
-  return src.source === "keepkey-releases" || (STOCK_BOOTLOADER.has(model.id) && src.source === "trezor-data");
+  return src.source === "keepkey-releases" || (STOCK_BOOTLOADER.has(model.id) && ["trezor-data", "github-releases"].includes(src.source));
 }
 
 /**
@@ -310,7 +310,8 @@ export function needsBootCode(model, src) {
  * bytes, every file checked against its pinned SHA-256 where it has one;
  * `log(text, level)` hears what was fetched. A KeepKey's is its bootstrap,
  * bootloader and variant, concatenated (what the emulator takes); a Model
- * T's the bootloader its manifest names (`backend.bootloaderAuto`).
+ * T's or a Safe's the bootloader its manifest names, a OneKey's its pinned
+ * stock bootloader (`backend.bootloaderAuto` says which).
  */
 export async function bootCode(model, v, backend, log = () => {}) {
   if (model.vendor === "keepkey") {
@@ -328,7 +329,15 @@ export async function bootCode(model, v, backend, log = () => {}) {
     }
     return all;
   }
-  const f = trezorDataFile(await backend.bootloaderAuto(model.id, v.note));
+  const auto = await backend.bootloaderAuto(model.id, v.note);
+  if (typeof auto !== "string") {
+    // A OneKey's: one pinned file (src/firmware/sources.rs
+    // `onekey_bootloader_auto`).
+    const bytes = await download({ label: auto.file, url: auto.url, sha256: auto.sha256 });
+    log(`${auto.file}: the stock bootloader ${auto.version} (${auto.sha256 ? "SHA-256 verified" : "unverified"})`, auto.sha256 ? "info" : "warn");
+    return bytes;
+  }
+  const f = trezorDataFile(auto);
   const bytes = await download(f);
   log(`${f.label}: the bootloader ${v.label} names (unverified: no published checksum)`, "warn");
   return bytes;
@@ -345,13 +354,15 @@ export function trezorDataFile(path) {
 }
 
 /**
- * Models whose published releases boot on the stock bootloader their
- * manifest names, and need it: from 2.6 the Model T firmware checks the
- * bootloader's header and stops on "Invalid bootloader header" without one
- * (docs/wallets/trezor.md, *Model T*). The Model One runs without
- * (direct boot); the Safe models' bootloaders do not get through yet.
+ * Models whose published releases boot on their stock bootloader, and need
+ * it, as their scenarios' `bootloader auto` (docs/scenarios.md): the Model T
+ * and the Safe models on the bootloader their manifest names (from 2.6 the
+ * firmware checks the bootloader's header and stops on "Invalid bootloader
+ * header" without one; docs/wallets/trezor.md), the OneKey Classic, Touch
+ * and Pro on their pinned stock bootloader (docs/wallets/onekey.md). The
+ * Model One and the Classic 1S run without (direct boot).
  */
-export const STOCK_BOOTLOADER = new Set(["trezor-t2t1"]);
+export const STOCK_BOOTLOADER = new Set(["trezor-t2t1", "trezor-t2b1", "trezor-t3b1", "trezor-t3t1", "onekey-classic", "onekey-touch", "onekey-pro"]);
 
 const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 

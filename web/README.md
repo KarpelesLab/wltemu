@@ -172,6 +172,9 @@ screenshot.
 | storage | the storage view lists states and images with sizes; deleting the states drops the image they needed |
 | bootloader in flash | a release brings its bootloader; an application alone then runs on it; *boot directly* runs it without |
 | trezor host: generic form | `GetAddress` with a multisig of two pubkeys (nested messages, paths, hex bytes) and two signatures (repeated bytes): what was sent, field by field; *edit & resend* refills the form and the changed message goes out |
+| firmware panel over the server (offline) | a `wltemu serve` of its own on a cache holding a CatCard list and image, the network a dead proxy: Coinkite's list fails in its place, 9.9.9 is listed, fetched by the server (verified) and boots; *restart* has the server fetch it again; a state saved on it, loaded after another image ran, re-opens it through the server; the storage view lists it as the server's |
+| image reports | the panel's report of a Trezor, Passport, Specter DIY and BitBox02 image (no page error on any) |
+| firmware from the server's cache | (cached images) a listed Model One 1.12.1 fetched by the server boots and restarts; a OneKey Classic 3.12.0 boots on its pinned stock bootloader 2.0.0 and draws |
 | camera | on a Passport: a QR code of text, a PNG, nothing |
 | scenarios tab | a scenario on an uploaded image runs to *passed* |
 | scenarios tab: resumed | a scenario with a `checkpoint` run twice: the second resumes there (*resumed from checkpoint*, the kept steps marked) and ends on the same screen; in the tab, the storage view lists the prefix state and *clear* makes the next run start over (`wltemu serve` keeps its states in the test's work directory) |
@@ -190,4 +193,10 @@ after the page build, the test job against the debug `wltemu` that
 
 Firmware images are fetched by the browser straight from their publishers
 (Coldcard archive, data.trezor.io) or dropped in by the user; nothing is
-uploaded anywhere.
+uploaded anywhere. Over `wltemu serve` the server lists and fetches them
+instead, into its firmware cache with `wltemu fw`'s checks, and the bytes
+stay there: the page keeps only where an image came from, and a restart or
+a save state's re-open has the server fetch it again from its cache. A
+release that needs its stock boot code (Model T and the Safes, OneKey
+Classic, Touch and Pro, KeepKey) boots on what `bootloader auto` names for
+it, on either backend.

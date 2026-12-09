@@ -925,9 +925,9 @@ Requests, on the session's WebSocket (src/serve/session.rs has the rest):
 | call | args | answer |
 |---|---|---|
 | `scenarios` | | `[{path, title, model, image, font, bootloader, state, steps, hostSteps, error}]` (`drive::library::Listing`); `title` is the file's first comment line, `state` its `state` header's file, `hostSteps` whether it has `host`/`bridge` steps (which only a server can run), `error` why it does not parse |
-| `bootloaderAuto` | `{model, note}` | the file of Trezor's data tree (`bootloader/t2t1/bootloader-t2t1-2.1.16.bin`) that `bootloader auto` means for a release whose listing note is `note` (`firmware::sources::trezor_bootloader_auto`); the device view uses it to boot a Model T release on its stock bootloader |
-| `firmwareList` | `{model}` | one entry per source of the model's catalog `firmware`: `{versions: [{file, label, date, sha256, note}], warnings}` or `{error}` (`src/serve/firmware.rs`; the `wltemu fw` fetcher and cache) |
-| `firmwareFetch` | `{model, source, file, bootloader?}` | the listed image, downloaded into the cache (or read from it) and checked; with `bootloader`, also its stock bootloader. `{name, label, file, size, sha256, verified, note, boot, report}`; the bytes stay staged on the server for `open {model, staged: true}` |
+| `bootloaderAuto` | `{model, note}` | what `bootloader auto` means for a release whose listing note is `note` (`json::bootloader_auto`): on a Trezor the file of Trezor's data tree (`bootloader/t2t1/bootloader-t2t1-2.1.16.bin`, `firmware::sources::trezor_bootloader_auto`), on a OneKey Classic, Touch or Pro the pinned file `{file, url, sha256, version}` (`firmware::sources::onekey_bootloader_auto`); the device view uses it, when the page fetches for itself, to boot a release on its stock bootloader |
+| `firmwareList` | `{model}` | one entry per source of the model's catalog `firmware`: `{versions: [{file, label, date, sha256, note}], warnings}` or `{error}` (`src/serve/firmware.rs`; the `wltemu fw` fetcher and cache). `sha256: null` is an unverified file (the source publishes no checksum); the note leaves the CLI's `unverified` out |
+| `firmwareFetch` | `{model, source, file, bootloader?}` | the listed image, downloaded into the cache (or read from it) and checked; with `bootloader`, also its stock bootloader (`bootloader auto`: a Trezor's from its manifest, a OneKey's or KeepKey's pinned). `{name, label, file, size, sha256, verified, note, boot, report}`, `boot` `{file, size, verified}` or `null` (`verified`: every file matched a pinned SHA-256); the bytes stay staged on the server for `open {model, staged: true}`. The page asks it with `bootloader` for the models that need their stock boot code (`web/src/firmware/index.js` `needsBootCode`: Model T, the Safes, OneKey Classic, Touch and Pro, KeepKey), and asks again, from the cache, to restart such an image or re-open it for a save state taken on it |
 | `scenario` | `{path}` | its text |
 | `runScenario` | `{path, image?, upload?, seed?, speed?, engine?}` | `{run: <id>}`. `image`: `"fw:<version>[:factory]"` instead of the scenario's; `upload: true`: the binary message sent just before is the image; `seed`: a decimal string (u64) replacing the scenario's `seed`; `speed`: virtual seconds per wall second, 0 (default) = as fast as the host goes; `engine`: `"interp"` or `"jit"` for this run (absent: the server's `--engine`, else the scenario's `engine` header, else the interpreter; "Engines"). One run per session at a time; it closes the interactive wallet |
 | `stopScenario` | | `null`; the run ends within 10 ms of virtual time (or before its next step) with `done`, its current step failed as `stopped: by the front end` |
@@ -1265,7 +1265,10 @@ the page as a person would, against the Pages build served as static files
 and against the same build behind `wltemu serve`: uploading images,
 stop / run / restart, the bootloader kept in flash and *boot directly*, save
 states (save, list, download, load onto a re-opened image, the refusals),
-the storage view, the Trezor host panel's generic form (a message with
+the storage view, the firmware panel's report of each container, the
+firmware panel over the server (a version listed from a cache with no
+network, fetched, booted, restarted, and re-opened for a state taken on
+it), the Trezor host panel's generic form (a message with
 nested and repeated sub-messages, bytes, paths; *edit & resend*), the camera
 row, and a scenario run to PASS in the scenarios tab. The images are
 synthetic; tests that want a published one take it from the firmware cache

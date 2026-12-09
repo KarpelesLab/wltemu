@@ -16,7 +16,7 @@
 //!   against its list either way; with `bootloader: true`, also the stock
 //!   bootloader its listing names (a scenario's `bootloader auto`). The answer
 //!   is `{name, label, file, size, sha256, verified, note, boot, report}`
-//!   (`boot`: `{file, size}` or `null`; `report`: what `inspect` answers);
+//!   (`boot`: `{file, size, verified}` or `null`; `report`: what `inspect` answers);
 //!   the bytes stay on the server, staged for `open {model, staged: true}`.
 //!
 //! Both run on a thread of their own (a download takes a while); the session
@@ -68,6 +68,10 @@ pub struct Fetched {
     pub note: String,
     /// The stock bootloader, when asked for: file name and bytes.
     pub boot: Option<(String, Vec<u8>)>,
+    /// Whether every file of `boot` matched a SHA-256 pinned in the source
+    /// tree (a OneKey's, a KeepKey's), rather than only the first
+    /// download's (Trezor publishes none for its bootloaders).
+    pub boot_verified: bool,
 }
 
 /// Where the server's published firmware comes from. The CLI implements it
@@ -147,7 +151,11 @@ pub(super) fn fetched_json(model: &Model, f: &Fetched) -> String {
         Some((file, b)) => {
             o.push_str("{\"file\":");
             crate::json::string(&mut o, file);
-            o.push_str(&format!(",\"size\":{}}}", b.len()));
+            o.push_str(&format!(
+                ",\"size\":{},\"verified\":{}}}",
+                b.len(),
+                f.boot_verified
+            ));
         }
         None => o.push_str("null"),
     }

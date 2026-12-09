@@ -490,18 +490,10 @@ pub fn call(request: &[u8]) -> String {
                 req.get("image").str(),
             )
         }
-        "bootloader" => {
-            let id = req.get("model").str().unwrap_or("");
-            let m =
-                crate::catalog::model(id).ok_or_else(|| alloc::format!("{id}: unknown model"))?;
-            let p = crate::firmware::sources::trezor_bootloader_auto(
-                m.internal,
-                req.get("note").str().unwrap_or(""),
-            )?;
-            let mut o = String::new();
-            json::string(&mut o, &p);
-            Ok(o)
-        }
+        "bootloader" => json::bootloader_auto(
+            req.get("model").str().unwrap_or(""),
+            req.get("note").str().unwrap_or(""),
+        ),
         c => Err(alloc::format!("unknown call {c:?}")),
     });
     match r {

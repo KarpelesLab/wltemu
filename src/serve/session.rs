@@ -14,10 +14,11 @@
 //! it closes with the wallet too). `inspect` and
 //! `open` take the binary message sent just before them as their bytes
 //! (`open`'s `boot: n`: its first n bytes are the bootloader the image runs
-//! on). `bootloaderAuto {model, note}` answers the file of Trezor's data
-//! tree that `bootloader auto` means for a release with that listing note
-//! ([`crate::firmware::sources::trezor_bootloader_auto`]; the browser build
-//! asks `wltemu_scenario` the same).
+//! on). `bootloaderAuto {model, note}` answers what `bootloader auto` means
+//! for a release with that listing note: on a Trezor the file of Trezor's
+//! data tree, on a OneKey the pinned file `{file, url, sha256, version}`
+//! ([`crate::json::bootloader_auto`]; the browser build asks
+//! `wltemu_scenario` the same).
 //! Without an `id`, a call gets no answer (inputs are sent that way).
 //!
 //! Engines ([`crate::wallet::Engine`]; docs/automation.md, "Engines"):
@@ -441,22 +442,10 @@ impl Session {
                 Ok(o)
             }
             "catalog" => Ok(json::catalog()),
-            "bootloaderAuto" => {
-                let id = args.get("model").str().unwrap_or("");
-                crate::catalog::model(id)
-                    .ok_or_else(|| format!("{id}: unknown model"))
-                    .and_then(|m| {
-                        crate::firmware::sources::trezor_bootloader_auto(
-                            m.internal,
-                            args.get("note").str().unwrap_or(""),
-                        )
-                    })
-                    .map(|p| {
-                        let mut o = String::new();
-                        json::string(&mut o, &p);
-                        o
-                    })
-            }
+            "bootloaderAuto" => json::bootloader_auto(
+                args.get("model").str().unwrap_or(""),
+                args.get("note").str().unwrap_or(""),
+            ),
             "inspect" => Ok(json::image_report(&self.bytes.take().unwrap_or_default())),
             "engines" => {
                 let mut o = format!(

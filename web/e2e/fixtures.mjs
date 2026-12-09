@@ -120,6 +120,19 @@ export function specter() {
 }
 
 /**
+ * A BitBox02 application, unsigned: the vector table the board checks for
+ * (src/wallet/bitbox.rs `application`: stack in SRAM, reset in the
+ * application's flash at 0x10000), every vector a `b .` at 0x00010040.
+ */
+export function bitbox02() {
+  const f = new Uint8Array(0x44);
+  le32(f, 0, 0x2001_0000);
+  for (let v = 1; v < 16; v++) le32(f, v * 4, 0x0001_0041);
+  f.set([0xfe, 0xe7], 0x40);
+  return f;
+}
+
+/**
  * tests/onekey_boards.rs's OneKey Touch release stand-in (direct boot):
  * the `OKTV` vendor header, the `OKTF` image header, then code with its
  * vector table at +0x200 and `b .` at 0x08060e00, padded to 2 MiB.

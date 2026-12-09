@@ -168,6 +168,38 @@ pub fn entropy(counts: &[crate::wallet::EntropyCount]) -> String {
     out
 }
 
+/// `bootloader auto` for a published release of `model_id` whose listing
+/// note is `note`, as the front ends fetch it: on a Trezor the path in
+/// Trezor's data tree its manifest names (a JSON string,
+/// [`crate::firmware::sources::trezor_bootloader_auto`]); on a OneKey the
+/// pinned file (`{file, url, sha256, version}`,
+/// [`crate::firmware::sources::onekey_bootloader_auto`]).
+pub fn bootloader_auto(model_id: &str, note: &str) -> Result<String, String> {
+    let m = crate::catalog::model(model_id).ok_or_else(|| format!("{model_id}: unknown model"))?;
+    let mut o = String::new();
+    if m.vendor == crate::catalog::Vendor::OneKey {
+        let (p, version) = crate::firmware::sources::onekey_bootloader_auto(m)?;
+        o.push_str("{\"file\":");
+        string(&mut o, &p.file);
+        o.push_str(",\"url\":");
+        string(&mut o, &p.url);
+        o.push_str(",\"sha256\":");
+        match p.sha256 {
+            Some(h) => string(&mut o, h),
+            None => o.push_str("null"),
+        }
+        o.push_str(",\"version\":");
+        string(&mut o, version);
+        o.push('}');
+    } else {
+        string(
+            &mut o,
+            &crate::firmware::sources::trezor_bootloader_auto(m.internal, note)?,
+        );
+    }
+    Ok(o)
+}
+
 /// What [`crate::firmware::identify`] made of an image, as JSON. Errors become
 /// `{"error": "..."}`.
 pub fn image_report(bytes: &[u8]) -> String {

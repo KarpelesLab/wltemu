@@ -636,8 +636,10 @@ impl wltemu::serve::Firmware for Cache {
                 label: e.label(),
                 file: e.file,
                 date: e.date,
+                // `sha256: null` already says it is unverified (the page
+                // marks it so); the note keeps the rest.
+                note: page_note(&e.note),
                 sha256: e.sha256,
-                note: e.note,
             })
             .collect();
         Ok(Listed { versions, warnings })
@@ -659,21 +661,39 @@ impl wltemu::serve::Firmware for Cache {
             .find(|e| e.file == file)
             .ok_or_else(|| format!("{}: {file:?} is not listed", model.id))?;
         let (_, bytes) = fetch(self, e)?;
-        let boot = if bootloader {
+        let (boot, boot_verified) = if bootloader {
             let (b, bb) = bootloader_auto(self, model, e)?;
-            Some((b.file, bb))
+            // A KeepKey's parts are each pinned (its entry, their
+            // concatenation, has no digest of its own).
+            let pinned = b.sha256.is_some() || model.vendor == catalog::Vendor::KeepKey;
+            (Some((b.file, bb)), pinned)
         } else {
-            None
+            (None, false)
         };
         Ok(Fetched {
             label: e.label(),
             file: e.file.clone(),
             sha256: hex(&sha256(&bytes)),
             verified: e.sha256.is_some(),
-            note: e.note.clone(),
+            note: page_note(&e.note),
             bytes,
             boot,
+            boot_verified,
         })
+    }
+}
+
+/// A listing note as the page shows it beside the version: without the
+/// `unverified` the CLI's list prints (`unverified; bootloader 1.12.2`,
+/// `unverified btc`), and its words joined as the page's own lists join
+/// them (`btc · pre`).
+fn page_note(note: &str) -> String {
+    let rest = note.strip_prefix("unverified").unwrap_or(note);
+    let rest = rest.trim_start_matches([';', ' ']);
+    if rest.starts_with("bootloader") {
+        rest.into()
+    } else {
+        rest.split_whitespace().collect::<Vec<_>>().join(" · ")
     }
 }
 
@@ -767,6 +787,18 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_page_note_leaves_unverified_out() {
+        assert_eq!(
+            page_note("unverified; bootloader 1.12.2"),
+            "bootloader 1.12.2"
+        );
+        assert_eq!(page_note("unverified btc pre"), "btc · pre");
+        assert_eq!(page_note("btc"), "btc");
+        assert_eq!(page_note("unverified"), "");
+        assert_eq!(page_note(""), "");
+    }
 
     fn e(src: &str, v: &str, factory: bool, file: &str) -> Entry {
         Entry {

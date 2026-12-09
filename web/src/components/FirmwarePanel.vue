@@ -85,9 +85,11 @@ async function fetchVersion(s, v) {
       emit("log", `${title} ${r.label}${r.note ? ` (${r.note})` : ""}: ${r.verified ? "SHA-256 verified" : "no published checksum, unverified"} (fetched by the server)`, r.verified ? "info" : "warn");
       if (r.boot) {
         if (props.model.vendor === "keepkey") emit("log", `${r.boot.file}: KeepKey's boot code for ${r.label} (SHA-256 verified)`, "info");
+        else if (r.boot.verified) emit("log", `${r.boot.file}: the stock bootloader (SHA-256 verified)`, "info");
         else emit("log", `${r.boot.file}: the bootloader ${r.label} names (unverified: no published checksum)`, "warn");
       }
-      report.value = (await props.onImage({ name: `${title} ${r.label}`, staged: r })) ?? null;
+      const remote = { source: s.index, file: v.file, bootloader: needsBoot };
+      report.value = (await props.onImage({ name: `${title} ${r.label}`, remote, staged: r })) ?? null;
       return;
     }
     const bytes = await download(v);
@@ -158,10 +160,31 @@ function hex(n) {
         <div class="dim">MCU flash {{ report.mcuFlash ? report.mcuFlash.toLocaleString() + " B" : "missing" }} · SE user flash {{ report.seFlash ? report.seFlash.toLocaleString() + " B" : "missing" }}</div>
         <div class="dim">ST31 ROM {{ report.st31Rom ? "given" : "stand-in" }} · system area {{ report.st31Sys ? "given" : "stand-in" }}</div>
       </template>
-      <template v-else>
+      <template v-else-if="report.format === 'trezor'">
         {{ report.magic }} ({{ report.shape }}) · {{ report.version ?? "no version" }} · {{ report.model ?? "untagged" }}
         <div class="dim">code {{ report.codeLen.toLocaleString() }} B at +{{ report.codeOffset }}</div>
       </template>
+      <template v-else-if="report.format === 'keepkey'">
+        KeepKey{{ report.updater ? " updater" : "" }} · {{ report.version ?? "no version" }}
+        <div class="dim">code {{ report.codeLen.toLocaleString() }} B at +{{ report.codeOffset }}</div>
+      </template>
+      <template v-else-if="report.format === 'passport'">
+        Passport · {{ report.version }} · {{ report.date }}
+        <div class="dim">code {{ report.codeLen.toLocaleString() }} B</div>
+      </template>
+      <template v-else-if="report.format === 'krux'">
+        Krux {{ report.kind === "kfpkg" ? "kfpkg" : `release ${report.version}` }}
+        <div v-if="report.boards" class="dim">{{ report.boards.join(" · ") }}</div>
+      </template>
+      <template v-else-if="report.format === 'bitbox02'">
+        BitBox02 application · {{ report.signed ? "signed" : "unsigned" }}
+        <div class="dim">code {{ report.appLen.toLocaleString() }} B</div>
+      </template>
+      <template v-else-if="report.format === 'specter-initial'">
+        Specter DIY initial firmware
+        <div class="dim">{{ report.size.toLocaleString() }} B</div>
+      </template>
+      <template v-else>{{ report.format }}</template>
     </div>
 
     <template v-for="s in sources" :key="s.title">
@@ -190,7 +213,9 @@ function hex(n) {
 .report { margin-top: 10px; padding: 10px; border-radius: 6px; background: var(--raise); font-size: 12px; line-height: 1.6; }
 .versions { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow: auto; }
 .versions .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.versions .note, .versions .dim, .versions .unv { flex: none; white-space: nowrap; }
+.versions .dim, .versions .unv { flex: none; white-space: nowrap; }
+/* A long note ("bootloader 2.1.16") gives way before the row overflows. */
+.versions .note { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .versions button { display: flex; width: 100%; gap: 10px; align-items: baseline; padding: 5px 8px; border-radius: 5px; color: var(--fg); text-align: left; }
 .versions button:hover:not(:disabled) { background: var(--raise); }
 .versions .dim { margin-left: auto; font-size: 11px; }

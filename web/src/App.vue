@@ -166,10 +166,26 @@ watch(view, (v) => {
   history.replaceState(null, "", u);
 });
 
-// `staged`: an image the local server fetched and holds (FirmwarePanel,
-// `firmwareFetch`), with its size and `inspect` report; it boots there.
-async function onImage({ name, bytes, boot, staged }) {
+// `remote`: a published image the local server fetches and holds
+// (FirmwarePanel, `firmwareFetch`): `{source, file, bootloader}`, and
+// `staged`, the server's answer when the panel has just fetched it, with
+// its size and `inspect` report; it boots there. Without `staged` (a
+// restart, a save state's image re-opened) the server fetches it again,
+// from its cache.
+async function onImage({ name, bytes, boot, remote, staged }) {
   if (!model.value) return;
+  if (remote && !staged) {
+    if (!backend.value.firmwareFetch) {
+      say(`${name}: a local wltemu server fetched this image; open it there, or upload it`, "error");
+      return { error: "fetched by a server" };
+    }
+    try {
+      staged = await backend.value.firmwareFetch(model.value.id, remote.source, remote.file, remote.bootloader);
+    } catch (e) {
+      say(`${name}: ${e.message}`, "error");
+      return { error: e.message };
+    }
+  }
   say(`${name}: ${(staged?.size ?? bytes.length).toLocaleString()} bytes`);
   const report = staged ? staged.report : await backend.value.inspect(bytes);
   if (report.error) {
@@ -179,7 +195,7 @@ async function onImage({ name, bytes, boot, staged }) {
   if (running.value) stop();
   const opts = { engine: engine.value };
   const res = staged ? await backend.value.openStaged(model.value.id, opts) : await backend.value.open(model.value.id, bytes, boot, opts);
-  current.value = staged ? null : { name, bytes, boot };
+  current.value = remote ? { name, remote } : { name, bytes, boot };
   if (res.error) {
     live.value = false;
     current.value = null;
