@@ -1195,6 +1195,24 @@ reset, ~15 min of host time), then Settings → Debug:
   result's fields are in docs/automation.md. Not exercised: the other
   chains' addresses and signatures (wltemu has no Ethereum or Solana
   check of its own), typed data (not on the Mk3), "Allow during session".
+- **Upgraded over USB** (CatCard USB.md, "The device takes a raw image",
+  "Enumeration is not gated by the PIN; upgrades are"), 2026-12-11 on
+  rsemu 0.0.32: `scenarios/coldcard-mk3-catcard-upgrade.wlt` passes (202 s
+  of virtual time, 257 s of host time). CatCard 7.0.0-alpha5 (fetched like
+  beta1) on the v3.0.6 bootloader: `Identify` in the clear says
+  "7.0.0a5", state BLANK; an `UpgradeOffer` before the PIN is `NotNow` on
+  its first report. After the PIN, `catcard upgrade fw:7.0.0-beta1` sends
+  the DfuSe file's one element (850,944 bytes, unwrapped on the host as
+  CatCard's tool does) as one message of 13,725 reports; the device stages
+  it in the SPI flash, verifies it and answers `Ok` with its description;
+  "Install firmware? / 7.0.0b1 2026-11-13 13:39 / dev key (not genuine)";
+  OK, and the device reboots into the stock bootloader, which verifies
+  ("Verifying"), warns ("Danger! Caution!": not Coinkite-signed) and
+  installs; CatCard 7.0.0-beta1 asks for the PIN, `Identify` says
+  "7.0.0b1", and the PIN chosen under alpha5 logs in (`Identify`:
+  unlocked). Not exercised: `UpgradePacked` (deflated; wltemu has no
+  deflate encoder), a downgrade or an anti-downgrade mark, an offer
+  declined on the device.
 - **What runs now**: everything above about the card, the `card` scenario
   steps, and the ckcc bridge's framing and socket (unit tests). On stock
   4.2.0 the card is read and written by the self-test and by Ready To Sign

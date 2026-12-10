@@ -182,7 +182,9 @@ on the Mk3 board (`scenarios/coldcard-mk3-catcard-usb.wlt`: its own
 protocol, the quiz, then ckcc mode; `coldcard-mk3-catcard-pair.wlt`: its
 paired encrypted channel, the code read off the OLED;
 `coldcard-mk3-catcard-host.wlt`: addresses, an address shown, a message
-and a PSBT signed over that channel, each checked against the words). Each starts from a blank unit and goes
+and a PSBT signed over that channel, each checked against the words;
+`coldcard-mk3-catcard-upgrade.wlt`: 7.0.0-alpha5 upgraded to beta1 over
+USB and installed by the stock bootloader). Each starts from a blank unit and goes
 through the factory self-test (docs/wallets/coldcard.md has the details,
 and the matrices' tables are in the scenario READMEs).
 
