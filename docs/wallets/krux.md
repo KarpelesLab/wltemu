@@ -225,6 +225,11 @@ the same from a cold boot and from a prefix state):
   code, and the signed PSBT read off the screen in the same format and
   finalized by `btc psbt` (input verifies, outputs as asked).
 
+Re-run on rsemu 0.0.31 (2026-12-10): all seven StickV and all seven Amigo
+scenarios pass, with the same virtual times as on 0.0.30 to the
+millisecond (below); wall time on a host at a load of 20 to 30: 1.5 to 14
+minutes each, the dice ones 47 minutes (StickV) and 12 minutes (Amigo).
+
 Re-run on rsemu 0.0.30 (2026-12-10), with both fonts learned afresh from
 the boards' screens: all seven StickV and all seven Amigo scenarios pass.
 Virtual time, StickV: restore 14.6 s, sign-psbt 21.8 s, UR 30.3 s, BBQr
