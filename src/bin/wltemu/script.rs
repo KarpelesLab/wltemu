@@ -148,7 +148,9 @@ pub fn published(
 /// chooses), a file (relative to the scenario), `none` (direct boot, an
 /// empty slice), or `auto`: the bootloader file Trezor publishes for the
 /// version the image's manifest entry names ([`fw::bootloader_auto`],
-/// docs/firmware.md).
+/// docs/firmware.md), or `fw:<version>[:factory]`: a published release of
+/// the model whose boot code is taken (CatCard on a stock Coldcard
+/// release's bootloader: `bootloader fw:3.0.6`).
 pub fn bootloader(
     l: &Loaded,
     model: &str,
@@ -166,6 +168,9 @@ pub fn bootloader(
             fw::bootloader_auto(cache, m, e).map(|(_, bytes)| Some(bytes))
         }
         path => {
+            if let Some((v, factory)) = wltemu::firmware::sources::fw_spec(path) {
+                return published(model, cache, v, factory).map(|(_, bytes)| Some(bytes));
+            }
             let p = if Path::new(path).is_absolute() {
                 PathBuf::from(path)
             } else {
@@ -197,6 +202,9 @@ pub fn resources(
             fw::resources_auto(cache, m, e).map(|(_, bytes)| Some(bytes))
         }
         path => {
+            if let Some((v, factory)) = wltemu::firmware::sources::fw_spec(path) {
+                return published(model, cache, v, factory).map(|(_, bytes)| Some(bytes));
+            }
             let p = if Path::new(path).is_absolute() {
                 PathBuf::from(path)
             } else {

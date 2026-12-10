@@ -287,7 +287,11 @@ board runs the images its user loads (docs/wallets/ledger.md).
 `TibaneLabs/catcard` releases: `catcard-{mk3,mk4-mk5,q1}[-bitcoin][-games]-<version>.dfu`,
 one element at the application base, no bootloader (it is installed through
 the stock bootloader). Listed in the UI on every Coldcard model after
-Coinkite's own.
+Coinkite's own. `fw:<version>` is the plain build (every chain, no games);
+the others are named by their file. A scenario runs one on a stock
+bootloader taken from a Coinkite release with `bootloader fw:<version>`
+(`scenarios/coldcard-mk3-catcard-*.wlt`: `image fw:7.0.0-beta1`,
+`bootloader fw:3.0.6`).
 
 ## Open questions
 

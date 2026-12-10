@@ -60,8 +60,10 @@ cli = [
 #
 # Also the host side of Coinkite's ckcc USB protocol (`wltemu::drive::ckcc`),
 # whose encrypted link is secp256k1 ECDH (outscript's purecrypto) and
-# AES-256-CTR (purecrypto's `cipher`).
-btc = ["dep:outscript", "dep:purecrypto", "purecrypto/cipher", "purecrypto/hash", "purecrypto/hazmat-secp256k1"]
+# AES-256-CTR (purecrypto's `cipher`); and of CatCard's paired channel
+# (`wltemu::drive::catcard`): X25519, HKDF-SHA256 (`kdf`) and
+# ChaCha20-Poly1305.
+btc = ["dep:outscript", "dep:purecrypto", "purecrypto/cipher", "purecrypto/hash", "purecrypto/hazmat-secp256k1", "purecrypto/kdf"]
 
 # Coinkite Coldcard: Mk3 (STM32L496), Mk4/Mk5/Q1 (STM32L4S5). Gets you the
 # Cortex-M4F core with its FPU, the ATECC608 secure element (SE1), the SSD1306

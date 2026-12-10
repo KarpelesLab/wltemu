@@ -588,7 +588,7 @@ png     after-pin.png
 
 | command | meaning |
 |---|---|
-| `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none>`, `resources <path\|auto>` | header (any line; applied before the steps). `resources`: files the device carries beside its firmware as its factory leaves them (`wallet::OpenOptions::resources`: the OneKey Touch's resource package on its eMMC; `auto` fetches the one published for the image's version; `WLTEMU_RESOURCES=<file>` when the scenario names none). Part of the state identity. In the browser build the page gathers it before the run (*In the browser*, "Files a run reads") |
+| `model <id>`, `image <path\|fw:VERSION[:factory]>`, `font <file>`, `seed <n>`, `bootloader <path\|auto\|none\|fw:VERSION[:factory]>`, `resources <path\|auto>` | header (any line; applied before the steps). `resources`: files the device carries beside its firmware as its factory leaves them (`wallet::OpenOptions::resources`: the OneKey Touch's resource package on its eMMC; `auto` fetches the one published for the image's version; `WLTEMU_RESOURCES=<file>` when the scenario names none). Part of the state identity. In the browser build the page gathers it before the run (*In the browser*, "Files a run reads") |
 | `engine <interp\|jit>` | header: the engine to run on when the front end names none (`--engine`, `WLTEMU_ENGINE`, the page's choice win over it). A speed knob only: the run is the same on both, and where the JIT cannot run (the browser build, a board without an ARMv7-M core) it interprets with a note ("Engines") |
 | `state <file.wltstate>` | header: start from this state instead of power-on (a `state save` file or any save state of the same model and image; "Scenarios from a state") |
 | `run <time>` | advance virtual time |
@@ -688,6 +688,11 @@ png     after-pin.png
 | `ckcc save FIELD FILE` | a bytes field of the last outcome (`backup`, `psbt`, `tx`) written to FILE in `--out` |
 | `btc multisig-address FILE SUBPATH ADDRESS` | ADDRESS is the multisig setup file's at SUBPATH, derived from its xpubs alone (P2SH, P2WSH or P2SH-P2WSH; `drive::btc::multisig`) |
 | `capture NAME ckcc <field>[:base64]`, `break if ckcc received NAME` | a field of the last outcome `ckcc expect` took; an outcome waiting |
+| `catcard pair [within <time>]` | CatCard's own USB protocol (`drive::catcard`; CatCard docs/USB.md): `PairCommit` with the commitment to a host X25519 key (derived from a counter, so runs repeat), the device's key, `PairReveal`; both ends derive the channel's keys and the six-digit pairing code, logged and kept for `capture NAME catcard code` (`123 456`, as the device shows it) |
+| `catcard confirm [within <time>]` | the host's sealed `PairConfirm`, sent again every 250 ms while the device answers `NotNow` (its person has not accepted yet); passes on a sealed `Ok` |
+| `catcard send\|tamper\|clear OPCODE [HEX]` | a request (`Ping`, `Identify`, `HostInfo`, ... or four hex digits): sealed in `NcryMsg` (ChaCha20-Poly1305, the direction's counter as nonce); sealed with one bit of its tag flipped; or in the clear |
+| `catcard expect [clear] STATUS [HEX] [within <time>]` | the next reply has that status (`Ok`, `NotNow`, `BadRequest`, `Declined`, `Busy`, ...) and its payload starts with HEX; a reply to a sealed request must be sealed, unless `clear` (the device refused the record) |
+| `catcard abort`, `capture NAME catcard code\|payload\|text` | `PairAbort`; the pairing code, or the last reply's payload (hex, or as text) |
 | `bitbox start` | a native BitBox02 host session on the device's USB HID (`drive::bitbox`: U2F-HID framing, the HWW arbitration layer, Noise_XX_25519_ChaChaPoly_SHA256, protobuf `Request`/`Response`) |
 | `bitbox info`, `bitbox reset` | the unencrypted device info (outcome `info` {version, platform, edition, unlocked, initialized}); a session reset (`reset`) |
 | `bitbox pair` | the Noise handshake; the device shows the pairing code and waits for it to be confirmed on its sliders, unless it knows the host's static key from an earlier confirmation (then no `v`, as the BitBoxApp does); outcome `paired` {code, confirmed, known, device_static}. The host's static key is fixed and its ephemeral keys come from a counter, so a run is deterministic |
@@ -736,7 +741,11 @@ upload`, `card insert`, `card put`, `camera`, `ckcc`, `btc
 multisig-address`) are found relative to the scenario file; a step's file
 name has its `$NAME` variables expanded. `WLTEMU_BOOTLOADER=<file>` gives boot code to
 an image that carries none, as for `wltemu run` (CatCard on a stock
-Coldcard bootloader).
+Coldcard bootloader), when the scenario names none; `bootloader
+fw:VERSION` names a published release of the model instead, whose boot
+code is taken from the firmware cache (`bootloader fw:3.0.6` under `image
+fw:7.0.0-beta1`: CatCard on the stock v3.0.6 bootloader, fetched like any
+release, here and in the browser).
 
 ### Host steps
 

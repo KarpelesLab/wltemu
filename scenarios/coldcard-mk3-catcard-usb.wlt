@@ -25,15 +25,16 @@
 # checked against screenshots (the png steps), and the USB replies are what
 # is checked.
 #
-# Neither image is in the firmware cache's manifest: give CatCard's image
-# and the stock release whose bootloader it runs on, e.g.
+# Both halves come from the firmware cache: CatCard 7.0.0-beta1 from its
+# GitHub release (TibaneLabs/catcard, the plain build: every chain, no
+# games) and the stock v3.0.6 release, whose bootloader element it runs on
+# (docs/firmware.md, "CatCard").
 #
-#   WLTEMU_BOOTLOADER=~/.cache/wltemu/fw/files/coinkite/2019-12-19T1623-v3.0.6-coldcard.dfu \
-#     wltemu script scenarios/coldcard-mk3-catcard-usb.wlt \
-#       --image catcard-mk3-7.0.0-beta1.dfu --out /tmp/catcard-usb
+#   wltemu script scenarios/coldcard-mk3-catcard-usb.wlt --out /tmp/catcard-usb
 
-model   coldcard-mk3
-image   catcard-mk3.dfu
+model      coldcard-mk3
+image      fw:7.0.0-beta1
+bootloader fw:3.0.6
 
 env     WORDS "rescue fish sun spoil bulk negative blade chronic say rural east bacon"
 

@@ -358,6 +358,10 @@ export class WasmScenarios {
       else if (b === "auto") {
         if (!version) throw new Error("`bootloader auto` needs a published image (fw:<version>), not an upload");
         boot = got.boot ?? (await bootCode(model, version, this.b));
+      } else if (b && b.startsWith("fw:")) {
+        // A published release's boot code (CatCard on a stock Coldcard
+        // bootloader: `bootloader fw:3.0.6`).
+        boot = await download(await this.#published(model, b));
       } else if (b) boot = got.boot;
       // `state <file>`: the page holds no files; the user picked it.
       const inputs = {};

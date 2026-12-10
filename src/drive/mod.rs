@@ -34,6 +34,7 @@ use crate::wallet::{EntropyCount, Frame, InputEvent, Wallet};
 pub mod bitbox;
 #[cfg(feature = "btc")]
 pub mod btc;
+pub mod catcard;
 #[cfg(feature = "btc")]
 pub mod ckcc;
 pub mod glyph;

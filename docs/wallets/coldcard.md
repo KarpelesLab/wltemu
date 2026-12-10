@@ -1112,8 +1112,8 @@ reset, ~15 min of host time), then Settings → Debug:
   `DOEPTSIZ0`'s is one bit, §47.15.53); rsemu masked both with one bit
   ([rsemu#228](https://github.com/rsemu/rsemu/issues/228), fixed in
   0.0.31). On 0.0.31 (2026-12-10), `scenarios/coldcard-mk3-catcard-usb.wlt`
-  (CatCard 7.0.0-beta1 on the v3.0.6 bootloader; neither image is in the
-  manifest, so `--image` and `WLTEMU_BOOTLOADER` name them) passes: at 45 s
+  (CatCard 7.0.0-beta1 on the v3.0.6 bootloader, `image fw:7.0.0-beta1`
+  and `bootloader fw:3.0.6`, both from the firmware cache) passes: at 45 s
   of virtual time CatCard shows "No PIN set" and is `39f2:0401
   configured`, and in CatCard's framing (docs/USB.md, "The protocol")
   `Ping` echoes "hello" and `Identify` answers protocol 2, board `mk3`,
@@ -1128,9 +1128,26 @@ reset, ~15 min of host time), then Settings → Debug:
   ("7.0.0b1 ... mk3"), `ping`, and the BIP-84 account xpub; the
   fingerprint, the master xpub and the account xpub are checked against
   the 12 words (read off the screen once; the seeded TRNGs draw them every
-  run). 237 s of virtual time, 317 s of host time. **Not exercised**:
-  CatCard's paired `ncry` channel and what is behind it (host-wallet
-  commands, upgrades): they need a pairing code compared on the screen.
+  run). 237 s of virtual time, 317 s of host time.
+- **The paired channel** (`ncry` v2, CatCard docs/USB.md, "The encrypted
+  channel"), 2026-12-10 on rsemu 0.0.32:
+  `scenarios/coldcard-mk3-catcard-pair.wlt` passes (122 s of virtual
+  time, 168 s of host time). wltemu speaks the host side itself
+  (`drive::catcard`: X25519, HKDF-SHA256, ChaCha20-Poly1305, checked
+  against CatCard's own known-answer vector, code 398 660). Before the
+  PIN, `PairCommit` is `NotNow`. After it the handshake runs, the device
+  shows "Pair with this computer?" under the code, the scenario reads the
+  code off the OLED (`catcard-mk3.glyphs`, below) and compares it with
+  the one the host derived (545 099 on this machine seed) before pressing
+  OK; the host's sealed `PairConfirm` is answered `Ok`. Sealed `Ping`,
+  `Identify` (protocol 2, board `mk3`, `7.0.0b1`) and `HostInfo` come back
+  sealed; a record with one tag bit flipped is answered `BadRequest` in
+  the clear and the session is gone (the next sealed request is `NotNow`);
+  a second handshake whose code the person refuses with X leaves the
+  host's `PairConfirm` `Declined`. **Not exercised yet**: the host-wallet
+  commands behind the channel (`HostAddresses`, signing, messages),
+  which need the person's answers to their own screens, and upgrades over
+  USB.
 - **What runs now**: everything above about the card, the `card` scenario
   steps, and the ckcc bridge's framing and socket (unit tests). On stock
   4.2.0 the card is read and written by the self-test and by Ready To Sign
@@ -1204,6 +1221,35 @@ Open:
 `../coldcard/catcard` builds `out/catcard-{mk3,mk4-mk5,q1}.dfu`; `wltemu inspect`
 reads them (one element at the app base, no bootloader element). It is the
 bring-up firmware (PLAN §2.1).
+
+**Releases.** CatCard publishes its images as GitHub releases of
+`TibaneLabs/catcard` (v7.0.0-alpha1 to v7.0.0-beta1, 2026-12-10; four
+builds per board: every chain or `-bitcoin`, with or without `-games`),
+and wltemu's manifest lists them on every Coldcard model after Coinkite's
+own (docs/firmware.md, "CatCard"), each checked against the asset's
+digest. `image fw:7.0.0-beta1` is the plain build (every chain, no games);
+a flavour is named by its file (`image fw:catcard-mk3-bitcoin-7.0.0-beta1.dfu`
+via `--image`). The images carry no bootloader: a scenario takes the
+stock one from a Coinkite release with `bootloader fw:3.0.6` (any
+release's DfuSe file works: wltemu takes only the elements that cover
+none of the image's bytes). A local build (`out/catcard-mk3.dfu`) is
+given as a path, `--image`, with `WLTEMU_BOOTLOADER=<stock .dfu>` when
+the scenario names no bootloader.
+
+**The font.** `catcard-mk3.glyphs` is made from CatCard's own font tables
+(`crates/catcard-ui/src/font/`, read at v7.0.0-beta1: X11 misc-fixed 4x6,
+public domain, and zevv-peep 7x14, MIT), every printable ASCII glyph of
+both faces cropped to its ink with its rise above the baseline: 186
+templates, no two alike. The 35 glyphs learned earlier from emulator
+renders of the quiz are all among them, bit for bit, so the tables are
+what the OLED shows. Two more, the ✓ and ✗ key hints, were learned from a
+render. In the tables `m` (`#.# ### #.# #.#`) and `n` (`##. #.# #.# #.#`)
+differ; the earlier note that the 3-pixel face draws them alike is not
+borne out by the face. Like the vendor fonts, it lives in
+`~/.local/share/wltemu/glyphs/`, not in the repository. The Mk3's menu
+reads with regions narrower than the scroll bar (x < 122), which
+otherwise joins the lines. The Q's faces (peep 10x20 and 7x14) are not
+made yet.
 
 **CatCard Mk3 on the stock Mk3 bootloader** (2026-12-05). A CatCard `.dfu`
 carries no bootloader, so it runs on the bootloader element (`0x08000000`,

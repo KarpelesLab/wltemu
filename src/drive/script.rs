@@ -329,6 +329,9 @@ pub enum Command {
     /// `bitbox ...`: the BitBox02's HWW protocol on its USB, spoken
     /// natively (`drive::bitbox`).
     Bitbox(BitboxStep),
+    /// `catcard ...`: CatCard's own USB protocol and its paired encrypted
+    /// channel, spoken natively (`drive::catcard`).
+    Catcard(super::catcard::Step),
 }
 
 /// A `bitbox` step.
@@ -486,6 +489,9 @@ pub enum Source {
     /// A field of the last outcome `ckcc expect` took (`xpub`, `address`,
     /// `signature`, `psbt`; `:base64` for bytes in Base64).
     Ckcc(String),
+    /// `catcard code|payload|text`: the pairing code (`123 456`), or the
+    /// last reply `catcard expect` took (hex, or as text).
+    Catcard(String),
     /// The QR code on the screen (`drive::qr`'s reader), as text; with
     /// `parts`, the wallet runs (up to the time given) until every part of
     /// an animated code has been seen, and the parts are joined.
@@ -945,6 +951,9 @@ fn command(w: &[String]) -> Result<Command, String> {
         "trezor" => trezor_command(w)?,
         "ckcc" => Command::Ckcc(ckcc_command(w)?),
         "bitbox" => Command::Bitbox(bitbox_command(w)?),
+        "catcard" => Command::Catcard(super::catcard::parse(w, &|t: &str| {
+            parse_duration(t).ok_or_else(|| format!("{t:?} is not a duration"))
+        })?),
         "nth" => match w {
             [_, n, list, text] if valid_name(n) => {
                 Command::Nth(n.clone(), list.clone(), text.clone())
@@ -1213,6 +1222,7 @@ fn command(w: &[String]) -> Result<Command, String> {
                 }
                 Some("trezor") if rest.len() == 2 => Source::Trezor(rest[1].clone()),
                 Some("ckcc") if rest.len() == 2 => Source::Ckcc(rest[1].clone()),
+                Some("catcard") if rest.len() == 2 => Source::Catcard(rest[1].clone()),
                 Some("rpc") if rest.len() == 1 => Source::Rpc,
                 Some("usb") => Source::Usb(within(&rest[1..])?.unwrap_or(super::ms(10_000))),
                 Some("qr") => {
@@ -1779,6 +1789,9 @@ struct State {
     trezor_last: super::proto::Fields,
     /// The fields of the last outcome `ckcc expect` took.
     ckcc_last: super::proto::Fields,
+    /// The `catcard` steps' host: its channel and the last reply.
+    #[cfg(feature = "btc")]
+    catcard: super::catcard::Host,
     /// The result of the last `rpc` step.
     rpc_last: String,
     /// The innermost `repeat`'s pass, from 1: `$N` unless a variable of
@@ -1799,6 +1812,8 @@ impl State {
             logged: Vec::new(),
             trezor_last: Vec::new(),
             ckcc_last: Vec::new(),
+            #[cfg(feature = "btc")]
+            catcard: Default::default(),
             rpc_last: String::new(),
             pass: None,
             snapshots: Vec::new(),
@@ -2339,6 +2354,7 @@ fn step(
                             ),
                         })?
                 }
+                Source::Catcard(f) => catcard_field(st, f)?,
                 Source::HostOutput(p) => host
                     .output(p)
                     .map_err(host_err)?
@@ -2823,6 +2839,7 @@ fn step(
         | Command::TrezorSignTx(_) => trezor_step(d, cmd, st, host),
         Command::Ckcc(c) => ckcc_step(d, c, st, host),
         Command::Bitbox(c) => bitbox_step(d, c, st),
+        Command::Catcard(c) => catcard_step(d, c, st, host, log),
     };
     if let Some(s) = d.attachment_mut::<super::trezor::Session>() {
         for l in core::mem::take(&mut s.log) {
@@ -3626,6 +3643,53 @@ fn ckcc_step(
 ) -> Result<(), DriveError> {
     Err(DriveError::Unsupported(
         "ckcc steps: built without the `btc` feature".into(),
+    ))
+}
+
+/// Run a `catcard` step (`drive::catcard`).
+#[cfg(feature = "btc")]
+fn catcard_step(
+    d: &mut Driver,
+    c: &super::catcard::Step,
+    st: &mut State,
+    host: &mut dyn Host,
+    log: &mut Vec<String>,
+) -> Result<(), DriveError> {
+    let mut lines = Vec::new();
+    let r = st.catcard.step(d, c, &mut lines);
+    for l in lines {
+        host.log(&l);
+        log.push(l);
+    }
+    r
+}
+
+#[cfg(not(feature = "btc"))]
+fn catcard_step(
+    _: &mut Driver,
+    _: &super::catcard::Step,
+    _: &mut State,
+    _: &mut dyn Host,
+    _: &mut Vec<String>,
+) -> Result<(), DriveError> {
+    Err(DriveError::Unsupported(
+        "catcard steps: built without the `btc` feature".into(),
+    ))
+}
+
+/// `capture NAME catcard FIELD`.
+#[cfg(feature = "btc")]
+fn catcard_field(st: &State, f: &str) -> Result<String, DriveError> {
+    st.catcard.field(f).ok_or_else(|| DriveError::Failed {
+        what: format!("catcard {f} (code, payload or text)"),
+        seen: "none yet (`catcard pair`, `catcard expect` first)".into(),
+    })
+}
+
+#[cfg(not(feature = "btc"))]
+fn catcard_field(_: &State, _: &str) -> Result<String, DriveError> {
+    Err(DriveError::Unsupported(
+        "catcard steps: built without the `btc` feature".into(),
     ))
 }
 

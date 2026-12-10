@@ -525,7 +525,8 @@ pub fn call(request: &[u8]) -> String {
 ///   gathered, the steps and headers in them are unknown, and without a
 ///   model so far the list stops there.
 /// - `image`, `bootloader`, `resources`: a header's file (an `image` that is
-///   not `fw:`, a `bootloader` that is not `none`, `direct` or `auto`).
+///   not `fw:`, a `bootloader` that is not `none`, `direct`, `auto` or
+///   `fw:`).
 /// - `upload`, `card`, `camera`, `ckcc`, `btc`: what the steps read
 ///   ([`script::reads`], their `$` variables expanded where known before the
 ///   run; one known only when the step runs is listed with `"dynamic":
@@ -609,6 +610,7 @@ pub fn needs(
     }
     if let Some(spec) = s.bootloader.as_deref()
         && !matches!(spec, "none" | "direct" | "auto")
+        && sources::fw_spec(spec).is_none()
     {
         entry(&mut o, spec, "bootloader", None, spec);
         o.push('}');
