@@ -33,6 +33,10 @@
 //! and restarts again, for good. No screen, no USB. The power button
 //! (PE5) is wired; holding it changes the path but not the outcome.
 //!
+//! Direct boot enters the firmware's secure monitor (its vectors past the
+//! `TSEC` header); with SYSCFG and GPIOJ stood in for (rsemu#240, board
+//! file) 2.11.1's monitor runs, talks on I2C4 and restarts every ~150 ms.
+//!
 //! Bring-up knob (native builds): `WLTEMU_T3W1_BOARD=<file>` reads the
 //! board file from there instead of the built-in one, so wiring can be
 //! tried without a rebuild.
