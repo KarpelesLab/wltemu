@@ -16,9 +16,12 @@
 //! (`open`'s `boot: n`: its first n bytes are the bootloader the image runs
 //! on). `bootloaderAuto {model, note}` answers what `bootloader auto` means
 //! for a release with that listing note: on a Trezor the file of Trezor's
-//! data tree, on a OneKey the pinned file `{file, url, sha256, version}`
+//! data tree, on a OneKey the pinned file `{file, url, sha256, version}`,
+//! for a bootloader wltemu makes itself `{derived: {...}}`
 //! ([`crate::json::bootloader_auto`]; the browser build asks
-//! `wltemu_scenario` the same).
+//! `wltemu_scenario` the same, and makes a derived one in the page with
+//! `wltemu_derive_bootloader`; here `firmwareFetch {bootloader: true}`
+//! makes it, as `wltemu fw` does).
 //! Without an `id`, a call gets no answer (inputs are sent that way).
 //!
 //! Engines ([`crate::wallet::Engine`]; docs/automation.md, "Engines"):

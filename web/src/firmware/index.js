@@ -266,7 +266,11 @@ export async function listVersions(model, src) {
     // library's (src/firmware/sources.rs `trezor_releases`,
     // `TREZOR_UNPUBLISHED_BOOTLOADERS`), and the same note, which `bootloader
     // auto` reads back.
-    const unpublished = (b) => (TREZOR_UNPUBLISHED_BOOTLOADERS[src.slug] ?? []).includes(b);
+    // A bootloader wltemu makes (TREZOR_DERIVED_BOOTLOADERS) counts as
+    // published: the release runs on it, and the note says so.
+    const derived = (b) => !!TREZOR_DERIVED_BOOTLOADERS[src.slug]?.[b];
+    const unpublished = (b) => (TREZOR_UNPUBLISHED_BOOTLOADERS[src.slug] ?? []).includes(b) && !derived(b);
+    const made = (b) => (derived(b) ? "; installed by wltemu" : "");
     const listed = rel.map((r) => ({
       label: r.version.join("."),
       named: r.bootloader_version?.join(".") ?? "",
@@ -280,11 +284,11 @@ export async function listVersions(model, src) {
         const by =
           listed.slice(i + 1).find(usable) ?? listed.slice(0, i).reverse().find(usable);
         note = by
-          ? `bootloader ${by.named} (as ${by.label} names; ${named} is not published)`
+          ? `bootloader ${by.named} (as ${by.label} names; ${named} is not published${made(by.named)})`
           : `bootloader ${named}`;
       } else if (named) {
         later = { boot: named, from: label };
-        note = `bootloader ${named}`;
+        note = derived(named) ? `bootloader ${named} (not published; installed by wltemu)` : `bootloader ${named}`;
       } else {
         note = later ? `bootloader ${later.boot} (as ${later.from} names)` : "bootloader ?";
       }
@@ -301,6 +305,20 @@ export async function listVersions(model, src) {
   if (src.source === "keepkey-releases") return keepkeyList(src.repo);
   return [];
 }
+
+// Unpublished bootloaders wltemu makes itself, by model slug and version:
+// the release that installs it and the bootloader it is installed over
+// (empty: the one the release carries, inflated from its image)
+// (src/firmware/sources.rs `TREZOR_DERIVED_BOOTLOADERS`, the same list).
+// The page makes them as the CLI does (`derivedBootloader`).
+const TREZOR_DERIVED_BOOTLOADERS = {
+  t3t1: {
+    "2.1.6": { installer: "2.7.2", on: "" },
+    "2.1.9": { installer: "2.8.7", on: "2.1.16" },
+    "2.1.8": { installer: "2.8.3", on: "2.1.9" },
+    "2.1.10": { installer: "2.8.9", on: "2.1.16" },
+  },
+};
 
 // Bootloaders a Trezor manifest names that are not published, by model slug
 // (src/firmware/sources.rs `TREZOR_UNPUBLISHED_BOOTLOADERS`, the same list).
@@ -415,6 +433,7 @@ export async function bootCode(model, v, backend, log = () => {}) {
     return all;
   }
   const auto = await backend.bootloaderAuto(model.id, v.note);
+  if (auto?.derived) return derivedBootloader(model, auto.derived, backend, log);
   if (typeof auto !== "string") {
     // A OneKey's: one pinned file (src/firmware/sources.rs
     // `onekey_bootloader_auto`).
@@ -425,6 +444,61 @@ export async function bootCode(model, v, backend, log = () => {}) {
   const f = trezorDataFile(auto);
   const bytes = await download(f);
   log(`${f.label}: the bootloader ${v.label} names (unverified: no published checksum)`, "warn");
+  return bytes;
+}
+
+// Where the page keeps a bootloader it made: Cache Storage, under a key
+// that is never fetched (`.invalid`, RFC 6761), with its SHA-256 as first
+// made beside it, as the CLI keeps one in its firmware cache
+// (`files/trezor/derived/`).
+const DERIVED_KEY = (file) => `https://wltemu.invalid/trezor/derived/${file}`;
+
+/**
+ * A Trezor bootloader that is not published and that wltemu makes itself
+ * (`d` = `{file, version, installer, on}`, what `bootloader auto` answers;
+ * src/firmware/sources.rs `TREZOR_DERIVED_BOOTLOADERS`): the release
+ * `installer` run over the bootloader `on` (published, or made the same
+ * way first) until it has installed the one it carries, read back out of
+ * the emulated flash (`backend.deriveBootloader`, in a worker of its own),
+ * as `wltemu fw` makes it. Kept in this browser's cache after the first
+ * time.
+ */
+export async function derivedBootloader(model, d, backend, log = () => {}) {
+  const store = await globalThis.caches?.open("wltemu-firmware").catch(() => null);
+  const hit = await store?.match(DERIVED_KEY(d.file)).catch(() => null);
+  if (hit) {
+    const bytes = new Uint8Array(await hit.arrayBuffer());
+    const want = hit.headers.get("x-wltemu-sha256");
+    if (want && hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))) === want) {
+      log(`${d.file}: not published; made in this browser earlier (${d.on ? `installed by ${d.installer} over ${d.on}` : `carried by ${d.installer}`})`, "info");
+      return bytes;
+    }
+    await store.delete(DERIVED_KEY(d.file)).catch(() => {});
+  }
+  if (!backend.deriveBootloader) {
+    throw new Error(`${d.file} is not published, and this backend cannot make it in the page: fetch the release through the server`);
+  }
+  // The release that installs it, from the model's Trezor listing.
+  const src = model.firmware.find((s) => s.source === "trezor-data");
+  const iv = src && pickVersion(await listVersions(model, src), d.installer);
+  if (!iv) throw new Error(`${d.file}: no published release ${d.installer} to install it`);
+  const installer = await download(iv);
+  // The bootloader it goes over: published, or made the same way first;
+  // none for the one the release carries.
+  let base = new Uint8Array(0);
+  if (d.on) {
+    const under = await backend.bootloaderAuto(model.id, `bootloader ${d.on}`);
+    base = under?.derived
+      ? await derivedBootloader(model, under.derived, backend, log)
+      : await download(trezorDataFile(under));
+    log(`${d.file}: not published; running ${d.installer} on bootloader ${d.on} to install it (once: kept in this browser)`, "info");
+  } else {
+    log(`${d.file}: not published; inflating the one ${d.installer} carries (once: kept in this browser)`, "info");
+  }
+  const bytes = await backend.deriveBootloader(model.id, d.version, installer, base);
+  const sum = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+  await store?.put(DERIVED_KEY(d.file), new Response(bytes, { headers: { "x-wltemu-sha256": sum } })).catch(() => {});
+  log(`${d.file}: ${bytes.length} bytes, ${d.on ? `installed by ${d.installer} over ${d.on}` : `carried by ${d.installer}`} (made in this page)`, "info");
   return bytes;
 }
 

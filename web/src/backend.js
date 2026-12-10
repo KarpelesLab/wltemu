@@ -125,6 +125,30 @@ export class WasmBackend {
     return this.scenarioCall({ call: "bootloader", model: modelId, note });
   }
 
+  /**
+   * Make the unpublished Trezor bootloader `version` that `bootloaderAuto`
+   * answered `{derived}` for: the release that installs it (`installer`,
+   * its image) run over `base` (`wltemu_derive_bootloader`), in a worker
+   * with its own instance, so the page stays responsive and the session
+   * here is not touched. Resolves to the bootloader's bytes.
+   */
+  deriveBootloader(modelId, version, installer, base) {
+    if (!this.e.wltemu_derive_bootloader) return Promise.reject(new Error("this wltemu.wasm cannot make bootloaders; rebuild it"));
+    return new Promise((resolve, reject) => {
+      const w = new Worker(new URL("./derive-worker.js", import.meta.url), { type: "module" });
+      w.onmessage = ({ data }) => {
+        w.terminate();
+        if (data.bytes) resolve(data.bytes);
+        else reject(new Error(data.error));
+      };
+      w.onerror = (ev) => {
+        w.terminate();
+        reject(new Error(ev.message || "the worker failed"));
+      };
+      w.postMessage({ module: this.module, model: modelId, version, installer, base });
+    });
+  }
+
   // -- the running session (one at a time) ----------------------------------
 
   close() {

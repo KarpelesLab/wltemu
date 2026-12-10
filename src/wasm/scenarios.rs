@@ -474,7 +474,9 @@ pub unsafe extern "C" fn wltemu_scenario_run(ptr: *const u8, len: u32) {
 ///   gathered so far.
 /// - `bootloader` `{"model": id, "note": "<the release's listing note>"}`:
 ///   the file `bootloader auto` means, as a path in Trezor's data tree
-///   ([`crate::firmware::sources::trezor_bootloader_auto`]).
+///   ([`crate::firmware::sources::trezor_bootloader_auto`]), or for one
+///   wltemu makes `{"derived": {file, version, installer, on}}`
+///   ([`crate::json::bootloader_auto`]).
 ///
 /// The reply is `{"ok": ...}` or `{"error": "..."}`.
 pub fn call(request: &[u8]) -> String {
@@ -697,6 +699,14 @@ mod tests {
         assert!(r.contains("\"font\":\"f.glyphs\""), "{r}");
         let r = call(br#"{"call":"bootloader","model":"trezor-t2t1","note":"bootloader 2.1.16"}"#);
         assert_eq!(r, r#"{"ok":"bootloader/t2t1/bootloader-t2t1-2.1.16.bin"}"#);
+        // One wltemu makes (the page runs `wltemu_derive_bootloader`).
+        let r = call(
+            br#"{"call":"bootloader","model":"trezor-t3t1","note":"bootloader 2.1.8 (as 2.8.3 names; 2.1.6 is not published; installed by wltemu)"}"#,
+        );
+        assert_eq!(
+            r,
+            r#"{"ok":{"derived":{"file":"bootloader-t3t1-2.1.8.bin","version":"2.1.8","installer":"2.8.3","on":"2.1.9"}}}"#
+        );
         assert!(call(br#"{"call":"bootloader","model":"nope","note":""}"#).contains("error"));
         assert!(call(br#"{"call":"x"}"#).contains("unknown call"));
     }

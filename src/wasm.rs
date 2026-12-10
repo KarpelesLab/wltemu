@@ -173,6 +173,65 @@ fn open(id: &[u8], img: &[u8], boot: Option<&[u8]>) -> String {
     out
 }
 
+/// `bootloader auto`'s unpublished Trezor bootloader `version` (UTF-8; one
+/// of [`crate::firmware::sources::TREZOR_DERIVED_BOOTLOADERS`]) of model
+/// `model`, made as the CLI makes it: the release that installs it
+/// (`installer`, its image) run over the bootloader it is installed on
+/// (`base`, its file) until it has written its own, read back out of the
+/// emulated flash; or, for one the release carries, inflated from its image
+/// (`base` empty) ([`crate::wallet::trezor::t3::derived_bootloader`]).
+/// Returns 1 and the result buffer holds the bootloader's bytes, or 0 and
+/// `{"error": ...}`. Up to 10 s of virtual time: the page calls it from a
+/// worker (`web/src/derive-worker.js`). The session is not touched.
+///
+/// # Safety
+///
+/// The four pointer/length pairs must describe initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_derive_bootloader(
+    model: *const u8,
+    model_len: u32,
+    version: *const u8,
+    version_len: u32,
+    installer: *const u8,
+    installer_len: u32,
+    base: *const u8,
+    base_len: u32,
+) -> u32 {
+    // SAFETY: the caller guarantees the four ranges are readable.
+    let (id, version, installer, base) = unsafe {
+        (
+            core::slice::from_raw_parts(model, model_len as usize),
+            core::slice::from_raw_parts(version, version_len as usize),
+            core::slice::from_raw_parts(installer, installer_len as usize),
+            core::slice::from_raw_parts(base, base_len as usize),
+        )
+    };
+    let id = core::str::from_utf8(id).unwrap_or("");
+    let version = core::str::from_utf8(version).unwrap_or("");
+    let r = crate::catalog::model(id)
+        .ok_or_else(|| alloc::format!("{id}: unknown model"))
+        .and_then(|m| {
+            let slug = m.internal.to_ascii_lowercase();
+            crate::firmware::sources::trezor_derived_bootloader(&slug, version)
+                .ok_or_else(|| alloc::format!("{id}: wltemu makes no bootloader {version}"))
+        })
+        .and_then(|d| {
+            crate::wallet::trezor::t3::derived_bootloader(id, d, installer, base)
+                .map_err(|e| alloc::format!("{e}"))
+        });
+    match r {
+        Ok(bytes) => {
+            RESULT.with(|r| *r.borrow_mut() = bytes);
+            1
+        }
+        Err(e) => {
+            reply(error_json(&e));
+            0
+        }
+    }
+}
+
 /// The scenarios tab's questions (the listing of the page's scenario bundle,
 /// the file `bootloader auto` means): [`scenarios::call`]. Runs themselves
 /// happen in a worker ([`scenarios::wltemu_scenario_run`]).

@@ -173,7 +173,13 @@ pub fn entropy(counts: &[crate::wallet::EntropyCount]) -> String {
 /// Trezor's data tree its manifest names (a JSON string,
 /// [`crate::firmware::sources::trezor_bootloader_auto`]); on a OneKey the
 /// pinned file (`{file, url, sha256, version}`,
-/// [`crate::firmware::sources::onekey_bootloader_auto`]).
+/// [`crate::firmware::sources::onekey_bootloader_auto`]). A Trezor
+/// bootloader wltemu makes itself
+/// ([`crate::firmware::sources::TREZOR_DERIVED_BOOTLOADERS`]) is
+/// `{"derived": {file, version, installer, on}}`: the front end runs the
+/// release `installer` over the bootloader `on` (itself `bootloader auto`
+/// of the note `bootloader <on>`) to make it
+/// ([`crate::wallet::trezor::t3::derived_bootloader`]).
 pub fn bootloader_auto(model_id: &str, note: &str) -> Result<String, String> {
     let m = crate::catalog::model(model_id).ok_or_else(|| format!("{model_id}: unknown model"))?;
     let mut o = String::new();
@@ -192,10 +198,27 @@ pub fn bootloader_auto(model_id: &str, note: &str) -> Result<String, String> {
         string(&mut o, version);
         o.push('}');
     } else {
-        string(
-            &mut o,
-            &crate::firmware::sources::trezor_bootloader_auto(m.internal, note)?,
-        );
+        let path = crate::firmware::sources::trezor_bootloader_auto(m.internal, note)?;
+        let slug = m.internal.to_ascii_lowercase();
+        let v = crate::firmware::sources::note_bootloader(note).unwrap_or_default();
+        match crate::firmware::sources::trezor_derived_bootloader(&slug, v) {
+            Some(d) => {
+                o.push_str("{\"derived\":{\"file\":");
+                string(&mut o, path.rsplit('/').next().unwrap_or(&path));
+                for (k, v) in [
+                    ("version", d.version),
+                    ("installer", d.installer),
+                    ("on", d.on),
+                ] {
+                    o.push_str(",\"");
+                    o.push_str(k);
+                    o.push_str("\":");
+                    string(&mut o, v);
+                }
+                o.push_str("}}");
+            }
+            None => string(&mut o, &path),
+        }
     }
     Ok(o)
 }

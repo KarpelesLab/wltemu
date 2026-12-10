@@ -496,6 +496,66 @@ const TESTS = [
     },
   ],
   [
+    "Safe 5 2.8.7: the bootloader Trezor does not publish, made in the page (cached images)",
+    async (t) => {
+      // 2.8.7 names bootloader 2.1.9, which Trezor does not publish: the
+      // page runs 2.8.7 over the published 2.1.16 until it has installed
+      // its 2.1.9, reads that back (wltemu_derive_bootloader, in a worker),
+      // keeps it, and boots 2.8.7 on it, as `bootloader auto` does in the
+      // CLI (src/firmware/sources.rs TREZOR_DERIVED_BOOTLOADERS).
+      if (t.mode !== "wasm") skip("over the server, firmwareFetch makes it as `wltemu fw` does");
+      const fw = cached("trezor", "trezor-t3t1-2.8.7.bin");
+      const bl = cached("trezor", "bootloader-t3t1-2.1.16.bin");
+      const manifest = join(process.env.WLTEMU_FW_CACHE ?? join(homedir(), ".cache/wltemu/fw"), "lists", "trezor-t3t1.json");
+      if (!fw || !bl || !existsSync(manifest)) skip("no cached Safe 5 2.8.7, bootloader 2.1.16 and manifest (`wltemu fw fetch trezor-t3t1 2.8.7 --bootloader`)");
+      // Trezor's data tree, answered from the firmware cache.
+      await t.p.route(["https://raw.githubusercontent.com/trezor/data/*", "https://media.githubusercontent.com/media/trezor/data/*", "https://data.trezor.io/*"], (url) => {
+        if (url.endsWith("/firmware/t3t1/releases.json")) return { body: readFileSync(manifest), type: "application/json" };
+        const f = url.endsWith("/trezor-t3t1-2.8.7.bin") ? fw : url.endsWith("/bootloader-t3t1-2.1.16.bin") ? bl : null;
+        return f ? { body: readFileSync(f) } : { status: 404, body: Buffer.alloc(0) };
+      });
+      await t.open("?model=trezor-t3t1&version=2.8.7");
+      await t.logged("bootloader-t3t1-2.1.9.bin: not published; running 2.8.7 on bootloader 2.1.16", 60_000);
+      await t.logged("bootloader-t3t1-2.1.9.bin: 115712 bytes, installed by 2.8.7 over 2.1.16 (made in this page)", 600_000);
+      // The same bytes as the CLI makes, where it made them.
+      const sum = cached("trezor", "derived/bootloader-t3t1-2.1.9.bin.sha256");
+      if (sum) {
+        const got = await t.eval(`caches.open("wltemu-firmware").then((s) => s.match("https://wltemu.invalid/trezor/derived/bootloader-t3t1-2.1.9.bin")).then((r) => r?.headers.get("x-wltemu-sha256"))`);
+        assert(got === readFileSync(sum, "utf8").trim(), `the page's 2.1.9 is the CLI's: ${got}`);
+      }
+      await t.logged("running Trezor 2.8.7");
+      await t.until(`parseFloat(document.querySelector(".stage-head .speed")?.textContent.slice(1)) > 0`, "2.8.7 to run on it");
+      // Again: from this browser's cache, not made a second time.
+      await t.open("?model=trezor-t3t1&version=2.8.7");
+      await t.logged("bootloader-t3t1-2.1.9.bin: not published; made in this browser earlier", 60_000);
+      assert((await t.logCount("running 2.8.7 on bootloader 2.1.16")) === 0, "not made again");
+      await t.logged("running Trezor 2.8.7");
+      await t.noErrors();
+    },
+  ],
+  [
+    "Safe 5 2.7.2: the bootloader 2.1.6 it carries, inflated in the page (cached image)",
+    async (t) => {
+      // 2.7.2 names 2.1.6, not published; it carries it DEFLATE-compressed,
+      // and the page inflates it (t3::carried_bootloader), as the CLI does.
+      if (t.mode !== "wasm") skip("over the server, firmwareFetch makes it as `wltemu fw` does");
+      const fw = cached("trezor", "trezor-t3t1-2.7.2.bin");
+      const manifest = join(process.env.WLTEMU_FW_CACHE ?? join(homedir(), ".cache/wltemu/fw"), "lists", "trezor-t3t1.json");
+      if (!fw || !existsSync(manifest)) skip("no cached Safe 5 2.7.2 and manifest (`wltemu fw fetch trezor-t3t1 2.7.2`)");
+      await t.p.route(["https://raw.githubusercontent.com/trezor/data/*", "https://media.githubusercontent.com/media/trezor/data/*", "https://data.trezor.io/*"], (url) => {
+        if (url.endsWith("/firmware/t3t1/releases.json")) return { body: readFileSync(manifest), type: "application/json" };
+        if (url.endsWith("/trezor-t3t1-2.7.2.bin")) return { body: readFileSync(fw) };
+        return { status: 404, body: Buffer.alloc(0) };
+      });
+      await t.open("?model=trezor-t3t1&version=2.7.2");
+      await t.logged("bootloader-t3t1-2.1.6.bin: not published; inflating the one 2.7.2 carries", 60_000);
+      await t.logged("bootloader-t3t1-2.1.6.bin: 109568 bytes, carried by 2.7.2 (made in this page)", 120_000);
+      await t.logged("running Trezor 2.7.2");
+      await t.until(`parseFloat(document.querySelector(".stage-head .speed")?.textContent.slice(1)) > 0`, "2.7.2 to run on it");
+      await t.noErrors();
+    },
+  ],
+  [
     "firmware from the server's cache (a listed version)",
     async (t) => {
       if (t.mode !== "server") skip("the page fetches published images itself in the browser build (network)");
