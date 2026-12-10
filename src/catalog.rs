@@ -1246,7 +1246,7 @@ pub static MODELS: &[Model] = &[
             },
             Chip {
                 part: "GM65 / Waveshare barcode scanner",
-                role: "QR codes in, on USART6 (D0/D1) [?]",
+                role: "QR codes in, on USART6 (D0/D1: PG9/PG14, UM1932 Rev 5 Table 5)",
                 trng: false,
             },
             Chip {

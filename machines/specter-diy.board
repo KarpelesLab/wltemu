@@ -13,7 +13,7 @@
   # -- the QR scanner: a GM65-class module on USART6 -------------------------
   #
   # The Arduino header's D0 and D1 are PG9 (USART6_RX) and PG14 (USART6_TX)
-  # on the DISCO board [?] (UM1932's Arduino connector table). The MCU file's
+  # on the DISCO board (UM1932 Rev 5, Table 5, CN7 pins 1 and 2). The MCU file's
   # USART6 is put on the `qr` link by src/wallet/specter.rs; the module is
   # the other end. Its trigger pin is not connected (D0/D1, VCC and GND only),
   # so the firmware runs it in command or continuous mode.
@@ -23,8 +23,10 @@
   # a 32 MiB card the host puts in and takes out (`Wallet::insert_card`;
   # src/wallet/specter_board.rs empties the socket before the first
   # instruction, as a board arrives). The socket's detect
-  # switch is on PG2 (uSD_Detect [?]: UM1932's schematic as ST's BSP uses
-  # it), pulled up, low while a card is in: the socket's active-low `cd`.
+  # switch is on PG2 (UM1932 Rev 5 §4.8 and Table 11, CN9 pin 10
+  # "MicroSDcard_detect"): 0 with a card in, 1 otherwise, so pulled up
+  # (where the pull-up sits, on the board or in the pin, the manual does
+  # not say): the socket's active-low `cd`.
   object card "sd.card" { drive = "sd", slot = sd-slot, size = 32M }
   wire card.cd -> gpiog.in2 { pull = "up" }
 

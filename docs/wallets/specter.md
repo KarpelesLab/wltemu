@@ -22,7 +22,7 @@ communication, security model), UM1932 and the part datasheets.
 | QR scanner | rsemu's `grow.gm65` on USART6, codes from `Wallet::show_code` / the `qr` scenario step; main menu *Scan QR code* reads a PSBT (Base64) at once, shows the transaction, and on *Confirm* shows the signed PSBT as a QR code, which `capture NAME qr` reads back off the screen | `restore.wlt` |
 | USB | OTG FS on bus `usb`, the host on the CDC data interface. The firmware leaves USB off (`pyb.usb_mode(None)` at boot) until *Device settings → Communication → USB communication* is switched on and the device rebooted; it then serves its text protocol only with VBUS high on PA9 and once the host has opened the port (DTR/RTS: `SET_CONTROL_LINE_STATE`, which the board's host sends after configuring the device, as a PC's serial driver does). `fingerprint`, `xpub`, `showaddr` answered (`usb line`, `capture NAME usb`) | `restore.wlt` |
 | save states | the machine (touch contacts and the scanner's queued codes are device state in it) and the USB host; saved, loaded and run on, bit for bit the straight run | `tests/save_state.rs` (synthetic, and the published image with `WLTEMU_SPECTER_BIN`) |
-| microSD | the SDIO socket with `sd.card`, 32 MiB, empty at power-on; `Wallet::insert_card`/`card`/`eject_card` (scenario `card` steps); its detect switch on PG2 [?], high while empty | `tests/specter.rs` (in, out, power cycle, save state) |
+| microSD | the SDIO socket with `sd.card`, 32 MiB, empty at power-on; `Wallet::insert_card`/`card`/`eject_card` (scenario `card` steps); its detect switch on PG2 (UM1932 Rev 5 §4.8), high while empty | `tests/specter.rs` (in, out, power cycle, save state) |
 
 ## Firmware
 
@@ -92,8 +92,8 @@ NOR read as a Micron part
 | panel | DSI Host → OTM8009A (480 × 800), LTDC, DMA2D, SDRAM on FMC `SDNE0` | rsemu `stm32f469` (UM1932) |
 | touch | FT6x06 on I2C1 at `0x38`, `INT` on PJ5 | rsemu `stm32f469` (UM1932) |
 | QSPI NOR | N25Q128A, 16 MiB | rsemu `stm32f469` (UM1932) |
-| QR scanner | Arduino D0 (scanner TX) and D1 (scanner RX): PG9 / PG14 [?], USART6 (the firmware reads codes there) | Specter docs/assembly.md (wiring photo); the pins from UM1932's Arduino table [?] |
-| microSD | SDIO; card detect PG2, pulled up, low with a card in [?] | UM1932 (detect pin as ST's BSP names it [?]) |
+| QR scanner | Arduino D0 (scanner TX) and D1 (scanner RX): PG9 (USART6_RX) / PG14 (USART6_TX), USART6 (the firmware reads codes there) | Specter docs/assembly.md (wiring photo); the pins from UM1932 Rev 5 Table 5 (CN7 pins 1, 2) |
+| microSD | SDIO; card detect PG2, low with a card in, high otherwise | UM1932 Rev 5 §4.8 and Table 11 (CN9 pin 10, `MicroSDcard_detect`) |
 | USB | OTG FS (micro-USB CN13); VBUS sensed on PA9 (OTG_FS_VBUS), tied high since the host end is always plugged in | UM1932; the pin name `USB_VBUS` from MicroPython's `STM32F469DISC` board (MIT) |
 
 ## Driving the UI
@@ -180,9 +180,6 @@ how `/qspi` is mounted and read.
   (HAL's 1000-tick wait) and the bootloader falls back to its other panel
   set-up. Costs time, changes nothing visible. To file upstream once the
   datasheet value is confirmed.
-- The scanner's pins: the firmware reads its codes through USART6 (a code
-  shown on `qr` is read and acted on: `restore.wlt`), whose Arduino-header
-  pins PG9/PG14 are taken from UM1932's table [?], not from a schematic.
 - The scanner is modelled at its serial protocol: no picture is decoded,
   so a code the module would fail to read (too dense, animated faster than
   it scans) reads anyway.
