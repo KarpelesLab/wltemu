@@ -113,5 +113,5 @@ wltemu glyphs learn coldcard-mk3.glyphs <frame>.png --region 0,1,122,13 --text "
 Every screen a scenario reads was learned from its own `png` output this
 way, one band at a time (docs/automation.md, "Reading text"). The font
 learned the title font's digits from the bag number 1234567890 that the
-scenarios used before 3.0.6 ran them (it now is C0123456). A run that meets a glyph its font lacks fails with `?` in the text
+scenarios used before 3.0.6 ran them (it now is C0123456). A run that meets a glyph its font lacks fails with `�` (U+FFFD) in the text
 it shows, and the `png` before it is the frame to learn from.

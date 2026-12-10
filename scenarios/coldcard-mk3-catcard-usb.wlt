@@ -134,56 +134,10 @@ wait    region 0 0 122 64 ~ "Which is word"   within 10s
 png     catcard-quiz.png
 repeat 12
   break if region 0 0 122 64 !~ "Which is word"
-  # Which word: the title's number (`nth` refuses a text with a `?`, which
-  # reads like an unknown glyph, so each title is matched whole).
-  repeat 1
-    break if region 0 0 122 15 !~ "word 1?"
-    nth   W "$WORDS" "1"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 2?"
-    nth   W "$WORDS" "2"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 3?"
-    nth   W "$WORDS" "3"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 4?"
-    nth   W "$WORDS" "4"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 5?"
-    nth   W "$WORDS" "5"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 6?"
-    nth   W "$WORDS" "6"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 7?"
-    nth   W "$WORDS" "7"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 8?"
-    nth   W "$WORDS" "8"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 9?"
-    nth   W "$WORDS" "9"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 10?"
-    nth   W "$WORDS" "10"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 11?"
-    nth   W "$WORDS" "11"
-  end
-  repeat 1
-    break if region 0 0 122 15 !~ "word 12?"
-    nth   W "$WORDS" "12"
-  end
+  # Which word: the title's number ("Which is word 7?": `nth` takes the
+  # first number, and the `?` is a glyph the font knows).
+  capture T region 0 0 122 15
+  nth     W "$WORDS" "$T"
   repeat 1
     break if region 0 0 122 64 !~ "1 $W"
     press 1

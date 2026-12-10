@@ -137,7 +137,7 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
                     .map(|g| {
                         let r = font
                             .as_ref()
-                            .map(|f| format!("={:?}", f.read_glyph(g).unwrap_or_else(|| "?".into())))
+                            .map(|f| format!("={:?}", f.read_glyph(g).unwrap_or_else(|| wltemu::drive::glyph::UNKNOWN.into())))
                             .unwrap_or_default();
                         format!("{}+{}{r}", g.x - x0, g.bitmap.width)
                     })

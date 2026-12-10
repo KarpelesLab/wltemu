@@ -104,7 +104,10 @@ pub fn key(text: &str, mnemonic: &str) -> Result<u8, String> {
             }
         })
         .collect();
-    if cells.iter().any(|c| c.contains('?')) {
+    if cells
+        .iter()
+        .any(|c| c.contains(crate::drive::glyph::UNKNOWN))
+    {
         return Err(format!("unknown glyphs in the cells {cells:?}: learn them"));
     }
     let keys: &[u8] = match cells.len() {

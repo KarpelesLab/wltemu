@@ -240,12 +240,26 @@ wltemu script sign-btc.wlt   --prefix-state ~/.cache/wltemu/prefix   # resumes a
 ```
 
 The key is an FNV-1a 128 of: the wltemu and rsemu versions; the wallet's
-identity (model, image, bootloader, machine seed); the glyph font; the
-state the run started from (`state` header), if any; the driver's timings
-and clock at the start; and every step up to the checkpoint **as parsed**
-(the command, not its spelling: comments, spacing and the line it sits on
-do not matter, so the same `include` at another line of another scenario
-shares it). Every cache keeps a state under the key's **name**
+identity (model, image, bootloader, machine seed); the glyph font's
+`space` and `pitch` (not its glyphs, below); the state the run started
+from (`state` header), if any; the driver's timings and clock at the start;
+and every step up to the checkpoint **as parsed** (the command, not its
+spelling: comments, spacing and the line it sits on do not matter, so the
+same `include` at another line of another scenario shares it).
+
+The font's glyphs are left out so that learning glyphs does not throw
+every kept state away. In their place a prefix state keeps every glyph
+the run read off the screen before the checkpoint, with what it read as
+(`Driver::record_reads`; a few hundred small bitmaps), and a run resumes
+from it only when its own font reads each of them the same way: a font's
+reading of a screen is its segmentation (the bitmap and `pitch`), its
+spaces (`space`) and each glyph's reading, so every text a step read, and
+every step's outcome, is then what this font gives. A font that learned
+new glyphs resumes; one that reads a glyph the run read otherwise (a
+relabel, or a glyph that was unknown and is known now) does not (`prefix
+state ...: this font reads N of the M glyphs its run read otherwise ...;
+ignored`), and runs the prefix itself. `script::tests::
+a_prefix_state_outlives_learned_glyphs_but_not_a_relabel` checks both. Every cache keeps a state under the key's **name**
 (`script::prefix_name`): the first 16 hex digits of the build's identity,
 a dash, and the FNV-1a 128 of `<build>/<key>`, where the build's identity
 is the FNV-1a 128 of the running executable (the CLI, `wltemu serve`) or of
@@ -510,7 +524,7 @@ equals into templates side by side: on the line's baseline (or, for a word
 that is one blob, on the descender's), each starting where the last ends,
 their ink together **exactly** the blob's. Of the rows of templates that
 do, the one with fewest pieces wins; if two that read differently tie, the
-blob stays `?` rather than a guess. A font may say `overlap N` (by hand,
+blob stays unknown rather than a guess. A font may say `overlap N` (by hand,
 in the file) for a face whose letters share up to N columns: pieces may
 then overlap by that much, ink ORed, and when nothing fits exactly a few
 pixels may differ in the shared columns only (one in 40 of the blob's ink),
@@ -558,8 +572,11 @@ in (a piece starting two thirds of a pitch below the line's first starts
 the next line), so a descender stays with its letter. Fonts without it
 read as before.
 
-Limits: a blob with a letter not learned yet reads as one unknown glyph
-(`?`); identical bitmaps (`l`/`I` in some fonts) cannot be told apart.
+Limits: a blob with a letter not learned yet reads as one unknown glyph,
+U+FFFD (`�`, `glyph::UNKNOWN`), never confused with a `?` the font knows
+(so `nth` takes "Which is word 5?" and refuses only text with unread
+glyphs); a `?` in a text condition (`~ "Proceed?"`) matches either, so a
+font that never learned `?` still meets it. Identical bitmaps (`l`/`I` in some fonts) cannot be told apart.
 Fonts are plain text (`font`, `space`, optional `overlap` and `pitch`,
 `glyph <char> <w> <h> <rise> <rows...>`), one per firmware
 font. **Learned fonts are renders of vendor fonts, so they are kept out of
@@ -662,7 +679,7 @@ png     after-pin.png
 | `btc message ADDRESS SIGNATURE MESSAGE` | a valid signed message (signature in Base64, or the device's 65 bytes in hex) |
 | `rpc METHOD ARGS... [== VALUE]` | optional, needs the network: a Bitcoin Core JSON-RPC call to `$BTC_RPC` (default rpc.modchain.net, mainnet); the result compared with `VALUE` when given; `capture NAME rpc` keeps it. No shipped scenario uses it (they stay offline and deterministic); it is there for a node's second opinion |
 | `break if trezor received MESSAGE` | (a loop condition) that message from the device is waiting |
-| `nth NAME LIST TEXT` | NAME is item N (from 1) of the space-separated LIST, N the first number in TEXT ("Select word 8 of 12:"); fails on unread glyphs |
+| `nth NAME LIST TEXT` | NAME is item N (from 1) of the space-separated LIST, N the first number in TEXT ("Select word 8 of 12:", "Which is word 5?"); fails on unread glyphs (each read as U+FFFD, never a `?` the font knows) |
 | `multitap TEXT KEY=X,Y ... [gap T]` | type on a multi-tap touch keyboard: each key the letters it cycles through and where it is (`abc=40,92`); same-key letters `gap` apart (default 1.2 s) |
 | `qrparts NAME bbqr\|ur SIZE TEXT` | NAME is the space-separated codes a phone wallet animates to show TEXT (`wltemu::drive::qr::sequence`): BBQr parts of at most SIZE characters (compressed when shorter), or the first UR parts of fragments of at most SIZE bytes, in upper case; a PSBT (Base64 or hex) goes as binary (BBQr `P`, UR `crypto-psbt`), other text as text (`U`, `bytes`). `NAME_COUNT` is how many; `nth P "$NAME" $N` in a `repeat` shows them in turn |
 | `prefix NAME TEXT N` | NAME is TEXT's first N characters (a BIP-39 word's unique four) |

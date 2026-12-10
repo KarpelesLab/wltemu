@@ -61,8 +61,8 @@
 //! # Limits
 //!
 //! A blob that holds two letters not learned yet, or one the font knows by
-//! a different bitmap, reads as one unknown glyph, `?`; so does a character
-//! made of two column runs (`"`) unless it was learned that way. Two
+//! a different bitmap, reads as one unknown glyph, U+FFFD ([`UNKNOWN`]);
+//! so does a character made of two column runs (`"`) unless it was learned that way. Two
 //! characters with identical bitmaps and baselines (`l` and `I` in some
 //! fonts) cannot be told apart: learning refuses the second label unless
 //! forced.
@@ -212,6 +212,48 @@ pub struct GlyphBox {
     /// Rows between the glyph's bottom and its line's baseline (positive:
     /// above the baseline).
     pub rise: i32,
+}
+
+impl GlyphBox {
+    /// What decides how a font reads it, as bytes: its rise (`i32`), width
+    /// and height (`u32` each, little-endian), and its ink, eight pixels a
+    /// byte, row-major, the first pixel in the low bit. Not its place.
+    pub fn key(&self) -> Vec<u8> {
+        let b = &self.bitmap;
+        let mut k = Vec::with_capacity(12 + b.ink.len().div_ceil(8));
+        k.extend_from_slice(&self.rise.to_le_bytes());
+        k.extend_from_slice(&(b.width as u32).to_le_bytes());
+        k.extend_from_slice(&(b.height as u32).to_le_bytes());
+        for c in b.ink.chunks(8) {
+            k.push(
+                c.iter()
+                    .enumerate()
+                    .fold(0, |a, (i, &p)| a | (u8::from(p) << i)),
+            );
+        }
+        k
+    }
+
+    /// The glyph a [`GlyphBox::key`] describes, at the origin; `None` for
+    /// bytes that are not one.
+    pub fn from_key(k: &[u8]) -> Option<GlyphBox> {
+        let word = |i: usize| -> Option<[u8; 4]> { k.get(i..i + 4)?.try_into().ok() };
+        let rise = i32::from_le_bytes(word(0)?);
+        let width = u32::from_le_bytes(word(4)?) as usize;
+        let height = u32::from_le_bytes(word(8)?) as usize;
+        let n = width.checked_mul(height)?;
+        let bits = k.get(12..)?;
+        if bits.len() != n.div_ceil(8) {
+            return None;
+        }
+        let ink = (0..n).map(|i| bits[i / 8] >> (i % 8) & 1 == 1).collect();
+        Some(GlyphBox {
+            x: 0,
+            y: 0,
+            bitmap: Bitmap { width, height, ink },
+            rise,
+        })
+    }
 }
 
 /// One line of glyphs.
@@ -730,8 +772,12 @@ fn unescape(s: &str) -> Option<String> {
     Some(out)
 }
 
-/// The character a glyph that matches no template reads as.
-pub const UNKNOWN: char = '?';
+/// The character a glyph that matches no template reads as: U+FFFD, the
+/// replacement character, so a step can tell it from a `?` the font knows
+/// (`nth` refuses a text holding an unknown glyph, not one ending in a
+/// question mark). A `?` in a text condition's needle still matches it
+/// ([`super::text_matches`]), as it did when this was a `?`.
+pub const UNKNOWN: char = '\u{FFFD}';
 
 /// A split may leave one pixel in this many of the blob's ink wrong (after
 /// no exact split was found), all in columns two letters share.
@@ -1041,6 +1087,13 @@ impl Font {
 
     /// Read a segmented line as text.
     pub fn read_line(&self, line: &Line) -> String {
+        self.read_line_seen(line, &mut |_, _| {})
+    }
+
+    /// [`Font::read_line`], telling `seen` what each glyph read as (`None`:
+    /// unknown). A line's text is decided by its glyphs' readings and the
+    /// font's [`Font::space`]: [`Font::read_seen`].
+    fn read_line_seen(&self, line: &Line, seen: &mut dyn FnMut(&GlyphBox, Option<&str>)) -> String {
         let mut s = String::new();
         let mut prev_end: Option<usize> = None;
         for g in &line.glyphs {
@@ -1049,7 +1102,9 @@ impl Font {
             {
                 s.push(' ');
             }
-            match self.read_glyph(g) {
+            let r = self.read_glyph(g);
+            seen(g, r.as_deref());
+            match r {
                 Some(t) => s.push_str(&t),
                 None => s.push(UNKNOWN),
             }
@@ -1104,9 +1159,23 @@ impl Font {
 
     /// Every line of text on a bitmap, top to bottom.
     pub fn read(&self, bm: &Bitmap) -> Vec<String> {
+        self.read_seen(bm, &mut |_, _| {})
+    }
+
+    /// [`Font::read`], telling `seen` what each glyph read as (`None`:
+    /// unknown). The segmentation depends on the bitmap and
+    /// [`Font::pitch`] only, a glyph's reading on its [`GlyphBox::bitmap`]
+    /// and [`GlyphBox::rise`] and the templates, so two fonts of the same
+    /// `pitch` and `space` that read every glyph `seen` reports alike read
+    /// the bitmap alike (a prefix state relies on it: `drive::script`).
+    pub fn read_seen(
+        &self,
+        bm: &Bitmap,
+        seen: &mut dyn FnMut(&GlyphBox, Option<&str>),
+    ) -> Vec<String> {
         segment_pitched(bm, self.pitch)
             .iter()
-            .map(|l| self.read_line(l))
+            .map(|l| self.read_line_seen(l, seen))
             .collect()
     }
 
@@ -1551,7 +1620,13 @@ pub(crate) mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].glyphs.len(), 4);
         let mut f = Font::default();
-        assert_eq!(f.read(&bm), ["?? ??", "????"]);
+        assert_eq!(
+            f.read(&bm),
+            [
+                "\u{FFFD}\u{FFFD} \u{FFFD}\u{FFFD}",
+                "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}"
+            ]
+        );
         let added = f.learn(&bm, None, &["HI OK", "OH-_"], false).unwrap();
         assert_eq!(added, 6); // H I O K - _
         assert_eq!(f.space, 4);
@@ -1664,7 +1739,7 @@ pub(crate) mod tests {
         // The icon is its own (unknown) glyph; the text beside it reads as
         // two lines; the two bars, close together, read as one inverted bar
         // whose gap is a glyph of its own (a Trezor One grid's `│`).
-        assert_eq!(read[..3], ["?", "HI", "OK"], "{read:?}");
+        assert_eq!(read[..3], ["\u{FFFD}", "HI", "OK"], "{read:?}");
         assert!(
             read[3].starts_with("OK") && read[3].ends_with("HI"),
             "{read:?}"
@@ -1783,7 +1858,7 @@ pub(crate) mod tests {
         assert_eq!(f.read(&tight(32, "KOIH OK", 3)), ["KOIH OK"]);
         // Sharing a column (a bold face): the letters ORed, when the font
         // allows it.
-        assert_eq!(f.read(&tight(32, "HIK", 2)), ["?"]);
+        assert_eq!(f.read(&tight(32, "HIK", 2)), ["\u{FFFD}"]);
         let mut bold = toy_font();
         bold.overlap = 1;
         assert_eq!(bold.read(&tight(32, "HIK", 2)), ["HIK"]);
@@ -1791,11 +1866,11 @@ pub(crate) mod tests {
         // A letter the font does not know keeps the blob unread.
         let mut g = toy_font();
         g.glyphs.retain(|t| t.ch != "I");
-        assert_eq!(g.read(&tight(32, "HIO", 3)), ["?"]);
+        assert_eq!(g.read(&tight(32, "HIO", 3)), ["\u{FFFD}"]);
         // A pixel off where letters only touch: a different letter, unread.
         let mut bm = tight(48, "HOKHOKH", 3);
         bm.ink[3 * 48 + 5] = true; // the O's hole
-        assert_eq!(f.read(&bm), ["?"]);
+        assert_eq!(f.read(&bm), ["\u{FFFD}"]);
         // Letters that share a column, each drawn with its background over
         // the last one's: the shared column is the second letter's, not the
         // OR of both. Read under the slack, where the face allows sharing.
@@ -1805,7 +1880,7 @@ pub(crate) mod tests {
                 bm.ink[(1 + dy) * 48 + 1 + 2 * i] = row.starts_with('#');
             }
         }
-        assert_eq!(f.read(&bm), ["?"]);
+        assert_eq!(f.read(&bm), ["\u{FFFD}"]);
         assert_eq!(bold.read(&bm), ["HOKHOKH"]);
     }
 

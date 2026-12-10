@@ -1048,7 +1048,7 @@ mod runs {
         let (msgs, _) = until_done(&mut ws);
         let frame = runs.join(id.to_string()).join("final.png");
         let note = format!(
-            "glyph(s) on the final screen are unknown to font \\\"blink\\\" (/fonts/blink.glyphs), read as `?`; \
+            "glyph(s) on the final screen are unknown to font \\\"blink\\\" (/fonts/blink.glyphs), read as `\u{FFFD}`; \
              see them with `wltemu glyphs show {} --font /fonts/blink.glyphs`",
             frame.display()
         );

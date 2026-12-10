@@ -21,17 +21,29 @@
 //!
 //! The prefix cache's key ([`key`]) is what decides whether a run may
 //! resume from a kept state: the wltemu and rsemu versions, the wallet's
-//! identity (model, image, bootloader, machine seed), the font, the state
-//! the run started from, the driver's timings, and every step up to the
-//! `checkpoint` (each command as parsed, so comments and spacing do not
-//! matter). What a step does is decided by those alone, as long as no step
-//! before the checkpoint reached outside the machine (a host command, a
-//! bridge, an `rpc`, a file read): then the checkpoint keeps nothing.
+//! identity (model, image, bootloader, machine seed), the font's `space`
+//! and `pitch`, the state the run started from, the driver's timings, and
+//! every step up to the `checkpoint` (each command as parsed, so comments
+//! and spacing do not matter). What a step does is decided by those and by
+//! what the font read off the screen, as long as no step before the
+//! checkpoint reached outside the machine (a host command, a bridge, an
+//! `rpc`, a file read): then the checkpoint keeps nothing.
+//!
+//! The font's templates are not in the key, so learning glyphs does not
+//! throw the kept states away. Instead the `prefix` section keeps every
+//! glyph read before the checkpoint with what it read as
+//! ([`Driver::record_reads`]), and a run resumes from it only if its own
+//! font reads each of them alike ([`Driver::reads_differ`]): then every
+//! text the steps read, and so every step, came out as it would have with
+//! this font (a font's reading of a screen is its segmentation, decided by
+//! the bitmap and `pitch`, the spaces, by `space`, and each glyph's
+//! reading), and the resumed run is the run this font makes.
 
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::super::GlyphReads;
 use super::super::proto::{Fields, Schema, Value};
 use super::super::trezor::Session;
 use super::{Command, DriveError, Driver, Scenario, State, StepResult};
@@ -41,6 +53,8 @@ use crate::wallet::state::{
 
 /// The `script` section's layout version.
 const LAYOUT: u32 = 2;
+/// The `prefix` section's layout version (2: the glyph reads).
+const PREFIX_LAYOUT: u32 = 2;
 /// The run state's own section.
 const SCRIPT: &str = "script";
 /// The prefix section.
@@ -57,6 +71,8 @@ pub(super) struct Prefix {
     pub results: Vec<(usize, StepResult)>,
     /// The run's log lines so far.
     pub log: Vec<String>,
+    /// Every glyph read off the screen so far, and what it read as.
+    pub reads: GlyphReads,
 }
 
 /// Why the run cannot be written into a run state now, if it cannot.
@@ -146,6 +162,12 @@ fn encode_prefix(p: &Prefix) -> Vec<u8> {
     w.u32(p.log.len() as u32);
     for l in &p.log {
         w.str(l);
+    }
+    w.u32(p.reads.len() as u32);
+    for (k, t) in &p.reads {
+        w.bytes(k);
+        w.bool(t.is_some());
+        w.str(t.as_deref().unwrap_or(""));
     }
     w.into_vec()
 }
@@ -246,8 +268,21 @@ fn decode_prefix(b: &[u8]) -> crate::Result<Prefix> {
     for _ in 0..n {
         log.push(r.str()?);
     }
+    let n = r.u32()?;
+    let mut reads = GlyphReads::new();
+    for _ in 0..n {
+        let k = r.bytes()?.to_vec();
+        let known = r.bool()?;
+        let t = r.str()?;
+        reads.insert(k, known.then_some(t));
+    }
     r.end()?;
-    Ok(Prefix { next, results, log })
+    Ok(Prefix {
+        next,
+        results,
+        log,
+        reads,
+    })
 }
 
 /// Continue from a run state (or a plain save state: a wallet and a clock,
@@ -255,14 +290,37 @@ fn decode_prefix(b: &[u8]) -> crate::Result<Prefix> {
 /// a state of another model, image or version is refused as
 /// [`Driver::load_state`] refuses it, with nothing changed. Its prefix
 /// section, if any.
+///
+/// With `next`, the state must be a prefix state that goes on at step
+/// `next` and whose glyph reads `d`'s font reads alike; otherwise it is
+/// refused before anything is loaded, and `d` and `st` are as they were.
 pub(super) fn load(
     d: &mut Driver,
     st: &mut State,
     bytes: &[u8],
+    next: Option<usize>,
 ) -> Result<Option<Prefix>, DriveError> {
     let f = StateFile::decode(bytes)?;
     let script = f.section(SCRIPT).map(decode_script).transpose()?;
     let prefix = f.section(PREFIX).map(decode_prefix).transpose()?;
+    if let Some(next) = next {
+        let refuse = |why: String| DriveError::Failed {
+            what: "a prefix state of this run".into(),
+            seen: why,
+        };
+        let p = prefix
+            .as_ref()
+            .ok_or_else(|| refuse("not a prefix state".into()))?;
+        if p.next != next {
+            return Err(refuse(format!("not one of step {next}")));
+        }
+        if let (n @ 1.., Some((was, now))) = d.reads_differ(&p.reads) {
+            return Err(refuse(format!(
+                "this font reads {n} of the {} glyphs its run read otherwise (one read {was:?} is {now:?} now)",
+                p.reads.len()
+            )));
+        }
+    }
     d.load_state_file(bytes)?;
     if let Some(s) = script {
         st.vars = s.vars;
@@ -392,11 +450,14 @@ pub(super) fn key(s: &Scenario, upto: usize, d: &Driver, from: Option<u128>) -> 
         return None;
     }
     let mut t = format!(
-        "wltemu prefix state {LAYOUT}\nstate format {FORMAT}\nwltemu {WLTEMU_VERSION}\nrsemu {RSEMU_VERSION}\nmodel {}\n{}\n",
+        "wltemu prefix state {LAYOUT}.{PREFIX_LAYOUT}\nstate format {FORMAT}\nwltemu {WLTEMU_VERSION}\nrsemu {RSEMU_VERSION}\nmodel {}\n{}\n",
         id.model, id.image
     );
+    // The font's templates are not in the key: the prefix section's glyph
+    // reads stand for them (module documentation). What else decides a
+    // reading is.
     if let Some(f) = d.font() {
-        t += &format!("font {:032x}\n", fnv128(f.to_text().as_bytes()));
+        t += &format!("font space {} pitch {}\n", f.space, f.pitch);
     }
     if let Some(h) = from {
         t += &format!("from {h:032x}\n");

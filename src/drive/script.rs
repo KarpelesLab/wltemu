@@ -1713,7 +1713,7 @@ pub struct Outcome {
     /// Log lines (`show`, notes).
     pub log: Vec<String>,
     /// A failed run whose final screen holds glyphs the font cannot read
-    /// (each read as `?`): what every front end reports so the font can be
+    /// (each read as `�`, [`super::glyph::UNKNOWN`]): what every front end reports so the font can be
     /// taught them ([`UnknownGlyphs::note`]). `None` for a run that passed,
     /// one with no font, or a screen the font reads whole.
     pub unknown_glyphs: Option<UnknownGlyphs>,
@@ -1747,7 +1747,7 @@ impl UnknownGlyphs {
             s += &format!(" ({f})");
         }
         s += &format!(
-            ", read as `?`; see them with `wltemu glyphs show {frame} --font {file}` and teach them with \
+            ", read as `\u{FFFD}`; see them with `wltemu glyphs show {frame} --font {file}` and teach them with \
              `wltemu glyphs learn {file} {frame} --text \"line 1|line 2\"` (docs/automation.md, \"Reading text\")"
         );
         s
@@ -1903,7 +1903,7 @@ fn nest_screen(d: &Driver, region: Rect) -> Result<NestScreen, String> {
     let check = |l: &String| -> Result<(), String> {
         let t = l.split_whitespace().next().unwrap_or("");
         let t = t.strip_prefix('>').unwrap_or(t);
-        if t.contains('?') && t.chars().any(|c| c.is_ascii_lowercase()) {
+        if t.contains(super::glyph::UNKNOWN) {
             return Err(format!("an entry the font cannot read ({l:?})"));
         }
         Ok(())
@@ -1924,7 +1924,9 @@ type MenuScreen = (Vec<String>, Vec<String>, Vec<String>);
 
 /// [`nest_screen`]'s reading, the lines as read.
 fn menu_screen(d: &Driver, region: Rect) -> Result<MenuScreen, String> {
-    let font = d.font().ok_or("no font")?;
+    if d.font().is_none() {
+        return Err("no font".into());
+    }
     let bm = d.bitmap_in(region);
     // A bar row: most of its right half lit (the entry's text is at the
     // left, and a long one darkens much of a row).
@@ -1949,12 +1951,13 @@ fn menu_screen(d: &Driver, region: Rect) -> Result<MenuScreen, String> {
         if y1 <= y0 {
             return Vec::new();
         }
-        font.read(&d.bitmap_in(Rect {
+        d.read(&d.bitmap_in(Rect {
             x: region.x,
             y: region.y + y0 as u16,
             w: region.w,
             h: (y1 - y0) as u16,
         }))
+        .unwrap_or_default()
         .into_iter()
         .filter(|l| !l.trim().is_empty())
         .collect()
@@ -2023,7 +2026,7 @@ fn menu_pick(
         let sel = bar
             .first()
             .map(|l| menu_key(l))
-            .filter(|k| !k.is_empty() && !k.contains('?'))
+            .filter(|k| !k.is_empty() && !k.contains(super::glyph::UNKNOWN))
             .or_else(|| moved_onto.take());
         #[cfg(feature = "std")]
         if std::env::var_os("WLTEMU_NEST").is_some() {
@@ -2169,12 +2172,11 @@ fn host_wait(
 }
 
 fn read_text(d: &Driver, r: Option<Rect>, line: Option<usize>) -> Result<String, DriveError> {
-    let font = d.font().ok_or(DriveError::NoFont)?;
     let bm = match r {
         Some(r) => d.bitmap_in(r),
         None => d.bitmap(),
     };
-    let lines = font.read(&bm);
+    let lines = d.read(&bm)?;
     let lines: Vec<&str> = lines
         .iter()
         .map(|l| l.trim())
@@ -4653,24 +4655,24 @@ pub fn run_observed(
     } else {
         Vec::new()
     };
+    // Every glyph read from here on is kept, for the states the
+    // checkpoints keep (runstate, "Prefix states").
+    if !keys.is_empty() {
+        d.record_reads(Some(super::GlyphReads::new()));
+    }
     for (i, k) in keys.iter().rev() {
         let Some(bytes) = host.prefix_load(k) else {
             continue;
         };
-        let p = match runstate::load(d, &mut state, &bytes) {
-            Ok(Some(p)) if p.next == i + 1 => p,
-            Ok(_) => {
-                host.log(&format!(
-                    "prefix state {k}: not one of step {}; ignored",
-                    i + 1
-                ));
-                continue;
-            }
+        let p = match runstate::load(d, &mut state, &bytes, Some(i + 1)) {
+            Ok(Some(p)) => p,
+            Ok(None) => continue,
             Err(e) => {
                 host.log(&format!("prefix state {k}: {e}; ignored"));
                 continue;
             }
         };
+        d.record_reads(Some(p.reads));
         let mut at = 0;
         for (idx, mut r) in p.results {
             // As this scenario spells it (another one may have kept it).
@@ -4822,7 +4824,7 @@ fn start_state(
     let r = host
         .load(f)
         .map_err(DriveError::Host)
-        .and_then(|b| runstate::load(d, st, &b).map(|_| b));
+        .and_then(|b| runstate::load(d, st, &b, None).map(|_| b));
     match r {
         Ok(b) => {
             host.log(&format!(
@@ -5034,6 +5036,7 @@ fn keep_prefix(
             .zip(out.steps.iter().cloned())
             .collect(),
         log: out.log.clone(),
+        reads: d.glyph_reads().unwrap_or_default(),
     };
     match runstate::save(d, st, Some(&p)).map_err(|e| e.to_string()) {
         Ok(bytes) => match host.prefix_save(key, &bytes) {
@@ -5281,6 +5284,111 @@ mod tests {
             host.log
         );
         assert!(o.virtual_ns >= 500_000_000);
+    }
+
+    /// The font is not in a prefix state's key: a font that learned more
+    /// glyphs resumes from the state, one that reads a glyph the run read
+    /// otherwise does not (and runs the prefix itself), and either way the
+    /// run is the one its own font makes.
+    #[test]
+    fn a_prefix_state_outlives_learned_glyphs_but_not_a_relabel() {
+        use crate::drive::glyph::{self, Bitmap};
+        let s = parse(
+            "wait screen ~ \"H\" within 2s\n\
+             capture T screen\n\
+             checkpoint p\n\
+             press 1\n\
+             run 100ms\n\
+             fail [$T]\n",
+        )
+        .unwrap();
+        let fake = || {
+            let mut f = Fake::new();
+            f.saves = true;
+            Box::new(f)
+        };
+        let run_with = |f: crate::drive::glyph::Font, host: &mut MemoryHost| {
+            let mut d = Driver::new(fake());
+            d.set_font(Some(f));
+            let o = run(&s, &mut d, host);
+            (
+                o.failure().and_then(|f| f.error.clone()).unwrap(),
+                o,
+                d.now_ns(),
+            )
+        };
+        let resumed = |h: &MemoryHost, from: usize| {
+            h.log[from..]
+                .iter()
+                .any(|l| l.contains("resumed from the prefix"))
+        };
+        let mut host = MemoryHost {
+            prefixes: Some(Vec::new()),
+            ..MemoryHost::default()
+        };
+        let (e, first, t) = run_with(font(), &mut host);
+        assert!(e.contains("[HI]"), "{e}");
+        assert_eq!(host.prefixes.as_ref().unwrap().len(), 1, "{:?}", host.log);
+        // The same font, and one that learned `_` since: resumed, the same run.
+        let mut more = font();
+        let px = glyph::tests::render(16, 8, &[(1, 1, "_")]);
+        more.learn(&Bitmap::from_rgba(16, 8, &px), None, &["_"], false)
+            .unwrap();
+        assert_ne!(more, font());
+        for f in [font(), more] {
+            let n = host.log.len();
+            let (e2, o, t2) = run_with(f, &mut host);
+            assert!(resumed(&host, n), "{:?}", host.log);
+            assert_eq!((e2, t2), (e.clone(), t));
+            assert_eq!(o.steps.len(), first.steps.len());
+            assert_eq!(o.final_hash, first.final_hash);
+        }
+        // A font that reads the I as a 1: the kept state's capture was made
+        // with another reading, so it is refused, and the prefix runs again.
+        let mut relabel = font();
+        relabel.glyphs.iter_mut().find(|g| g.ch == "I").unwrap().ch = "1".into();
+        let n = host.log.len();
+        let (e3, _, t3) = run_with(relabel, &mut host);
+        assert!(!resumed(&host, n), "{:?}", host.log);
+        assert!(
+            host.log[n..].iter().any(|l| l.contains("reads 1 of the")),
+            "{:?}",
+            host.log
+        );
+        assert!(e3.contains("[H1]"), "{e3}");
+        assert_eq!(t3, t);
+        // A font of another `space` is another key.
+        let mut spaced = font();
+        spaced.space += 1;
+        let n = host.log.len();
+        run_with(spaced, &mut host);
+        assert!(!resumed(&host, n));
+        assert!(
+            !host.log[n..]
+                .iter()
+                .any(|l| l.contains("prefix state") && l.contains("ignored"))
+        );
+    }
+
+    #[test]
+    fn nth_takes_a_question_mark_but_refuses_an_unknown_glyph() {
+        // A title read whole, its `?` a glyph the font knows: word 5.
+        let s = parse("nth W \"a b c d e f\" \"Which is word 5?\"\nfail [$W]\n").unwrap();
+        let mut d = Driver::new(Box::new(Fake::new()));
+        let o = run(&s, &mut d, &mut MemoryHost::default());
+        let f = o.failure().unwrap();
+        assert!(f.error.as_ref().unwrap().contains("[e]"), "{f:?}");
+        // A glyph the font could not read: refused.
+        let s = parse("nth W \"a b c\" \"word 2\u{FFFD}\"\n").unwrap();
+        let mut d = Driver::new(Box::new(Fake::new()));
+        let o = run(&s, &mut d, &mut MemoryHost::default());
+        let e = o.failure().unwrap().error.clone().unwrap();
+        assert!(e.contains("learn its unknown glyphs"), "{e}");
+        // A `?` in a condition's needle matches an unknown glyph too.
+        let l = ["Proceed\u{FFFD}".to_string()];
+        assert!(crate::drive::text_matches(&l, "Proceed?"));
+        assert!(crate::drive::text_matches(&["Proceed?".into()], "Proceed?"));
+        assert!(!crate::drive::text_matches(&["Proceed".into()], "Proceed?"));
     }
 
     #[test]

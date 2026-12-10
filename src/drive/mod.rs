@@ -245,8 +245,15 @@ pub fn region_mean(f: &Frame<'_>, r: Rect) -> [u8; 3] {
 /// Whether text read off the screen contains `needle`: on one line as
 /// read, or, failing that, anywhere in the screen's text with all whitespace
 /// removed (so a phrase broken over two lines, or a space width the font got
-/// wrong, still matches).
+/// wrong, still matches). A `?` in `needle` also matches a glyph the font
+/// cannot read.
 pub fn text_matches(lines: &[String], needle: &str) -> bool {
+    // A `?` in the needle matches a `?` the font knows or a glyph it cannot
+    // read ([`glyph::UNKNOWN`]): a font without a `?` still meets "Proceed?".
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|l| l.replace(glyph::UNKNOWN, "?"))
+        .collect();
     if lines.iter().any(|l| l.contains(needle)) {
         return true;
     }
@@ -326,9 +333,16 @@ pub struct Driver {
     attachments: Vec<Box<dyn Attachment>>,
     watch: Option<Box<dyn Watch>>,
     font: Option<Font>,
+    /// Every glyph a font read has met since recording started, with what
+    /// the font read it as ([`Driver::record_reads`]); `None`: not recording.
+    reads: core::cell::RefCell<Option<GlyphReads>>,
     mark_rgba: Vec<u8>,
     entropy_mark: Vec<EntropyCount>,
 }
+
+/// Glyphs read off the screen, by [`glyph::GlyphBox::key`], with what the
+/// font read each as (`None`: unknown, [`glyph::UNKNOWN`]).
+pub type GlyphReads = alloc::collections::BTreeMap<Vec<u8>, Option<String>>;
 
 impl Driver {
     /// Take over a wallet. Its screen now is the first mark.
@@ -347,6 +361,7 @@ impl Driver {
             attachments: Vec::new(),
             watch: None,
             font: None,
+            reads: core::cell::RefCell::new(None),
             mark_rgba: Vec::new(),
             entropy_mark: alloc::vec![EntropyCount::default(); n],
         };
@@ -443,6 +458,53 @@ impl Driver {
     /// The font in use.
     pub fn font(&self) -> Option<&Font> {
         self.font.as_ref()
+    }
+
+    /// The text on `bm` (a frame, or part of one), line by line, with the
+    /// loaded font; while recording ([`Driver::record_reads`]), every glyph
+    /// met is kept with what it read as.
+    pub fn read(&self, bm: &Bitmap) -> Result<Vec<String>, DriveError> {
+        let font = self.font.as_ref().ok_or(DriveError::NoFont)?;
+        let mut reads = self.reads.borrow_mut();
+        Ok(match reads.as_mut() {
+            None => font.read(bm),
+            Some(r) => font.read_seen(bm, &mut |g, t| {
+                r.entry(g.key()).or_insert_with(|| t.map(String::from));
+            }),
+        })
+    }
+
+    /// Start keeping every glyph [`Driver::read`] meets, from `reads` (what
+    /// an earlier part of the run met), or stop (`None`). A prefix state
+    /// keeps them, so a run with another font resumes from it only when
+    /// that font reads them all alike (`drive::script`, "Prefix states").
+    pub fn record_reads(&mut self, reads: Option<GlyphReads>) {
+        *self.reads.get_mut() = reads;
+    }
+
+    /// The glyphs met since recording started ([`Driver::record_reads`]).
+    pub fn glyph_reads(&self) -> Option<GlyphReads> {
+        self.reads.borrow().clone()
+    }
+
+    /// How many of `reads` the loaded font reads otherwise than they were
+    /// read (each glyph again, as [`Driver::read`] would), and the first
+    /// such glyph's two readings; `(0, None)` when it reads them all alike.
+    pub fn reads_differ(&self, reads: &GlyphReads) -> (usize, Option<(String, String)>) {
+        let mut n = 0;
+        let mut first = None;
+        let show = |t: &Option<String>| t.clone().unwrap_or_else(|| glyph::UNKNOWN.into());
+        for (k, was) in reads {
+            let now = match (glyph::GlyphBox::from_key(k), &self.font) {
+                (Some(g), Some(f)) => f.read_glyph(&g),
+                _ => None,
+            };
+            if &now != was || self.font.is_none() {
+                n += 1;
+                first.get_or_insert_with(|| (show(was), show(&now)));
+            }
+        }
+        (n, first)
     }
 
     /// Advance virtual time (in [`Driver::pump_ns`] slices, pumping the
@@ -581,8 +643,7 @@ impl Driver {
 
     /// The text on the screen, line by line, with the loaded font.
     pub fn text(&self) -> Result<Vec<String>, DriveError> {
-        let font = self.font.as_ref().ok_or(DriveError::NoFont)?;
-        Ok(font.read(&self.bitmap()))
+        self.read(&self.bitmap())
     }
 
     /// Remember the current screen (for `changed`) and entropy counters (for
@@ -851,10 +912,7 @@ impl Driver {
             }
             Predicate::Lit => self.bitmap().ink.iter().any(|&b| b),
             Predicate::Text(t) => text_matches(&self.text()?, t),
-            Predicate::RegionText(r, t) => {
-                let font = self.font.as_ref().ok_or(DriveError::NoFont)?;
-                text_matches(&font.read(&self.bitmap_in(*r)), t)
-            }
+            Predicate::RegionText(r, t) => text_matches(&self.read(&self.bitmap_in(*r))?, t),
             Predicate::Not(p) => !self.check(p)?,
         })
     }
@@ -963,6 +1021,9 @@ pub(crate) mod tests {
         pub rng: u64,
         /// Draw "HI" this many ns after start.
         pub boot_ns: u64,
+        /// Whether it says what it was built from and saves its state (a
+        /// prefix state needs both).
+        pub saves: bool,
     }
 
     impl Fake {
@@ -975,6 +1036,7 @@ pub(crate) mod tests {
                 t: 0,
                 rng: 0,
                 boot_ns: ms(500),
+                saves: false,
             }
         }
         fn redraw(&mut self) {
@@ -1041,6 +1103,34 @@ pub(crate) mod tests {
             Box::new([])
         }
         fn usb_send(&mut self, _: &[u8]) {}
+        fn identity(&self) -> crate::wallet::state::Identity {
+            crate::wallet::state::Identity {
+                model: self.model.id.into(),
+                image: if self.saves {
+                    "fake".into()
+                } else {
+                    String::new()
+                },
+            }
+        }
+        fn save_board(&self) -> crate::Result<Vec<u8>> {
+            if !self.saves {
+                return Err(crate::Error::Unimplemented("save states on this board"));
+            }
+            let mut w = crate::wallet::state::Writer::new();
+            w.str(&self.typed);
+            w.u64(self.t);
+            w.u64(self.rng);
+            Ok(w.into_vec())
+        }
+        fn load_board(&mut self, bytes: &[u8]) -> crate::Result<()> {
+            let mut r = crate::wallet::state::Reader::new(bytes);
+            self.typed = r.str()?;
+            self.t = r.u64()?;
+            self.rng = r.u64()?;
+            self.redraw();
+            Ok(())
+        }
     }
 
     pub(crate) fn font() -> Font {

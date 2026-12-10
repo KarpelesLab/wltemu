@@ -122,7 +122,7 @@ the PIN prefix on sat one row low (**rsemu#200**). The board's OLED is now
 repository; looked up beside the scenarios, then in
 `~/.local/share/wltemu/glyphs/`). It carries `pitch 13`
 (docs/automation.md, "Reading text"): the story lines touch. A run that
-meets a glyph its font lacks fails with `?` in the text it shows; the
+meets a glyph its font lacks fails with `�` (U+FFFD) in the text it shows; the
 `final.png` it leaves is the frame to learn from:
 
 ```sh
