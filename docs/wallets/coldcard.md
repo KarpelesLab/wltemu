@@ -432,6 +432,11 @@ state on released 0.0.28 (2026-12-07) at the end:
      words', `show` puts BIP-84's first address on the OLED, and
      `unsigned.psbt` is reviewed and signed; the download finalizes to a
      transaction whose input verifies.
+- **On rsemu 0.0.32 (2026-12-10)** the same matrix gives the same **85 of
+  105** on the Mk4, release by release (9,550 s of host time, 3 jobs), with
+  the bootloader kept by `program` on the Mk4-class boards (master
+  fcf81d5); the Mk5's six images 38 of 42 (3,216 s), the four others
+  5.5.0 - 5.6.1 refusing ckcc's version 3 link, as before.
 - **On rsemu 0.0.31 (2026-12-10)** the same matrix gives the same **85 of
   105** on the Mk4, release by release (9,797 s of host time, 3 jobs), and
   the Mk5's six images 38 of 42 (3,331 s), with no SE1 stop-gap: the tap
