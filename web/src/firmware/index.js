@@ -92,7 +92,7 @@ async function coldcardList() {
         date: n[1], url: `${MEDIA}/${edge ? `edge-${line_}` : line_}/${m[2]}`,
       });
     }
-    return out.sort((a, b) => b.file.localeCompare(a.file));
+    return out;
   })();
   try {
     return await signedList;
@@ -132,6 +132,38 @@ function mcuAssets(assets) {
   return offer;
 }
 
+/**
+ * A plain Mk4/Mk5 (`mk4`, `mk`) or Q (`q1`) build carries the application
+ * only: it boots on the bootloader its release's factory build leaves in
+ * flash, not on its own (src/firmware/sources.rs `coldcard_needs_factory`,
+ * the same rule).
+ */
+export function coldcardNeedsFactory(f) {
+  return !f.factory && ["mk4", "mk", "q1"].includes(f.board);
+}
+
+/**
+ * Coinkite's builds in the order they are offered: newest release first (a
+ * release is one version of one board, dated by its newest build), its
+ * factory build before the plain one that needs it (src/firmware/sources.rs
+ * `coldcard_order`, the same rule, which the server's list follows).
+ */
+export function coldcardOrder(files) {
+  const ts = (f) => f.file.slice(0, 15);
+  const release = new Map();
+  for (const f of files) {
+    const k = `${f.version}\0${f.board}`;
+    if (!(ts(f) <= (release.get(k) ?? ""))) release.set(k, ts(f));
+  }
+  const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+  return [...files].sort((a, b) =>
+    cmp(release.get(`${b.version}\0${b.board}`), release.get(`${a.version}\0${a.board}`))
+    || cmp(b.version, a.version)
+    || cmp(a.board, b.board)
+    || (b.factory - a.factory)
+    || cmp(b.file, a.file));
+}
+
 // ---- public API -----------------------------------------------------------
 
 /**
@@ -151,19 +183,21 @@ export function sourceLabel(src) {
 
 /**
  * Versions one source offers for `model`, newest first:
- * `{ label, date, url, sha256|null, note? }`.
+ * `{ label, date, url, sha256|null, note?, needsFactory? }` (`needsFactory`:
+ * boots only after the release's factory build, which is listed before it;
+ * the server's `firmwareList` says the same).
  */
 export async function listVersions(model, src) {
   if (src.source === "coldcard-archive") {
     const boards = CC_BOARDS[model.internal] ?? [];
-    return (await coldcardList())
-      .filter((f) => boards.includes(f.board))
+    return coldcardOrder((await coldcardList()).filter((f) => boards.includes(f.board)))
       .map((f) => ({
         label: f.version + (f.factory ? " (factory)" : ""),
         date: f.date,
         url: f.url,
         sha256: f.sha256,
         note: f.edge ? "edge" : "",
+        needsFactory: coldcardNeedsFactory(f),
       }));
   }
   if (src.source === "github-releases") {

@@ -1492,13 +1492,26 @@ mod firmware {
                 return Err("offline".into());
             }
             Ok(Listed {
-                versions: vec![Published {
-                    file: "synthetic.dfu".into(),
-                    label: "1.0 (factory)".into(),
-                    date: "2026-12-06".into(),
-                    sha256: Some("ab".repeat(32)),
-                    note: "edge".into(),
-                }],
+                versions: vec![
+                    Published {
+                        file: "synthetic.dfu".into(),
+                        label: "1.0 (factory)".into(),
+                        date: "2026-12-06".into(),
+                        sha256: Some("ab".repeat(32)),
+                        note: "edge".into(),
+                        needs_factory: false,
+                    },
+                    // The plain build of the same release: it boots only
+                    // on what the factory one leaves in flash.
+                    Published {
+                        file: "plain.dfu".into(),
+                        label: "1.0".into(),
+                        date: "2026-12-06".into(),
+                        sha256: None,
+                        note: String::new(),
+                        needs_factory: true,
+                    },
+                ],
                 warnings: vec!["stale list".into()],
             })
         }
@@ -1542,7 +1555,7 @@ mod firmware {
         assert_eq!(
             l,
             format!(
-                "{{\"id\":1,\"ok\":[{{\"versions\":[{{\"file\":\"synthetic.dfu\",\"label\":\"1.0 (factory)\",\"date\":\"2026-12-06\",\"sha256\":\"{}\",\"note\":\"edge\"}}],\"warnings\":[\"stale list\"]}},{{\"error\":\"offline\"}}]}}",
+                "{{\"id\":1,\"ok\":[{{\"versions\":[{{\"file\":\"synthetic.dfu\",\"label\":\"1.0 (factory)\",\"date\":\"2026-12-06\",\"sha256\":\"{}\",\"note\":\"edge\",\"needsFactory\":false}},{{\"file\":\"plain.dfu\",\"label\":\"1.0\",\"date\":\"2026-12-06\",\"sha256\":null,\"note\":\"\",\"needsFactory\":true}}],\"warnings\":[\"stale list\"]}},{{\"error\":\"offline\"}}]}}",
                 "ab".repeat(32)
             )
         );

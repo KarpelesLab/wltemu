@@ -702,9 +702,97 @@ pub fn parse_coldcard_name(name: &str) -> Option<ColdcardFileName<'_>> {
     })
 }
 
+/// Whether a Coinkite release file is a plain build that carries the
+/// application only and so cannot boot on its own: the Mk4/Mk5 (`mk4`,
+/// `mk`) and Q (`q1`) lines publish their bootloader in the `-factory`
+/// build of a release only (src/wallet/coldcard.rs refuses a plain one with
+/// no bootloader in flash; once a factory image has left one there, a plain
+/// one boots on it, as on a device). The Mk2/Mk3 builds carry no bootloader
+/// and need none. `false` for a name of another shape.
+pub fn coldcard_needs_factory(file: &str) -> bool {
+    parse_coldcard_name(file).is_some_and(|n| !n.factory && matches!(n.board, "mk4" | "mk" | "q1"))
+}
+
+/// The order a Coinkite listing is offered in, as indices into `files`:
+/// newest release first (a release being one version of one board, dated
+/// by its newest build), and within a release the `-factory` build before
+/// the plain one, which needs it first ([`coldcard_needs_factory`]). The
+/// CLI's `fw list`, the server's `firmwareList` and the page's own list
+/// (web/src/firmware/index.js `coldcardOrder`, the same rule) all use it.
+/// Names of another shape go last, by name, newest first.
+pub fn coldcard_order(files: &[&str]) -> alloc::vec::Vec<usize> {
+    let parsed: alloc::vec::Vec<Option<ColdcardFileName<'_>>> =
+        files.iter().map(|f| parse_coldcard_name(f)).collect();
+    // A release's date: the newest timestamp among its builds.
+    let release: alloc::vec::Vec<&str> = parsed
+        .iter()
+        .map(|n| match n {
+            Some(n) => parsed
+                .iter()
+                .flatten()
+                .filter(|m| m.version == n.version && m.board == n.board)
+                .map(|m| m.timestamp)
+                .max()
+                .unwrap_or(n.timestamp),
+            None => "",
+        })
+        .collect();
+    let mut idx: alloc::vec::Vec<usize> = (0..files.len()).collect();
+    idx.sort_by(|&a, &b| match (&parsed[a], &parsed[b]) {
+        (Some(x), Some(y)) => release[b]
+            .cmp(release[a])
+            .then_with(|| y.version.cmp(x.version))
+            .then_with(|| x.board.cmp(y.board))
+            .then_with(|| y.factory.cmp(&x.factory))
+            .then_with(|| files[b].cmp(files[a])),
+        (Some(_), None) => core::cmp::Ordering::Less,
+        (None, Some(_)) => core::cmp::Ordering::Greater,
+        (None, None) => files[b].cmp(files[a]),
+    });
+    idx
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coldcard_listing_offers_the_factory_build_first() {
+        let files = [
+            "2026-09-30T2025-v5.6.3-mk-coldcard.dfu",
+            "2026-09-30T2026-v5.6.3-mk-coldcard-factory.dfu",
+            "2026-09-03T1541-v5.6.2-mk-coldcard-factory.dfu",
+            "2026-09-03T1542-v5.6.2-mk-coldcard.dfu",
+            "2025-01-01T0000-v5.4.0-mk4-coldcard.dfu",
+            "2019-12-19T1623-v3.0.6-coldcard.dfu",
+            "notes.txt",
+        ];
+        let order: alloc::vec::Vec<&str> =
+            coldcard_order(&files).iter().map(|&i| files[i]).collect();
+        assert_eq!(
+            order,
+            [
+                "2026-09-30T2026-v5.6.3-mk-coldcard-factory.dfu",
+                "2026-09-30T2025-v5.6.3-mk-coldcard.dfu",
+                "2026-09-03T1541-v5.6.2-mk-coldcard-factory.dfu",
+                "2026-09-03T1542-v5.6.2-mk-coldcard.dfu",
+                "2025-01-01T0000-v5.4.0-mk4-coldcard.dfu",
+                "2019-12-19T1623-v3.0.6-coldcard.dfu",
+                "notes.txt",
+            ]
+        );
+        assert!(coldcard_needs_factory(files[0]));
+        assert!(!coldcard_needs_factory(files[1]));
+        assert!(coldcard_needs_factory(
+            "2025-01-01T0000-v1.3.0Q-q1-coldcard.dfu"
+        ));
+        assert!(coldcard_needs_factory(files[4]));
+        assert!(!coldcard_needs_factory(files[5]));
+        assert!(!coldcard_needs_factory(
+            "2020-01-01T0000-v4.0.0-mk3-coldcard.dfu"
+        ));
+        assert!(!coldcard_needs_factory("notes.txt"));
+    }
 
     #[test]
     fn coldcard_names() {

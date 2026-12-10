@@ -222,8 +222,12 @@ fn coldcard_list(
             note: if edge { "edge".into() } else { String::new() },
         });
     }
-    out.sort_by(|a, b| b.file.cmp(&a.file));
-    Ok(out)
+    // Newest release first, its `-factory` build before the plain one that
+    // needs it (`sources::coldcard_order`, as the page orders its own list).
+    let files: Vec<&str> = out.iter().map(|e| e.file.as_str()).collect();
+    let order = sources::coldcard_order(&files);
+    let mut slots: Vec<Option<Entry>> = out.into_iter().map(Some).collect();
+    Ok(order.into_iter().filter_map(|i| slots[i].take()).collect())
 }
 
 fn github_list(
@@ -642,6 +646,7 @@ impl wltemu::serve::Firmware for Cache {
         let versions = list_source(self, model, src, &mut warnings)?
             .into_iter()
             .map(|e| Published {
+                needs_factory: sources::coldcard_needs_factory(&e.file),
                 label: e.label(),
                 file: e.file,
                 date: e.date,
@@ -747,8 +752,15 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
                 .iter()
                 .filter(|e| source.as_deref().is_none_or(|s| e.source.eq_ignore_ascii_case(s)))
             {
+                // A plain Mk4/Mk5/Q build boots only on the bootloader its
+                // release's `--factory` build (or another factory image) leaves in flash.
+                let needs = if sources::coldcard_needs_factory(&e.file) {
+                    if e.note.is_empty() { "needs a factory image first" } else { "; needs a factory image first" }
+                } else {
+                    ""
+                };
                 println!(
-                    "{:<9} {:<18} {:<10} {:<10} {:<58} {}",
+                    "{:<9} {:<18} {:<10} {:<10} {:<58} {}{needs}",
                     e.source,
                     e.label(),
                     e.date,

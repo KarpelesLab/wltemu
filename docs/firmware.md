@@ -75,6 +75,13 @@ image. So a Mk4/Mk5/Q board boots the real bootloader from a factory image of
 the same line, and can then be given any plain release as an update — which
 is also how the device itself is upgraded.
 
+The lists steer to that order (`firmware::sources::coldcard_order` and
+`coldcard_needs_factory`; the page's own list follows the same rule in
+`web/src/firmware/index.js`): `wltemu fw list`, the server's `firmwareList`
+and the page all put a release's `(factory)` build before its plain one,
+and mark a plain Mk4/Mk5/Q build "needs factory image first" (`needsFactory`
+in `firmwareList`, "needs a factory image first" in `fw list`; an edge build has no factory build of its own, so any factory image of its line goes first).
+
 ## Trezor
 
 Slugs and version ranges in the manifests: `t1b1` (38 versions, 1.3.6 →),

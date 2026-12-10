@@ -9,8 +9,12 @@
 //!
 //! - `firmwareList {model}`: one entry per source of the model's catalog
 //!   `firmware`, in that order: `{"versions":[{file, label, date, sha256,
-//!   note}], "warnings":[...]}`, or `{"error":"..."}` for a source that
-//!   failed. `sha256` is `null` where the source publishes none (Trezor).
+//!   note, needsFactory}], "warnings":[...]}`, or `{"error":"..."}` for a
+//!   source that failed. `sha256` is `null` where the source publishes none
+//!   (Trezor). `needsFactory`: a plain Coldcard Mk4/Mk5/Q build, which boots
+//!   only on the bootloader a `(factory)` build has left in flash; the list
+//!   puts each release's factory build before it
+//!   ([`crate::firmware::sources::coldcard_order`]).
 //! - `firmwareFetch {model, source, file, bootloader?}`: the image `file` of
 //!   source `source` (its index), from the cache or downloaded, checked
 //!   against its list either way; with `bootloader: true`, also the stock
@@ -39,6 +43,10 @@ pub struct Published {
     pub sha256: Option<String>,
     /// `edge`, `btc pre`, `unverified; bootloader 2.1.16`...
     pub note: String,
+    /// It carries no bootloader and its model needs one: it boots only after
+    /// an image that leaves one in flash, a Coldcard Mk4/Mk5/Q release's
+    /// `(factory)` build ([`crate::firmware::sources::coldcard_needs_factory`]).
+    pub needs_factory: bool,
 }
 
 /// What one source lists.
@@ -115,7 +123,7 @@ pub(super) fn list_json(fw: &dyn Firmware, model: &'static Model) -> String {
                     opt_string(&mut o, v.sha256.as_deref());
                     o.push_str(",\"note\":");
                     crate::json::string(&mut o, &v.note);
-                    o.push('}');
+                    o.push_str(&format!(",\"needsFactory\":{}}}", v.needs_factory));
                 }
                 o.push_str("],\"warnings\":");
                 strings(&mut o, &l.warnings);

@@ -197,6 +197,11 @@ function hex(n) {
           <button :disabled="!!busy" @click="fetchVersion(s, v)">
             <span class="mono">{{ v.label }}</span>
             <span v-if="v.note" class="note">{{ v.note }}</span>
+            <span
+              v-if="v.needsFactory"
+              class="needs"
+              title="The application only, without its bootloader: open a (factory) build first (this release's, listed just above it, where it has one); this one then boots on the bootloader that left in flash"
+            >needs factory image first</span>
             <span class="dim">{{ busy === v.url ? "fetching…" : v.date }}</span>
             <span v-if="!v.sha256" class="unv" title="the source publishes no checksum">unverified</span>
           </button>
@@ -221,6 +226,7 @@ function hex(n) {
 .versions .dim { margin-left: auto; font-size: 11px; }
 .note { font: 10px var(--mono); color: var(--accent); }
 .unv { font: 10px var(--mono); color: var(--warn); opacity: .7; }
+.needs { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 10px var(--mono); color: var(--warn); }
 .versions { max-height: 260px; }
 .err { color: var(--bad); font-size: 12px; }
 </style>
