@@ -1157,12 +1157,23 @@ was shared with other work):
 | Safe 5 | 2.8.7 | 2.1.16 (2.1.9 is not published) | **pass** (the older UI: "Swipe up") | **pass** | **pass** | **pass** | **pass** |
 | Safe 5 | 2.7.2 – 2.8.3 (4) | 2.1.16 (`bootloader auto`; 2.1.6, 2.1.8 are not published) | wait on a SysTick the bootloader stopped (*Firmware that installs its own bootloader*) | | | | |
 | Safe 5 | 2.7.2 – 2.8.3 (4) | the 2.1.10 2.8.9 installs, read out of the emulated flash and supplied (rsemu 0.0.31, since 2026-12-10) | **pass** | **pass** | **pass** | **pass** | **pass** |
+| Safe 5 | 2.7.2 – 2.10.0 but 2.9.0 (8) | `bootloader auto`: the one each names, made in the emulator (2.1.8 for 2.7.2 – 2.8.3, 2.1.9 for 2.8.7, 2.1.10 for 2.8.9 – 2.10.0; rsemu 0.0.32, since 2026-12-10, later) | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.11.0 – 2.13.1 (10) | 2.1.16, 2.1.18 | **pass** (1–2 min) | **pass** (6.5–9.5 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.10, 2.9.1, 2.9.4, 2.10.0 | 2.1.10 | **pass** (1–1.5 min) | **pass** (6.5–8 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.9.0 | 2.1.10 | stops on first boot (below) | | | | |
 | Safe 3 | 2.8.9 | 2.1.10 (2.8.10's; 2.1.8 is not published), replaced by its own 2.1.8 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.7 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.3 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
+
+**Re-run on rsemu 0.0.32** (2026-12-10, after the OPTIGA reset by its
+pin landed): `wltemu matrix --versions all --jobs 3`, an empty prefix
+cache, 3952 s of wall time: **100 of 105**, with no file supplied by
+hand: every release on `bootloader auto` (2.7.2 – 2.10.0 on the
+bootloader the emulator makes, *Firmware that installs its own
+bootloader*), the stand-in leaving SysTick running and `FAULTMASK` set,
+and the restore and onboarding tapping only after the device's
+`ButtonRequest`. The five others are 2.9.0's first-boot crash. So every
+release but 2.9.0 passes all five.
 
 **The font relearned on rsemu 0.0.31** (2026-12-10). `trezor-t3t1.glyphs`
 was learned again from scratch, screen by screen, from the emulator's own
