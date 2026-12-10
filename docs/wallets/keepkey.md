@@ -273,9 +273,36 @@ check mark and all, at every later hold of 1.2 s; held 1.5 s it goes on;
 so `onboarding.wlt` now holds its intro and backup pages 1.5 s. With that,
 onboarding passes on all 56 (`--scenario onboarding.wlt --versions all
 --jobs 2`, 2020 s), so **280 of 280**: every release with boot code runs
-all five on 0.0.32. (Why 7.4.0 drew that line differently on 0.0.30,
-where 1.2 s passed, was not traced: a few ms of timing either side of the
-check mark.)
+all five on 0.0.32.
+
+**Why 1.2 s passed on 0.0.30 and not on 0.0.32: an rsemu change in
+0.0.31, filed as [rsemu#244](https://github.com/rsemu/rsemu/issues/244)**
+(2026-12-10). 7.4.0's button is edge-driven (from the image's code:
+EXTI9_5 on PB7, whose handler reads `GPIOB_IDR` bit 7 and calls a press
+or a release callback; the UI's timers tick on TIM4 every 1 ms). A probe
+held the button on the backup intro at 8550 ms and released it after `d`,
+with old wltemu trees built on 0.0.30 and 0.0.31: the frames up to the
+release are bit-identical on all three releases (the check mark is drawn
+between 1150 and 1200 ms), and
+
+| release after `d` | 0.0.30 | 0.0.31 | 0.0.32 |
+|---|---|---|---|
+| 1150 - 1199.0 ms | goes on | | goes on |
+| 1199.0005 - 1200.0 ms (13 values) | goes on (6 values) | stuck (1200) | **stuck**: check mark up, the release never acted on |
+| 1200.001 ms and later (to 1450) | goes on | | goes on |
+
+So since 0.0.31 every release in the one TIM4 period before `press +
+1200 ms` behaves as one instant, as if the edge were placed on the timer's
+tick at the end of it (where the firmware's state races it) instead of
+where it was posted; 0.0.30 went on at every point tried (1195.5 to 1204.5
+ms in 1 ms steps too). On a unit the EXTI handler runs microseconds after
+the edge, long before a tick 0.8 ms later, so a release at 1199.2 ms
+cannot differ from one at 1199.0: an emulation artefact, not the device.
+The scenario's 1.2 s release fell in that window exactly. Holding 1.5 s
+stays (a person lets go after the check mark, and it is outside the
+window); bisecting within 0.0.31 (266d4ec0 `st.tim` quiet between
+events, e5ad1ec1 wire-edge placement, 59b607af runs handed back caught
+up) is the issue's.
 
 The glyph font was learned again for this run (rsemu 0.0.30), as the
 scenarios' README says: the `Ping` screens, the cipher rows, the bold

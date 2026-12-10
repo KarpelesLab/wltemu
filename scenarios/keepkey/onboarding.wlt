@@ -29,9 +29,9 @@ repeat  1
   settle  800ms within 20s
   png     backup-intro.png
   # Held 1.5 s: past the check mark (about 1.2 s in), as a person lets go
-  # once it shows. 7.4.0 on rsemu 0.0.32 takes a release at 1.2 s, with
-  # the check mark just drawn, as no confirmation (docs/wallets/keepkey.md,
-  # *Release matrix*).
+  # once it shows. 7.4.0 on rsemu 0.0.31 and 0.0.32 takes a release in
+  # the millisecond before 1.2 s as no confirmation, an emulation artefact
+  # (rsemu#244; docs/wallets/keepkey.md, *Release matrix*).
   hold    confirm
   run     1500ms
   release confirm
