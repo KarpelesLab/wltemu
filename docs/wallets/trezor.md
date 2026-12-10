@@ -1119,6 +1119,12 @@ learned along the way). So **85 of the 85 runnable runs pass**, every
 release from 2.8.3 to 2.13.1 but 2.9.0. `bootloader-update.wlt` passes
 too. Nothing pointed at the emulation.
 
+**Re-run on rsemu 0.0.31** (2026-12-10, `--versions all --jobs 3`, the
+prefix cache on, 2686 s of wall time, the final build with all 32 of
+SRAM3's MPCBB words cleared by the stand-in): **85 of 90** in one matrix
+run, every runnable run; the five others are 2.9.0's first-boot crash.
+No glyph was missing.
+
 Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time); the
 2.8.9 – 2.10.0 rows are of 2026-12-09 (rsemu 0.0.29, `--jobs 3`, the
 prefix cache on: 25 of 25, 2.8.10 – 2.10.0 in 723 s of wall time), once
@@ -1470,7 +1476,9 @@ here, since its first-boot crash is in the U5 boards' flash code.
 **98 of 105** pass in that run. The 7 failures were the onboarding on
 2.6.3 – 2.9.1: word-face `q` and `z`, and a boxed `q`, which the font
 had not met. With those learned, all 7 were re-run and passed. So
-**105 of 105**. `bootloader-update.wlt` passes too, with the OPTIGA
+**105 of 105**. **Re-run on rsemu 0.0.31** (2026-12-10, `--versions all
+--jobs 3`, the prefix cache on, 3652 s): **105 of 105** in one matrix
+run, the font untouched. `bootloader-update.wlt` passes too, with the OPTIGA
 reset stop-gap (*Stop-gaps in wltemu*).
 
 70 of the 70 runnable runs pass. The 2.8.7 – 2.10.0 row is of 2026-12-09
