@@ -109,6 +109,12 @@ The LED's own circuit is not in the clean-room material `[?]`. A unit the
 emulator provisions is never blessed (slot 14 holds the zeros provisioning
 wrote), so it reads red, as the bootloader's own check says.
 
+The factory bootloader's `GenDig` on slot 3 (ReqRandom, ReqAuth) before
+the data zone is locked succeeds because the ATECC applies neither before
+the lock: DS20005927A §2.2.5, "When the data zone is unlocked, these
+restrictions do not apply", which rsemu's model follows (rsemu#126). This
+was an open question here; the sheet settles it.
+
 ## Bring-up status
 
 **Mk3** (`machines/coldcard-mk3.board`, `src/wallet/coldcard.rs`), on
@@ -420,6 +426,11 @@ state on released 0.0.28 (2026-12-07) at the end:
      words', `show` puts BIP-84's first address on the OLED, and
      `unsigned.psbt` is reviewed and signed; the download finalizes to a
      transaction whose input verifies.
+- **On rsemu 0.0.30 (2026-12-10)** the same matrix gives the same **85 of
+  105** on the Mk4, release by release, and the Mk5's six images 38 of 42
+  (scenarios/coldcard-mk4/README.md), once the SE1 tap holds back tokens
+  sent while the part is busy (STOP-GAP for rsemu#225, "Watching SE1";
+  without it every unit stopped five seconds after its first reset).
 - **On rsemu 0.0.29 (2026-12-08), all 23 Mk4 factory images, 5.1.1 to
   5.6.3**, `wltemu matrix --factory` (prefix states; the 5.1.x/5.2.x
   rows rerun after the scenario fixes below): **85 of 105** on the
@@ -1180,14 +1191,18 @@ the local #91 fix (both in 0.0.25 since):
 
 - Whether a real Mk3 drops an OK pressed just as the bag-number story, the
   Choose PIN story or the anti-phishing words appear (the emulated one does;
-  Mk3 above).
-- The first OK on the self-test's "All on?" is not taken; whether that is
-  the test's own design (two confirmations) or an emulation artefact.
+  Mk3 above), and whether the first OK on the self-test's "All on?" is
+  taken. Both need a real unit: the numpad driver only reports a key from
+  a scan that an edge started while it was idle (input.md, "Interrupt
+  model"), so a press that lands while the UI is still drawing is lost by
+  design, and whether the emulated screens take as long to become ready as
+  real ones turns on the emulated core's cycle timing, which nothing in the
+  clean-room material measures. The scenarios press again, as a person
+  does.
 
-- Whether the ATECC608 enforces `KeyConfig` (ReqAuth, ReqRandom) before
-  its data zone is locked: the Mk4/Q factory bootloader's `GenDig` on slot
-  3 says it does not, and rsemu 0.0.27 follows that (rsemu#126; to be
-  confirmed against DS20005927A).
+- The genuine light's own circuit (one bicolour LED on SE1's pin, or two
+  LEDs; what lights while the pin is still an input): not in the
+  clean-room material `[?]`. wltemu reports the pin's drive.
 - What the STM32L4S5 returns at `0x1FFF7800`–`0x1FFF7827` and
   `0x1FFFF800`–`0x1FFFF827`: RM0432's memory map says option bytes, its
   flash tables put them at `0x1FF00000`. The boards alias the option-byte

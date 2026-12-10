@@ -30,9 +30,18 @@ once.
 
 ## What runs, and on what
 
-**rsemu 0.0.29**, 2026-12-08, the 23 stock factory images on the Mk4
-board, `wltemu matrix --factory --versions all` (85 of 105 on the
-fifteen releases that leave the factory):
+**rsemu 0.0.30**, 2026-12-10, the 23 stock factory images on the Mk4
+board, `wltemu matrix --factory --versions all` (3 jobs, 9,997 s of host
+time): **85 of 105** on the fifteen releases that leave the factory, the
+same results as on 0.0.29, release by release (the table below). The Mk5
+gives 38 of 42, as before. On 0.0.30 every unit first stopped on a blank
+screen five seconds after its first reset: the bootloader's SE1
+provisioning went mute on rsemu#225, and wltemu's SE1 tap now holds back
+the tokens the busy part ignores (a STOP-GAP, docs/wallets/coldcard.md,
+"Watching SE1"). The font was re-learned on 2026-12-10 (it carries
+`pitch 13`).
+
+On rsemu 0.0.29, 2026-12-08, the same matrix gave the same 85 of 105:
 
 | release | onboarding | restore | passphrase | sign-psbt | usb (ckcc v3) | usb-v1 | usb-restore |
 |---|---|---|---|---|---|---|---|
@@ -83,10 +92,10 @@ as RM0432 says, and `restore.wlt` passes on the Mk4 with 5.6.3 without the
 stop-gap. The whole Mk4 matrix above is on 0.0.29.
 
 **The Mk5** (`model coldcard-mk5`, the `mk` factory images 5.5.0 to
-5.6.3, the ones built for it) runs every scenario on 0.0.29: `wltemu
-matrix --model coldcard-mk5 --factory --versions all`, 38 of 42, the four
-others ckcc v3 refused as on the Mk4, 2026-12-08, with the Mk4's font and
-regions. On
+5.6.3, the ones built for it) runs every scenario on 0.0.29 and on 0.0.30
+(2026-12-10, 3,699 s of host time): `wltemu matrix --model coldcard-mk5
+--factory --versions all`, 38 of 42, the four others ckcc v3 refused as on
+the Mk4, with the Mk4's font and regions. On
 0.0.28 it passed only factory.inc and pin.inc: its bootloader sends the
 panel an SSD1309-style `29h` with seven parameters, rsemu parsed five, and
 the leftover `7Fh` set the display start line to 63, so every frame from
