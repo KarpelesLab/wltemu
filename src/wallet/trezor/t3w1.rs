@@ -233,7 +233,12 @@ fn flash_image(bytes: &[u8], bootloader_image: Option<&[u8]>, vectors: u32) -> R
     if let Some(bl) = bootloader_image {
         boot::place(&mut flash, FLASH_BASE, BOOTLOADER_BASE, bl)?;
     }
-    let stub = direct::image(STUB_BASE, vectors, HANDOFF);
+    // FAULTMASK set at the jump, as the real chain hands over (from the
+    // image's code: bootloader 2.1.16's jump at `0x0C024C68` runs `cpsid
+    // f`, and its reset handler (`0x0C0331EE`) and the secure monitors'
+    // of 2.11.1 (`0x0C0717D6`) and 2.13.1 (`0x0C07369E`) end their RAM
+    // set-up with `cpsie f`).
+    let stub = direct::image_masked(STUB_BASE, vectors, HANDOFF);
     debug_assert!(stub.len() <= (CAPABILITIES - STUB_BASE) as usize);
     boot::place(&mut flash, FLASH_BASE, STUB_BASE, &stub)?;
     boot::place(
@@ -350,6 +355,11 @@ impl Wallet for Safe7 {
 
     fn save_board(&self) -> Result<Vec<u8>> {
         self.board.save(self.model.id)
+    }
+
+    fn power_cycle(&mut self) -> Result<()> {
+        self.board.power_cycle();
+        Ok(())
     }
 
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {

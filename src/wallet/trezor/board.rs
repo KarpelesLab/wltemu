@@ -251,6 +251,16 @@ impl Board {
         }
     }
 
+    /// Unplug and replug: rsemu's cold reset, a power-on (every register to
+    /// its reset value, RAM lost) that keeps each part's non-volatile state
+    /// (the flash array with its OTP area and option bytes, the OPTIGA's
+    /// data objects). The boot chain in flash runs again from the
+    /// boardloader stand-in.
+    pub fn power_cycle(&mut self) {
+        self.machine.reset(rsemu::core::device::ResetKind::Cold);
+        self.refresh();
+    }
+
     pub fn run_for(&mut self, ns: u64) -> Result<()> {
         #[cfg(feature = "std")]
         if let Some(r) = self.step_trace(ns) {

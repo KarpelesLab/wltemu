@@ -119,6 +119,11 @@ trezor = [
     # Safe 7: the STM32U5G9 with TrustZone enabled (machines/trezor-t3w1.board).
     "rsemu/machine-stm32u5g9-tz",
     "rsemu/dev-tropic01",
+    # A Safe 5 release keeps the bootloader it carries DEFLATE-compressed;
+    # `bootloader auto` inflates the 2.1.6 that 2.7.2 - 2.8.1 carry, which
+    # Trezor does not publish (src/wallet/trezor/t3.rs `carried_bootloader`).
+    # compcol is first-party and already in the tree (onekey, krux, rsurl).
+    "dep:compcol",
 ]
 
 # OneKey: Classic / Classic 1S (STM32F2-class), Touch / Pro (STM32H7-class,

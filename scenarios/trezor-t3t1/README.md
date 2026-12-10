@@ -38,13 +38,14 @@ wltemu matrix --model trezor-t3t1 --versions 2.11.1,2.12.5,2.13.1 --jobs 4 \
 2. The firmware: `image fw:2.13.1` and `bootloader auto` fetch both from
    data.trezor.io into wltemu's cache. Releases before 2.11 name bootloaders
    that are not published (2.1.6–2.1.10 answer 404); `bootloader auto`
-   makes them: it runs the release that installs one (2.8.7 → 2.1.9 over
-   2.1.16, 2.8.3 → 2.1.8 over that, 2.8.9 → 2.1.10 over 2.1.16) and keeps
-   what it wrote, read back out of the emulated flash, in the cache (never
-   in the repository). Each release then runs on the bootloader it names,
-   2.7.2–2.8.1 on 2.8.3's 2.1.8 (their 2.1.6 is installed by none); 2.9.0
-   crashes on first boot (the release's own bug). docs/wallets/trezor.md,
-   *Firmware that installs its own bootloader*, and *Safe 5, What runs*.
+   makes them: it inflates the 2.1.6 that 2.7.2 carries, and runs the
+   release that installs each other one (2.8.7 → 2.1.9 over 2.1.16, 2.8.3
+   → 2.1.8 over that, 2.8.9 → 2.1.10 over 2.1.16), keeping the result in
+   the cache (never in the repository). Each release then runs on the
+   bootloader it names. 2.9.0 crashes on its first boot (the release's own
+   bug, fixed in 2.9.1): `first-boot.inc` replugs it once, as a person
+   would, and it runs on. docs/wallets/trezor.md, *Firmware that installs
+   its own bootloader*, *2.9.0's first-boot crash* and *Safe 5, What runs*.
 3. The glyph font `trezor-t3t1.glyphs`, learned from emulator renders of
    the vendor's fonts, so not in the repository; looked up beside the
    scenarios, then in `~/.local/share/wltemu/glyphs/`. Learn it as for the

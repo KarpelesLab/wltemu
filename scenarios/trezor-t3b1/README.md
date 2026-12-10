@@ -42,7 +42,10 @@ wltemu matrix --model trezor-t3b1 --versions 2.8.10,2.10.0,2.12.5,2.13.1 --jobs 
    *Firmware that installs its own bootloader*). All five pass on 2.8.9
    and 2.8.7 (2.8.7 since 2026-12-09, once the boardloader stand-in left
    the clock at 160 MHz, as 2.8.7 expects); 2.8.3 since the stand-in also
-   leaves the SRAM unprivileged (docs/wallets/trezor.md).
+   leaves the SRAM unprivileged (docs/wallets/trezor.md). 2.9.0 crashes on
+   its first boot (the release's own bug, fixed in 2.9.1):
+   `first-boot.inc` replugs it once, as a person would, and it runs on
+   (docs/wallets/trezor.md, *2.9.0's first-boot crash*).
 3. The glyph font `trezor-t3b1.glyphs` (not in the repository; beside the
    scenarios or in `~/.local/share/wltemu/glyphs/`), learned with
    `wltemu glyphs learn` from emulator renders. The OLED is 1-bit, so a

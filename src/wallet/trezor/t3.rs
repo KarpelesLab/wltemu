@@ -630,6 +630,81 @@ pub fn installed_bootloader(
     ))
 }
 
+/// The bootloader a firmware image of model `id` carries, inflated: what
+/// the release writes to [`BOOTLOADER_BASE`] at its first start when it is
+/// allowed to (docs/wallets/trezor.md, *Firmware that installs its own
+/// bootloader*). From the image's code (Safe 5 2.7.2 – 2.8.3): the release
+/// keeps it as a raw DEFLATE stream (RFC 1951) inside its image, and holds
+/// the stream's address as a literal (`0x0C1D29C0` in 2.7.2, at
+/// `0x0C082EDC`); so every word of the image that points into it is tried
+/// as a start, and the one that inflates to a `TRZB` header with the
+/// model's tag ([`bootloader`]) is it. 2.8.3's inflates to exactly the
+/// 2.1.8 it writes to flash (checked against [`installed_bootloader`]'s).
+/// `None` when there is none.
+pub fn carried_bootloader(id: &str, image: &[u8]) -> Option<Vec<u8>> {
+    use compcol::deflate::Deflate;
+    use compcol::{Algorithm as _, Decoder as _};
+    let tag = variant(crate::catalog::model(id)?).ok()?.tag;
+    let end = FIRMWARE_BASE.checked_add(u32::try_from(image.len()).ok()?)?;
+    let mut starts: Vec<usize> = image
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
+        .filter(|a| (FIRMWARE_BASE..end).contains(a))
+        .map(|a| (a - FIRMWARE_BASE) as usize)
+        .collect();
+    starts.sort_unstable();
+    starts.dedup();
+    starts.into_iter().find_map(|at| {
+        // The first 32 bytes are enough to tell a header.
+        let mut head = [0u8; 32];
+        let mut dec = Deflate::decoder();
+        let input = image.get(at..)?;
+        let (p, _) = dec
+            .decode(input.get(..input.len().min(4096))?, &mut head)
+            .ok()?;
+        if p.written < head.len() || !head.starts_with(b"TRZB") || head[24..28] != tag[..] {
+            return None;
+        }
+        let out =
+            compcol::vec::decompress_to_vec_capped::<Deflate>(input, BOOTLOADER_MAX as u64).ok()?;
+        bootloader(&out, tag).map(|_| out)
+    })
+}
+
+/// The unpublished bootloader `d` names, made as `bootloader auto` makes
+/// it in every front end (the CLI, `wltemu serve`, the browser build):
+/// with `d.on` empty, the one the release `d.installer` carries
+/// ([`carried_bootloader`]; `installer` its image, `base` unused);
+/// otherwise [`installed_bootloader`] with the release over the bootloader
+/// `d.on` (`base`, its file), at most 10 s of virtual time. Either way the
+/// result's header must name `d.version`.
+pub fn derived_bootloader(
+    id: &str,
+    d: &crate::firmware::sources::DerivedBootloader,
+    installer: &[u8],
+    base: &[u8],
+) -> Result<Vec<u8>> {
+    let b = if d.on.is_empty() {
+        carried_bootloader(id, installer).ok_or(Error::BadImage(
+            "the release carries no bootloader for this model",
+        ))?
+    } else {
+        installed_bootloader(id, installer, base, 10_000)?
+    };
+    // `installed_bootloader` checked the header (`TRZB`, the model's tag);
+    // its version is at +16.
+    let named = d.version.split('.').map(|p| p.parse::<u8>().ok());
+    let want: Option<Vec<u8>> = named.collect();
+    if want.as_deref() != b.get(16..19) {
+        return Err(Error::BadImage(
+            "the firmware installed another bootloader than the one expected",
+        ));
+    }
+    Ok(b)
+}
+
 impl Wallet for SafeU5 {
     fn model(&self) -> &'static Model {
         self.model
@@ -687,6 +762,11 @@ impl Wallet for SafeU5 {
 
     fn save_board(&self) -> Result<Vec<u8>> {
         self.board.save(self.model.id)
+    }
+
+    fn power_cycle(&mut self) -> Result<()> {
+        self.board.power_cycle();
+        Ok(())
     }
 
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {

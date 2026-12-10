@@ -167,6 +167,54 @@ fn the_bootloader_in_flash_reads_back_whole() {
     assert_eq!(w.bootloader_in_flash(), None);
 }
 
+/// The bootloader a release carries, inflated: a raw DEFLATE stream in the
+/// image whose address the image holds as a literal
+/// (`t3::carried_bootloader`). Here one stored block (RFC 1951 §3.2.4).
+#[test]
+fn the_bootloader_a_release_carries_inflates() {
+    let mut bl = vec![0u8; 0x500];
+    bl[..4].copy_from_slice(b"TRZB");
+    bl[4..8].copy_from_slice(&0x400u32.to_le_bytes());
+    bl[12..16].copy_from_slice(&0x100u32.to_le_bytes());
+    bl[16..19].copy_from_slice(&[2, 1, 6]);
+    bl[24..28].copy_from_slice(b"T3T1");
+    let mut img = image(b"T3T1", &looping());
+    img.resize(img.len().next_multiple_of(4), 0);
+    let at = img.len() + 4;
+    img.extend_from_slice(&(0x0c05_0000 + at as u32).to_le_bytes());
+    let n = bl.len() as u16;
+    img.push(0x01);
+    img.extend_from_slice(&n.to_le_bytes());
+    img.extend_from_slice(&(!n).to_le_bytes());
+    img.extend_from_slice(&bl);
+    let got = wltemu::wallet::trezor::t3::carried_bootloader("trezor-t3t1", &img);
+    assert_eq!(got.as_deref(), Some(&bl[..]));
+    // Another model's, or no literal pointing at it: none.
+    assert_eq!(
+        wltemu::wallet::trezor::t3::carried_bootloader("trezor-t3b1", &img),
+        None
+    );
+    img[at - 4..at].fill(0);
+    assert_eq!(
+        wltemu::wallet::trezor::t3::carried_bootloader("trezor-t3t1", &img),
+        None
+    );
+}
+
+/// Safe 5 2.7.2 – 2.8.1 carry bootloader 2.1.6, monotonic version 1 (its
+/// header's byte at +29), below the 2 of every later one
+/// (`WLTEMU_T3T1_CARRIER`: the 2.7.2 image).
+#[test]
+fn safe_5_2_7_2_carries_bootloader_2_1_6() {
+    let Some(p) = std::env::var_os("WLTEMU_T3T1_CARRIER") else {
+        return;
+    };
+    let img = std::fs::read(p).unwrap();
+    let bl = wltemu::wallet::trezor::t3::carried_bootloader("trezor-t3t1", &img).unwrap();
+    assert_eq!(&bl[16..19], &[2, 1, 6]);
+    assert_eq!(bl[29], 1);
+}
+
 /// A release that installs its own bootloader leaves it to be read back
 /// (`WLTEMU_T3T1_INSTALLER`: e.g. 2.8.9, with `WLTEMU_T3T1_BOOTLOADER`
 /// 2.1.16, over which it installs 2.1.10). Run it with `--release` until

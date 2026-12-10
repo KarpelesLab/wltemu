@@ -574,10 +574,17 @@ pub fn derived_bootloader(
         url: String::new(),
         mirrors: Vec::new(),
         sha256: None,
-        note: format!(
-            "installed by {} {} over bootloader {}, read back from the emulated flash",
-            model.id, d.installer, d.on
-        ),
+        note: if d.on.is_empty() {
+            format!(
+                "carried by {} {}, inflated from its image",
+                model.id, d.installer
+            )
+        } else {
+            format!(
+                "installed by {} {} over bootloader {}, read back from the emulated flash",
+                model.id, d.installer, d.on
+            )
+        },
     };
     let path = cache.file_path(&e);
     let side = path.with_file_name(format!("{file}.sha256"));
@@ -591,9 +598,11 @@ pub fn derived_bootloader(
     let inst = find(&v, d.installer, false, None)
         .ok_or_else(|| format!("{}: no published image {}", model.id, d.installer))?;
     let (_, inst_bytes) = fetch(cache, inst)?;
-    // The bootloader it installs over: published, or produced the same
-    // way (the table lists those first, so this ends).
+    // The bootloader it installs over: none for one the release carries;
+    // published, or produced the same way (the table lists those first,
+    // so this ends).
     let on_bytes = match sources::trezor_derived_bootloader(d.slug, d.on) {
+        _ if d.on.is_empty() => Vec::new(),
         Some(under) => derived_bootloader(cache, model, under)?.1,
         None => {
             let [url, mirror] =
@@ -612,24 +621,19 @@ pub fn derived_bootloader(
             fetch(cache, &on)?.1
         }
     };
-    eprintln!(
-        "{file}: not published; running {} {} on bootloader {} to install it",
-        model.id, d.installer, d.on
-    );
-    let b =
-        wltemu::wallet::trezor::t3::installed_bootloader(model.id, &inst_bytes, &on_bytes, 10_000)
-            .map_err(|why| format!("{file}: {why}"))?;
-    // `installed_bootloader` checked the header (`TRZB`, the model's tag).
-    let got = b.get(16..19).map(|v| format!("{}.{}.{}", v[0], v[1], v[2]));
-    if got.as_deref() != Some(d.version) {
-        return Err(format!(
-            "{file}: {} {} installed bootloader {}, not {}",
-            model.id,
-            d.installer,
-            got.as_deref().unwrap_or("?"),
-            d.version
-        ));
+    if d.on.is_empty() {
+        eprintln!(
+            "{file}: not published; inflating the one {} {} carries",
+            model.id, d.installer
+        );
+    } else {
+        eprintln!(
+            "{file}: not published; running {} {} on bootloader {} to install it",
+            model.id, d.installer, d.on
+        );
     }
+    let b = wltemu::wallet::trezor::t3::derived_bootloader(model.id, d, &inst_bytes, &on_bytes)
+        .map_err(|why| format!("{file}: {} {}: {why}", model.id, d.installer))?;
     write_atomic(&path, &b)?;
     write_atomic(&side, format!("{}\n", hex(&sha256(&b))).as_bytes())?;
     eprintln!("{file}: {} bytes, kept in {}", b.len(), path.display());

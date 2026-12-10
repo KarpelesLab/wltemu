@@ -17,6 +17,7 @@ seed       1
 
 wait    screen lit  within 20s
 run     3s
+include first-boot.inc          # 2.9.0's first-boot crash: replug
 trezor  start
 trezor  send   Initialize
 trezor  expect Features initialized=false within 30s

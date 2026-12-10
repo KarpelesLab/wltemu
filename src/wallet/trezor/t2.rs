@@ -339,6 +339,11 @@ impl Wallet for ModelT {
         self.board.save("trezor-t2t1/1")
     }
 
+    fn power_cycle(&mut self) -> Result<()> {
+        self.board.power_cycle();
+        Ok(())
+    }
+
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
         self.board.load("trezor-t2t1/1", bytes)
     }

@@ -796,10 +796,10 @@ USB never enumerates. The firmware seems to count on the bootloader
 leaving SysTick running, as the 2.1.6 – 2.1.9 these releases name
 presumably did [?]; 2.8.7 and later start it themselves. So these
 releases are not runnable without the bootloader they name, which is
-not published; this is the stock pair's behaviour, not the emulator's
-(whether a device on 2.1.16 accepts them at all is not known [?]; the
-manifest gives every Safe 5 release `min_firmware_version` 2.7.2 and
-`min_bootloader_version` 2.1.6, which says nothing either way).
+not published; this is the stock pair's behaviour, not the emulator's.
+A device on 2.1.16 refuses 2.7.2 – 2.8.1 outright and takes 2.8.3 only to
+stop on it (settled 2026-12-10, *2.7.2 – 2.8.1 and bootloader 2.1.6*,
+below).
 
 **Trying them on a bootloader a later release installs** (2026-12-10,
 rsemu 0.0.30, black-box). A release that installs its own bootloader
@@ -883,19 +883,63 @@ its first-seen SHA-256 beside it; never in the repository):
 
 | bootloader | installed by | over | bytes | then runs |
 |---|---|---|---|---|
+| 2.1.6 | carried by 2.7.2 (the same in 2.8.0 and 2.8.1), inflated | | 109 568 | 2.7.2 – 2.8.1 |
 | 2.1.9 | 2.8.7 | 2.1.16 (published) | 115 712 | 2.8.7 |
-| 2.1.8 | 2.8.3 | that 2.1.9 | 115 712 | 2.8.3, and 2.7.2 – 2.8.1 (which name 2.1.6) |
+| 2.1.8 | 2.8.3 | that 2.1.9 | 115 712 | 2.8.3 |
 | 2.1.10 | 2.8.9 | 2.1.16 | 123 904 | 2.8.9 – 2.10.0 |
 
 So every Safe 5 release runs on the bootloader it names, as on a device
-updated to it, except 2.7.2 – 2.8.1: none of them was seen to install
-its 2.1.6 over 2.1.8 – 2.1.10 (`wltemu fw installed-bootloader`: nothing
-installed within 10 s; why is not established [?]), so they run on
-2.8.3's 2.1.8, as on a device downgraded from 2.8.3. Each starts and
-enumerates on it (2.7.2, 2.8.0, 2.8.1, 2.8.3 on 2.1.8; 2.8.7 on 2.1.9;
-2.8.9, 2.10.0 on 2.1.10). `wltemu fw installed-bootloader <model> <version> <bootloader
-file> <out>` makes one by hand. The browser build cannot run the install
-and still passes them over as unpublished.
+updated to it (or, for 2.7.2 – 2.8.1, as one that never left them).
+`wltemu fw installed-bootloader <model> <version> <bootloader file>
+<out>` makes one by hand. **The browser build makes them too** (since
+2026-12-10): `bootloader auto` answers the page `{derived: {file,
+version, installer, on}}` for one of them, and the page fetches the
+release (and the bootloader it goes over, made the same way first if it
+is one of these), runs `wltemu_derive_bootloader` (`src/wasm.rs`: the
+same `t3::derived_bootloader` the CLI calls) in a worker of its own, and
+keeps the result in the browser's Cache Storage with its SHA-256
+(`web/src/firmware/index.js`, `derivedBootloader`). The 2.1.9 the page
+makes is the CLI's byte for byte (`web/e2e/run.mjs`, "Safe 5 2.8.7: the
+bootloader Trezor does not publish, made in the page", which runs on
+cached images and skips without them; 2.1.9 in about 3 s in headless
+Chrome). Over `wltemu serve` the server makes them, as `wltemu fw` does
+(`firmwareFetch` with the bootloader).
+
+**2.7.2 – 2.8.1 and bootloader 2.1.6** (settled 2026-12-10, from the
+images and by running them). Until then these three ran on 2.8.3's 2.1.8,
+taken for a device downgraded from 2.8.3, because none of them was seen
+to install the 2.1.6 they name over 2.1.8 – 2.1.10. Why, and that no such
+device can exist:
+
+- **The carried bootloader.** A Safe 5 release keeps the bootloader it
+  carries as a raw DEFLATE stream (RFC 1951) in its image, with the
+  stream's address as a literal (2.7.2: the stream at `0x0C1D29C0`, the
+  literal at `0x0C082EDC`; from the image's code). 2.8.3's inflates to
+  the 2.1.8 it writes into flash, byte for byte; 2.7.2's, 2.8.0's and
+  2.8.1's to one and the same 2.1.6 (`TRZB`, `T3T1`, 2.1.6, 109 568
+  bytes).
+- **Monotonic versions.** The byte at +29 of a bootloader's header is 1 in
+  that 2.1.6 and 2 in 2.1.8, 2.1.9, 2.1.10 and 2.1.16; the same byte of a
+  firmware's `TRZF` header is 1 in 2.7.2, 2.8.0 and 2.8.1 and 2 from 2.8.3
+  on. A release does not install a bootloader whose byte is lower than the
+  installed one's (*step 2* above): so 2.7.2 – 2.8.1 never install 2.1.6
+  over 2.1.8 or later. (2.8.3 does install its 2.1.8 over 2.1.9: the same
+  byte, an older version.)
+- **The bootloaders refuse those releases.** Run, through bootloader mode
+  and `trezor upload` (the `bootloader-update.wlt` steps): on 2.1.16 (with
+  2.11.0 or 2.13.1 installed) 2.7.2 is refused at its first chunk,
+  `Failure "Firmware downgrade protection"`; on 2.1.8 (with 2.8.3
+  installed) `Failure "Cannot downgrade to this version"`. On 2.1.16, 2.8.3
+  (byte 2) is accepted and written (`Success`) and then never starts (the
+  SysTick 2.1.16 stops, above), while 2.8.9 and 2.10.0 are accepted and
+  run. So **a device on 2.1.16 takes none of 2.7.2 – 2.8.3 in a usable
+  way**: it refuses 2.7.2 – 2.8.1 and is left stuck by 2.8.3.
+
+A device that runs 2.7.2 – 2.8.1 is therefore on the 2.1.6 they carry,
+as it left the factory. `bootloader auto` now gives them that one
+(`TREZOR_DERIVED_BOOTLOADERS`: inflated from 2.7.2's image by
+`t3::carried_bootloader`, no run needed), and 2.7.2 on it reaches its lock
+screen and enumerates at about 5 s, and passes `onboarding.wlt`.
 
 **The TZSC the boardloader leaves** (2026-12-10, rsemu 0.0.32,
 RM0456 Rev 7 §5 and black-box). GTZC1's TZSC resets every `SECCFGRx` and
@@ -1264,29 +1308,9 @@ bootloader*): 2.8.9 and 2.13.1, 10 of 10, `--jobs 2`, an empty prefix
 cache, 372 s of wall time; 2.8.3, 5 of 5, `--jobs 3`, an empty prefix
 cache, 222 s.
 
-**Safe 3 2.9.0** stops at first boot on "INTERNAL ERROR / MM @ 0x0C05F5E4"
-(a MemManage fault, `mmfar = 0x40022020`). From the image's code: the
-function at `0x0C05F5C0` picks the flash status register to poll from a
-word of its state at `0x30032018`, `FLASH_NSSR` through the Non-secure
-alias (`0x40022020`) when its top bit is set (it holds `0x80000001` there),
-`FLASH_SECSR` (`0x50022024`) otherwise; the firmware's own MPU set-up
-(`MPU_CTRL = 3`, no `PRIVDEFENA`) maps only the Secure alias of the
-peripherals (`0x50000000`–`0x60FFFFFF`), so the read faults. The
-manifest's changelog for 2.9.1 reads "Fix crash on first boot", and the
-emulated device is always on its first boot: this is taken as the
-release's own behaviour, not the emulator's. 2.9.1 and later pass.
-
-Re-checked on rsemu 0.0.30 (2026-12-10): the Safe 3's 2.9.0 on its own
-2.1.10 stops at the same place (`mmfar = 0x40022020` within 1 s); so does
-the Safe 5's 2.9.0, on 2.1.16 and also on **its own 2.1.10** (the one
-2.8.9 installs, *Firmware that installs its own bootloader*), so the
-bootloader it runs on plays no part. Things ruled out on the emulator's
-side: the flash's TrustZone watermarks read as a factory part's
-(`SECWM1R1` = `SECWM2R1` = `0x007F0000`, every page of both banks
-Secure), so no page the firmware touches is Non-secure. One caveat on the
-evidence: "Fix crash on first boot" is in the Safe 3's 2.9.1 changelog
-only; the Safe 5's 2.9.1 notes do not list it, though its 2.9.0 faults in
-the same function and 2.9.1 runs.
+**2.9.0** (Safe 3 rev. B and Safe 5) stops at its first boot on a
+MemManage fault: the release's own bug, and a replug gets past it
+(*2.9.0's first-boot crash*, below).
 
 Earlier, on rsemu 0.0.27 (2026-12-06, the Safe 5 on 2.11.1, 2.12.5,
 2.13.1, the Safe 3 on 2.8.10, 2.10.0, 2.12.5, 2.13.1, with the stop-gaps
@@ -1343,6 +1367,64 @@ Older releases:
   them on 2.8.10's 2.1.10, over which they install the 2.1.8 they carry.
   2.8.9, 2.8.7 and 2.8.3 run, 2.8.3 once the stand-in leaves the SRAM
   unprivileged (*Firmware that installs its own bootloader*).
+
+#### 2.9.0's first-boot crash
+
+**Settled 2026-12-10: the release's own bug, not the emulator's.** Safe 3
+rev. B and Safe 5 2.9.0 stop at their first boot on "INTERNAL ERROR / MM @
+0x0C05F5E4" (Safe 5: `0x0C05F924`), a MemManage fault with `mmfar =
+0x40022020`. From the image's code (Safe 3 rev. B 2.9.0, loaded at
+`0x0C050000`) and black-box (`WLTEMU_STEP` up to the fault, with the
+Secure MPU's eight regions read out of the core):
+
+1. At its first boot the firmware finds OTP block 3 (`0x0BFA0060`, 32
+   bytes) erased (`0x0C067EC0`: every byte `0xFF`), draws 32 random bytes
+   and writes them there (`0x0C063178` → `0x0C067E10`), with the MPU in
+   its OTP mode (mode 5 of the reconfiguration at `0x0C064208`: region 6
+   the OTP and UID area, region 7 the peripherals through **both** aliases,
+   `0x40000000`–`0x60FFFFFF`). The quad-word program is the Non-secure
+   kind (`0x80000001`, as ST's HAL types an OTP write; the OTP sits in the
+   Non-secure flash space, RM0456 Rev 7 §7.3.4), and the HAL-style program
+   routine (`0x0C05F65C`) leaves that type in its state word
+   (`0x30032018`) when it is done.
+2. Later in the same boot the firmware erases a storage page with the MPU
+   in its storage mode (mode 6: region 6 the storage area `0x0C030000`–
+   `0x0C04FFFF`, region 7 the peripherals' **Secure** alias only,
+   `0x50000000`–`0x60FFFFFF`). The erase routine (`0x0C05F83C`) first waits
+   for the last operation (`0x0C05F5C0`), which picks the status register
+   by the state word's top bit, still set from the OTP write:
+   `FLASH_NSSR` through `0x40022020`, which no region of mode 6 covers and
+   `PRIVDEFENA` is clear (`MPU_CTRL` = 3), so the read faults (ARMv8-M ARM
+   DDI 0553, `MPUCheck`). The trace shows exactly that: `r4` = `0x40022020`
+   picked at `0x0C05F5DC` from the state word `0x80000001`, the regions
+   as above, `CONTROL` = 0 (privileged).
+3. What changed: 2.9.0's default peripheral region (the literal at
+   `0x0C0643B0`) starts at `0x50000000`; 2.8.10, 2.9.1 and 2.9.4 have
+   `0x40000000` there (both aliases), so the same stale poll reads the
+   Non-secure alias and passes. The Safe 5's 2.9.0 has the same change
+   (`0x0C06421C`) against its 2.8.10 and 2.9.1. Safe 3 2.9.1's changelog
+   reads "Fix crash on first boot".
+
+Nothing in it depends on timing or on a peripheral model: the order of the
+two flash operations, the MPU regions and the HAL's state are the
+firmware's, and the MPU's behaviour is the architecture's. Earlier checks
+(rsemu 0.0.30) ruled out the bootloader (the same fault on 2.1.10 and
+2.1.16) and the flash's TrustZone watermarks (a factory part's,
+`SECWM1R1` = `SECWM2R1` = `0x007F0000`). The Safe 3 rev. A's 2.9.0, on the
+F4 (no TrustZone, no Non-secure alias), runs.
+
+**On a device it is a first boot only.** The OTP write completed before
+the fault (block 3 reads its 32 bytes afterwards, `WLTEMU_PEEK`), so at
+the next power-on the block is written, the firmware skips step 1, and the
+erase polls the Secure register. The Trezor boards now take a power cycle
+(`Wallet::power_cycle`: rsemu's cold reset; the flash with its OTP area
+and the OPTIGA keep their contents; the stand-in runs again): replugged
+after the crash, 2.9.0 reaches its lock screen and enumerates (Safe 3 rev.
+B on 2.1.10, 2026-12-10). The scenarios do what a person does: after the
+first `run 3s` they include `first-boot.inc`, which power-cycles the
+device when the screen is that crash screen (by its hash) and does nothing
+otherwise. With it, Safe 3 rev. B 2.9.0 passes `onboarding.wlt` and
+`sign-message.wlt` (rsemu 0.0.32, `--no-prefix-state`).
 
 #### The display hand-off (Safe 3 rev. B, 2.8.10–2.10.0)
 
@@ -1563,6 +1645,19 @@ display part. **Bootloader 2.1.4** (named by 2.6.3–2.8.0) needs both:
   left running (1 ms) it goes on and starts the firmware. So the
   boardloader presumably leaves SysTick running [?].
 
+Since 2026-12-10 the stand-in enters the next stage (the bootloader, or on
+direct boot the firmware) with `FAULTMASK` set (`direct::image_masked`),
+as the real chain hands over. From the image's code: the jump of
+bootloaders 2.1.4 (`0x0802D646`), 2.1.16 (`0x0802C218`) and 2.1.18
+(`0x0802F2C8`) runs `cpsid f` first (2.1.16 and 2.1.18 also stop SysTick,
+`SYST_CSR` = 0), and the reset handlers of all three (`0x0802F67A` in
+2.1.18) and of firmware 2.6.3, 2.8.7 and 2.13.1 (`0x080516CC`) end their
+RAM set-up with `cpsie f`. With SysTick left running and the entry
+unmasked, the first tick could land while a reset handler still zeroes
+RAM, the Model T's race (*Direct boot of 2.4+*). That the boardloader
+itself sets `FAULTMASK` stays an inference [?]: no boardloader is
+published (*Open questions*).
+
 ### Board facts and how each was established
 
 Black-box, from the published images running here: the registers they
@@ -1732,6 +1827,22 @@ everything, above.
   `cpsie f`); PD12 (TE), PC4
   (touch /INT) and PC5 against a schematic or teardown; the touch panel's
   mounting transform.
+- **No boardloader image to settle the stand-in's hand-over from**
+  (checked 2026-12-10): Trezor's data tree (`trezor/data`, every path
+  listed through GitHub's API) has bootloaders and firmware only, no
+  boardloader for any model, and no published firmware or bootloader
+  image names one (no `boardloader` string in 2.13.1 of the Model T, the
+  Safe 3 rev. A and B, the Safe 5 and the Safe 7, nor in their latest
+  bootloaders). So what the stand-in leaves stays inferred from what the
+  stages after it need, and keeps its `[?]`: SysTick running at the
+  boardloader's hand-over (the Model T's bootloaders 2.0.2 / 2.0.3, the
+  rev. A's 2.1.4 and the Safe 5's 2.1.9 wait on a tick they never start),
+  `FAULTMASK` set at it (every bootloader's and firmware's reset handler
+  ends with `cpsie f`, and every bootloader's own jump runs `cpsid f`,
+  the same hand-over one stage on), and of GTZC1's TZSC only
+  `SECCFGR3.DMA2DSEC` (the one bit a stage was seen to need; the others
+  are invisible to every stage that runs Secure, *The TZSC the boardloader
+  leaves*).
 - Safe 5 and Safe 3 rev. B: the exact MCU part and its crystal; what the
   boardloader leaves (GTZC, SAU, option bytes) and what a factory writes
   into the secret area and the OPTIGA beyond what the firmware provisions
@@ -1763,11 +1874,11 @@ everything, above.
   parts sit on I2C2-I2C5 and which buses carry the display, touch, BLE,
   OPTIGA and TROPIC01; whether PE5 is the side button. Everything past
   the PMIC (rsemu#239).
-- Safe 5: whether a device on 2.1.16 accepts 2.7.2 – 2.8.3 at all; why
-  2.7.2 – 2.8.1 install no 2.1.6 over 2.1.8 – 2.1.10 (a downgrade
-  refused?); that the boardloader leaves SysTick running at 1 ms
-  (bootloader 2.1.9 relies on it, *Firmware that installs its own
-  bootloader*).
+- Safe 5: that the boardloader leaves SysTick running at 1 ms
+  (bootloader 2.1.9 waits on it; 2.1.6, 2.1.8 and 2.1.9 hold no SysTick
+  register address, *Firmware that installs its own bootloader*). (Whether a device on 2.1.16 accepts 2.7.2 – 2.8.3, and why
+  2.7.2 – 2.8.1 install no 2.1.6 over a later bootloader, are settled
+  there: their monotonic version.)
 - On the U5 boards the second `OpenApplication` succeeded even with no
   OPTIGA reset at all (before rsemu#232 was fixed); why is not
   established.
@@ -1924,6 +2035,16 @@ not map ([rsemu#240](https://github.com/rsemu/rsemu/issues/240); stop-gaps
 in the board file: GPIOJ a real `st.gpio`, SYSCFG plain RAM), then runs,
 talks on I2C4, and restarts every ~150 ms; not looked into further (the
 PMIC is the likely cause [?]).
+
+**`FAULTMASK` at the hand-over** (2026-12-10). The stand-in now enters the
+next stage with `FAULTMASK` set (`direct::image_masked`), as the other
+boards' does. From the image's code: bootloader 2.1.16's jump
+(`0x0C024C68`) runs `cpsid f` first and stops SysTick (`SYST_CSR` = 0), and
+its reset handler (`0x0C0331EE`) and the secure monitors' of 2.11.1
+(`0x0C0717D6`) and 2.13.1 (`0x0C07369E`) end their RAM set-up with `cpsie
+f`. The stand-in leaves no SysTick running here, so no tick could land
+early; nothing seen changed (2.1.16 with 2.13.1, and 2.11.1 on direct boot,
+as described above, re-run on the new build).
 
 Next, in order: the nPM1300 (rsemu#239, or a declared stop-gap), then
 whatever the bootloader asks for on its way to a screen: the haptic

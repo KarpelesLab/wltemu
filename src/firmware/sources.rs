@@ -153,19 +153,28 @@ pub const TREZOR_UNPUBLISHED_BOOTLOADERS: &[(&str, &str)] = &[
 /// Unpublished bootloaders wltemu produces itself, by model slug: the
 /// bootloader `version` that the firmware release `installer` installs at
 /// its first start over the bootloader `on` (published, or itself one of
-/// these, listed before), read back out of the emulated flash
+/// these, listed before), read back out of the emulated flash; or, with
+/// `on` empty, the one `installer` carries, inflated from its image
 /// (docs/wallets/trezor.md, *Firmware that installs its own bootloader*).
-/// `bootloader auto` takes them as if published (the CLI and `wltemu serve`
-/// run the install once and keep the result in the firmware cache, never in
-/// the repository; the browser build cannot, and passes them over as
-/// unpublished). On the Safe 5, none of 2.1.6 – 2.1.10 is published and
-/// 2.11.0's 2.1.16 stops a SysTick that 2.7.2 – 2.8.3 never start, so a
-/// release runs on the bootloader it names, as on a device updated to it:
-/// 2.8.7 installs 2.1.9 over 2.1.16, 2.8.3 its 2.1.8 over that 2.1.9, 2.8.9
-/// its 2.1.10 over 2.1.16. 2.7.2 – 2.8.1 name 2.1.6, which none of them
-/// was seen to install over 2.1.8 – 2.1.10 (why is not established [?]):
-/// they run on 2.8.3's 2.1.8, as on a device downgraded from 2.8.3.
+/// `bootloader auto` takes them as if published (the CLI, `wltemu serve`
+/// and the browser build make each once and keep it, the CLI in its
+/// firmware cache, the page in the browser's; never in the repository). On
+/// the Safe 5, none of 2.1.6 – 2.1.10 is published and 2.11.0's 2.1.16
+/// stops a SysTick that 2.7.2 – 2.8.3 never start, so a release runs on
+/// the bootloader it names, as on a device updated to it: 2.8.7 installs
+/// 2.1.9 over 2.1.16, 2.8.3 its 2.1.8 over that 2.1.9, 2.8.9 its 2.1.10 over
+/// 2.1.16. 2.7.2 – 2.8.1 name 2.1.6, which none of them installs over 2.1.8
+/// – 2.1.16: its monotonic version (1, the header's byte at +29) is below
+/// theirs (2), and those bootloaders refuse these releases too ("Cannot
+/// downgrade to this version", "Firmware downgrade protection"), so a
+/// device that runs them is on the 2.1.6 they carry.
 pub const TREZOR_DERIVED_BOOTLOADERS: &[DerivedBootloader] = &[
+    DerivedBootloader {
+        slug: "t3t1",
+        version: "2.1.6",
+        installer: "2.7.2",
+        on: "",
+    },
     DerivedBootloader {
         slug: "t3t1",
         version: "2.1.9",
@@ -195,7 +204,8 @@ pub struct DerivedBootloader {
     pub version: &'static str,
     /// The firmware release that installs it.
     pub installer: &'static str,
-    /// The published bootloader it is installed over.
+    /// The bootloader it is installed over (published, or one of these);
+    /// empty when it is the one `installer` carries, inflated.
     pub on: &'static str,
 }
 
@@ -943,12 +953,24 @@ mod tests {
             r3[1].note(),
             "bootloader 2.1.10 (not published; installed by wltemu)"
         );
+        // 2.1.6 too: the one 2.7.2 – 2.8.1 carry, inflated.
         assert_eq!(
             r3[2].note(),
-            "bootloader 2.1.10 (as 2.10.0 names; 2.1.6 is not published; installed by wltemu)"
+            "bootloader 2.1.6 (not published; installed by wltemu)"
         );
-        assert_eq!(note_bootloader(&r3[2].note()), Some("2.1.10"));
+        assert_eq!(note_bootloader(&r3[2].note()), Some("2.1.6"));
         assert!(r3[2].derived && !r3[0].derived);
+        // One that wltemu does not make is passed over to the nearest
+        // release naming one to be had (the Safe 3 rev. B's 2.1.8).
+        let m5 = crate::json::parse(
+            br#"[{"version":[2,8,10],"bootloader_version":[2,1,10],"url":"a"},
+                 {"version":[2,8,9],"bootloader_version":[2,1,8],"url":"b"}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            trezor_releases("t3b1", &m5)[1].note(),
+            "bootloader 2.1.10 (as 2.8.10 names; 2.1.8 is not published)"
+        );
         // The Safe 7: 2.1.17 (2.12.0 on) borrows 2.11.1's 2.1.16; 2.1.14 and
         // 2.1.15 (2.9.3 – 2.10.0) have no earlier release naming a published
         // one, so they borrow 2.11.0's.

@@ -135,13 +135,20 @@ pub fn bootloader(bytes: &[u8]) -> Option<(u32, [u8; 3])> {
 }
 
 /// The flash contents: the firmware as on the Model T, the bootloader (if
-/// any) in sector 5, our stub in sector 0 entering `vectors`.
+/// any) in sector 5, our stub in sector 0 entering `vectors` with
+/// `FAULTMASK` set ([`direct::image_masked`]), as every stage of the chain
+/// hands over. From the image's code: the jump of bootloaders 2.1.4
+/// (`0x0802D646`), 2.1.16 (`0x0802C218`) and 2.1.18 (`0x0802F2C8`) runs
+/// `cpsid f` first, and the reset handlers of all three (`0x0802F67A` in
+/// 2.1.18) and of the firmware end their RAM set-up with `cpsie f`. With
+/// [`SYSTICK`] running, an unmasked entry lets the first tick land while a
+/// reset handler still zeroes RAM (the Model T's *Direct boot of 2.4+*).
 fn flash_image(bytes: &[u8], bootloader_image: Option<&[u8]>, vectors: u32) -> Result<Vec<u8>> {
     let mut flash = t2::firmware_flash(bytes)?;
     if let Some(bl) = bootloader_image {
         boot::place(&mut flash, FLASH_BASE, t2::BOOTLOADER_BASE, bl)?;
     }
-    let stub = direct::image(FLASH_BASE, vectors, &handoff());
+    let stub = direct::image_masked(FLASH_BASE, vectors, &handoff());
     boot::place(&mut flash, FLASH_BASE, FLASH_BASE, &stub)?;
     boot::place(
         &mut flash,
@@ -283,6 +290,11 @@ impl Wallet for SafeF4 {
 
     fn save_board(&self) -> Result<Vec<u8>> {
         self.board.save(self.model.id)
+    }
+
+    fn power_cycle(&mut self) -> Result<()> {
+        self.board.power_cycle();
+        Ok(())
     }
 
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
