@@ -26,17 +26,21 @@ slot A, `card slot 1 ...` for slot B), read off the LCD with
 
 ## What runs, and on what
 
-**rsemu 0.0.30**, 2026-12-10, 1.5.3Q factory image: factory.inc (self-test
-PASS, Bag Me Now), pin.inc, `restore-qr.wlt` (73C5DA0A), `passphrase.wlt`
-(B4E3F5ED), `onboarding.wlt` and `sign-psbt.wlt` pass, the screens clean
-(no stray GPU pixels on the PIN boxes, the stories, the status bar or the
-typed passphrase). The C011's APB peripherals are behind rsemu's own
-AHB-to-APB bridge, which holds an M0+'s writes, since 0.0.30 (rsemu#217);
-wltemu's stop-gap bridge is gone. SE1 runs with wltemu's tap STOP-GAP for
-rsemu#225 (tokens sent while the part is busy are not handed on;
-docs/wallets/coldcard.md). Host time: the factory flow and the restore take
-about 40 minutes (the Q with its GPU runs about 8x slower than real time);
-with a prefix cache each further scenario takes 2-8 minutes.
+**rsemu 0.0.31**, 2026-12-10, 1.5.3Q factory image (`wltemu matrix
+--factory --versions 1.5.3Q`, prefix states, 602 s of host time):
+factory.inc (self-test PASS, Bag Me Now), pin.inc, `restore-qr.wlt`
+(73C5DA0A), `passphrase.wlt` (B4E3F5ED), `onboarding.wlt` and
+`sign-psbt.wlt` pass, the screens clean; `reflash-gpu.wlt` fails, on
+rsemu#237 (above). SE1 needs no stop-gap since 0.0.31 (rsemu#225). The
+board keeps its 20 us scheduler quantum: with rsemu's 1 ms the self-test
+still dies in `get_version` (rsemu#233, docs/wallets/coldcard.md, "The
+Q's GPU"). Host time: the factory flow and the restore take about 25-30
+minutes (the Q runs about 7x slower than real time, at 1 ms as at 20 us:
+the quantum is not what makes it slow); with a prefix cache each further
+scenario takes 1-9 minutes.
+
+On rsemu 0.0.30 (2026-12-10) the same four passed, with wltemu's SE1 tap
+STOP-GAP for rsemu#225 (gone).
 
 On rsemu 0.0.29 (2026-12-08) factory.inc, pin.inc, `restore-qr.wlt` and
 `passphrase.wlt` passed with wltemu's C011 APB-bridge STOP-GAP.

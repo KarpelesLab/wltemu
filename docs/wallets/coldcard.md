@@ -745,6 +745,10 @@ the end:
   story titled "[B4E3F5ED]" ("... adding passphrase to master seed
   [73C5DA0A]"), checked against the derivation, then the main menu headed
   by that fingerprint.
+- **On rsemu 0.0.31 (2026-12-10)** the same four pass (`wltemu matrix
+  --factory --versions 1.5.3Q`, prefix states, 602 s of host time), with
+  no SE1 stop-gap (rsemu#225) and the 20 us quantum (rsemu#233); the
+  fifth, `reflash-gpu.wlt`, fails on rsemu#237 ("The Q's GPU").
 - **On rsemu 0.0.30 (2026-12-10) the four acceptance scenarios run on the
   Q**, from a blank unit each: `onboarding.wlt` (New Seed Words, 12 words,
   the entropy-source menu and 50 dice rolls, "Record these 12 secret
