@@ -20,7 +20,8 @@
 //! * sector 0 (`0x08000000`, where the boardloader would be) holds our
 //!   direct-boot stub ([`direct`]) with the Model T's hand-off table
 //!   [`HANDOFF`]: the peripheral state the firmware expects a bootloader to
-//!   leave, then a jump to its reset vector;
+//!   leave, then a jump to its reset vector with `FAULTMASK` set, as the
+//!   bootloader jumps ([`direct::image_masked`]);
 //! * the bootloader's sectors stay erased.
 //!
 //! What a real boot chain does and this does not: verify signatures, show the
@@ -121,7 +122,11 @@ pub const HANDOFF: &[Step] = &[
     // otherwise).
     Step::Word(0xe000_ed88, 0x00f0_0000),
     // SysTick at 1 ms of the 168 MHz core (ARMv7-M B3.3): the firmware's
-    // delays count its interrupts and it does not start it itself.
+    // delays count its interrupts and it does not start it itself. The
+    // stub jumps with FAULTMASK set, so the first tick waits for the
+    // firmware's `cpsie f`, after its RAM set-up (2.4 and 2.5 otherwise
+    // took it while `.data` was still zero and stopped on
+    // "drbg_initialized").
     Step::Word(0xe000_e014, 168_000 - 1),
     Step::Word(0xe000_e018, 0),
     Step::Word(0xe000_e010, 0x7),
@@ -211,7 +216,7 @@ pub(crate) fn firmware_flash(bytes: &[u8]) -> Result<Vec<u8>> {
 /// [`flash_image`] with another hand-off table (a bring-up aid).
 pub fn flash_image_with(img: &TrezorImage, bytes: &[u8], handoff: &[Step]) -> Result<Vec<u8>> {
     let mut flash = firmware_flash(bytes)?;
-    let stub = direct::image(FLASH_BASE, FIRMWARE_BASE + img.code_offset, handoff);
+    let stub = direct::image_masked(FLASH_BASE, FIRMWARE_BASE + img.code_offset, handoff);
     if stub.len() > 0x4000 {
         return Err(Error::BadImage(
             "the hand-off table does not fit in sector 0",
@@ -229,7 +234,7 @@ pub fn flash_image_stock(bytes: &[u8], bootloader_image: &[u8]) -> Result<Vec<u8
     let mut flash = firmware_flash(bytes)?;
     boot::place(&mut flash, FLASH_BASE, BOOTLOADER_BASE, bootloader_image)?;
     let vectors = BOOTLOADER_BASE + hdr;
-    let stub = direct::image(FLASH_BASE, vectors, &boardloader_handoff());
+    let stub = direct::image_masked(FLASH_BASE, vectors, &boardloader_handoff());
     boot::place(&mut flash, FLASH_BASE, FLASH_BASE, &stub)?;
     Ok(flash)
 }

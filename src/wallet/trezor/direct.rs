@@ -37,7 +37,20 @@ const CODE: [u8; 88] = [
     0x00, 0x01, 0x00, 0x08, 0x00, 0x16, 0x04, 0x08,
 ];
 
-/// The stub's source.
+/// [`CODE`] with `cpsid f` (DDI 0403E §A7.7.30) as the first instruction
+/// of `done`, so the next stage starts with `FAULTMASK` set (see
+/// [`image_masked`]). Word 21 (0x54) is the hand-off table's address and
+/// word 22 (0x58) the firmware's vector table.
+const CODE_MASKED: [u8; 92] = [
+    0x00, 0x04, 0x00, 0x20, 0x09, 0x00, 0x00, 0x08, 0x12, 0x4c, 0x54, 0xf8, 0x04, 0x0b, 0xa8, 0xb1,
+    0x54, 0xf8, 0x04, 0x1b, 0x10, 0xf0, 0x01, 0x0f, 0x04, 0xd1, 0x10, 0xf0, 0x02, 0x0f, 0x05, 0xd1,
+    0x01, 0x60, 0xf2, 0xe7, 0x20, 0xf0, 0x01, 0x00, 0x01, 0x70, 0xee, 0xe7, 0x20, 0xf0, 0x02, 0x00,
+    0x03, 0x68, 0x03, 0xea, 0x01, 0x03, 0x8b, 0x42, 0xfa, 0xd1, 0xe6, 0xe7, 0x71, 0xb6, 0x04, 0x48,
+    0x05, 0x49, 0x01, 0x60, 0x0a, 0x68, 0x82, 0xf3, 0x08, 0x88, 0x4b, 0x68, 0x18, 0x47, 0x00, 0xbf,
+    0x08, 0xed, 0x00, 0xe0, 0x00, 0x01, 0x00, 0x08, 0x00, 0x16, 0x04, 0x08,
+];
+
+/// The stub's source ([`CODE_MASKED`] has `cpsid f` after `done:`).
 pub const SOURCE: &str = "\
     .word 0x20000400        @ initial SP, only until the jump
     .word 0x08000009        @ reset: entry, Thumb (flash base + 9)
@@ -92,10 +105,32 @@ pub enum Step {
 /// The stub and its table, to be programmed at `flash_base`, for firmware
 /// whose vector table is at `vectors`.
 pub fn image(flash_base: u32, vectors: u32, steps: &[Step]) -> Vec<u8> {
-    let mut out = Vec::from(CODE);
+    build(&CODE, 0x50, flash_base, vectors, steps)
+}
+
+/// [`image`], but the stub enters the next stage with `FAULTMASK` set, as a
+/// Trezor boot stage does. From the image's code: the jump of every Model T
+/// and Safe 3 bootloader seen (2.0.2 – 2.1.18; `0x0802D8AE` in Model T
+/// 2.1.4) runs `cpsid f` first, and the reset handler of every bootloader
+/// and firmware seen ends its RAM set-up with `cpsie f` (`0x08077ED6` in
+/// Model T firmware 2.4.3). Without it the first SysTick interrupt can land
+/// while that reset handler still zeroes RAM, before `.data` is copied
+/// (docs/wallets/trezor.md, *Direct boot of 2.4+*). `FAULTMASK` raises the
+/// execution priority to -1, so every exception with a configurable
+/// priority stays pending (ARMv7-M ARM DDI 0403E §B1.4.3; the STM32F4
+/// programming manual PM0214 §2.1.3; ARMv8-M keeps it, banked, for the
+/// STM32U5).
+pub fn image_masked(flash_base: u32, vectors: u32, steps: &[Step]) -> Vec<u8> {
+    build(&CODE_MASKED, 0x54, flash_base, vectors, steps)
+}
+
+/// The stub `code`, whose hand-off table address is the word at `table`
+/// and the vector table's the word after it, with its table.
+fn build(code: &[u8], table: usize, flash_base: u32, vectors: u32, steps: &[Step]) -> Vec<u8> {
+    let mut out = Vec::from(code);
     out[4..8].copy_from_slice(&(flash_base + 9).to_le_bytes());
-    out[0x50..0x54].copy_from_slice(&(flash_base + TABLE_OFFSET as u32).to_le_bytes());
-    out[0x54..0x58].copy_from_slice(&vectors.to_le_bytes());
+    out[table..table + 4].copy_from_slice(&(flash_base + TABLE_OFFSET as u32).to_le_bytes());
+    out[table + 4..table + 8].copy_from_slice(&vectors.to_le_bytes());
     out.resize(TABLE_OFFSET, 0xff);
     let mut push = |a: u32, v: u32| {
         out.extend_from_slice(&a.to_le_bytes());
@@ -132,6 +167,11 @@ mod tests {
         assert_eq!(&s[0x100..0x108], &[0x01, 0, 0, 0x60, 0x11, 0, 0, 0]);
         assert_eq!(&s[0x108..0x10c], &0x4002_3802u32.to_le_bytes());
         assert_eq!(&s[s.len() - 4..], &[0; 4]);
+        let m = image_masked(0x0800_0000, 0x0804_1600, &[]);
+        assert_eq!(&m[0x3c..0x3e], &[0x71, 0xb6], "cpsid f");
+        assert_eq!(&m[0x54..0x58], &0x0800_0100u32.to_le_bytes());
+        assert_eq!(&m[0x58..0x5c], &0x0804_1600u32.to_le_bytes());
+        assert_eq!(&m[TABLE_OFFSET..], &[0; 4]);
         let s = image(0x0c00_0000, 0x0c05_0800, &[]);
         assert_eq!(&s[4..8], &0x0c00_0009u32.to_le_bytes());
         assert_eq!(&s[0x50..0x54], &0x0c00_0100u32.to_le_bytes());

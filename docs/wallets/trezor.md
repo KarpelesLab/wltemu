@@ -487,12 +487,14 @@ Two paths, chosen by the bootloader given (`WLTEMU_BOOTLOADER`, or
    checks and starts the firmware itself. The boardloader is not published,
    so sector 0 holds our stub, which leaves the state bootloaders 2.0.2–2.1.16
    were seen to need (`t2::boardloader_handoff`: clocks, FMC pins and NE1,
-   the panel awake, the FPU on, SysTick running) and enters the bootloader.
-   Lower fidelity in the boardloader only.
+   the panel awake, the FPU on, SysTick running) and enters the bootloader
+   with `FAULTMASK` set, as the bootloader enters the firmware (*Direct
+   boot of 2.4+*, below). Lower fidelity in the boardloader only.
 2. **Direct boot** (no bootloader given): the stub enters the firmware with
-   `t2::HANDOFF`, the same table. No signature check, no
-   bootloader screens, and 2.4+ do not survive it (below). `diag` names the
-   path on every line.
+   `t2::HANDOFF`, the same table, and `FAULTMASK` set. No signature check,
+   no bootloader screens; 2.0.5 – 2.5.3 reach their home screens, 2.6+
+   stop on "Invalid bootloader header" (they check the bootloader, and
+   sector 5 is erased). `diag` names the path on every line.
 
 The OTP must program: the bootloader and firmware keep monotonic version
 counters there (the bootloader's in block 2), and an unwritable erased OTP
@@ -516,8 +518,7 @@ does [?].
 | 2.3.6, 2.4.3, 2.5.3, 2.6.4, 2.7.0 | 2.1.4 | home screen |
 | 2.8.10, 2.9.4 | 2.1.8 | home screen |
 | 2.11.1, 2.12.5, 2.13.1 | 2.1.16 | home screen ("NO USB CONNECTION") |
-| 2.0.5 – 2.3.6 | direct | home screen |
-| 2.4 – 2.7 | direct | "drbg_initialized" fatal from the first SysTick tick |
+| 2.0.5 – 2.5.3 | direct | home screen (2.4 – 2.5 since 2026-12-10: "drbg_initialized" fatal from the first SysTick tick before the stub left `FAULTMASK` set, below) |
 | 2.6 – 2.13 | direct | "Invalid bootloader header" (sector 5 is erased) |
 
 **Bootloaders 2.0.2 and 2.0.3: SysTick** (found 2026-12-08, rsemu 0.0.28).
@@ -585,7 +586,37 @@ Narrowed on rsemu 0.0.31 (2026-12-10), black-box:
   (`RCC_APB2ENR` = `0x4000`). The stub with the bootloader's `PLLCFGR`, or
   with SYSCFG clocked (each tried, not kept), still stops on the fatal.
 
-Why the bootloader's start does not race is still not established [?].
+**Found (2026-12-10, rsemu 0.0.32): `FAULTMASK`.** From the image's code
+and black-box. `WLTEMU_STEP=0 WLTEMU_STEP_PC=08093f9c` (the fatal-error
+function of 2.4.3) on direct boot shows where the race is: the first
+SysTick interrupt lands while the firmware's reset handler (`0x08077EAC`)
+is still zeroing SRAM (at `0x2000B568`), before it copies `.data`. The
+SysTick handler (`0x08095500`) calls the random-delay routine
+(`0x08095394`), which reads a flag at `0x20000030`: `0xAAAAAAAA` in the
+image's initialised data (delays off), but still 0 then, so it draws a
+random delay, and the DRBG is not initialised yet: the fatal. The reset
+handler ends its RAM set-up with `cpsie f` (`0x08077ED6`), and bootloader
+2.1.4 runs `cpsid f` first thing on its way to the firmware
+(`0x0802D8AE`, then the SRAM clear, the registers, SP, `VTOR` and the
+branch at `0x0802D8FC`; its other two exits, `0x0802D900` and
+`0x0802D95E`, start the same way). So the firmware starts with
+`FAULTMASK` = 1, which raises the execution priority to -1 and keeps
+every exception with a configurable priority (SysTick's included)
+pending (ARMv7-M ARM DDI 0403E §B1.4.3, PM0214 §2.1.3) until that
+`cpsie f`, when `.data` is in place; the tick then taken finds delays off.
+The step trace's 64 instructions before the jump started after the
+`cpsid f`, and `WLTEMU_EXC` shows PRIMASK and BASEPRI, not `FAULTMASK`,
+which is why round 3 saw no difference. Every Model T and Safe 3
+bootloader seen ends its own reset handler with `cpsie f` too (2.0.2 –
+2.1.16, the Safe 3's 2.1.10 – 2.1.18), and the Safe 5's 2.1.9, so the
+boardloader enters them the same way [?]. The stub now does too
+(`direct::image_masked`: `cpsid f` before the jump): 2.4.3 and 2.5.3
+reach their home screens on direct boot (2.5.3 enumerates on USB), and
+the stub is that much closer to what the bootloader hands over. Not a
+fudge: no timing changed, and SysTick is as the bootloader leaves it.
+Still different from the bootloader's hand-over: `CONTROL.FPCA` (set by
+the bootloader's own FP use; the firmware's first FP instruction sets
+it anyway) and the PLL's dividers (same 168 MHz).
 
 ### Board facts and how each was established
 
@@ -925,7 +956,8 @@ seed 2.
 
 ### Not working yet
 
-- Direct boot of 2.4+ (above). With a bootloader these boot.
+- Direct boot of 2.6+: "Invalid bootloader header" (the firmware checks
+  the bootloader; direct boot has none). With a bootloader these boot.
 - No backlight model; the FT6x06's reset line and PC5's function are unknown.
 - After a software reset (`RebootToBootloader`, or the bootloader starting
   a freshly installed firmware) the USB stays as the code before the reset
