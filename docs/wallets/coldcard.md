@@ -883,8 +883,27 @@ the end:
   behind its own AHB-to-APB bridge, with writes held as on a Cortex-M0+**
   (rsemu#217, closed), and wltemu's derived template is gone
   (`gpu_template` returns the shipped one).
-- **The rest of the bench behaviour** (gpu.md) is not checked yet: `b` +
-  G_RESET to re-enter the ROM bootloader (Reflash GPU).
+- **Reflash GPU** (`b` + G_RESET back into the ROM bootloader; gpu.md),
+  checked 2026-12-10 on rsemu 0.0.31 with `scenarios/coldcard-q1/reflash-gpu.wlt`
+  (Advanced/Tools -> I Am Developer. -> Reflash GPU -> "We have version:
+  1.3.3 / Continue?"). The firmware sends `b` (answered `OK`) and the
+  C011 is reset within 10 ms (its RAM's zero-initialised variables are
+  zero again; whether by its own reset request or by the G_RESET pulse,
+  10 ms samples do not tell). **It fails**: the C011 comes
+  back up in its application, `v` answers "1.3.3" 100 ms later, and the Q
+  says "GPU Flash Failed! gpu.py:294". The application arms the ROM by
+  setting `FLASH_ACR.EMPTY` (RM0490 Table 9 note 1: EMPTY forces a boot
+  from system memory), and RM0490 §3.1.4 and §4.7.1 say a system reset
+  leaves the flag alone (only option-byte loading updates it); rsemu's
+  flash model reruns the empty check on every reset, so the flag is
+  gone before the boot decision: [rsemu#237](https://github.com/rsemu/rsemu/issues/237).
+  With a local copy of 0.0.31 that keeps EMPTY across a warm reset (and
+  nothing else changed) the same run reports EMPTY set at the reset, the
+  C011 boots its ROM, the Q shows "Reflashing..." and then
+  "Upgraded/reflashed. New version is: 1.3.3". No stop-gap in wltemu
+  (the flag is inside rsemu's flash device); the scenario fails until
+  rsemu#237 is fixed. `FLASH_CR`, `FLASH_SR` and `FLASH_OPTR` are
+  untouched by `b` (read through `WLTEMU_GPU_PEEK`).
 - Diagnostics: `gpu=blank|rom|app gpu-pc=...`; `WLTEMU_GPU_PEEK=<hex>,...`
   reads words of the C011's address space.
 
@@ -1151,6 +1170,9 @@ Open:
   **#218** (the L4 DMA no longer re-arms a finished channel: Mk3 4.0.1 and
   4.0.2 pass their SPI NOR self-test, Mk3 above), **#215** (above, with #233).
 - ST25DV: check the -64K variant's memory size.
+- `st.flash` (C0): a system reset reruns the empty check, so a
+  `FLASH_ACR.EMPTY` software set is lost and the Q's Reflash GPU fails:
+  [rsemu#237](https://github.com/rsemu/rsemu/issues/237) ("The Q's GPU").
 - Closed by rsemu 0.0.31 (2026-12-10): **#225** (`atmel.atecc` stamps a
   UART host's tokens with their frame's instant, `SwiSlave::token_at`: the
   SE1 tap forwards it and its STOP-GAP is gone, "Watching SE1"), **#228**

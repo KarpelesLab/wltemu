@@ -19,6 +19,7 @@ slot A, `card slot 1 ...` for slot B), read off the LCD with
 | `passphrase.wlt` | on that wallet, TREZOR typed on the keyboard (SHIFT held, as the firmware reads it from the matrix with the letters) in "Your BIP-39 Passphrase" and applied: the story titled "[B4E3F5ED]" and the main menu headed by it, checked against the derivation |
 | `onboarding.wlt` | New Seed Words -> 12 Words -> Dice Rolls (the entropy-source menu: Mash Keys, Dice Rolls, Coin Flips, View TRNG Words), 50 rolls typed, "Record these 12 secret words!" (all twelve on one screen, two columns) read off the LCD and checked as BIP-39 (`btc mnemonic`), the quiz ("Word N is?", three choices) answered from them, the first-seed story, the main menu; then View Identity's fingerprint checked against the words |
 | `sign-psbt.wlt` | on the restored wallet, `unsigned.psbt` (the Mk3's fixture, copied) from the card in slot A: Ready To Sign, "OK TO SEND?" (sending 0.00060000 BTC, fee 0.00001000 BTC, then "Change back: 0.00039000 BTC"), ENTER, "PSBT Signed"; the signed PSBT and the final transaction taken off the card and verified offline (txid 68dffdb4..., the one the Mk3 and Mk4 make from the same PSBT) |
+| `reflash-gpu.wlt` | on the PIN-set unit, Advanced/Tools -> I Am Developer. -> Reflash GPU: "We have version: 1.3.3", ENTER; the C011 back into its ROM bootloader (`b`, the application's EMPTY flag, G_RESET), erased and programmed again, "Upgraded/reflashed. New version is: 1.3.3". Fails on rsemu 0.0.31 ("GPU Flash Failed! gpu.py:294": rsemu#237, docs/wallets/coldcard.md, "The Q's GPU") |
 
 `checkpoint q1-blank` marks the end of the shipped, PIN-set unit and
 `checkpoint q1-abandon` the restored one.
@@ -81,7 +82,12 @@ wltemu glyphs learn coldcard-q1.glyphs $S/final.png --region 0,38,310,22 --text 
 
 A highlighted menu item is dark on amber; its letters are separate
 templates, learned the same way from a screen where it is highlighted.
-(Relearned 2026-12-10 from 1.5.3Q renders, about 170 templates.) A
+(Relearned 2026-12-10 from 1.5.3Q renders, about 170 templates; the
+body face's upper-case J and Z were added the same day from the
+passphrase editor with "JKQXZ" typed, where K, Q and X already read. The
+highlighted face still lacks most capitals: a highlighted title such as
+"Are you SURE ?!?" reads as unknown glyphs, so scenarios wait on body
+text.) A
 question mark reads like an unknown glyph, so `nth` is given the quiz
 title without it: `region 10 18 78 16`, inside the highlight bar, reads
 "Word 6 i" or "Word 10". The
