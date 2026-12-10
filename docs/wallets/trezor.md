@@ -169,6 +169,11 @@ releases: 1.15.0 is new. **174 of 195 pass**:
 
 1.15.0 needed nothing new. The font needed no new glyph.
 
+**Re-run on rsemu 0.0.31** (2026-12-10, `--versions all --jobs 3`, the
+prefix cache on, 2501 s of wall time): **174 of 195 pass**, the same 21
+failures (1.3.6 – 1.5.2's restore, passphrase and sign-btc, for the
+reasons in the table above). No glyph was missing.
+
 Every failure is the release's own lack of native segwit (BIP-84
 addresses, P2WPKH spends), a device behaviour, not the emulator's. On
 0.0.28 1.3.6 – 1.4.2 connect with no help from wltemu (rsemu#157, below).
