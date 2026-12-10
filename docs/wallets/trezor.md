@@ -1219,6 +1219,15 @@ and the restore and onboarding tapping only after the device's
 `ButtonRequest`. The five others are 2.9.0's first-boot crash. So every
 release but 2.9.0 passes all five.
 
+**Every release, 2.9.0 included** (2026-12-10, later; rsemu 0.0.32,
+`--versions all --jobs 3`, an empty prefix cache for the new build, 4181 s
+of wall time): **104 of 105** in one matrix run, with 2.7.2 – 2.8.1 on the
+2.1.6 they carry (*2.7.2 – 2.8.1 and bootloader 2.1.6*) and 2.9.0
+replugged once after its first-boot crash (`first-boot.inc`, *2.9.0's
+first-boot crash*). The one failure was 2.9.0's onboarding reading `x`
+in "express" in a face the font had not met; learned, the run passes. So
+**105 of 105**: all five scenarios on all 21 releases.
+
 **The font relearned on rsemu 0.0.31** (2026-12-10). `trezor-t3t1.glyphs`
 was learned again from scratch, screen by screen, from the emulator's own
 renders (the Safe 3 and Model T fonts did not help: other typefaces), and
