@@ -260,6 +260,23 @@ transaction); every later release the P2WPKH one. 5.11.0's dark second
 before an address (*Investigated*) is waited out by waiting for the
 address itself.
 
+**Re-run on rsemu 0.0.32** (2026-12-10): the whole matrix again, all
+five scenarios on the 61 releases listed (`--versions all --jobs 3`, 6656
+s on a loaded shared host, the restore shared by the prefix cache): **279
+of the 280 runs** on the 56 releases with boot code pass, the 25 of 5.1.0
+- 5.4.1 are refused for want of a bootloader as before. The one failure
+was 7.4.0's onboarding, and it was the scenario's: its backup pages were
+held for 1.2 s, which brings up the check mark in the corner, and on
+7.4.0 a release that soon is not taken as a confirmation (the page stays,
+check mark and all, at every later hold of 1.2 s; held 1.5 s it goes on;
+7.3.2 and 7.5.0 took 1.2 s). A person lets go once the check mark shows,
+so `onboarding.wlt` now holds its intro and backup pages 1.5 s. With that,
+onboarding passes on all 56 (`--scenario onboarding.wlt --versions all
+--jobs 2`, 2020 s), so **280 of 280**: every release with boot code runs
+all five on 0.0.32. (Why 7.4.0 drew that line differently on 0.0.30,
+where 1.2 s passed, was not traced: a few ms of timing either side of the
+check mark.)
+
 The glyph font was learned again for this run (rsemu 0.0.30), as the
 scenarios' README says: the `Ping` screens, the cipher rows, the bold
 BIP-44 address, the quotes of a scrambled-word step, 7.1.8's

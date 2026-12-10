@@ -28,8 +28,12 @@ repeat  1
   break if not screen ~ "will only be shown"
   settle  800ms within 20s
   png     backup-intro.png
+  # Held 1.5 s: past the check mark (about 1.2 s in), as a person lets go
+  # once it shows. 7.4.0 on rsemu 0.0.32 takes a release at 1.2 s, with
+  # the check mark just drawn, as no confirmation (docs/wallets/keepkey.md,
+  # *Release matrix*).
   hold    confirm
-  run     1200ms
+  run     1500ms
   release confirm
 end
 # The words, numbered ("1.essence 2.sport"), each page held to go on, until
@@ -49,7 +53,7 @@ repeat  8
     append  WORDS region 0 14 256 50 or 0 24 128 40 words
   end
   hold    confirm
-  run     1200ms
+  run     1500ms
   release confirm
   # 5.x wants the button held longer (about 3 s, then the check mark): its
   # page is still there, its hold icon still empty in the corner, and the

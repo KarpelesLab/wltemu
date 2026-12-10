@@ -54,8 +54,9 @@ wltemu script sign-message.wlt --out /tmp/kk-sign-message
 
 On an M-series laptop: onboarding about 40 s of wall time (17 s virtual),
 the others about 100 s (50 s virtual; most of it the recovery, one cipher
-screen per letter). Every confirmation is a 1.2 s hold of the button: a
-KeepKey confirms on a held press.
+screen per letter). Every confirmation is a 1.2 s hold of the button (the
+backup pages of `onboarding.wlt` 1.5 s, past the check mark, which 7.4.0
+needs): a KeepKey confirms on a held press.
 
 ## Learning the font
 
