@@ -950,6 +950,26 @@ as it left the factory. `bootloader auto` now gives them that one
 `t3::carried_bootloader`, no run needed), and 2.7.2 on it reaches its lock
 screen and enumerates at about 5 s, and passes `onboarding.wlt`.
 
+**Bootloader 2.1.9 and an uploaded 2.8.3** (settled 2026-12-11,
+black-box). A run of the `bootloader-update.wlt` steps on 2.8.7 / 2.1.9
+with `trezor upload fw:2.8.3` sat on "Waiting for host..." after the
+first piece and timed out waiting for `Success`. Not the emulation, and
+not the tap's position: the scenario's timing. 2.1.9 takes the first
+piece (16 384 bytes, the headers) and keeps "Waiting for host..." up for
+about 0.7 s while it checks it, so `settle 500ms` returned before the
+confirmation came up and the INSTALL tap landed on the old screen. The
+confirmation is **"DOWNGRADE FW / Firmware version 2.8.3 by Trezor"**
+(CANCEL / INSTALL; 2.8.9 instead gets "UPDATE FIRMWARE"), and once it is
+up 2.1.9 lets taps pass for a while: INSTALL or CANCEL tapped 1 s or 2 s
+after it changed nothing, 4 s after it was taken [?: why, not looked
+into; 2.1.16's screen takes a tap 1 s after]. Awaited as a change of
+screen and tapped 4 s later, **2.1.9 accepts 2.8.3**: it asks for the
+other twelve pieces, writes them ("Installing firmware"), answers
+`Success` and restarts into 2.8.3, which answers `Features` 2.8.3 and
+writes its 2.1.8 over 2.1.9 (`0x0C010010` = 2.1.8 by 56 s): the same
+byte at +29, an older version, as above. `bootloader-downgrade.wlt`
+(`scenarios/trezor-t3t1/`) runs it.
+
 **The TZSC the boardloader leaves** (2026-12-10, rsemu 0.0.32,
 RM0456 Rev 7 §5 and black-box). GTZC1's TZSC resets every `SECCFGRx` and
 `PRIVCFGRx` to 0 (§5.6.2, §5.6.5: every securable peripheral Non-secure
