@@ -495,6 +495,9 @@ pub(super) fn external(c: &Command) -> bool {
             | Command::Rpc(_)
             | Command::Card(_, CardOp::Put(..))
             | Command::Camera(CameraOp::Picture(_))
+            | Command::Catcard(
+                crate::drive::catcard::Step::Sign { .. } | crate::drive::catcard::Step::Upgrade(..)
+            )
     ) || matches!(c, Command::Card(_, CardOp::Insert(f)) if f != "blank")
 }
 

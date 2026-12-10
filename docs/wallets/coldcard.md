@@ -1169,10 +1169,32 @@ reset, ~15 min of host time), then Settings → Debug:
   sealed; a record with one tag bit flipped is answered `BadRequest` in
   the clear and the session is gone (the next sealed request is `NotNow`);
   a second handshake whose code the person refuses with X leaves the
-  host's `PairConfirm` `Declined`. **Not exercised yet**: the host-wallet
-  commands behind the channel (`HostAddresses`, signing, messages),
-  which need the person's answers to their own screens, and upgrades over
-  USB.
+  host's `PairConfirm` `Declined`.
+- **The host-wallet commands** (CatCard USB.md, "Host-wallet commands"),
+  2026-12-11 on rsemu 0.0.32: `scenarios/coldcard-mk3-catcard-host.wlt`
+  passes (290 s of virtual time; 183 s of host time resumed from the
+  wallet's prefix state, coldcard-mk3-catcard-wallet.inc, which the USB
+  scenario shares). On the paired channel, as a desktop wallet: `HostInfo`
+  (ten chains, Bitcoin with addresses, transactions and messages);
+  `HostAddresses` answered on the device (the account, the chain
+  checklist walked down to "Share these", "Share these? account 0"): a
+  4,357-byte result paged out of `HostResult`, whose fingerprint, BIP-44,
+  BIP-84 and BIP-86 account keys and first BIP-49/84/86 addresses are the
+  12 words' (`btc`); a message by a key under an account not shown this
+  session `Refused` ("the key was not shared this session") before any
+  screen; `HostAddressAt m/84'/0'/0'/0/3`, then the same with `show`, the
+  address read off the OLED (three lines of the 7x14 face) equal to the one
+  the host was given; a BIP-137 message reviewed and signed, the signature
+  verifying for m/84'/0'/0'/0/0's address; the sign blob for
+  `coldcard-mk3-catcard-unsigned.psbt` (1,018-byte chunks, so sealed
+  records over several reports) reviewed ("to 0.00060000 BTC") and
+  approved: the signed PSBT finalizes, and the network transaction the
+  device returns verifies against the output it spends and pays the
+  60,000 sat; a second `HostAddresses` refused on the device: `Declined`.
+  The steps (`catcard result`, `address`, `message`, `sign`) and the
+  result's fields are in docs/automation.md. Not exercised: the other
+  chains' addresses and signatures (wltemu has no Ethereum or Solana
+  check of its own), typed data (not on the Mk3), "Allow during session".
 - **What runs now**: everything above about the card, the `card` scenario
   steps, and the ckcc bridge's framing and socket (unit tests). On stock
   4.2.0 the card is read and written by the self-test and by Ready To Sign

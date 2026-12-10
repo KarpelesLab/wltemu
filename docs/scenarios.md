@@ -180,7 +180,9 @@ Mk5's six (38/42); the Q's five (onboarding, restore by QR, passphrase,
 sign-psbt from the card, Reflash GPU) on 1.5.3Q; and CatCard 7.0.0-beta1
 on the Mk3 board (`scenarios/coldcard-mk3-catcard-usb.wlt`: its own
 protocol, the quiz, then ckcc mode; `coldcard-mk3-catcard-pair.wlt`: its
-paired encrypted channel, the code read off the OLED). Each starts from a blank unit and goes
+paired encrypted channel, the code read off the OLED;
+`coldcard-mk3-catcard-host.wlt`: addresses, an address shown, a message
+and a PSBT signed over that channel, each checked against the words). Each starts from a blank unit and goes
 through the factory self-test (docs/wallets/coldcard.md has the details,
 and the matrices' tables are in the scenario READMEs).
 

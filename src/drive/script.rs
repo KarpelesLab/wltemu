@@ -3657,8 +3657,45 @@ fn catcard_step(
     host: &mut dyn Host,
     log: &mut Vec<String>,
 ) -> Result<(), DriveError> {
+    use super::catcard::Step as C;
+    // Variables in the words a step names (paths, files, a message).
+    let c = match c {
+        C::AddressAt {
+            chain,
+            format,
+            path,
+            show,
+        } => C::AddressAt {
+            chain: *chain,
+            format: *format,
+            path: st.expand(path),
+            show: *show,
+        },
+        C::Message {
+            chain,
+            format,
+            scheme,
+            path,
+            text,
+        } => C::Message {
+            chain: *chain,
+            format: *format,
+            scheme: *scheme,
+            path: st.expand(path),
+            text: st.expand(text),
+        },
+        C::Sign { chain, file, paths } => C::Sign {
+            chain: *chain,
+            file: st.expand(file),
+            paths: paths.iter().map(|p| st.expand(p)).collect(),
+        },
+        C::Upgrade(f, t) => C::Upgrade(st.expand(f), *t),
+        other => other.clone(),
+    };
     let mut lines = Vec::new();
-    let r = st.catcard.step(d, c, &mut lines);
+    let r = st
+        .catcard
+        .step(d, &c, &mut lines, &mut |f: &str| host.load(f));
     for l in lines {
         host.log(&l);
         log.push(l);
@@ -3683,8 +3720,8 @@ fn catcard_step(
 #[cfg(feature = "btc")]
 fn catcard_field(st: &State, f: &str) -> Result<String, DriveError> {
     st.catcard.field(f).ok_or_else(|| DriveError::Failed {
-        what: format!("catcard {f} (code, payload or text)"),
-        seen: "none yet (`catcard pair`, `catcard expect` first)".into(),
+        what: format!("catcard {f} (code, payload, text, or a field of the last result)"),
+        seen: "none yet (`catcard pair`, `catcard expect`, `catcard result` first)".into(),
     })
 }
 
@@ -4879,8 +4916,8 @@ pub struct FileRead {
     pub line: usize,
     /// The step: `upload` (`trezor upload`), `card` (`card insert`,
     /// `card put`), `camera` (`camera <file.png>`), `ckcc` (`sign-psbt`,
-    /// `enroll`, `restore`, `multisig-addr`, `msck`) or `btc`
-    /// (`btc multisig-address`).
+    /// `enroll`, `restore`, `multisig-addr`, `msck`), `btc`
+    /// (`btc multisig-address`) or `catcard` (`sign`, `upgrade`).
     pub step: &'static str,
     /// The name the step reads, its `$` variables expanded as the runner
     /// expands them where they are known before the run.
@@ -4961,6 +4998,9 @@ pub fn reads(s: &Scenario) -> Vec<FileRead> {
                 | CkccStep::Msck(f),
             ) => ("ckcc", f),
             Command::Btc(a) if a.len() == 4 && a[0] == "multisig-address" => ("btc", &a[1]),
+            Command::Catcard(
+                super::catcard::Step::Sign { file, .. } | super::catcard::Step::Upgrade(file, _),
+            ) => ("catcard", file),
             _ => continue,
         };
         let name = vars.expand(file);
@@ -5025,6 +5065,14 @@ fn keep_prefix(
     if let Some(why) = &st.external {
         host.log(&format!(
             "{name}: no prefix state kept: `{why}` reached outside the machine"
+        ));
+        return;
+    }
+    // The `catcard` host's channel and counters are not in a run state.
+    #[cfg(feature = "btc")]
+    if st.catcard.in_use() {
+        host.log(&format!(
+            "{name}: no prefix state kept: a catcard host channel is in use"
         ));
         return;
     }

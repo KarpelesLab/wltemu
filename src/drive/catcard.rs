@@ -41,7 +41,16 @@
 //! catcard clear OPCODE [HEX]         a request in the clear
 //! catcard expect [clear] STATUS [HEX] [within T]   the next reply: its status, its payload's start
 //! catcard abort                      PairAbort, in the clear
+//! catcard result [STATUS] [within T] HostResult polled, then paged; fields for `capture`
+//! catcard address CHAIN FORMAT PATH [show]           HostAddressAt
+//! catcard message CHAIN FORMAT SCHEME PATH TEXT      HostSignMessage
+//! catcard sign CHAIN FILE PATH...    HostSignBegin, HostSignData..., HostSignCommit
+//! catcard upgrade FILE [within T]    UpgradeOffer in the clear (a DfuSe file unwrapped)
 //! ```
+//!
+//! The host-wallet commands follow USB.md, "Host-wallet commands": every
+//! request sealed, the person answering on the device, the result fetched
+//! with `HostResult` ([`result_fields`] names its parts).
 
 use alloc::format;
 use alloc::string::String;
@@ -64,18 +73,81 @@ pub const TAG: usize = 16;
 pub const OPCODES: &[(&str, u16)] = &[
     ("Ping", 0x0001),
     ("Identify", 0x0002),
+    ("UpgradeOffer", 0x0010),
+    ("UpgradeCommit", 0x0011),
     ("ReadLog", 0x0012),
+    ("UpgradePacked", 0x0013),
     ("NcryMsg", 0x0041),
     ("PairCommit", 0x0042),
     ("PairReveal", 0x0043),
     ("PairConfirm", 0x0044),
     ("PairAbort", 0x0045),
     ("HostAddresses", 0x0050),
+    ("HostSignBegin", 0x0051),
+    ("HostSignData", 0x0052),
+    ("HostSignCommit", 0x0053),
     ("HostResult", 0x0054),
     ("HostAbort", 0x0055),
+    ("HostAddressAt", 0x0056),
+    ("HostSignMessage", 0x0057),
     ("HostInfo", 0x0058),
+    ("RngSample", 0x0060),
     ("RngHealth", 0x0061),
 ];
+
+/// Chains by name (USB.md, "Host-wallet commands": CatCard's
+/// `catcard_wallet::chain::ChainId`).
+pub const CHAINS: &[(&str, u8)] = &[
+    ("btc", 1),
+    ("eth", 2),
+    ("sol", 3),
+    ("ltc", 4),
+    ("doge", 5),
+    ("bch", 6),
+    ("mona", 7),
+    ("xep", 8),
+    ("trx", 9),
+    ("nmc", 10),
+];
+
+/// Address formats by name (USB.md, "Getting addresses").
+pub const FORMATS: &[(&str, u8)] = &[
+    ("p2pkh", 1),
+    ("p2sh-p2wpkh", 2),
+    ("p2wpkh", 3),
+    ("p2tr", 4),
+    ("evm", 5),
+    ("tron", 6),
+    ("solana", 7),
+];
+
+/// Message signature schemes by name (USB.md, "Signing a message").
+pub const SCHEMES: &[(&str, u8)] = &[
+    ("bip137", 1),
+    ("bip322", 2),
+    ("bip322-full", 3),
+    ("eip191", 4),
+    ("tip191", 5),
+    ("eip712", 6),
+    ("solana-offchain", 7),
+    ("solana-offchain-v0", 8),
+];
+
+fn small(table: &[(&str, u8)], what: &str, w: &str) -> Result<u8, String> {
+    table
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(w))
+        .map(|&(_, v)| v)
+        .or_else(|| w.parse().ok())
+        .ok_or_else(|| format!("catcard: no {what} {w}"))
+}
+
+fn small_name(table: &[(&str, u8)], v: u8) -> String {
+    table
+        .iter()
+        .find(|&&(_, x)| x == v)
+        .map_or_else(|| format!("{v}"), |(n, _)| String::from(*n))
+}
 
 /// Reply statuses by name (CatCard's `catcard_usb::Status`).
 pub const STATUSES: &[(&str, u16)] = &[
@@ -133,6 +205,239 @@ pub enum Step {
     },
     /// `catcard abort`.
     Abort,
+    /// `catcard result [STATUS] [within T]`: `HostResult` polled while
+    /// the person decides, then paged until whole.
+    Result(u16, u64),
+    /// `catcard address CHAIN FORMAT PATH [show]`: `HostAddressAt`.
+    AddressAt {
+        /// [`CHAINS`].
+        chain: u8,
+        /// [`FORMATS`].
+        format: u8,
+        /// `m/84h/0h/0h/0/0`.
+        path: String,
+        /// Flag bit 0: the address on the device's screen too.
+        show: bool,
+    },
+    /// `catcard message CHAIN FORMAT SCHEME PATH TEXT`: `HostSignMessage`.
+    Message {
+        /// [`CHAINS`].
+        chain: u8,
+        /// [`FORMATS`].
+        format: u8,
+        /// [`SCHEMES`].
+        scheme: u8,
+        /// The key that signs.
+        path: String,
+        /// The message.
+        text: String,
+    },
+    /// `catcard sign CHAIN FILE PATH...`: the sign blob uploaded
+    /// (`HostSignBegin`, `HostSignData`, `HostSignCommit`).
+    Sign {
+        /// [`CHAINS`].
+        chain: u8,
+        /// The transaction (a PSBT: binary, Base64 or hex).
+        file: String,
+        /// The keys that must sign.
+        paths: Vec<String>,
+    },
+    /// `catcard upgrade FILE [within T]`: the image (a DfuSe file's
+    /// element, or a raw image) offered in the clear (`UpgradeOffer`).
+    Upgrade(String, u64),
+}
+
+/// A path as the host-wallet commands carry it: `[u8 depth][depth × u32]`,
+/// little-endian, the hardened bit set on hardened steps (USB.md,
+/// "Host-wallet commands").
+pub fn path_bytes(indexes: &[u32]) -> Result<Vec<u8>, String> {
+    if indexes.is_empty() || indexes.len() > 8 {
+        return Err(format!(
+            "catcard: a path of {} steps (1 to 8)",
+            indexes.len()
+        ));
+    }
+    let mut b = alloc::vec![indexes.len() as u8];
+    for i in indexes {
+        b.extend_from_slice(&i.to_le_bytes());
+    }
+    Ok(b)
+}
+
+/// Bytes read off the front of a host-wallet result.
+struct Cursor<'a>(&'a [u8]);
+
+impl<'a> Cursor<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+        if self.0.len() < n {
+            return Err(format!(
+                "a result cut short ({} bytes left, {n} wanted)",
+                self.0.len()
+            ));
+        }
+        let (a, b) = self.0.split_at(n);
+        self.0 = b;
+        Ok(a)
+    }
+    fn u8(&mut self) -> Result<u8, String> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16, String> {
+        let b = self.take(2)?;
+        Ok(u16::from_le_bytes([b[0], b[1]]))
+    }
+    fn u32(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn short(&mut self) -> Result<&'a [u8], String> {
+        let n = self.u8()?;
+        self.take(n.into())
+    }
+    fn path(&mut self) -> Result<String, String> {
+        let n = self.u8()?;
+        let mut s = String::from("m");
+        for _ in 0..n {
+            let i = self.u32()?;
+            if i & 0x8000_0000 != 0 {
+                s += &format!("/{}h", i & 0x7fff_ffff);
+            } else {
+                s += &format!("/{i}");
+            }
+        }
+        Ok(s)
+    }
+    fn text(&mut self) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(self.short()?).into_owned())
+    }
+}
+
+/// A host-wallet result (USB.md, "Getting addresses", "One address, by
+/// its path", "Signing", "Signing a message") as named fields, for
+/// `capture NAME catcard FIELD`:
+///
+/// - addresses (kind 1): `xfp`, `account`, `count`, and for each entry
+///   `xpub:FORMAT:CHAIN`, `address:FORMAT:CHAIN`, `path:FORMAT:CHAIN`
+///   (the account's), `pubkey:FORMAT:CHAIN`, with `:CHAIN` optional for
+///   Bitcoin;
+/// - one address (kind 5): `xfp`, `chain`, `format`, `path`, `address`,
+///   `pubkey`;
+/// - a Bitcoin signature (kind 2): `psbt` (Base64), `psbt-version`, `tx`
+///   (hex, empty when not final); EVM (kind 3): `tx`; Solana (kind 4):
+///   `signatures`, `tx`;
+/// - a message signature (kind 6): `chain`, `scheme`, `path`, `address`,
+///   `signature` (as the device wrote it when it is text, else hex).
+pub fn result_fields(b: &[u8]) -> Result<Vec<(String, String)>, String> {
+    let mut c = Cursor(b);
+    let mut f: Vec<(String, String)> = Vec::new();
+    let mut put = |k: String, v: String| f.push((k, v));
+    let kind = c.u8()?;
+    put("kind".into(), format!("{kind}"));
+    match kind {
+        1 => {
+            let _version = c.u8()?;
+            put("xfp".into(), hex(c.take(4)?));
+            put("account".into(), format!("{}", c.u32()?));
+            let n = c.u8()?;
+            put("count".into(), format!("{n}"));
+            for _ in 0..n {
+                let shape = c.u8()?;
+                let chain = small_name(CHAINS, c.u8()?);
+                let format = small_name(FORMATS, c.u8()?);
+                let account = c.path()?;
+                let _address_path = c.path()?;
+                let xpub = if shape == 1 { Some(c.text()?) } else { None };
+                let address = c.text()?;
+                let pubkey = hex(c.short()?);
+                let mut keys = alloc::vec![format!("{format}:{chain}")];
+                if chain == "btc" {
+                    keys.push(format.clone());
+                }
+                for k in keys {
+                    put(format!("path:{k}"), account.clone());
+                    if let Some(x) = &xpub {
+                        put(format!("xpub:{k}"), x.clone());
+                    }
+                    put(format!("address:{k}"), address.clone());
+                    put(format!("pubkey:{k}"), pubkey.clone());
+                }
+            }
+        }
+        5 => {
+            let _version = c.u8()?;
+            put("xfp".into(), hex(c.take(4)?));
+            put("chain".into(), small_name(CHAINS, c.u8()?));
+            put("format".into(), small_name(FORMATS, c.u8()?));
+            put("path".into(), c.path()?);
+            put("address".into(), c.text()?);
+            put("pubkey".into(), hex(c.short()?));
+        }
+        2 => {
+            put("psbt-version".into(), format!("{}", c.u8()?));
+            let n = c.u32()? as usize;
+            put("psbt".into(), base64(c.take(n)?));
+            let n = c.u32()? as usize;
+            put("tx".into(), hex(c.take(n)?));
+        }
+        3 => {
+            let n = c.u32()? as usize;
+            put("tx".into(), hex(c.take(n)?));
+        }
+        4 => {
+            let n = c.u8()?;
+            let mut sigs = Vec::new();
+            for _ in 0..n {
+                let slot = c.u8()?;
+                sigs.push(format!("{slot}:{}", hex(c.take(64)?)));
+            }
+            put("signatures".into(), sigs.join(" "));
+            let n = c.u32()? as usize;
+            put("tx".into(), base64(c.take(n)?));
+        }
+        6 => {
+            let _version = c.u8()?;
+            put("chain".into(), small_name(CHAINS, c.u8()?));
+            put("scheme".into(), small_name(SCHEMES, c.u8()?));
+            put("path".into(), c.path()?);
+            put("address".into(), c.text()?);
+            let n = c.u16()?;
+            let sig = c.take(n.into())?;
+            let text = sig.iter().all(u8::is_ascii_graphic);
+            put(
+                "signature".into(),
+                if text {
+                    String::from_utf8_lossy(sig).into_owned()
+                } else {
+                    hex(sig)
+                },
+            );
+        }
+        k => return Err(format!("a result of kind {k}")),
+    }
+    if !c.0.is_empty() {
+        return Err(format!("{} bytes after the result", c.0.len()));
+    }
+    Ok(f)
+}
+
+/// Base64 (RFC 4648, padded).
+fn base64(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in data.chunks(3) {
+        let n = c.len();
+        let v = (u32::from(c[0]) << 16)
+            | (u32::from(*c.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= n {
+                s.push(char::from(A[(v >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                s.push('=');
+            }
+        }
+    }
+    s
 }
 
 /// How [`Step::Send`] sends.
@@ -146,7 +451,7 @@ pub enum Mode {
     Clear,
 }
 
-const USAGE: &str = "catcard pair|confirm [within T] | catcard send|tamper|clear OPCODE [HEX] | catcard expect [clear] STATUS [HEX] [within T] | catcard abort";
+const USAGE: &str = "catcard pair|confirm [within T] | catcard send|tamper|clear OPCODE [HEX] | catcard expect [clear] STATUS [HEX] [within T] | catcard abort | catcard result [STATUS] [within T] | catcard address CHAIN FORMAT PATH [show] | catcard message CHAIN FORMAT SCHEME PATH TEXT | catcard sign CHAIN FILE PATH... | catcard upgrade FILE [within T]";
 
 fn hex_bytes(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) {
@@ -170,6 +475,7 @@ pub fn parse(w: &[String], dur: &dyn Fn(&str) -> Result<u64, String>) -> Result<
         [rest @ .., k, t] if k == "within" => (rest, Some(dur(t)?)),
         _ => (w, None),
     };
+    let t_or = |d: u64| t.unwrap_or(d);
     let t = t.unwrap_or(super::ms(10_000));
     let payload = |h: &[String]| hex_bytes(&h.concat()).ok_or_else(|| String::from(USAGE));
     let w: Vec<&str> = w.iter().map(String::as_str).collect();
@@ -177,6 +483,32 @@ pub fn parse(w: &[String], dur: &dyn Fn(&str) -> Result<u64, String>) -> Result<
         [_, "pair"] => Step::Pair(t),
         [_, "confirm"] => Step::Confirm(t),
         [_, "abort"] => Step::Abort,
+        [_, "result"] => Step::Result(0, t),
+        [_, "result", st] => Step::Result(
+            by_name(STATUSES, st).ok_or_else(|| format!("catcard: no status {st}"))?,
+            t,
+        ),
+        [_, "address", chain, format, path, rest @ ..] if rest.is_empty() || rest == ["show"] => {
+            Step::AddressAt {
+                chain: small(CHAINS, "chain", chain)?,
+                format: small(FORMATS, "format", format)?,
+                path: String::from(*path),
+                show: !rest.is_empty(),
+            }
+        }
+        [_, "message", chain, format, scheme, path, text] => Step::Message {
+            chain: small(CHAINS, "chain", chain)?,
+            format: small(FORMATS, "format", format)?,
+            scheme: small(SCHEMES, "scheme", scheme)?,
+            path: String::from(*path),
+            text: String::from(*text),
+        },
+        [_, "sign", chain, file, paths @ ..] if !paths.is_empty() => Step::Sign {
+            chain: small(CHAINS, "chain", chain)?,
+            file: String::from(*file),
+            paths: paths.iter().map(|p| String::from(*p)).collect(),
+        },
+        [_, "upgrade", file] => Step::Upgrade(String::from(*file), t_or(super::ms(300_000))),
         [_, m @ ("send" | "tamper" | "clear"), op, rest @ ..] => {
             let op = by_name(OPCODES, op).ok_or_else(|| format!("catcard: no opcode {op}"))?;
             let rest: Vec<String> = rest.iter().map(|s| String::from(*s)).collect();
@@ -294,7 +626,7 @@ mod host {
     use purecrypto::hash::{Sha256, sha256};
     use purecrypto::kdf::hkdf;
 
-    use super::{Mode, Reassembly, Step, TAG, frames, hex, status_name};
+    use super::{Mode, Reassembly, Step, TAG, frames, hex, path_bytes, result_fields, status_name};
     use crate::drive::{DriveError, Driver};
 
     const COMMIT_LABEL: &[u8] = b"catcard-pair-v2/commit";
@@ -305,6 +637,15 @@ mod host {
     const PAIR_REVEAL: u16 = 0x0043;
     const PAIR_CONFIRM: u16 = 0x0044;
     const PAIR_ABORT: u16 = 0x0045;
+    const UPGRADE_OFFER: u16 = 0x0010;
+    const HOST_SIGN_BEGIN: u16 = 0x0051;
+    const HOST_SIGN_DATA: u16 = 0x0052;
+    const HOST_SIGN_COMMIT: u16 = 0x0053;
+    const HOST_RESULT: u16 = 0x0054;
+    const HOST_ADDRESS_AT: u16 = 0x0056;
+    const HOST_SIGN_MESSAGE: u16 = 0x0057;
+    /// The most a `HostSignData` chunk carries (USB.md, "Signing").
+    const SIGN_CHUNK: usize = 1018;
     const OK: u16 = 0x0000;
     const NOT_NOW: u16 = 0x0002;
     /// How long `catcard confirm` waits before asking again.
@@ -411,6 +752,39 @@ mod host {
         sealed: bool,
         /// The last reply taken: status, payload (opened).
         pub last: Option<(u16, Vec<u8>)>,
+        /// The last host-wallet result `catcard result` fetched, as fields
+        /// ([`result_fields`]).
+        pub result: Vec<(String, String)>,
+    }
+
+    /// The indexes of a path written `m/84h/0h/0h/0/0` (or with `'`).
+    fn indexes(path: &str) -> Result<Vec<u32>, DriveError> {
+        let p = outscript::bip32::DerivationPath::parse(path)
+            .map_err(|e| fail(format!("a derivation path ({path})"), format!("{e:?}")))?;
+        Ok(p.iter().collect())
+    }
+
+    fn path_of(path: &str) -> Result<Vec<u8>, DriveError> {
+        path_bytes(&indexes(path)?).map_err(|e| fail("a path", e))
+    }
+
+    /// The image `UpgradeOffer` carries: a DfuSe file's one element (the
+    /// host unwraps the container: USB.md, "The device takes a raw image"),
+    /// or the file itself.
+    fn raw_image(file: &[u8]) -> Result<Vec<u8>, DriveError> {
+        if !file.starts_with(crate::firmware::dfuse::MAGIC) {
+            return Ok(file.to_vec());
+        }
+        let d = crate::firmware::dfuse::parse(file)
+            .map_err(|e| fail("a DfuSe file", format!("{e}")))?;
+        let e: Vec<_> = d.elements().collect();
+        match e.as_slice() {
+            [one] => Ok(one.data.clone()),
+            _ => Err(fail(
+                "a DfuSe file of one element (a CatCard image)",
+                format!("{} elements", e.len()),
+            )),
+        }
     }
 
     fn fail(what: impl Into<String>, seen: impl Into<String>) -> DriveError {
@@ -507,14 +881,214 @@ mod host {
             }
         }
 
-        /// Run one step; log lines go to `log`.
+        /// Whether a step has used the host: its channel and counters are
+        /// not in a run state, so a prefix state is not kept past it.
+        pub fn in_use(&self) -> bool {
+            self.handshakes > 0 || self.last.is_some()
+        }
+
+        /// A sealed request and its sealed reply's status and payload.
+        fn ask(
+            &mut self,
+            d: &mut Driver,
+            op: u16,
+            payload: &[u8],
+            what: &str,
+            t: u64,
+        ) -> Result<(u16, Vec<u8>), DriveError> {
+            self.send_sealed(d, op, payload, false)?;
+            let (st, p, sealed) = self.take(d, what, t)?;
+            if !sealed {
+                return Err(fail(
+                    format!("catcard {what}: a sealed reply"),
+                    format!("{} {}", status_name(st), hex(&p)),
+                ));
+            }
+            Ok((st, p))
+        }
+
+        /// [`Host::ask`], which must be answered `Ok`.
+        fn ask_ok(
+            &mut self,
+            d: &mut Driver,
+            op: u16,
+            payload: &[u8],
+            what: &str,
+            t: u64,
+            log: &mut Vec<String>,
+        ) -> Result<Vec<u8>, DriveError> {
+            let (st, p) = self.ask(d, op, payload, what, t)?;
+            log.push(format!("catcard: {what}: {} {}", status_name(st), hex(&p)));
+            if st != OK {
+                return Err(fail(
+                    format!("catcard {what}: Ok"),
+                    format!("{} {:?}", status_name(st), String::from_utf8_lossy(&p)),
+                ));
+            }
+            Ok(p)
+        }
+
+        /// `HostResult` polled every 250 ms while the person decides, then
+        /// paged from rising offsets until the whole result is in.
+        fn fetch(
+            &mut self,
+            d: &mut Driver,
+            want: u16,
+            t: u64,
+            log: &mut Vec<String>,
+        ) -> Result<(), DriveError> {
+            let start = d.now_ns();
+            let mut buf: Vec<u8> = Vec::new();
+            loop {
+                let off = (buf.len() as u32).to_le_bytes();
+                let (st, p) = self.ask(d, HOST_RESULT, &off, "HostResult", t)?;
+                match st {
+                    NOT_NOW if buf.is_empty() => {
+                        if d.now_ns() - start >= t {
+                            return Err(DriveError::Timeout {
+                                what: format!("catcard result (stage {})", hex(&p)),
+                                waited_ns: d.now_ns() - start,
+                                seen: d.describe(),
+                            });
+                        }
+                        d.run(CONFIRM_GAP_NS)?;
+                    }
+                    OK if p.len() >= 4 => {
+                        let total = u32::from_le_bytes([p[0], p[1], p[2], p[3]]) as usize;
+                        buf.extend_from_slice(&p[4..]);
+                        if buf.len() >= total || p.len() == 4 {
+                            break;
+                        }
+                    }
+                    s => {
+                        let shown = format!("{} {:?}", status_name(s), String::from_utf8_lossy(&p));
+                        log.push(format!("catcard: result: {shown}"));
+                        self.last = Some((s, p));
+                        self.result.clear();
+                        return if s == want && buf.is_empty() {
+                            Ok(())
+                        } else {
+                            Err(fail(format!("catcard result {}", status_name(want)), shown))
+                        };
+                    }
+                }
+            }
+            self.last = Some((OK, buf.clone()));
+            if want != OK {
+                return Err(fail(
+                    format!("catcard result {}", status_name(want)),
+                    format!("Ok, {} bytes", buf.len()),
+                ));
+            }
+            let f = result_fields(&buf).map_err(|e| fail("a host-wallet result", e))?;
+            log.push(format!("catcard: result, {} bytes", buf.len()));
+            for (k, v) in &f {
+                log.push(format!("catcard:   {k} = {v}"));
+            }
+            self.result = f;
+            Ok(())
+        }
+
+        /// Run one step; log lines go to `log`, files (`sign`, `upgrade`)
+        /// come from `load`.
         pub fn step(
             &mut self,
             d: &mut Driver,
             s: &Step,
             log: &mut Vec<String>,
+            load: &mut dyn FnMut(&str) -> Result<Vec<u8>, String>,
         ) -> Result<(), DriveError> {
             match s {
+                Step::Result(want, t) => self.fetch(d, *want, *t, log),
+                Step::AddressAt {
+                    chain,
+                    format,
+                    path,
+                    show,
+                } => {
+                    let mut b = alloc::vec![*chain, *format, u8::from(*show)];
+                    b.extend_from_slice(&path_of(path)?);
+                    self.ask_ok(
+                        d,
+                        HOST_ADDRESS_AT,
+                        &b,
+                        "HostAddressAt",
+                        super::super::ms(10_000),
+                        log,
+                    )
+                    .map(|_| ())
+                }
+                Step::Message {
+                    chain,
+                    format,
+                    scheme,
+                    path,
+                    text,
+                } => {
+                    let mut b = alloc::vec![1, *chain, *format, *scheme];
+                    b.extend_from_slice(&path_of(path)?);
+                    b.extend_from_slice(&(text.len() as u16).to_le_bytes());
+                    b.extend_from_slice(text.as_bytes());
+                    self.ask_ok(
+                        d,
+                        HOST_SIGN_MESSAGE,
+                        &b,
+                        "HostSignMessage",
+                        super::super::ms(10_000),
+                        log,
+                    )
+                    .map(|_| ())
+                }
+                Step::Sign { chain, file, paths } => {
+                    let raw =
+                        load(file).map_err(|e| fail(format!("a transaction file ({file})"), e))?;
+                    let tx = if *chain == 1 {
+                        crate::drive::btc::psbt::decode_file(&raw)
+                            .map_err(|e| fail("a PSBT file", format!("{e}")))?
+                    } else {
+                        raw
+                    };
+                    let mut blob = alloc::vec![1, *chain, paths.len() as u8];
+                    for p in paths {
+                        blob.extend_from_slice(&path_of(p)?);
+                    }
+                    blob.extend_from_slice(&(tx.len() as u32).to_le_bytes());
+                    blob.extend_from_slice(&tx);
+                    let t = super::super::ms(10_000);
+                    let mut begin = alloc::vec![*chain];
+                    begin.extend_from_slice(&(blob.len() as u32).to_le_bytes());
+                    let p = self.ask_ok(d, HOST_SIGN_BEGIN, &begin, "HostSignBegin", t, log)?;
+                    let largest = p
+                        .get(..4)
+                        .map_or(SIGN_CHUNK, |b| {
+                            u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize
+                        })
+                        .clamp(1, SIGN_CHUNK);
+                    for (i, c) in blob.chunks(largest).enumerate() {
+                        let mut b = ((i * largest) as u32).to_le_bytes().to_vec();
+                        b.extend_from_slice(c);
+                        self.ask_ok(d, HOST_SIGN_DATA, &b, "HostSignData", t, log)?;
+                    }
+                    self.ask_ok(d, HOST_SIGN_COMMIT, &[], "HostSignCommit", t, log)
+                        .map(|_| ())
+                }
+                Step::Upgrade(file, t) => {
+                    let raw = load(file).map_err(|e| fail(format!("an image ({file})"), e))?;
+                    let img = raw_image(&raw)?;
+                    self.sealed = false;
+                    self.send(d, UPGRADE_OFFER, &img);
+                    let (st, p) = self.reply(d, "UpgradeOffer", *t)?;
+                    let shown = format!("{} {}", status_name(st), hex(&p));
+                    log.push(format!(
+                        "catcard: UpgradeOffer of {} bytes: {shown}",
+                        img.len()
+                    ));
+                    self.last = Some((st, p));
+                    if st != OK {
+                        return Err(fail("catcard UpgradeOffer: Ok", shown));
+                    }
+                    Ok(())
+                }
                 Step::Pair(t) => {
                     self.channel = None;
                     self.handshakes += 1;
@@ -626,8 +1200,12 @@ mod host {
             }
         }
 
-        /// `capture NAME catcard code|payload|text`.
+        /// `capture NAME catcard code|payload|text|FIELD`, FIELD one of the
+        /// last result's ([`result_fields`]).
         pub fn field(&self, f: &str) -> Option<String> {
+            if let Some((_, v)) = self.result.iter().find(|(k, _)| k == f) {
+                return Some(v.clone());
+            }
             match f {
                 "code" => self.channel.as_ref().map(|c| code_text(c.code)),
                 "payload" => self.last.as_ref().map(|(_, p)| hex(p)),
@@ -726,6 +1304,111 @@ mod tests {
         );
         assert!(parse(&words("catcard send Nope"), &dur).is_err());
         assert!(parse(&words("catcard expect"), &dur).is_err());
+    }
+
+    #[test]
+    fn host_wallet_steps_parse() {
+        assert_eq!(
+            parse(&words("catcard result Declined within 30s"), &dur),
+            Ok(Step::Result(4, 30_000_000_000))
+        );
+        assert_eq!(
+            parse(
+                &words("catcard address btc p2wpkh m/84h/0h/0h/0/3 show"),
+                &dur
+            ),
+            Ok(Step::AddressAt {
+                chain: 1,
+                format: 3,
+                path: "m/84h/0h/0h/0/3".into(),
+                show: true
+            })
+        );
+        assert_eq!(
+            parse(&words("catcard sign btc tx.psbt m/84h/0h/0h/0/0"), &dur),
+            Ok(Step::Sign {
+                chain: 1,
+                file: "tx.psbt".into(),
+                paths: alloc::vec!["m/84h/0h/0h/0/0".into()]
+            })
+        );
+        assert_eq!(
+            parse(
+                &words("catcard message btc p2wpkh bip137 m/84h/0h/0h/0/0 hi"),
+                &dur
+            ),
+            Ok(Step::Message {
+                chain: 1,
+                format: 3,
+                scheme: 1,
+                path: "m/84h/0h/0h/0/0".into(),
+                text: "hi".into()
+            })
+        );
+        assert_eq!(
+            parse(&words("catcard upgrade fw.dfu"), &dur),
+            Ok(Step::Upgrade("fw.dfu".into(), 300_000_000_000))
+        );
+        assert!(parse(&words("catcard address btc p2wpkh m/0 loud"), &dur).is_err());
+        assert!(parse(&words("catcard sign xyz f m/0"), &dur).is_err());
+        assert_eq!(
+            path_bytes(&[0x8000_0054, 0]).unwrap(),
+            [2, 0x54, 0, 0, 0x80, 0, 0, 0, 0]
+        );
+        assert!(path_bytes(&[]).is_err());
+    }
+
+    /// Results laid out as USB.md's "Host-wallet commands" gives them.
+    #[test]
+    fn results_read_as_fields() {
+        let path = |p: &[u32]| path_bytes(p).unwrap();
+        let short = |b: &[u8]| {
+            let mut v = alloc::vec![b.len() as u8];
+            v.extend_from_slice(b);
+            v
+        };
+        // Addresses: one Bitcoin P2WPKH entry and one Ethereum one.
+        let mut r = alloc::vec![1, 1, 0x5d, 0xb1, 0xe9, 0x91, 0, 0, 0, 0, 2];
+        r.extend_from_slice(&[1, 1, 3]);
+        r.extend(path(&[0x8000_0054, 0x8000_0000, 0x8000_0000]));
+        r.extend(path(&[0x8000_0054, 0x8000_0000, 0x8000_0000, 0, 0]));
+        r.extend(short(b"xpub6C"));
+        r.extend(short(b"bc1qa"));
+        r.extend(short(&[2; 33]));
+        r.extend_from_slice(&[2, 2, 5]);
+        r.extend(path(&[0x8000_002c, 0x8000_003c, 0x8000_0000, 0, 0]));
+        r.extend(path(&[0x8000_002c, 0x8000_003c, 0x8000_0000, 0, 0]));
+        r.extend(short(b"0xAb"));
+        r.extend(short(&[3; 33]));
+        let f = result_fields(&r).unwrap();
+        let get = |k: &str| f.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("xfp"), Some("5db1e991"));
+        assert_eq!(get("xpub:p2wpkh"), Some("xpub6C"));
+        assert_eq!(get("xpub:p2wpkh:btc"), Some("xpub6C"));
+        assert_eq!(get("path:p2wpkh"), Some("m/84h/0h/0h"));
+        assert_eq!(get("address:evm:eth"), Some("0xAb"));
+        assert_eq!(get("xpub:evm:eth"), None);
+        // A byte too many, or one too few: refused.
+        r.push(0);
+        assert!(result_fields(&r).is_err());
+        assert!(result_fields(&r[..r.len() - 2]).is_err());
+        // A Bitcoin signature: the PSBT in Base64, the transaction in hex.
+        let mut r = alloc::vec![2, 0, 5, 0, 0, 0];
+        r.extend_from_slice(b"psbt\xff");
+        r.extend_from_slice(&[2, 0, 0, 0, 0xab, 0xcd]);
+        let f = result_fields(&r).unwrap();
+        assert!(f.contains(&("psbt".into(), "cHNidP8=".into())));
+        assert!(f.contains(&("tx".into(), "abcd".into())));
+        // A message signature, its signature as the device wrote it.
+        let mut r = alloc::vec![6, 1, 1, 1];
+        r.extend(path(&[0x8000_0054, 0x8000_0000, 0x8000_0000, 0, 0]));
+        r.extend(short(b"bc1qa"));
+        r.extend_from_slice(&[4, 0]);
+        r.extend_from_slice(b"SGk=");
+        let f = result_fields(&r).unwrap();
+        assert!(f.contains(&("signature".into(), "SGk=".into())));
+        assert!(f.contains(&("scheme".into(), "bip137".into())));
+        assert!(f.contains(&("path".into(), "m/84h/0h/0h/0/0".into())));
     }
 
     #[test]
