@@ -50,6 +50,11 @@ const HEADED = flag("--headed");
 const KEEP = flag("--keep");
 const BUILD = !flag("--no-build");
 const SLOW = flag("--slow");
+// How long a synthetic scenario run may take to reach its verdict. CI's
+// server mode runs the debug `wltemu` the tests built, on a two-core runner:
+// a run that takes a second in the browser build takes 15-30 s there, and the
+// checkpoint test runs two of them back to back.
+const RUN_MS = 180_000;
 
 const work = mkdtempSync(join(tmpdir(), "wltemu-e2e-work-"));
 const dist = join(work, "dist");
@@ -657,7 +662,7 @@ const TESTS = [
       await t.p.setFiles(".opts input[type=file]", [img]);
       await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
       await t.click(".stage-head .go");
-      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", 60_000);
+      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", RUN_MS);
     },
   ],
   [
@@ -673,7 +678,7 @@ const TESTS = [
       // One run to the end: the verdict, the final screen, whether it resumed.
       const go = async () => {
         await t.click(".stage-head .go");
-        await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", 60_000);
+        await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", RUN_MS);
         return t.eval(`({
           hash: document.querySelector(".verdict-line .dim.mono")?.textContent ?? "",
           resumed: document.querySelector(".progress .resumed")?.textContent ?? null,
@@ -713,7 +718,7 @@ const TESTS = [
       await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
       const go = async () => {
         await t.click(".stage-head .go");
-        await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", 60_000);
+        await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run to pass", RUN_MS);
         return t.eval(`({
           hash: document.querySelector(".verdict-line .dim.mono")?.textContent ?? "",
           resumed: document.querySelector(".progress .resumed")?.textContent ?? null,
@@ -759,7 +764,7 @@ const TESTS = [
       await t.p.setFiles(".opts input[type=file]", [img]);
       await t.until(`document.querySelector(".opts .file .mono")?.textContent === "synthetic-t1b1.bin"`, "the upload chosen");
       await t.click(".stage-head .go");
-      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the saving run to pass", 60_000);
+      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the saving run to pass", RUN_MS);
       // The run state it wrote is kept with this browser's save states.
       await t.click(".rail .item", "synthetic-from-state.wlt");
       await t.until(`document.querySelector(".stage-head .dim.mono")?.textContent === "e2e/synthetic-from-state.wlt"`, "it selected");
@@ -769,7 +774,7 @@ const TESTS = [
       await t.eval(`__t.fill(".statebox select.saved", ${opt}.value)`);
       await t.until(`document.querySelector(".statebox .ok")?.textContent.includes("mid.wltstate")`, "the state chosen");
       await t.click(".stage-head .go");
-      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run from the state to pass", 60_000);
+      await t.until(`document.querySelector(".verdict")?.textContent.trim() === "passed"`, "the run from the state to pass", RUN_MS);
       await t.logged("state mid.wltstate: continuing at 150 ms");
       await t.noErrors();
     },
