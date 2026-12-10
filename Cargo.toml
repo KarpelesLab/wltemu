@@ -272,7 +272,7 @@ web = ["wasm", "coldcard", "trezor", "onekey", "passport", "krux", "bitbox", "sp
 # the scheduler, snapshots, record/replay. wltemu builds wallet boards on top of
 # it; generic chips (an MCU family, a display controller, a secure element sold
 # to anyone) belong upstream in rsemu, board glue belongs here (CLAUDE.md).
-rsemu = { version = "0.0.31", default-features = false }
+rsemu = { version = "0.0.32", default-features = false }
 
 # `cli` names the part it needs itself: the check of Coinkite's PGP-signed
 # release list (RSA PKCS#1 v1.5 over SHA-2; src/bin/wltemu/pgp.rs). (The
