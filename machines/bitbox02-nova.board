@@ -36,6 +36,12 @@
     cs        = 0
   }
   replace object sercom0 "samd51.sercom" { clock = gclk_s0, link = "ble", spi = "sercom0-spi", i2c = "sercom0-i2c", pac = pac, perid = 12 }
+  # The firmware runs SERCOM0 with RTS/CTS (`CTRLA.TXPO` = 2): the SERCOM
+  # keeps the DA14531's bytes on the link while its receive buffer and
+  # shift register are full (DS60001507 §34.6.3.2; rsemu 0.0.31, rsemu#226),
+  # and its RTS level is PA06's peripheral function D (PAD2). CTS (PA07) is
+  # not modelled: the chip's model never asks to pause the MCU.
+  wire sercom0.rts -> port.fnd_pa6
 
   object spimem "flash.spinor" {
     family       = "w25q"

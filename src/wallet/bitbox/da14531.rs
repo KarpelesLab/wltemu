@@ -469,24 +469,16 @@ impl Da14531 {
         s.line_busy = !self.link.in_flight(Side::A).is_empty();
     }
 
-    /// Put the next byte queued for the MCU on the line once the SERCOM has
-    /// taken the last.
-    ///
-    /// STOP-GAP ([rsemu#226](https://github.com/rsemu/rsemu/issues/226)):
-    /// one byte at a time, at most one per run of the model. The MCU runs
-    /// SERCOM0 with RTS/CTS (`TXPO` = 2, PA06/PA07), so on the board the
-    /// chip stops while the MCU's receive buffer is full; rsemu 0.0.30's
-    /// SERCOM link has no handshaking, and the requests the chip sends back
-    /// to back after it starts are overrun and lost. With handshaking this
-    /// writes all of `tx` the link takes.
+    /// Put what is queued for the MCU on the line, as much as the link
+    /// takes. The MCU runs SERCOM0 with RTS/CTS (`TXPO` = 2, PA06/PA07), so
+    /// the chip stops while the MCU's receive buffer is full: rsemu's SERCOM
+    /// keeps the bytes on the link until a `DATA` read makes room
+    /// (DS60001507 §34.6.3.2), and a burst written at once loses nothing.
     fn push(&self, s: &mut State) {
-        if s.line_busy {
-            return;
-        }
-        if let Some(&b) = s.tx.front()
-            && self.end.write(&[b]) == 1
-        {
-            s.tx.pop_front();
+        let (a, _) = s.tx.as_slices();
+        let n = self.end.write(a);
+        s.tx.drain(..n);
+        if n != 0 {
             s.line_busy = true;
         }
     }

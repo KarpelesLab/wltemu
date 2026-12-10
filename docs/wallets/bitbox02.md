@@ -11,7 +11,13 @@ this page says what was used.
 |---|---|---|---|
 | `bitbox02` | rsemu's `bitbox02` machine as rsemu ships it (the SAMD51J20A, the ATECC608A provisioned as the factory leaves it, the SH1107 OLED, the sliders on the PTC, the microSD socket), `machines/bitbox02.board` adding nothing yet | firmware 9.29.0 direct-booted, driven on its sliders: pairing, a device name, `RestoreFromMnemonic` through to the end (the password stretched with the ATECC608's `KDF`, rsemu 0.0.29), a microSD backup restored, onboarding with a backup, messages and transactions signed | — |
 | `bitbox02-optiga` | the same board with rsemu's OPTIGA Trust M V3 in the ATECC608's place (`machines/bitbox02-optiga.board`: `drop object atecc`, rsemu 0.0.30), the flash saying so | firmware 9.29.0 restores a seed through to the end (the password stretched on the OPTIGA), derives the BIP-84 vector's fingerprint, xpub and address; signs messages and transactions (*Signing*); the optional passphrase, typed on the device at unlock (*The passphrase*); the multi edition speaks U2F on its second interface (*U2F*) | — |
-| `bitbox02-nova` | the OPTIGA board plus the Nova's SSD1312 glass, its SPI NOR, with the BLE image in its first slot, and the DA14531 on SERCOM0's link (`machines/bitbox02-nova.board`; a protocol-level stand-in, *BitBox02 Nova*), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, loads its image into the DA14531 and answers its requests, pairs over USB (the DA14531 powered down then), restores a seed and derives the BIP-84 vector's keys | no radio, so no Bluetooth host; the DA14531's bytes paced one at a time for want of RTS/CTS on the SERCOM link ([rsemu#226](https://github.com/rsemu/rsemu/issues/226), a stop-gap) |
+| `bitbox02-nova` | the OPTIGA board plus the Nova's SSD1312 glass, its SPI NOR, with the BLE image in its first slot, and the DA14531 on SERCOM0's link (`machines/bitbox02-nova.board`; a protocol-level stand-in, *BitBox02 Nova*), the flash saying "BitBox02 Plus" | firmware 9.29.0 (Nova, btconly) starts, loads its image into the DA14531 and answers its requests, pairs over USB (the DA14531 powered down then), restores a seed and derives the BIP-84 vector's keys | no radio, so no Bluetooth host; the SERCOM's CTS not modelled (RTS/flow control is, rsemu 0.0.31, [rsemu#226](https://github.com/rsemu/rsemu/issues/226)) |
+
+Re-run on rsemu 0.0.31 (2026-12-10, firmware 9.29.0) with the DA14531's
+one-byte pacing gone (the SERCOM's RTS/CTS handshaking, rsemu#226, *BitBox02
+Nova*): all seventeen scenarios pass, with the same virtual times as on
+0.0.30 below (`nova.wlt` 9 s, `nova-restore.wlt` 156 s, `restore.wlt`
+168 s, `u2f-optiga.wlt` 167 s, ...).
 
 Re-run on rsemu 0.0.30 (2026-12-10, firmware 9.29.0; host times on a
 machine loaded about 80 deep, so slow): all seventeen scenarios pass,
@@ -301,15 +307,20 @@ OPTIGA board, `machines/bitbox02-nova.board` and the shared chunk:
     ROM at its reset. No radio: no central connects, pairs or sends HWW
     data. The model is end `b` of the link; its state and the bytes on the
     line go in save states, and the SERCOM times each character on the
-    wire. STOP-GAP: the model puts one byte on the line at a time, the next
-    once the SERCOM has taken the last
-    ([rsemu#226](https://github.com/rsemu/rsemu/issues/226)). The firmware
-    runs SERCOM0 with RTS/CTS (`CONF_SERCOM_0_USART_TXPO 2`, PA06/PA07 on
-    PAD2/PAD3), so on the board the chip waits while the MCU's receive
-    buffer is full; rsemu 0.0.30's link has no handshaking, and the six
-    requests the chip sends at once after it starts (51 bytes back to back,
-    ~0.6 s after power-on) were overrun and none answered (checked
-    2026-12-10). One byte at a time they all are.
+    wire. The firmware runs SERCOM0 with RTS/CTS
+    (`CONF_SERCOM_0_USART_TXPO 2`, PA06/PA07 on PAD2/PAD3), so on the
+    board the chip waits while the MCU's receive buffer is full. rsemu
+    0.0.31's SERCOM does that on the link
+    ([rsemu#226](https://github.com/rsemu/rsemu/issues/226), fixed): with
+    `TXPO` = 2 a byte stays on the link while the receive buffer and the
+    shift register are full (DS60001507 §34.6.3.2), and its RTS level is
+    wired to PA06's function D. So the model writes what it has queued at
+    once, as the chip does: the six requests it sends after it starts (51
+    bytes back to back, ~0.6 s after power-on) are all answered (checked
+    2026-12-10 on 0.0.31, `nova.wlt`'s `diag`). Until 0.0.30 the link had
+    no handshaking, the burst was overrun, and the model put one byte on
+    the line at a time (a stop-gap, gone). CTS is not modelled (a link has
+    no wire for it): the MCU never waits for the chip.
 - The **SSD1312** (`variant = "ssd1312"`,
   [rsemu#202](https://github.com/rsemu/rsemu/issues/202)) in the SH1107's
   place, the shared chunk's `screen_type` (`SHARED + 2`) at `0x01`: the
@@ -475,9 +486,8 @@ rsemu's `bitbox02` machine has it, with its sources (BitBox02 firmware
 - The Nova's DA14531 is a protocol-level stand-in: the order and set of
   its start-up requests [?], its `STX` period [?], escaping `02` [?]; its
   image is a minted stand-in, so `device_info`'s BLE version and hash are
-  not a real unit's. No radio. Its line has no RTS/CTS, so the model
-  sends one byte at a time ([rsemu#226](https://github.com/rsemu/rsemu/issues/226),
-  *BitBox02 Nova*).
+  not a real unit's. No radio. The SERCOM's CTS input is not modelled
+  (RTS is, rsemu 0.0.31).
 - The bootloader path: where a bootloader expects the signing header and
   the boot data it leaves the firmware.
 - U2F's HID report descriptors are not read.
