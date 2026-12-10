@@ -510,9 +510,28 @@ largest channel error, corners excluded: RGB565, and the DMA2D's chroma
 replication where Pillow interpolates, on the most detailed of them),
 with no misplaced block or colour. Picking the second shows its
 full-size 480 x 800 picture (`wallpaper-2.jpg`, a 4:4:4 file) scaled in a
-preview: 13 levels of 255 from Pillow's bilinear scaling of it. No
-scenario reads the wallpaper (the matcher reads text; the lock screen's
-is unchanged).
+preview: 13 levels of 255 from Pillow's bilinear scaling of it.
+
+**`wallpaper.wlt` checks it** (since 2026-12-10, with the script's
+`region X Y W H colour RRGGBB T`: the region's mean colour within T
+levels on every channel). From the restored wallet: swipe up to the app
+drawer, Settings -> General -> Wallpaper -> Lock Screen -> Change; the
+first row's three thumbnails are checked against `zoom-wallpaper-1..3.jpg`
+decoded by Pillow (means 684f67, 8a7189, 171f2e, each region inset 16
+pixels from the rounded corners; the screen draws 684f67, 8a7189 and
+141d2b), the second is picked and its preview confirmed (the check
+mark), and the device is locked over USB (`LockDevice`). **The chosen
+wallpaper then shows on the lock screen**: per pixel the screen is
+`wallpaper-2.jpg` x 0.632 within 3.4 levels (the application dims it
+under "Tap to unlock"; 12 levels off the `-blur` variant), so the check
+is wallpaper-2's mean over the region dimmed by that measured factor
+(4f4463; the screen 4d4362). What had stopped the earlier attempt: a
+restore ends on the home screen, not the app drawer, so the taps that
+open Settings landed on nothing; the drawer is a swipe up from the
+bottom edge (`swipe 240 760 240 250 600ms`; a short swipe from y 700 is
+not taken). A regression in the JPEG codec, MDMA, the DMA2D YCbCr
+conversion or the blend fails a colour check (LVGL's "No data" on white,
+black, wrong chroma).
 
 **The app drawer's icons are the PNGs**, not the JPEGs (the `[?]` of
 round 3 settled, 2026-12-10). The package holds each icon twice,
@@ -527,7 +546,9 @@ decoder, in software, which is why they drew before rsemu 0.0.32.
 
 On rsemu 0.0.32 (2026-12-10) the six scenarios of `scenarios/onekey-pro/`
 pass, **6 of 6** (`wltemu matrix --versions 4.21.0 --jobs 2`, 657 s, the
-prefix cache filled as it went); 0.0.31 passed them too.
+prefix cache filled as it went); 0.0.31 passed them too. The seventh,
+`wallpaper.wlt` (below), passes on 0.0.32 (80 s virtual, 7.3 min with
+the restore from power-on).
 
 **Pro: onboarding** (`scenarios/onekey-pro/onboarding.wlt`, 2026-12-09):
 English, "Set a PIN" (1234 twice: `E5 00 01` in the master SE), the

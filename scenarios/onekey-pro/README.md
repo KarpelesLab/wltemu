@@ -17,6 +17,7 @@ messages, from outscript).
 | `restore.wlt` | "Import Wallet", "Recovery Phrase", 12 Words: "abandon x11 about" typed on its keyboard a letter at a time (`recover-abandon.inc`, `type-word.inc`); "Wallet is Ready", the PIN, the home screen | the vector's BIP-84 and BIP-44 addresses and BIP-84 account key, derived again by wltemu |
 | `sign-btc.wlt` | a P2WPKH transaction signed over USB (`trezor sign-tx`): its review read off the screen and confirmed, then "Slide to Sign" swiped | the signed transaction verified against the spent output under Bitcoin Core's script rules (`btc tx`, outscript), its outputs compared |
 | `sign-message.wlt` | `SignMessage` with the first BIP-44 address: "Sign Bitcoin Message" and the message read off the screen, Sign | the signature recovers to the address (`btc message`) |
+| `wallpaper.wlt` | the JPEG wallpapers: Settings -> General -> Wallpaper -> Lock Screen -> Change lists them as thumbnails (each a JPEG codec decode and a DMA2D YCbCr conversion); the second picked and confirmed; locked over USB, the lock screen shows it | the thumbnails' and the lock screen's mean colours against the resource package's files decoded by Pillow (`region ... colour`) |
 | `passphrase.wlt` | passphrase protection turned on ("Enable Passphrase", confirmed on the device); the host answers `PassphraseRequest` with `on_device`, `TREZOR` is typed on the device's keyboard (capitals) and confirmed | the BIP-84 address is the one BIP-39's seed for `TREZOR` derives |
 
 Shared parts (`include`): `factory.inc` (a blank board to a device as it

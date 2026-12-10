@@ -224,6 +224,22 @@ impl CameraImage {
         })
     }
 
+    /// The same code held close to the lens: the code and its four-module
+    /// quiet zone fill the picture's height, four pixels a module, in a
+    /// 4:3 picture (the sensors scale a scene to their field of view, so
+    /// it fills the field's height). As a person holds a dense code up to
+    /// fill the viewfinder; a scenario's `camera qr-close`.
+    pub fn qr_close(data: &[u8]) -> Option<CameraImage> {
+        let s = crate::drive::qr::encode_auto(data, crate::drive::qr::Ecc::M)?;
+        let h = (s.size as u32 + 8) * 4;
+        let w = h * 4 / 3;
+        Some(CameraImage {
+            width: w,
+            height: h,
+            pixels: crate::drive::qr::render(&s, w, h),
+        })
+    }
+
     /// rsemu's form of it, for a board's camera scene.
     #[cfg(any(feature = "krux", feature = "passport"))]
     pub(crate) fn into_rsemu(self) -> rsemu::dev::camera::Image {

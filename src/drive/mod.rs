@@ -146,6 +146,11 @@ pub enum Predicate {
     Hash(u64),
     /// A region hashes to this.
     RegionHash(Rect, u64),
+    /// A region's mean colour ([`region_mean`]) is within the tolerance of
+    /// this RGB, on every channel: a picture (a wallpaper, a photo)
+    /// checked against its source's colours, which a decoder or a pixel
+    /// format may round differently but not lose.
+    RegionColour(Rect, [u8; 3], u8),
     /// The frame differs from the one at the last [`Driver::mark`].
     Changed,
     /// A region differs from what it was at the last mark.
@@ -167,6 +172,9 @@ impl fmt::Display for Predicate {
         match self {
             Predicate::Hash(h) => write!(f, "screen == {h:016x}"),
             Predicate::RegionHash(rc, h) => write!(f, "{} == {h:016x}", r(rc)),
+            Predicate::RegionColour(rc, [cr, cg, cb], t) => {
+                write!(f, "{} colour {cr:02x}{cg:02x}{cb:02x} {t}", r(rc))
+            }
             Predicate::Changed => f.write_str("screen changed"),
             Predicate::RegionChanged(rc) => write!(f, "{} changed", r(rc)),
             Predicate::Lit => f.write_str("screen lit"),
@@ -211,6 +219,26 @@ pub fn region_hash(f: &Frame<'_>, r: Rect) -> u64 {
         }
     }
     h
+}
+
+/// The mean colour of a region (clipped to the frame), each channel
+/// rounded; black for a region wholly outside it.
+pub fn region_mean(f: &Frame<'_>, r: Rect) -> [u8; 3] {
+    let (fw, fh) = (usize::from(f.width), usize::from(f.height));
+    let mut sum = [0u64; 3];
+    let mut n = 0u64;
+    for y in usize::from(r.y)..(usize::from(r.y) + usize::from(r.h)).min(fh) {
+        for x in usize::from(r.x)..(usize::from(r.x) + usize::from(r.w)).min(fw) {
+            let i = (y * fw + x) * 4;
+            if let Some(px) = f.rgba.get(i..i + 3) {
+                for (s, &b) in sum.iter_mut().zip(px) {
+                    *s += u64::from(b);
+                }
+                n += 1;
+            }
+        }
+    }
+    sum.map(|s| ((s + n / 2) / n.max(1)) as u8)
 }
 
 /// Whether text read off the screen contains `needle`: on one line as
@@ -812,6 +840,10 @@ impl Driver {
         Ok(match p {
             Predicate::Hash(h) => frame_hash(&f) == *h,
             Predicate::RegionHash(r, h) => region_hash(&f, *r) == *h,
+            Predicate::RegionColour(r, want, t) => region_mean(&f, *r)
+                .iter()
+                .zip(want)
+                .all(|(&a, &b)| a.abs_diff(b) <= *t),
             Predicate::Changed => f.rgba != self.mark_frame().rgba,
             Predicate::RegionChanged(r) => {
                 region_hash(&f, *r) != region_hash(&self.mark_frame(), *r)

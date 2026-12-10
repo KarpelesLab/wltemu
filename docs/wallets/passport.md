@@ -178,6 +178,7 @@ with wltemu's btc steps (outscript), never with Foundation's software.
 | `passphrase.wlt` | `abandon.inc`, More -> Enter Passphrase, `TREZOR` multi-tap in capitals (8, 777, 33, 9999, 666, 777) | the fingerprint the device shows (B4E3F5ED) is the words' with passphrase TREZOR; the passphrase wallet's first address (text and QR) | **PASSED**, 110 s virtual, 2.2 min from `passport-abandon` |
 | `onboarding.wlt` | a blank card in, Create New Seed -> 12 Words; the 20-digit Backup Code read off the screen and typed back for its quiz; the backup written to `/sd/backups/<fingerprint>-backup-001.7z`; the 12 words viewed and read | a valid BIP-39 mnemonic; the backup on the card; the About fingerprint and the first address (text and QR) derived from the words read | **PASSED**, 88 s virtual, 5.8 min from `passport-seed-menu` |
 | `sign-psbt.wlt` | `abandon.inc`, a card with `unsigned.psbt`, Sign with microSD; the device verifies the change, shows output, change and fee, signs, writes `unsigned-signed-001.psbt` (Base64, as it came) | the amounts and the destination read off the review; the signed PSBT finalized and extracted, its input verified under Bitcoin Core's script rules, the outputs paid | **PASSED**, 106 s virtual, 2.0 min from `passport-abandon` |
+| `sign-qr-single.wlt` | `abandon.inc`, Sign with QR Code: `unsigned.psbt` as one `crypto-psbt` UR (757 characters, QR version 18), held close (`camera qr-close`) | as `sign-qr.wlt` | **PASSED**, 109 s virtual, 12 min from power-on (the prefixes made on the way) |
 | `sign-qr.wlt` | `abandon.inc`, Sign with QR Code: `unsigned.psbt` as 13 animated `crypto-psbt` UR parts (fragments of at most 30 bytes) in front of the camera; the review read and confirmed as from the card; the signed PSBT read off the screen as the device animates it | the same as `sign-psbt.wlt`, on the PSBT read from the screen | **PASSED**, 114 s virtual, 13 min from power-on (the prefixes made on the way) |
 
 Notes from driving it:
@@ -239,12 +240,43 @@ Notes from driving it:
   modelled: the RAMECC flags a read of never-written ECC RAM can raise.
   The other four scenarios pass with the pattern as they did without.
 
-  Still open: a single dense code (the whole PSBT as one UR part, 758
-  characters) is not read on the 396 x 330 frame: tried again with the
-  power-on pattern (2026-12-10), the code is held up for 15 s, shows whole
-  and sharp in the viewfinder, and nothing is decoded; the camera path itself was checked on 0.0.31 (the OVM7690 at
-  396 x 330, DCMI snapshot, DMA2 stream 1 into `0x30002384`, the frame
-  exactly 396 x 330 x 2 bytes) and the QR decoder and UR layer work.
+- **A single dense code** (`sign-qr-single.wlt`, since 2026-12-10): the
+  whole PSBT as one `crypto-psbt` UR (757 characters, a version 18 code at
+  level M, 89 x 89 modules). Held at `camera qr`'s distance it showed
+  whole in the viewfinder for 15 s and nothing was decoded. **The cause:
+  how the scene reaches the frame, in rsemu's sensor model**
+  ([rsemu#245](https://github.com/rsemu/rsemu/issues/245), filed
+  2026-12-10). Found black-box with pictures put in front of the lens
+  from a save state at "Scanning" (`camera <file.png>`):
+  - v2.4.0 sets the OVM7690's scaler to a **576 x 480 input** (from the
+    image's code: its sensor init table writes `0xC8:0xC9` = 576,
+    `0xCA:0xCB` = 480, `0xCC:0xCD` = 396, `0xCE:0xCF` = 330), so the
+    frame is the array's central 576 columns scaled by 0.6875 both ways.
+    rsemu's `ovm7690` decodes only the output size and stretches the
+    whole 4:3 scene into 396 x 330 (0.62 across, 0.69 down): a wider,
+    squeezed field;
+  - and it **scales by nearest neighbour**: the code's 4-pixel modules
+    (`camera qr` draws them in 640 x 480) land as an irregular mix of 2-
+    and 3-pixel columns and rows (2.5 to 2.75 a module), which the device
+    does not read, with the window cropped or not;
+  - the same code drawn on the frame directly with 2- or 3-pixel modules
+    is read in under 3.5 s, and so is a picture box-filtered down to 396 x
+    330 first. Averaged by area instead (grey edge pixels, as optics
+    would give), it is not read even at 3.4 pixels a module, and
+    thresholded back to black and white it is: v2.4.0's decoder wants
+    clean edges, at least on a picture this fine.
+
+  So the board crops the scene to the scaler's input window before the
+  model sees it (`scaler_window`, a **STOP-GAP** for rsemu#245; centred
+  `[?]`, the window registers `0x17`-`0x1A` not decoded), and the scenario
+  holds the code as a person holds a dense one, close enough to fill the
+  viewfinder: `camera qr-close` draws the code and its quiet zone across
+  the field's height, 3.4 pixels a module on the frame. Read at once (the
+  review within 4 s), signed, and the signed PSBT read back off the screen
+  as an animated UR. At `camera qr`'s distance it is still not read
+  (2.75 pixels, nearest neighbour): whether a unit's camera reads it there
+  is open (below). The animated `sign-qr.wlt` passes with the crop as
+  before (114 s virtual).
 
 Verified by `tests/passport.rs` (synthetic image in CI; a release with
 `WLTEMU_PASSPORT_BIN`, which prints the UART log, the entropy counts and
@@ -289,7 +321,14 @@ read with a decoder on the wire (a local bring-up patch, not committed).
    silicon's are indeterminate.** v2.4.0's UR decoder reads limits from a
    DTCM static it never initialises; zero-filled, no animated QR code is
    taken. Asked for a seeded power-on pattern per RAM region; the board
-   writes one meanwhile (STOP-GAP, *Signing over QR*).
+   writes one meanwhile (STOP-GAP, *Signing over QR*). (rsemu master has
+   since added a power-on pattern for `ram` objects, not yet released.)
+5. [rsemu#245](https://github.com/rsemu/rsemu/issues/245) (open, filed
+   2026-12-10) **`ovm7690` ignores the scaler's input size, and scenes are
+   scaled by nearest neighbour.** v2.4.0's 576 x 480 -> 396 x 330 scaler
+   comes out as the whole 4:3 scene squeezed into the frame, and a dense
+   code's modules land unevenly; the board crops the scene to the window
+   meanwhile (STOP-GAP, *Signing over QR*).
 
 ### Upstream: [rsemu#219](https://github.com/rsemu/rsemu/issues/219)
 
@@ -334,5 +373,9 @@ round of a few instructions.
   (fountain decoder `+0xBC94`, `+0xBC98`, `+0xBCA0`, never written by the
   firmware: *Signing over QR*): power-on noise, or what Foundation's
   bootloader leaves there. The board gives a fixed pattern (rsemu#243).
-- Whether a single dense code (a whole PSBT as one UR part) is read by a
-  unit's camera at 396 x 330; the board's is not.
+- Whether a unit reads a single dense code (a whole PSBT as one UR part,
+  version 18) held so it fills only 81 % of the viewfinder's height (2.75
+  pixels a module): the board does not, with rsemu's nearest-neighbour
+  scaling; held to fill it, it does (*Signing over QR*). And where the
+  OV7690's scaler window sits in the array (centred is assumed; the
+  window registers `0x17`-`0x1A` need the data sheet).

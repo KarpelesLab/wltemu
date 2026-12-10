@@ -223,6 +223,46 @@ const UNIT_SEED: u64 = 0;
 /// Where the fragment takes the SE's minted serial number.
 const SERIAL_SLOT: &str = "@SE_SERIAL@";
 
+/// The OVM7690's scaler as v2.4.0 sets it up (from the image's code: its
+/// sensor init table writes `0xC8:0xC9` = 576 and `0xCA:0xCB` = 480, the
+/// scaler's input, and `0xCC:0xCD` = 396, `0xCE:0xCF` = 330, its output):
+/// a 576 x 480 window of the array's 640 x 480 field of view, scaled by
+/// 0.6875 both ways.
+const ARRAY_WIDTH: u32 = 640;
+const SCALER_IN_WIDTH: u32 = 576;
+
+/// The part of `image` (the scene, filling the array's field of view) the
+/// OVM7690's scaler takes in: its input window, the central 576 of the
+/// field's 640 columns (centred `[?]`: the window registers `0x17`-`0x1A`
+/// are not decoded), every row.
+///
+/// STOP-GAP for [rsemu#245](https://github.com/rsemu/rsemu/issues/245):
+/// rsemu's `ovm7690` ignores the scaler's input size and stretches the
+/// whole 4:3 scene into its 396 x 330 output (0.62 across, 0.69 down),
+/// so the frame sees a wider field than the device's, squeezed. Handed
+/// the window, the model's scaling is the part's (0.6875 both ways). Its
+/// nearest-neighbour resampling stays (the issue's second half).
+fn scaler_window(image: &CameraImage) -> CameraImage {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let ch = if image.pixels.len() == w * h * 3 {
+        3
+    } else {
+        1
+    };
+    let margin = ((ARRAY_WIDTH - SCALER_IN_WIDTH) / 2) as usize;
+    let x0 = w * margin / ARRAY_WIDTH as usize;
+    let x1 = (w * (ARRAY_WIDTH as usize - margin) / ARRAY_WIDTH as usize).max(x0 + 1);
+    let mut pixels = Vec::with_capacity((x1 - x0) * h * ch);
+    for row in image.pixels.chunks_exact(w * ch) {
+        pixels.extend_from_slice(&row[x0 * ch..x1 * ch]);
+    }
+    CameraImage {
+        width: (x1 - x0) as u32,
+        height: image.height,
+        pixels,
+    }
+}
+
 /// A running Passport.
 pub struct Passport {
     model: &'static Model,
@@ -448,7 +488,8 @@ impl Wallet for Passport {
     }
 
     fn camera(&mut self, image: Option<CameraImage>) -> Result<()> {
-        self.scene.show(image.map(CameraImage::into_rsemu));
+        self.scene
+            .show(image.map(|i| scaler_window(&i).into_rsemu()));
         Ok(())
     }
 

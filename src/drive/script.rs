@@ -527,6 +527,11 @@ pub enum CameraOp {
     /// mode when the text allows it, byte mode otherwise),
     /// black on white, centred in a 640 × 480 picture ([`super::qr`]).
     Qr(String),
+    /// `camera qr-close <text...>`: the same code held close to the lens:
+    /// the code and its four-module quiet zone fill the field's height
+    /// ([`CameraImage::qr_close`]), as a person holds a dense code up to
+    /// fill the viewfinder.
+    QrClose(String),
     /// `camera <file.png>`: a picture from a file ([`Host::load`]; a PNG
     /// [`super::png::decode`] reads).
     Picture(String),
@@ -717,8 +722,9 @@ fn hex_bytes(s: &str) -> Option<Vec<u8>> {
 
 /// Parse a condition from words: `[not] <subject> <relation>`, where subject
 /// is `screen` or `region x y w h` and relation is `~ "text"`, `!~ "text"`,
-/// `== <hash>`, `!= <hash>`, `changed`, `lit` or `blank`. Returns the
-/// predicate and how many words it used.
+/// `== <hash>`, `!= <hash>`, `changed`, `lit` or `blank`, or for a region
+/// `colour <rrggbb> <tolerance>`. Returns the predicate and how many words
+/// it used.
 fn predicate(w: &[String]) -> Result<(Predicate, usize), String> {
     let mut i = 0;
     let mut negate = false;
@@ -768,6 +774,20 @@ fn predicate(w: &[String]) -> Result<(Predicate, usize), String> {
         ("!=", None) => (Predicate::Hash(hash(arg(i)?)?), true),
         ("==", Some(r)) => (Predicate::RegionHash(r, hash(arg(i)?)?), false),
         ("!=", Some(r)) => (Predicate::RegionHash(r, hash(arg(i)?)?), true),
+        ("colour", Some(r)) => {
+            let rgb = arg(i)?;
+            let v = u32::from_str_radix(&rgb, 16)
+                .ok()
+                .filter(|_| rgb.len() == 6)
+                .ok_or_else(|| format!("{rgb:?} is not an rrggbb colour"))?;
+            let t = arg(i + 1)?;
+            let t = t
+                .parse()
+                .map_err(|_| format!("{t:?} is not a tolerance (0-255)"))?;
+            let [_, cr, cg, cb] = v.to_be_bytes();
+            i += 2;
+            (Predicate::RegionColour(r, [cr, cg, cb], t), false)
+        }
         ("changed", None) => (Predicate::Changed, false),
         ("changed", Some(r)) => (Predicate::RegionChanged(r), false),
         ("unchanged", None) => (Predicate::Changed, true),
@@ -1117,15 +1137,18 @@ fn command(w: &[String]) -> Result<Command, String> {
         }
         "camera" => Command::Camera(match w {
             [_, q, text @ ..] if q == "qr" && !text.is_empty() => CameraOp::Qr(text.join(" ")),
+            [_, q, text @ ..] if q == "qr-close" && !text.is_empty() => {
+                CameraOp::QrClose(text.join(" "))
+            }
             [_, n] if n == "none" => CameraOp::None,
             [_, n] if n == "noise" => CameraOp::Noise(0),
             [_, n, seed] if n == "noise" => {
                 CameraOp::Noise(seed.parse().map_err(|_| "camera noise [SEED]")?)
             }
-            [_, f] if f != "qr" => CameraOp::Picture(f.clone()),
+            [_, f] if f != "qr" && f != "qr-close" => CameraOp::Picture(f.clone()),
             _ => {
                 return Err(
-                    "camera qr <text> | camera <file.png> | camera noise [SEED] | camera none"
+                    "camera qr|qr-close <text> | camera <file.png> | camera noise [SEED] | camera none"
                         .into(),
                 );
             }
@@ -2616,6 +2639,7 @@ fn step(
         Command::Camera(op) => {
             let op = match op {
                 CameraOp::Qr(t) => CameraOp::Qr(st.expand(t)),
+                CameraOp::QrClose(t) => CameraOp::QrClose(st.expand(t)),
                 CameraOp::Picture(f) => CameraOp::Picture(st.expand(f)),
                 other => other.clone(),
             };
@@ -4251,6 +4275,9 @@ fn camera(d: &mut Driver, op: &CameraOp, host: &mut dyn Host) -> Result<(), Driv
         CameraOp::Qr(text) => {
             Some(CameraImage::qr(text.as_bytes()).ok_or_else(|| err("too long for a QR code"))?)
         }
+        CameraOp::QrClose(text) => Some(
+            CameraImage::qr_close(text.as_bytes()).ok_or_else(|| err("too long for a QR code"))?,
+        ),
         CameraOp::Picture(f) => {
             let bytes = host.load(f).map_err(|e| err(&e))?;
             let p = super::png::decode(&bytes).map_err(err)?;
@@ -4964,6 +4991,39 @@ mod tests {
         assert_eq!(parse_duration("1.5s"), Some(1_500_000_000));
         assert_eq!(parse_duration("2m"), Some(120_000_000_000));
         assert_eq!(parse_duration("3h"), None);
+    }
+
+    #[test]
+    fn parses_a_region_colour() {
+        let s = parse(
+            "model coldcard-mk3\n\
+             expect region 1 2 3 4 colour 0a0B0c 5\n\
+             wait not region 1 2 3 4 colour ffffff 0 within 1s\n",
+        )
+        .unwrap();
+        let r = Rect {
+            x: 1,
+            y: 2,
+            w: 3,
+            h: 4,
+        };
+        assert_eq!(
+            s.steps[0].command,
+            Command::Expect(Predicate::RegionColour(r, [10, 11, 12], 5))
+        );
+        assert!(matches!(
+            &s.steps[1].command,
+            Command::Wait(Predicate::Not(p), 1_000_000_000)
+                if **p == Predicate::RegionColour(r, [255; 3], 0)
+        ));
+        for bad in ["colour 0a0b0 5", "colour 0a0b0c", "colour 0a0b0c 256"] {
+            assert!(
+                parse(&format!(
+                    "model coldcard-mk3\nexpect region 1 2 3 4 {bad}\n"
+                ))
+                .is_err()
+            );
+        }
     }
 
     #[test]
