@@ -19,25 +19,32 @@ slot A, `card slot 1 ...` for slot B), read off the LCD with
 | `passphrase.wlt` | on that wallet, TREZOR typed on the keyboard (SHIFT held, as the firmware reads it from the matrix with the letters) in "Your BIP-39 Passphrase" and applied: the story titled "[B4E3F5ED]" and the main menu headed by it, checked against the derivation |
 | `onboarding.wlt` | New Seed Words -> 12 Words -> Dice Rolls (the entropy-source menu: Mash Keys, Dice Rolls, Coin Flips, View TRNG Words), 50 rolls typed, "Record these 12 secret words!" (all twelve on one screen, two columns) read off the LCD and checked as BIP-39 (`btc mnemonic`), the quiz ("Word N is?", three choices) answered from them, the first-seed story, the main menu; then View Identity's fingerprint checked against the words |
 | `sign-psbt.wlt` | on the restored wallet, `unsigned.psbt` (the Mk3's fixture, copied) from the card in slot A: Ready To Sign, "OK TO SEND?" (sending 0.00060000 BTC, fee 0.00001000 BTC, then "Change back: 0.00039000 BTC"), ENTER, "PSBT Signed"; the signed PSBT and the final transaction taken off the card and verified offline (txid 68dffdb4..., the one the Mk3 and Mk4 make from the same PSBT) |
-| `reflash-gpu.wlt` | on the PIN-set unit, Advanced/Tools -> I Am Developer. -> Reflash GPU: "We have version: 1.3.3", ENTER; the C011 back into its ROM bootloader (`b`, the application's EMPTY flag, G_RESET), erased and programmed again, "Upgraded/reflashed. New version is: 1.3.3". Fails on rsemu 0.0.31 ("GPU Flash Failed! gpu.py:294": rsemu#237, docs/wallets/coldcard.md, "The Q's GPU") |
+| `reflash-gpu.wlt` | on the PIN-set unit, Advanced/Tools -> I Am Developer. -> Reflash GPU: "We have version: 1.3.3", ENTER; the C011 back into its ROM bootloader (`b`, the application's EMPTY flag, G_RESET), erased and programmed again, "Upgraded/reflashed. New version is: 1.3.3" (rsemu 0.0.32 on; 0.0.31 said "GPU Flash Failed! gpu.py:294", rsemu#237). The menu presses are 300 ms apart, as a person follows the cursor |
 
 `checkpoint q1-blank` marks the end of the shipped, PIN-set unit and
 `checkpoint q1-abandon` the restored one.
 
 ## What runs, and on what
 
-**rsemu 0.0.31**, 2026-12-10, 1.5.3Q factory image (`wltemu matrix
---factory --versions 1.5.3Q`, prefix states, 602 s of host time):
-factory.inc (self-test PASS, Bag Me Now), pin.inc, `restore-qr.wlt`
-(73C5DA0A), `passphrase.wlt` (B4E3F5ED), `onboarding.wlt` and
-`sign-psbt.wlt` pass, the screens clean; `reflash-gpu.wlt` fails, on
-rsemu#237 (above). SE1 needs no stop-gap since 0.0.31 (rsemu#225). The
-board keeps its 20 us scheduler quantum: with rsemu's 1 ms the self-test
-still dies in `get_version` (rsemu#233, docs/wallets/coldcard.md, "The
-Q's GPU"). Host time: the factory flow and the restore take about 25-30
-minutes (the Q runs about 7x slower than real time, at 1 ms as at 20 us:
-the quantum is not what makes it slow); with a prefix cache each further
-scenario takes 1-9 minutes.
+**rsemu 0.0.32**, 2026-12-10, 1.5.3Q factory image, on rsemu's default
+1 ms scheduler quantum (wltemu's 20 us STOP-GAP for rsemu#233 is gone):
+**all five pass**, each run with `wltemu script ... --prefix-state DIR`
+sharing one prefix cache. factory.inc (self-test PASS with the GPU's
+version read, Bag Me Now), pin.inc, `restore-qr.wlt` (73C5DA0A, 1,756 s
+of host time from a blank unit), `passphrase.wlt` (B4E3F5ED, 84 s from
+`q1-abandon`), `sign-psbt.wlt` (67 s from `q1-abandon`), `onboarding.wlt`
+(512 s from `q1-blank`) and `reflash-gpu.wlt` ("We have version: 1.3.3",
+then "Upgraded/reflashed. New version is: 1.3.3"; 1,523 s from a blank
+unit, 121 s from `q1-blank`), the screens clean. Reflash GPU passes since
+rsemu#237 (0.0.32 keeps the C011's `FLASH_ACR.EMPTY` across a system
+reset). Host time is about the same at either quantum (the whole
+`reflash-gpu.wlt` from a blank unit: 1,523 s at 1 ms, 1,659 s at 20 us,
+side by side): the Q runs about 5x slower than real time, and the
+quantum is not what makes it slow.
+
+On rsemu 0.0.31 (2026-12-10, `wltemu matrix --factory --versions 1.5.3Q`,
+602 s of host time with prefix states) the four acceptance scenarios
+passed with the 20 us quantum; `reflash-gpu.wlt` failed on rsemu#237.
 
 On rsemu 0.0.30 (2026-12-10) the same four passed, with wltemu's SE1 tap
 STOP-GAP for rsemu#225 (gone).
@@ -49,9 +56,10 @@ The GPU co-processor (STM32C011) works as gpu.md describes the bench:
 blank from ST, the firmware programs it through ST's ROM I2C bootloader at
 boot (0.0.29 fixed the bootloader's framing, rsemu#192, and the I2C
 transmitter's clock stretch, rsemu#193), and it answers `v` with "1.3.3".
-That needed a 20 us scheduler quantum on this board, so the two chips run
-in short enough turns for the C011 to serve each I2C command
-(docs/wallets/coldcard.md, "The Q's GPU"). So the self-test goes on, and
+Up to rsemu 0.0.31 that needed a 20 us scheduler quantum on this board,
+so the two chips ran in short enough turns for the C011 to serve each I2C
+command; 0.0.32 serves them at the default 1 ms (rsemu#233,
+docs/wallets/coldcard.md, "The Q's GPU"). So the self-test goes on, and
 factory.inc answers its steps: "GPU Test okay?", "NFC light green?", the
 phone tap, the keyboard test (it asks for keys in an order that changes
 from run to run, so factory.inc sweeps every key until it is over), the

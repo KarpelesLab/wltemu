@@ -750,6 +750,11 @@ the end:
   story titled "[B4E3F5ED]" ("... adding passphrase to master seed
   [73C5DA0A]"), checked against the derivation, then the main menu headed
   by that fingerprint.
+- **On rsemu 0.0.32 (2026-12-10) all five pass on the default 1 ms
+  quantum** (wltemu's 20 us STOP-GAP for rsemu#233 is gone), the four
+  acceptance scenarios and `reflash-gpu.wlt` (rsemu#237 fixed), each run
+  with `wltemu script` and one shared prefix cache
+  (`scenarios/coldcard-q1/README.md` has the times; "The Q's GPU" below).
 - **On rsemu 0.0.31 (2026-12-10)** the same four pass (`wltemu matrix
   --factory --versions 1.5.3Q`, prefix states, 602 s of host time), with
   no SE1 stop-gap (rsemu#225) and the 20 us quantum (rsemu#233); the
@@ -831,7 +836,7 @@ the end:
   Get answer patched, every byte the GPU sent read `FF` (rsemu's wired
   target took the byte before honouring the clock stretch, **rsemu#193**);
   0.0.29 loads it when the stretch ends.
-- **The scheduler quantum** (wltemu, `GPU_QUANTUM_NS`). With rsemu's
+- **The scheduler quantum** (wltemu's `GPU_QUANTUM_NS`, gone since rsemu 0.0.32). With rsemu's
   default 1 ms quantum the two chips run in 1 ms turns, and on 0.0.29 the
   boot's first `v` read `FF`, the second "1.3.3", and in the self-test
   three `v`s 7 ms apart all read `FF` with the C011's own state unchanged
@@ -855,10 +860,24 @@ the end:
   C011's cycle stamps show why: at 20 us it runs 1,207 cycles between the
   `v` write and the read that follows the STOP, and serves STOPF; at 1 ms
   only 166, and it has not executed the command when the read arrives.
-  Filed as [rsemu#233](https://github.com/rsemu/rsemu/issues/233); the
-  20 us quantum stays (a STOP-GAP for it). The quantum is not what makes
-  the Q slow: 30 s of virtual time take 218 s of host time at 1 ms and
-  232 s at 20 us (about 7x slower than real time either way).
+  Filed as [rsemu#233](https://github.com/rsemu/rsemu/issues/233),
+  **closed in 0.0.32: the STOP-GAP quantum is gone** and the Q runs on
+  rsemu's default 1 ms. Checked 2026-12-10: the factory self-test passes
+  its GPU step, and Reflash GPU reads "We have version: 1.3.3" from the
+  GPU; through `WLTEMU_GPU_I2C` the first 40 s after reset carry the same
+  125 transactions, the same bytes (`v` answered "1.3.3") at the same
+  spacing in C011 cycles at 1 ms as at 20 us. Host time: the whole
+  `reflash-gpu.wlt` from a blank unit (292 s of virtual time) took 1,523
+  s at 1 ms and 1,659 s at 20 us (the two side by side, under the same
+  load): the quantum is not what makes the Q slow, about 5x slower than
+  real time either way. One thing the change of timing showed: in
+  Advanced/Tools seven `down`s 200 ms apart (80 ms down) lost one at 1 ms
+  and none at 20 us; from the same state at 20 us it lost the same one,
+  so it is the firmware's phase, not the quantum, that drops a press
+  that comes while the menu is still redrawing (as on the Mk3, "Pressing
+  keys"). `reflash-gpu.wlt` now leaves 300 ms after each press, as a
+  person following the cursor does. Whether a real Q drops such a press
+  is an open question.
 - **Stray pixels, traced** (2026-12-08). With the GPU running on 0.0.29
   the panel picked up runs of orange and purple stripes (the GPU's colours,
   `0xFD60` and the same bytes swapped) over text the main MCU drew: the
@@ -896,7 +915,9 @@ the end:
   (rsemu#217, closed), and wltemu's derived template is gone
   (`gpu_template` returns the shipped one).
 - **Reflash GPU** (`b` + G_RESET back into the ROM bootloader; gpu.md),
-  checked 2026-12-10 on rsemu 0.0.31 with `scenarios/coldcard-q1/reflash-gpu.wlt`
+  **passes on rsemu 0.0.32** (2026-12-10: "Reflashing...", then
+  "Upgraded/reflashed. New version is: 1.3.3", `gpu=app` after; rsemu#237
+  closed). First checked 2026-12-10 on rsemu 0.0.31 with `scenarios/coldcard-q1/reflash-gpu.wlt`
   (Advanced/Tools -> I Am Developer. -> Reflash GPU -> "We have version:
   1.3.3 / Continue?"). The firmware sends `b` (answered `OK`) and the
   C011 is reset within 10 ms (its RAM's zero-initialised variables are
@@ -913,8 +934,7 @@ the end:
   nothing else changed) the same run reports EMPTY set at the reset, the
   C011 boots its ROM, the Q shows "Reflashing..." and then
   "Upgraded/reflashed. New version is: 1.3.3". No stop-gap in wltemu
-  (the flag is inside rsemu's flash device); the scenario fails until
-  rsemu#237 is fixed. `FLASH_CR`, `FLASH_SR` and `FLASH_OPTR` are
+  was needed (the flag is inside rsemu's flash device); 0.0.32 keeps it. `FLASH_CR`, `FLASH_SR` and `FLASH_OPTR` are
   untouched by `b` (read through `WLTEMU_GPU_PEEK`).
 - Diagnostics: `gpu=blank|rom|app gpu-pc=...`; `WLTEMU_GPU_PEEK=<hex>,...`
   reads words of the C011's address space.
@@ -1195,21 +1215,25 @@ Open:
   an `ssd1309`).
 - Two chips on one machine (the Q): the C011 polls its I2C and stretches
   SCL until it gets round to it, and with rsemu's 1 ms quantum the main
-  firmware's transactions to it are lost; wltemu runs the Q at a 20 us
-  quantum (`GPU_QUANTUM_NS`). [rsemu#215](https://github.com/rsemu/rsemu/issues/215)
+  firmware's transactions to it were lost; wltemu ran the Q at a 20 us
+  quantum (`GPU_QUANTUM_NS`) until 0.0.32. [rsemu#215](https://github.com/rsemu/rsemu/issues/215)
   (closed in 0.0.30) lets a stretching target answer within the round it
   was addressed, but on 0.0.31 the default quantum still loses the read
   that follows a `v`'s STOP, with or without wltemu's `WLTEMU_GPU_I2C`
   go-between: [rsemu#233](https://github.com/rsemu/rsemu/issues/233)
-  ("The Q's GPU" above). The 20 us quantum stays until that is fixed.
+  ("The Q's GPU" above), closed in 0.0.32: the quantum is gone.
 - Closed by rsemu 0.0.30 (2026-12-10): **#217** (the C011 behind its
   APB bridge, writes held for an M0+: wltemu's derived template is gone),
   **#218** (the L4 DMA no longer re-arms a finished channel: Mk3 4.0.1 and
   4.0.2 pass their SPI NOR self-test, Mk3 above), **#215** (above, with #233).
-- ST25DV: check the -64K variant's memory size.
-- `st.flash` (C0): a system reset reruns the empty check, so a
-  `FLASH_ACR.EMPTY` software set is lost and the Q's Reflash GPU fails:
-  [rsemu#237](https://github.com/rsemu/rsemu/issues/237) ("The Q's GPU").
+- ST25DV: the -64K variant's memory size, settled (2026-12-10): DS13519
+  rev 8 §1 gives the ST25DV64KC 8192 bytes of user memory in I2C mode
+  (2048 four-byte blocks over RF), which is what rsemu's `st.st25dv`
+  models for `density = "64K"`.
+- Closed by rsemu 0.0.32 (2026-12-10): **#233** (a polled C011 target
+  answers under the default quantum: the Q's 20 us quantum is gone) and
+  **#237** (`st.flash` C0 keeps a software-set `FLASH_ACR.EMPTY` across a
+  system reset: the Q's Reflash GPU passes). "The Q's GPU" above.
 - Closed by rsemu 0.0.31 (2026-12-10): **#225** (`atmel.atecc` stamps a
   UART host's tokens with their frame's instant, `SwiSlave::token_at`: the
   SE1 tap forwards it and its STOP-GAP is gone, "Watching SE1"), **#228**
@@ -1280,9 +1304,13 @@ the local #91 fix (both in 0.0.25 since):
   presses 1, 2, 3, 4 sees the prompt turn into `****` with "✓accept ✗delete"
   (41.8 s of virtual time, ~280 s of host time). The
   screen says "0 of 13 tries left" on this fresh unit, where the stock
-  firmware's accounting would give 1024 (rsemu#27's comment §3.3); whether
-  that is CatCard's reading or the model's answer to gate 18 is not
-  established yet.
+  firmware's accounting would give 1024 (rsemu#27's comment §3.3). Read
+  from CatCard's source since (ours; `catcard-pin`, `MAX_ATTEMPTS`): the
+  13 is CatCard's own constant (gate18-pin-state-machine.md §8,
+  `MAX_TARGET_ATTEMPTS`) and the 0 is `attempts_left` as the stock
+  bootloader's gate 18 setup returned it, against the emulated SE1, on a
+  blank unit. Whether a real blank unit's bootloader also says 0 needs a
+  real unit. (7.0.0-beta1's login screens no longer show the count.)
 
 
 ## Open questions
@@ -1301,11 +1329,15 @@ the local #91 fix (both in 0.0.25 since):
 - The genuine light's own circuit (one bicolour LED on SE1's pin, or two
   LEDs; what lights while the pin is still an input): not in the
   clean-room material `[?]`. wltemu reports the pin's drive.
-- What the STM32L4S5 returns at `0x1FFF7800`–`0x1FFF7827` and
-  `0x1FFFF800`–`0x1FFFF827`: RM0432's memory map says option bytes, its
-  flash tables put them at `0x1FF00000`. The boards alias the option-byte
-  arrays there (rsemu#158). Only the world digest, and so the genuine light,
-  depends on it.
+- What the STM32L4S5 returns at `0x1FFF7810`–`0x1FFF7827` and
+  `0x1FFFF810`–`0x1FFFF827`. RM0432 rev 9 Figure 3 (memory map for
+  STM32L4Rxxx/L4Sxxx) puts option bytes at `0x1FFF7800`–`0x1FFF780F` and
+  `0x1FFFF800`–`0x1FFFF80F` and marks what follows "Reserved"; its flash
+  tables (Table 6/7) put the option bytes at `0x1FF00000`/`0x1FF01000`, 16
+  bytes each. So the first 16 bytes of each range are the option bytes'
+  alias, which the boards model (rsemu#158); what silicon returns in the
+  reserved 24 bytes after them is not documented. Only the world digest,
+  and so the genuine light, depends on it.
 - The Mk5 OLED's controller: an SSD1309 by its +12 V VCC, its 10 MHz SPI
   and the seven-parameter `29h` its bootloader sends (rsemu#200; the board
   is `ssd1309` since rsemu 0.0.29), but no BOM or datasheet ties the part

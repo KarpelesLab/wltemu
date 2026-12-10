@@ -208,19 +208,6 @@ const Q1_EDITS: &[crate::board::Edit] = &[
 ];
 /// How a board instantiates the Q's GPU co-processor (machines/coldcard-q1.board).
 const GPU_INSTANCE: &str = "instance gpu = stm32c011(";
-/// The scheduler quantum on a board with the Q's GPU, in ns of virtual
-/// time (rsemu's default is 1 ms). The two chips run in turns, a quantum
-/// each, and the C011 serves its I2C by polling, holding SCL low (a clock
-/// stretch) until it gets round to it. With 1 ms turns the main firmware's
-/// bit-banged transactions to it were lost: after the first, every `v`
-/// (version) read back `FF`, as if the GPU never saw the command, and the
-/// self-test died in `get_version` (docs/wallets/coldcard.md, "The Q's
-/// GPU"). With 20 us turns each command is answered on the first read, as
-/// gpu.md describes the bench, at no cost in host time worth measuring.
-/// rsemu 0.0.30 closed rsemu#215, but on 0.0.31 the default quantum still
-/// loses every `v` and the self-test dies in `get_version` (250 us too;
-/// 100 us and 20 us answer): STOP-GAP for rsemu#233.
-const GPU_QUANTUM_NS: u64 = 20_000;
 /// The file the board includes for the C011: rsemu's `stm32c011` chip
 /// template, which it ships behind `machine-stm32c011` (rsemu#186) and
 /// serves through `catalog::ShippedIncludes`.
@@ -628,7 +615,9 @@ impl Coldcard {
         if wiring.contains(GPU_INSTANCE) {
             // The GPU ships blank; the main firmware installs its firmware.
             options.realize.media.insert("gpu-firmware", Vec::new());
-            options.realize.scheduler.quantum = GlobalTime::from_nanos(GPU_QUANTUM_NS);
+            // The two chips take turns on rsemu's default 1 ms quantum:
+            // since 0.0.32 a C011 serving its I2C by polling answers within
+            // it (rsemu#233; docs/wallets/coldcard.md, "The Q's GPU").
         }
         if let Some(nor) = nor {
             options.realize.media.insert("spiflash", nor);
