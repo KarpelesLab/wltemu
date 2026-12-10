@@ -190,6 +190,34 @@ const BOOT_LEFTOVERS: &[(u32, u32, u32)] = &[
     (0x5802_1000, 3 << 30, 1 << 30), // GPIOE_MODER: PE15 an output
 ];
 
+/// The STM32H753's SRAMs, `(base, size)` (RM0433 §2.3, memory map): ITCM,
+/// DTCM, AXI SRAM, SRAM1-3, SRAM4. Silicon gives them no defined content
+/// at power-on (RM0433 describes no reset value for them; its RAMECC
+/// chapter has software initialise a RAM before reading it), rsemu
+/// zero-fills them.
+///
+/// STOP-GAP for [rsemu#243](https://github.com/rsemu/rsemu/issues/243)
+/// (no power-on pattern for a RAM): the board fills them with
+/// [`SRAM_SEED`]'s SplitMix64 stream by debugger writes before the first
+/// instruction, one fixed pattern, so runs stay deterministic. v2.4.0
+/// depends on it: its UR fountain decoder is a static in DTCM
+/// (0x20006800) that the firmware never initialises (from the image's
+/// code: the reset handler copies `.data` and zeroes `.bss` in AXI SRAM
+/// only, and the decoder is only ever cleared, which leaves its
+/// configuration words alone), so zero-filled its message, sequence and
+/// queue limits read 0 and no animated QR code is taken
+/// (docs/wallets/passport.md, *Signing over QR*). Not modelled: RAMECC's
+/// error flags on reads of never-written ECC RAM.
+const SRAMS: &[(u32, u32)] = &[
+    (0x0000_0000, 64 << 10),
+    (0x2000_0000, 128 << 10),
+    (0x2400_0000, 512 << 10),
+    (0x3000_0000, 288 << 10),
+    (0x3800_0000, 64 << 10),
+];
+/// The seed of the SRAMs' power-on pattern ([`SRAMS`]).
+const SRAM_SEED: u64 = 0x5041_5353_504F_5254;
+
 /// The board's seed for the minted unit (one emulated unit).
 const UNIT_SEED: u64 = 0;
 /// Where the fragment takes the SE's minted serial number.
@@ -280,6 +308,22 @@ impl Passport {
                 let v = (v & !u64::from(clear)) | u64::from(set);
                 mem.write(a, Width::U32, v, MemAttrs::DEFAULT)
                     .map_err(|_| Error::Emulator(alloc::format!("stand-in write at {addr:#x}")))?;
+            }
+            // STOP-GAP (rsemu#243): the SRAMs' power-on content, see SRAMS.
+            let mut state = SRAM_SEED;
+            for &(base, size) in SRAMS {
+                for off in (0..size).step_by(8) {
+                    state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+                    let mut z = state;
+                    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+                    z ^= z >> 31;
+                    for (i, word) in [z as u32, (z >> 32) as u32].into_iter().enumerate() {
+                        let a = u64::from(base + off) + 4 * i as u64;
+                        mem.write(a, Width::U32, u64::from(word), MemAttrs::DEBUG)
+                            .map_err(|_| Error::Emulator(alloc::format!("SRAM fill at {a:#x}")))?;
+                    }
+                }
             }
         }
         // The socket is built holding a blank card of the fragment's `size`,

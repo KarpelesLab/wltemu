@@ -19,9 +19,8 @@
 # finalized and extracted, spends the input under Bitcoin
 # Core's script rules and pays those outputs, the destination as read.
 #
-# Signing over QR (Sign with QR Code, an animated `crypto-psbt` UR) does
-# not work yet: the device scans the parts but its decoder reports a
-# capacity of 0 fragments (docs/wallets/passport.md, open questions).
+# Signing over QR (Sign with QR Code, an animated `crypto-psbt` UR) is
+# sign-qr.wlt.
 #
 #   wltemu script scenarios/passport/sign-psbt.wlt --out DIR [--prefix-state DIR]
 

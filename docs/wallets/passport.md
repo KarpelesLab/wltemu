@@ -170,14 +170,15 @@ its screens with a font learned from the board's own frames
 learn`, as docs/automation.md says), and checks what the device derives
 with wltemu's btc steps (outscript), never with Foundation's software.
 
-| scenario | what it does | checks | result (rsemu 0.0.31, 2026-12-10) |
+| scenario | what it does | checks | result (rsemu 0.0.32, 2026-12-10) |
 |---|---|---|---|
 | `setup.inc` | welcome, Manual Setup, Terms of Use, PIN 123456 set twice (stored by the ATECC608A), firmware update declined; `checkpoint passport-seed-menu` | the screens' texts | shared prefix |
 | `abandon.inc` | Import Seed -> Save Seed -> 12 Words; each word typed as its phone-keypad digits (abandon 2226366, about 22688) and the first match read before it is picked; the repeat-words warning; the first backup skipped; `checkpoint passport-abandon` | the match list | shared prefix |
-| `restore.wlt` | `abandon.inc`, then Settings -> Device -> About and Account Tools -> Explore Addresses -> Segwit -> Receive | master fingerprint 73C5DA0A; the first receive address read as text and from its QR code, both the words' m/84'/0'/0'/0/0 | **PASSED**, 106 s virtual, 12 min from power-on (the prefixes made on the way) |
+| `restore.wlt` | `abandon.inc`, then Settings -> Device -> About and Account Tools -> Explore Addresses -> Segwit -> Receive | master fingerprint 73C5DA0A; the first receive address read as text and from its QR code, both the words' m/84'/0'/0'/0/0 | **PASSED**, 106 s virtual, 11 min from an early prefix state |
 | `passphrase.wlt` | `abandon.inc`, More -> Enter Passphrase, `TREZOR` multi-tap in capitals (8, 777, 33, 9999, 666, 777) | the fingerprint the device shows (B4E3F5ED) is the words' with passphrase TREZOR; the passphrase wallet's first address (text and QR) | **PASSED**, 110 s virtual, 2.2 min from `passport-abandon` |
-| `onboarding.wlt` | a blank card in, Create New Seed -> 12 Words; the 20-digit Backup Code read off the screen and typed back for its quiz; the backup written to `/sd/backups/<fingerprint>-backup-001.7z`; the 12 words viewed and read | a valid BIP-39 mnemonic; the backup on the card; the About fingerprint and the first address (text and QR) derived from the words read | **PASSED**, 88 s virtual, 6.3 min from `passport-seed-menu` |
-| `sign-psbt.wlt` | `abandon.inc`, a card with `unsigned.psbt`, Sign with microSD; the device verifies the change, shows output, change and fee, signs, writes `unsigned-signed-001.psbt` (Base64, as it came) | the amounts and the destination read off the review; the signed PSBT finalized and extracted, its input verified under Bitcoin Core's script rules, the outputs paid | **PASSED**, 106 s virtual, 2.1 min from `passport-abandon` |
+| `onboarding.wlt` | a blank card in, Create New Seed -> 12 Words; the 20-digit Backup Code read off the screen and typed back for its quiz; the backup written to `/sd/backups/<fingerprint>-backup-001.7z`; the 12 words viewed and read | a valid BIP-39 mnemonic; the backup on the card; the About fingerprint and the first address (text and QR) derived from the words read | **PASSED**, 88 s virtual, 5.8 min from `passport-seed-menu` |
+| `sign-psbt.wlt` | `abandon.inc`, a card with `unsigned.psbt`, Sign with microSD; the device verifies the change, shows output, change and fee, signs, writes `unsigned-signed-001.psbt` (Base64, as it came) | the amounts and the destination read off the review; the signed PSBT finalized and extracted, its input verified under Bitcoin Core's script rules, the outputs paid | **PASSED**, 106 s virtual, 2.0 min from `passport-abandon` |
+| `sign-qr.wlt` | `abandon.inc`, Sign with QR Code: `unsigned.psbt` as 13 animated `crypto-psbt` UR parts (fragments of at most 30 bytes) in front of the camera; the review read and confirmed as from the card; the signed PSBT read off the screen as the device animates it | the same as `sign-psbt.wlt`, on the PSBT read from the screen | **PASSED**, 114 s virtual, 13 min from power-on (the prefixes made on the way) |
 
 Notes from driving it:
 
@@ -194,46 +195,55 @@ Notes from driving it:
 - The font reads capital I as l (identical bitmaps: "PlN").
 - On top-level pages (Account, Settings, More) the back key is the power
   key: Settings is left with `right`.
-- **Signing over QR does not work yet.** Sign with QR Code scans an
-  animated `crypto-psbt` UR (`qrparts`, outscript's encoder): with 60-byte
-  fragments it reports "The fragment size (66 bytes) is too big for the
-  decoder", with 30-byte fragments "Fountain decoding error: Part declares
-  13 fragments, this decoder supports at most 0". So the camera, the QR
-  decoder and the UR parser work, and the fountain decoder's capacity
-  reads 0. A single-part UR of the whole PSBT (one dense code) is not
-  read at all. Why the capacity is 0 is not known (open question below);
-  `sign-psbt.wlt` signs from the microSD card meanwhile, which is also a
-  path the device offers.
+- **Signing over QR** (`sign-qr.wlt`, since 2026-12-10). Sign with QR
+  Code scans the PSBT as an animated `crypto-psbt` UR (`qrparts`,
+  outscript's encoder; fragments of at most 30 bytes, 13 parts, each held
+  up for 400 ms), shows the same review as from the card, and after
+  "Sign transaction?" animates the signed PSBT as a UR, which the
+  scenario reads off the screen (`capture SIGNED qr parts`).
 
-  Looked at again on rsemu 0.0.31 (2026-12-10), black-box, from a state
-  saved on the scan screen (`state save`) and the parts held up by
-  `tests/passport.rs` (`WLTEMU_PASSPORT_STATE`, `_QR`, `_PEEK`):
-  - same result on the interpreter and the JIT, and for every fragment
-    size that passes the size check: fragments of at most 10, 20, 30, 40
-    and 45 bytes give "Part declares 37 / 19 / 13 / 10 / 9 fragments,
-    this decoder supports at most 0"; at most 50, 60 and 200 give "The
-    fragment size (59 / 66 / 197 bytes) is too big". The size it reports
-    is the whole CBOR part (the fragment, 46 / 53 / 184 bytes of the
-    367-byte message, plus 13 bytes of header), so the part-size limit is
-    54 to 58 bytes, non-zero and plausible for the device; only the
-    sequence-count limit reads 0;
-  - the camera path is as the firmware set it up: the OVM7690 programmed
-    for 396 x 330 (RGB565 as rsemu reads `REG12`, white `FFFF`), DCMI in snapshot mode, DMA2
-    stream 1 from `DCMI_DR` into `0x30002384` (word transfers, normal
-    mode), and the frame is exactly 396 x 330 x 2 bytes, ending at
-    `0x30042074`; nothing past it is written (no DMA overrun);
-  - the QR decoder and the UR layer work: the first part's CBOR lands in
-    DTCM at `0x20006804` intact (`85 01 13 19 01 6F 1A DE AF 36 2D 54 ...`:
-    part 1 of 19, message 367 bytes, its CRC-32, a 20-byte fragment);
-  - the image's strings name the decoder: `foundation-ur-0.5.1`
-    (`fountain/decoder.rs`) on `heapless-0.8.0`, whose capacities are
-    fixed when the firmware is built, so a 0 that a unit does not have
-    must come from state the decoder (or what sizes it) finds at run time:
-    still not located. Not found in the camera, the DMA, or a memory
-    region missing from `stm32h753` (every SRAM is there, at its size).
-  - a single dense code (the whole PSBT as one UR part, 758 characters)
-    is not read at all on the 396 x 330 frame.
-  No QR sign-psbt scenario until this is found.
+  Until then every animated code failed: "Fountain decoding error: Part
+  declares 13 fragments, this decoder supports at most 0" (the count for
+  any fragment size), and parts of more than 54 bytes "The fragment size
+  (66 bytes) is too big for the decoder". **The cause: memory the
+  firmware never initialises, which the emulator gave as zeros.** Found
+  black-box (2026-12-10) by a scratch probe outside the tree (a `b .`
+  written by debugger over an instruction, the registers and memory read
+  where the core stops), from the image's code:
+  - the UR decoder is a static at `0x20006800` in **DTCM**, its fountain
+    decoder at `+0x288`. The reset handler copies `.data` (load image at
+    `0x081AF560`, the image's last 20 KiB) into AXI SRAM at `0x24000000`
+    and zeroes `.bss` up to `0x240332C0`, and nothing else: the image
+    holds no load image for the DTCM, and the decoder is never
+    constructed at run time, only cleared (`decoder_clear`), which resets
+    its counters, part queue and bitmap but leaves four words alone;
+  - those words are limits the decoder checks every part against: at
+    fountain `+0xBC94` the longest message (a part's fragments times its
+    fragment length must fit, and the UR layer allows a part of 54 bytes
+    plus it), at `+0xBC98` the most fragments (clamped to 128), at
+    `+0xBCA0` the part queue's limit. All read 0 in rsemu, which
+    zero-fills RAM; on a unit they hold whatever the SRAM held (SRAM has
+    no defined power-on content; RM0433 gives the SRAMs no reset value),
+    and the bootloader runs first. With the words given non-zero values by
+    the probe, the device took the 19 parts of 20 bytes and went to the
+    review.
+
+  So the board now gives the H753's SRAMs (ITCM, DTCM, AXI SRAM, SRAM1-3,
+  SRAM4) a power-on pattern instead of zeros: a fixed SplitMix64 stream
+  written by debugger before the first instruction, the same every run.
+  This is a **STOP-GAP** for
+  [rsemu#243](https://github.com/rsemu/rsemu/issues/243) (filed
+  2026-12-10: a RAM's power-on content, which belongs in rsemu), not a
+  shortcut around the firmware: the firmware reads the words as it does
+  on a unit, and what it finds there is as undefined as a unit's. Not
+  modelled: the RAMECC flags a read of never-written ECC RAM can raise.
+  The other four scenarios pass with the pattern as they did without.
+
+  Still open: a single dense code (the whole PSBT as one UR part, 758
+  characters) is not read on the 396 x 330 frame (not tried again since
+  the fix); the camera path itself was checked on 0.0.31 (the OVM7690 at
+  396 x 330, DCMI snapshot, DMA2 stream 1 into `0x30002384`, the frame
+  exactly 396 x 330 x 2 bytes) and the QR decoder and UR layer work.
 
 Verified by `tests/passport.rs` (synthetic image in CI; a release with
 `WLTEMU_PASSPORT_BIN`, which prints the UART log, the entropy counts and
@@ -272,6 +282,13 @@ read with a decoder on the wire (a local bring-up patch, not committed).
    the firmware then reaches its blank-unit path with the part on its own
    1 MHz clock). Fixed in 0.0.31 (a link token carries its edge's
    instant); the 1 GHz stop-gap is gone.
+
+4. [rsemu#243](https://github.com/rsemu/rsemu/issues/243) (open, filed
+   2026-12-10) **RAM power-on content: rsemu zero-fills the SRAMs,
+   silicon's are indeterminate.** v2.4.0's UR decoder reads limits from a
+   DTCM static it never initialises; zero-filled, no animated QR code is
+   taken. Asked for a seeded power-on pattern per RAM region; the board
+   writes one meanwhile (STOP-GAP, *Signing over QR*).
 
 ### Upstream: [rsemu#219](https://github.com/rsemu/rsemu/issues/219)
 
@@ -312,12 +329,9 @@ round of a few instructions.
 - The load current on PWRMON_I.
 - Key labels of the navigation cluster and the bottom-right key.
 - Card-detect polarity (low with a card is what the firmware accepts).
-- Why the fountain decoder of Sign with QR Code reports a capacity of 0
-  fragments (and a fragment of 66 bytes as too big) on the board: a
-  resource the firmware sizes it from that the model gives as zero (a
-  memory region, a camera or QR-decoder limit, something the bootloader
-  leaves), or a model bug. A test with `WLTEMU_PASSPORT_QR`
-  (tests/passport.rs) reproduces it; the UART log says nothing. Ruled out
-  on 0.0.31: the camera frame (format, size, DMA bounds), the engine
-  (interpreter and JIT agree), the fragment size (*Notes from driving
-  it*).
+- What a unit's DTCM holds where v2.4.0's UR decoder keeps its limits
+  (fountain decoder `+0xBC94`, `+0xBC98`, `+0xBCA0`, never written by the
+  firmware: *Signing over QR*): power-on noise, or what Foundation's
+  bootloader leaves there. The board gives a fixed pattern (rsemu#243).
+- Whether a single dense code (a whole PSBT as one UR part) is read by a
+  unit's camera at 396 x 330; the board's is not.

@@ -74,6 +74,7 @@ fn the_scenarios_parse() {
         include_str!("../scenarios/passport/restore.wlt"),
         include_str!("../scenarios/passport/passphrase.wlt"),
         include_str!("../scenarios/passport/sign-psbt.wlt"),
+        include_str!("../scenarios/passport/sign-qr.wlt"),
     ] {
         wltemu::drive::script::parse_with(text, &mut |name| inc(name)).expect("parses");
     }
