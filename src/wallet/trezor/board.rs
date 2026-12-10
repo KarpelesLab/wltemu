@@ -528,6 +528,24 @@ impl Board {
                 self.cpu.reg(6),
                 self.cpu.reg(7)
             );
+            let regs = self.cpu.regs();
+            let (prio, prigroup, ccr, en) = self.cpu.with_sys(|sys| {
+                (
+                    [sys.priority[11], sys.priority[14], sys.priority[15]],
+                    sys.prigroup,
+                    sys.ccr,
+                    [sys.enable[0], sys.enable[1], sys.enable[2]],
+                )
+            });
+            s += &alloc::format!(
+                " basepri={:#x} control={:#x} prio(svc,pendsv,systick)={:?} prigroup={prigroup} ccr={ccr:#x} nvic-en={:08x}{:08x}{:08x}",
+                regs.basepri,
+                regs.control,
+                prio,
+                en[2],
+                en[1],
+                en[0]
+            );
             s += &alloc::format!(" asleep={} exc=", self.cpu.is_asleep());
             for e in self.cpu.exceptions().unwrap_or_default() {
                 s += &alloc::format!("{}:{} ", e.name, e.count);

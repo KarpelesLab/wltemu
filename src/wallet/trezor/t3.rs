@@ -199,9 +199,11 @@ const CLOCK_T3B1: &[direct::Step] = &[
 /// program all of it themselves (all of SRAM1–3 unprivileged but SRAM1's
 /// last block and the start of SRAM2, `WLTEMU_PEEK`), over these values.
 /// The registers at their Secure alias: MPCBB1 (SRAM1, 12 super-blocks),
-/// MPCBB2 (SRAM2, 4), MPCBB3 (SRAM3, 16), `PRIVCFGR` at +0x200 (§5.8).
+/// MPCBB2 (SRAM2, 4), MPCBB3 (SRAM3, 512 KiB: 32), `PRIVCFGR` at +0x200 (§5.8, Table 33).
+/// (Until 2026-12-10 only 16 of SRAM3's 32 were cleared, so its upper
+/// half stayed privileged: the Safe 5 2.7.2 – 2.8.3 heap there read zero.)
 fn sram_unprivileged() -> Vec<direct::Step> {
-    [(MPCBB1, 12), (MPCBB2, 4), (MPCBB3, 16)]
+    [(MPCBB1, 12), (MPCBB2, 4), (MPCBB3, 32)]
         .iter()
         .flat_map(|&(base, n)| (0..n).map(move |i| direct::Step::Word(base + 0x200 + 4 * i, 0)))
         .collect()

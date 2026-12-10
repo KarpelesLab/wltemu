@@ -746,16 +746,28 @@ the bootloader:
   `MMFAR` = `0x10`): a NULL-based read of 16 bytes, in code that allocates
   from the heap in SRAM3 just after the OPTIGA's `OpenApplication` (which
   succeeds). The screen shows only fragments. **2.7.2** stops the same way
-  (`MMFAR` = `0x10`) without installing its 2.1.6. Not understood: the
-  stand-in's hand-off is the suspect [?] (2.1.6 / 2.1.8 may leave more than
-  2.1.10, or the boardloader more than the stand-in); not an emulation
-  fault found so far.
+  (`MMFAR` = `0x10`) without installing its 2.1.6.
+  **Found and fixed on 2026-12-10** (rsemu 0.0.31): the stand-in's fault.
+  `WLTEMU_EXC` showed the firmware dropping to unprivileged thread mode
+  (`CONTROL` = 1) just before the fault, with its heap pointers at
+  `0x3007E5D0` and `0x30080000`, in SRAM3. SRAM3 is 512 KiB, 32
+  super-blocks of MPCBB3 (RM0456 Rev 7 §5.4, Table 33; rsemu's `st.gtzc`
+  has the same 32), and `t3::sram_unprivileged` cleared only the first 16
+  `PRIVCFGR` words, so the upper 256 KiB stayed privileged and every
+  unprivileged access there read zero (the silent fail of §5.4.2): a NULL
+  from the allocator. With all 32 cleared, **2.7.2, 2.8.0, 2.8.1 and 2.8.3
+  on that 2.1.10 reach their lock screens and enumerate**
+  (`1209:53c1` configured within 8 s). Releases on 2.1.16, and the
+  Safe 3 rev. B's 2.8.3 on its 2.1.10, are unaffected (checked).
 - **2.1.9** (from 2.8.7) does not start any firmware on the stand-in: it
   polls RCC and three GPIO ports every 100 µs for good. Not looked into
   further.
 
-So 2.7.2 – 2.8.3 stay unrunnable; `bootloader auto` still gives them
-2.11.0's 2.1.16, which they cannot run on.
+So 2.7.2 – 2.8.3 run on the 2.1.10 the emulator itself produces (2.8.9's,
+read out of the emulated flash), not on what `bootloader auto` gives them
+(2.11.0's 2.1.16, which stops SysTick). The 2.1.10 is never kept in the
+repository; `WLTEMU_BOOTLOADER=<file>` or a scenario's `bootloader <file>`
+supplies it.
 
 **Safe 3 rev. B 2.8.3 and 2.8.7 on 2.1.10: the clock.** (2026-12-09, from
 the image's code and black-box.) They stopped on "Cannot initialize
@@ -1492,15 +1504,11 @@ everything, above.
   the board-capabilities block's place (`0x0C00BF00` [?]); the `TRZQ`
   header's fields at +0x20 and +0x28. Everything past the LPTIM wait
   (rsemu#236).
-- Safe 5 2.7.2 – 2.8.3: on the 2.1.10 that 2.8.9 installs, the MemManage
-  fault at a NULL-based address right after the OPTIGA's
-  `OpenApplication` (*Firmware that installs its own bootloader*). Is it
-  something the boardloader or the 2.1.6 / 2.1.8 they name leave that our
-  stand-in does not? Also what bootloader 2.1.9 polls for good on the
-  stand-in.
-- The OPTIGA `rst` wire that did not reset the part on the F4 board
-  (rsemu#221 comment). On the U5 boards the second `OpenApplication`
-  succeeds even with no reset at all; why is not established.
+- Safe 5: what bootloader 2.1.9 (2.8.7's) polls for good on the stand-in;
+  whether a device on 2.1.16 accepts 2.7.2 – 2.8.3 at all.
+- The OPTIGA `rst` wire (rsemu#232). On the U5 boards the second
+  `OpenApplication` succeeds even with no reset at all; why is not
+  established.
 - Model T direct boot of 2.4+: what a bootloader leaves besides SysTick
   that the firmware's DRBG start relies on.
 - The glyph fonts live outside the repository and can be lost (the Safe 5's
