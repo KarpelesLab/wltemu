@@ -240,8 +240,9 @@ Notes from driving it:
   The other four scenarios pass with the pattern as they did without.
 
   Still open: a single dense code (the whole PSBT as one UR part, 758
-  characters) is not read on the 396 x 330 frame (not tried again since
-  the fix); the camera path itself was checked on 0.0.31 (the OVM7690 at
+  characters) is not read on the 396 x 330 frame: tried again with the
+  power-on pattern (2026-12-10), the code is held up for 15 s, shows whole
+  and sharp in the viewfinder, and nothing is decoded; the camera path itself was checked on 0.0.31 (the OVM7690 at
   396 x 330, DCMI snapshot, DMA2 stream 1 into `0x30002384`, the frame
   exactly 396 x 330 x 2 bytes) and the QR decoder and UR layer work.
 
