@@ -339,6 +339,11 @@ bootloaders and the borrowed ones as before. One change to the font's
 word face leaves 5 columns after a `j`, which read "just" as "j ust". No
 failure pointed at the emulation.
 
+**Re-run on rsemu 0.0.31** (2026-12-10, `--versions all --jobs 3`, the
+prefix cache on, 5747 s of wall time on a shared host): **250 of 250
+pass** in one matrix run, every scenario on every release, the font
+untouched since 0.0.30.
+
 **2026-12-09** (rsemu 0.0.29, `bootloader auto` now borrowing for the
 unpublished 2.0.0 and 2.1.6, docs/firmware.md): 2.8.1, 5 of 5; 2.0.5 –
 2.0.9, 13 of 25, the onboarding passing on all five and everything on
@@ -1029,6 +1034,18 @@ was shared with other work):
 | Safe 3 | 2.8.9 | 2.1.10 (2.8.10's; 2.1.8 is not published), replaced by its own 2.1.8 | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.7 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.3 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
+
+**The font relearned on rsemu 0.0.31** (2026-12-10). `trezor-t3t1.glyphs`
+was learned again from scratch, screen by screen, from the emulator's own
+renders (the Safe 3 and Model T fonts did not help: other typefaces), and
+is now kept in the glyph repository's history (`~/.local/share/wltemu/
+glyphs`, a local git repository, never published). On 2.13.1 all five
+scenarios pass with it; then 2.10.0, 2.8.9 and 2.8.7 (each draws its own
+variant of most glyphs: 2.8.9 and 2.8.7 a pixel apart, 2.10.0 asks
+"Select word N of 12:" with a colon) were learned and pass too. The
+recovery's "Word N of 12" is learned run by run, the words coming in
+order (a script that reruns the restore and labels the title with the
+next number). Matrix results below.
 
 **On rsemu 0.0.30 (2026-12-10): the Safe 5's scenarios were not re-run.**
 Its glyph font (`trezor-t3t1.glyphs`) is gone: it lived outside the
