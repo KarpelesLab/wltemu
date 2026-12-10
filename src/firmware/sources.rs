@@ -145,6 +145,9 @@ pub const TREZOR_UNPUBLISHED_BOOTLOADERS: &[(&str, &str)] = &[
     ("t3t1", "2.1.8"),
     ("t3t1", "2.1.9"),
     ("t3t1", "2.1.10"),
+    ("t3w1", "2.1.14"),
+    ("t3w1", "2.1.15"),
+    ("t3w1", "2.1.17"),
 ];
 
 /// One release of Trezor's manifest (`releases.json`), with the bootloader
@@ -865,6 +868,27 @@ mod tests {
             "bootloader 2.1.16 (as 2.11.0 names; 2.1.6 is not published)"
         );
         assert_eq!(r3[1].bootloader, "2.1.16");
+        // The Safe 7: 2.1.17 (2.12.0 on) borrows 2.11.1's 2.1.16; 2.1.14 and
+        // 2.1.15 (2.9.3 – 2.10.0) have no earlier release naming a published
+        // one, so they borrow 2.11.0's.
+        let m4 = crate::json::parse(
+            br#"[{"version":[2,13,1],"bootloader_version":[2,1,17],"url":"a"},
+                 {"version":[2,11,1],"bootloader_version":[2,1,16],"url":"b"},
+                 {"version":[2,11,0],"bootloader_version":[2,1,16],"url":"c"},
+                 {"version":[2,10,0],"bootloader_version":[2,1,15],"url":"d"},
+                 {"version":[2,9,3],"bootloader_version":[2,1,14],"url":"e"}]"#,
+        )
+        .unwrap();
+        let r4 = trezor_releases("t3w1", &m4);
+        assert_eq!(
+            r4[0].note(),
+            "bootloader 2.1.16 (as 2.11.1 names; 2.1.17 is not published)"
+        );
+        assert_eq!(
+            r4[4].note(),
+            "bootloader 2.1.16 (as 2.11.0 names; 2.1.14 is not published)"
+        );
+        assert_eq!(r4[3].bootloader, "2.1.16");
         // Elsewhere 2.1.8 is published, and named as it is (on the Model T,
         // 2.1.6 is not).
         assert_eq!(trezor_releases("t2t1", &m)[1].note(), "bootloader 2.1.8");

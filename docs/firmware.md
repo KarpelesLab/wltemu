@@ -158,6 +158,7 @@ too, for the `bootloader_version` values their manifests name:
 | `t2t1` | 2.0.2, 2.0.3, 2.1.0, 2.1.4, 2.1.8, 2.1.16 | 2.0.0, 2.1.6 |
 | `t3t1` | 2.1.16 | 2.1.6, 2.1.8, 2.1.9, 2.1.10 |
 | `t3b1` | 2.1.10, 2.1.16, 2.1.18 | 2.1.8 |
+| `t3w1` | 2.1.16 | 2.1.14, 2.1.15, 2.1.17 |
 
 A release whose bootloader is in the 404 column still runs: every firmware
 from 2.6 carries its bootloader and installs it at its first start over the
@@ -166,9 +167,9 @@ bootloader*). So for each bootloader in the 404 column (and the Safe 3 rev.
 A's 2.1.8; `TREZOR_UNPUBLISHED_BOOTLOADERS` in `src/firmware/sources.rs`,
 and the page's copy) `bootloader auto` takes the bootloader the nearest
 earlier release names (`t2b1` 2.8.7–2.10.0: 2.8.0's 2.1.4, as on a device
-updated from 2.8.0; `t2t1` 2.8.1: 2.7.2's 2.1.4), or with none the nearest
+updated from 2.8.0; `t2t1` 2.8.1: 2.7.2's 2.1.4; `t3w1` 2.12.0–2.13.1: 2.11.1's 2.1.16), or with none the nearest
 later one's (`t3b1` 2.8.3–2.8.9: 2.8.10's 2.1.10; `t3t1` 2.7.2–2.10.0:
-2.11.0's 2.1.16; `t2t1` 2.0.5–2.0.9, which carry no bootloader and so
+2.11.0's 2.1.16; `t3w1` 2.9.3–2.10.0: 2.11.0's 2.1.16; `t2t1` 2.0.5–2.0.9, which carry no bootloader and so
 keep it: 2.0.10's 2.0.2); the listing's note says so (`bootloader 2.1.4
 (as 2.8.0 names; 2.1.8 is not published)`). Borrowed is not always
 runnable: the Safe 5's 2.7.2–2.8.3 wait on a SysTick that 2.1.16 stops.
