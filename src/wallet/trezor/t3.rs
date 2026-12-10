@@ -319,8 +319,29 @@ fn t3t1_handoff() -> Vec<direct::Step> {
     v.extend(sram_unprivileged());
     v.extend_from_slice(HANDOFF);
     v.extend_from_slice(HANDOFF_T3T1);
+    v.extend_from_slice(TZSC_SECURE);
     v
 }
+
+/// The Safe 5's peripherals and bus masters as its boardloader leaves them
+/// [?]: every securable one Secure (`GTZC1_TZSC_SECCFGR1`–`3` =
+/// `0x000FFFFF`, `0x000001FF`, `0x007FFFFF`), the values bootloader 2.1.16
+/// and firmware 2.8.7 – 2.13.1 program (`WLTEMU_PEEK` at 4 s), RM0456 Rev 7
+/// §5.8. Firmware 2.7.2 – 2.8.3 and the 2.1.10 they run on never program the
+/// TZSC (all six words read zero there), yet draw through the DMA2D into
+/// their frame buffer in Secure SRAM: with `SECCFGR3.DMA2DSEC` clear the
+/// accelerator is a Non-secure master (§5.4, Table 4), the MPCBBs drop its
+/// writes, and the screen showed only the strokes the CPU drew while the UI
+/// never moved on. The privilege words (`PRIVCFGRx`) are left at zero, as the
+/// SRAM's are ([`sram_unprivileged`]): 2.8.3 runs its thread mode
+/// unprivileged. Later stages write their own values over these.
+const TZSC_SECURE: &[direct::Step] = &[
+    direct::Step::Word(TZSC + 0x10, 0x000f_ffff),
+    direct::Step::Word(TZSC + 0x14, 0x0000_01ff),
+    direct::Step::Word(TZSC + 0x18, 0x007f_ffff),
+];
+/// GTZC1's TZSC at its Secure alias (RM0456 Rev 7 §5.3).
+const TZSC: u32 = 0x5003_2400;
 
 /// SECBOOTADD0 at the stub, as the option bytes of a provisioned device
 /// point it at the boardloader.
