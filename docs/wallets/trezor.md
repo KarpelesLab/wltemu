@@ -1301,6 +1301,12 @@ SRAM3's MPCBB words cleared by the stand-in): **85 of 90** in one matrix
 run, every runnable run; the five others are 2.9.0's first-boot crash.
 No glyph was missing.
 
+**Every release, 2.9.0 included** (2026-12-10, rsemu 0.0.32, the
+masked hand-over, `--versions all --jobs 3`, an empty prefix cache for the
+new build, 2862 s): **90 of 90** in one matrix run, 2.9.0 replugged once
+after its first-boot crash (`first-boot.inc`, *2.9.0's first-boot
+crash*).
+
 Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time); the
 2.8.9 – 2.10.0 rows are of 2026-12-09 (rsemu 0.0.29, `--jobs 3`, the
 prefix cache on: 25 of 25, 2.8.10 – 2.10.0 in 723 s of wall time), once
