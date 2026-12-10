@@ -36,10 +36,10 @@ broadcast.
 ## Prerequisites
 
 1. A release build: `cargo build --release`.
-2. rsemu 0.0.30 or later, which wltemu's `Cargo.toml` asks for (0.0.30
+2. rsemu 0.0.30 or later (wltemu's `Cargo.toml` asks for 0.0.31; 0.0.30
    fixed the L4 DMA re-arm, rsemu#218, that made 4.0.1 and 4.0.2 fail their
    SPI NOR self-test; the matrix is 120 of 120 on the fifteen fetchable
-   releases, docs/wallets/coldcard.md). It has the
+   releases on 0.0.30 and on 0.0.31, docs/wallets/coldcard.md). It has the
    three fixes these runs needed: rsemu#160 (`stm32.sdio` latched
    `DBCKEND`/`DATAEND` before the FIFO was read, so the firmware read an
    all-zero SCR and never mounted a card), rsemu#165 (`st.firewall` judged

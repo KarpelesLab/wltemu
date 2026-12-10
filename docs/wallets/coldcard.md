@@ -209,9 +209,9 @@ rsemu 0.0.25, as of 2026-12-05:
 - **From the factory to a wallet, on every fetchable Mk3 release** (first
   on 4.2.0 and 4.1.9 on rsemu 0.0.27/0.0.28, 2026-12-06/07). The eight
   scenarios in `scenarios/coldcard-mk3/` run end to end; their README has
-  what each proves and how it is checked. **rsemu 0.0.30, 2026-12-10**,
+  what each proves and how it is checked. **rsemu 0.0.31, 2026-12-10**,
   `wltemu matrix --model coldcard-mk3 --versions all` (prefix states, 3
-  jobs, 10,428 s of host time): **120 of 120** on the fifteen releases that
+  jobs, 9,114 s of host time): **120 of 120**, as on 0.0.30 (10,428 s), on the fifteen releases that
   can be fetched, 3.0.6 to 4.2.0, 4.0.1 and 4.0.2 included (the other 24
   of the 144 are the three releases the archive does not have):
 
