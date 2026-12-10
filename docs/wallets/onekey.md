@@ -35,7 +35,7 @@ does.
 |---|---|---|---|
 | Classic | **scenarios run** (native: onboarding, restore, passphrase, signing) | the stock **bootloader 2.0.0** (from the `classic-boot` updater; `bootloader auto`) hands over to **application 3.12.0**, which talks to its SE (I2C1, PB8/PB9, 0x10) through the `onekey.thd89` model, takes its four keys (`ok` PC2, `up` PC3, `down` PC5, `back` PA1) and speaks the Trezor wire protocol on USB. A new wallet is generated, its words read off the OLED, the device's word quiz answered and a PIN set, all on the device; a phrase is typed in letter by letter; addresses, a passphrase wallet, a message and a transaction are signed over USB and checked independently (*Scenarios*, below) | — (the BLE co-processor is answered only for its version; the SE model's unknown commands, see *Secure element*) |
 | Classic 1S | **scenarios run** (native: onboarding, restore, passphrase, signing; every loadable release, 3.7.1 to 3.21.0) | the stock **bootloader the 3.21.0 application carries**, then the 3.21.0 application (and each earlier one, with the session of *Before 3.21.0*): its SE handshake, its **BLE co-processor's** check (version, the public key it pins in OTP, its lock, a signature over a challenge, the hardware version: *BLE co-processor*), then its **SE session** (an ECDH key agreement with the SE key it pins in OTP, SHA-256-derived keys, an HMAC confirmation) and every wallet operation through the **encrypted, MAC'd envelope**, answered by `onekey.thd89`'s protocol-level stand-in for OneKey's encrypted applet: settings storage, PIN, mnemonic, the BIP-39 seed (with a passphrase), BIP-32 derivation, ECDSA signing (*Classic 1S: the SE protocol*). The Classic's five scenarios run, adapted to its screens (`scenarios/onekey-classic1s/`) | — (the applet's commands the scenarios do not use, see *Classic 1S: the SE protocol*) |
-| Pro | **runs: onboarding, restore, passphrase, signing** | the published **bootloader 2.8.4** on the *boardloader stand-in*, on rsemu's **`stm32h747`**: its first boot pins its four SEs' keys in OTP (`onekey.thd89`, variant `pro`: the 1S's pre-3.21.0 session and envelope, a key minted per SE), then **Factory Mode** on USB (serial number, a stand-in certificate written into the master SE, reboot); rebooted, it checks its **BLE co-processor** on UART4 (version, key pinned, a signed challenge) and starts **application 4.21.0**, which opens its SE sessions, mounts the two FAT volumes of its eMMC with OneKey's resource package and draws **"Language"**; on the device: a PIN, a new wallet's 12 words and the quiz, or "abandon x11 about" typed in; the lock screen, the PIN, the home screen; **USB** up (`1209:53C1`): addresses, an account key, a passphrase entered on the device, a transaction and a message signed (*Pro bootloader 2.8.4* and the sections after it, below; `scenarios/onekey-pro/`) | the application's own factory tests (NFC, fingerprint, flash LED) and burn-in are passed by a declared stand-in (their OTP records and `0:test_res`); no stop-gap since rsemu 0.0.30 (*rsemu issues*); the full-screen JPEG wallpapers still draw LVGL's "No data" (*Pro application 4.21.0*); no fingerprint sensor, NFC or camera image |
+| Pro | **runs: onboarding, restore, passphrase, signing** | the published **bootloader 2.8.4** on the *boardloader stand-in*, on rsemu's **`stm32h747`**: its first boot pins its four SEs' keys in OTP (`onekey.thd89`, variant `pro`: the 1S's pre-3.21.0 session and envelope, a key minted per SE), then **Factory Mode** on USB (serial number, a stand-in certificate written into the master SE, reboot); rebooted, it checks its **BLE co-processor** on UART4 (version, key pinned, a signed challenge) and starts **application 4.21.0**, which opens its SE sessions, mounts the two FAT volumes of its eMMC with OneKey's resource package and draws **"Language"**; on the device: a PIN, a new wallet's 12 words and the quiz, or "abandon x11 about" typed in; the lock screen, the PIN, the home screen; **USB** up (`1209:53C1`): addresses, an account key, a passphrase entered on the device, a transaction and a message signed (*Pro bootloader 2.8.4* and the sections after it, below; `scenarios/onekey-pro/`) | the application's own factory tests (NFC, fingerprint, flash LED) and burn-in are passed by a declared stand-in (their OTP records and `0:test_res`); no stop-gap since rsemu 0.0.30 (*rsemu issues*); the full-screen JPEG wallpaper still draws LVGL's "No data": rsemu's JPEG codec waits for MDMA enable bits the H7 does not have (rsemu#234), and its DMA2D has no YCbCr input for the next step (rsemu#235) (*Pro application 4.21.0*); no fingerprint sensor, NFC or camera image |
 | Touch | **scenarios run** (onboarding, restore, passphrase, signing; from a blank board, through the bootloader's factory flow; every release from 4.0.0 to 4.12.0) | the published **bootloader 2.5.2** (from `touch/v4.10.0`) on the *boardloader stand-in*, on rsemu's **`stm32h747`**, 4.12.0's tail in the QUADSPI NOR: it records 32 bytes at 0x081E01E0 (its first boot), draws its red / green / blue colour bars, takes a tap on its **CST3xx** touch controller (I2C1, 0x1A), runs a **factory touch test**, **provisions its ATECC** on PD13 (bit-banged single wire; slot 0's lock goes through since rsemu 0.0.29, rsemu#195), runs its **factory tests** and shows **"Factory Mode" on USB** (the OTG_HS on its ULPI PHY attaches since 0.0.29, rsemu#199), where it takes a serial number and a certificate; rebooted, it starts the **4.12.0 application**, which talks to its ATECC (its edges exact since 0.0.29, rsemu#201), mounts the two FAT volumes of its eMMC, reads its fonts and icons off the first (OneKey's resource package, fetched at run time and laid out as the factory does: *Touch: the eMMC*) and runs its set-up on its touch screen: a new wallet (its words read off the screen, its quiz answered, a PIN) or one restored by typing its words; over USB it speaks the Trezor wire protocol, and the addresses it reports check out; it signs a transaction (reviewed on its screen, "Slide to Sign") and a message, and takes a passphrase typed on its keyboard (*Touch: onboarding*, *Touch: signing and the passphrase*, *Touch: across releases*, below) | no stop-gap since rsemu 0.0.30 (MDMA and the JPEG codec are rsemu's: *Touch: MDMA and JPEG*); 3.4.0, the one release of the first UI, has no fonts in the package OneKey pairs with it (*Touch: across releases*) |
 
 The Classic's language screen (`OneKey::open_with_bootloader("onekey-classic",
@@ -467,18 +467,58 @@ opens sessions with the master and fingerprint SEs, reads its settings
 (`E3`), asks for a PIN (`E5 00 00`), writes a device UUID (`E4`), and at
 7.5 s of virtual time (from a blank board, the factory steps included)
 draws its first screen, **"Language"**, with the resource package's fonts.
-Since rsemu 0.0.30 its JPEGs go through rsemu's JPEG codec and MDMA: the
-app drawer's 216 x 216 icons (`app-*.jpg`, 4:2:0 and 4:4:4) draw, but
-the lock and home screens' full-screen wallpaper (`wallpaper-*.jpg`, 480 x
-800) still shows LVGL's "No data" on white (2026-12-10), where the Touch's
-480 x 800 wallpapers decode. Why is open [?]: the Touch's wallpapers and
-every icon seen drawn are 4:2:0 (`2x2,1x1,1x1`), while the Pro's
-`wallpaper-1.jpg` and `-2.jpg` (and `app-address.jpg`, `app-keys.jpg`)
-are 4:4:4 (`1x1,1x1,1x1`); but with those two re-encoded 4:2:0 in a
-scratch copy of the package (a diagnostic, never a scenario's input) the
-lock and home screens still read "No data", so sampling is not it. Which
-wallpaper is the default and where the application looks for it, its own
-limits, or the HAL's 500 ms wait remain. It costs no scenario a step.
+**The full-screen wallpaper** of the lock and home screens reads LVGL's
+"No data" on white (rsemu 0.0.30 and 0.0.31). The cause is two gaps in
+rsemu's H7 parts, found black-box (2026-12-10) with a scratch probe outside
+the tree: a save state taken before the lock screen, an MMIO trace of the
+JPEG codec, MDMA and DMA2D windows while the lock screen draws, and the
+buffers read back by debugger reads. The wallpaper this wallet draws is
+`res/wallpaper-7.jpg`: 480 x 800, 4:2:0, baseline, 2534 bytes, all black.
+The decoding takes three steps, and the first two of them stop in rsemu:
+
+1. **The JPEG codec and MDMA** (`HAL_JPEG_Decode_DMA`). The application
+   writes `JPEG_CR = 0x61` (`JCEN`, `EOCIE`, `HPDIE`) and starts MDMA
+   channel 6 (`DOR` to 0xD0600000 in SDRAM, 64 KiB blocks, trigger 19,
+   `jpeg_oft_trg`) and channel 7 (the file at 0xD0500000 to `DIR`, 2528
+   bytes, 2534 rounded down to the 32-byte buffer transfer, trigger 17,
+   `jpeg_ift_trg`). Then it waits. rsemu's `st.jpeg` drives its MDMA
+   triggers only while `CR.IDMAEN`/`ODMAEN` (bits 11 and 12) are set. Those
+   are the STM32F7's bits. On the H7 they are reserved (RM0399 Rev 5
+   §35.5.6), and CMSIS `stm32h747xx.h` does not define them. The H7's
+   triggers are the FIFO flags themselves (§35.3.2 Table 297, §35.3.3). So
+   nothing moves, and 500 ms later the HAL aborts both channels and the
+   decoder gives up: "No data". This is filed as
+   [rsemu#234](https://github.com/rsemu/rsemu/issues/234). Each attempt costs
+   that 500 ms of virtual time, and the lock screen tries again about
+   every 740 ms (seen over 1.5 s). The scenarios pass all the same.
+2. **DMA2D, YCbCr to RGB565.** With `CR |= 0x1800` poked in by the probe
+   after the application's write, the decode runs to `EOCF`. The 576 000
+   bytes the MDMA moves out are right: 1500 MCUs, each 256 bytes of Y at
+   0x00 and 128 of Cb/Cr at 0x80. The application then converts the
+   decoded MCUs to RGB565 with one DMA2D transfer. It sets `CR =
+   0x00010001` (M2M_PFC, no interrupt; it polls `START`), `FGMAR =
+   0xD0600000`, `FGPFCCR = 0xFF09000B` (YCbCr, `CSS` 4:2:0, alpha replaced
+   by 0xFF), `OPFCCR = 2` and `NLR = 480 x 800`. RM0399 §19.3.14 describes
+   this mode (Table 148 gives the MCU order). rsemu's `st.dma2d` does not
+   model YCbCr input and takes it as a configuration error, so the screen
+   shows old SDRAM (noise) where the wallpaper goes, under the status bar,
+   "OneKey Pro" and "Tap to unlock". This is filed as
+   [rsemu#235](https://github.com/rsemu/rsemu/issues/235).
+3. The application draws the RGB565 buffer as an LVGL image. This step
+   could not be tried yet.
+
+The board carries no stop-gap for either gap. Poking the JPEG bits in
+alone would trade "No data" for noise, and a YCbCr conversion is the
+DMA2D's own job, which belongs in rsemu. No scenario reads the wallpaper.
+Sampling was never the cause: the 4:4:4 wallpapers re-encoded 4:2:0 still
+read "No data", and the wallpaper drawn here is 4:2:0. The resource
+package (res-4.19.0 for application 4.21.0) is not the cause either: the
+file is found and read, and the decode is started.
+
+The app drawer's 216 x 216 icons (`app-*.jpg`) do draw. No codec decode of
+their size appears in the traces from the lock screen to the home screen,
+and the codec could not have finished one. So they were decoded earlier,
+and not through the codec: the application's software decoder [?].
 
 **Pro: onboarding** (`scenarios/onekey-pro/onboarding.wlt`, 2026-12-09):
 English, "Set a PIN" (1234 twice: `E5 00 01` in the master SE), the
@@ -1191,8 +1231,8 @@ wrote them: the Touch application talks to its ATECC).
 In rsemu 0.0.30 (2026-12-10), and the boards' stop-gaps for them removed:
 **[#216](https://github.com/rsemu/rsemu/issues/216)** (`st.mdma` and
 `st.jpeg` on the H7s: the Touch's and Pro's RAM stand-ins for both went,
-and the Pro's JPEGs, left off its eMMC until then, are back: its lock and
-home screens draw their wallpapers, *Touch: MDMA and JPEG*),
+and the Pro's JPEGs, left off its eMMC until then, are back, *Touch: MDMA
+and JPEG*; its wallpaper still does not draw, see below),
 **[#222](https://github.com/rsemu/rsemu/issues/222)** (the H7 USARTs' DMA
 requests wired to DMAMUX1 and their kernel clocks, `usart234578clk` for
 UART4: the Pro board's own `uart4.dma-*` wires went) and
@@ -1201,6 +1241,15 @@ and the ULPI PHY behind it in `usb.dwc2`, `usb1-ulpi` fitted by default:
 wltemu's `wltemu.ulpi-vndctl` class went, *Pro: USB*). No OneKey board
 carries a stop-gap any more; what stops anything (the 1S's SE session,
 the Pro's SEs) is wltemu's own modelling.
+
+Open, filed 2026-12-10 from the Pro's wallpaper (*Pro application
+4.21.0*), no stop-gap in the boards:
+**[#234](https://github.com/rsemu/rsemu/issues/234)** (`st.jpeg` gates
+its MDMA triggers on `CR.IDMAEN`/`ODMAEN`, the F7's bits, which are
+reserved on the H7: no codec decode through the MDMA finishes on either H7
+board) and **[#235](https://github.com/rsemu/rsemu/issues/235)**
+(`st.dma2d` has no YCbCr foreground input, which the application uses to
+turn the decoded MCUs into RGB565).
 
 The H7 boards fit a 32 MiB SDRAM on SDNE1 [?] (the frame buffers are at
 0xD000xxxx and the image's tail is linked up to 0xD1FFFFFF), initialised by
@@ -1507,10 +1556,10 @@ file OneKey itself serves.
   here); whether its SE wipes at the fifth wrong PIN, what `EB 00 01`
   (FIDO's SLIP-21 node) derives from; the co-processor's real name form
   ("Pro XXXX" here, unpadded).
-- Why the Pro's full-screen wallpaper reads "No data" on rsemu 0.0.30
-  while its icons and the Touch's wallpapers decode (not the 4:4:4
-  sampling of two of them: *Pro application 4.21.0*); file it on rsemu
-  only once it is shown to be the codec's.
+- The Pro's wallpaper once rsemu#234 and #235 are fixed: whether the
+  application draws the converted buffer as the device does (step 3 in
+  *Pro application 4.21.0*), and how the Pro's icons are decoded (in
+  software, from the traces [?]).
 - The Touch's factory state: the serial number's prefix (7 characters
   before the date of manufacture) and what follows the date, OneKey's
   certificate in ATECC slot 8 (and whether the application checks it),
@@ -1522,7 +1571,13 @@ file OneKey itself serves.
 - The exact MCU part numbers (H747 vs H757); the H7 boards' displays and
   touch controllers (the Touch's: CST3xx-class at 0x1A [?]); the QUADSPI
   NOR's make and size; the Touch's secure element (ATECC608-class on a
-  single wire, PD13 [?]); the 1S's crystal (25 MHz [?]).
+  single wire, PD13 [?]); the 1S's crystal (25 MHz [?]). The FCC filings
+  have internal photos that would show the markings: the Pro is FCC ID
+  2BB8VP1 ("Crypto Hardware Wallet", Model P1, ONEKEY LIMITED; exhibit
+  7719069, public since 2024-10-08), the Touch 2BB8VT1 (Model T1, granted
+  2023-09-10; exhibit 6789744). Their schematics and block diagrams are
+  confidential. Nobody has read the photos yet: fccid.io and fcc.report
+  refuse automated fetches (2026-12-10), so a person has to open them.
 - The Touch and Pro SDRAM's size (32 MiB fits what the images address).
 - The 32 bytes the Touch bootloader writes at 0x081E01E0 on its first boot;
   what its colour bars wait for (a touch [?]).
