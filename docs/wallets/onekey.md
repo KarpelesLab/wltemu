@@ -864,15 +864,24 @@ models both (`st.mdma`, `st.jpeg`: baseline decoding, the codec's FIFO
 requests served by the MDMA), and the stop-gap is gone from both H7
 boards. The Touch's home screen shows its wallpaper (4.12.0). That was
 first taken as a JPEG decoded through the two parts. It cannot be, on
-0.0.30 or 0.0.31: `st.jpeg` drives its MDMA triggers only on two control
+0.0.30 or 0.0.31: `st.jpeg` drove its MDMA triggers only on two control
 bits the H7 does not have
-([rsemu#234](https://github.com/rsemu/rsemu/issues/234), *Pro application
-4.21.0*), so no decode through the MDMA finishes. Its package holds
+([rsemu#234](https://github.com/rsemu/rsemu/issues/234), fixed in 0.0.32,
+*Pro application 4.21.0*), so no decode through the MDMA finished. Its package holds
 `wallpaper-1` as both a PNG and a JPEG of the same picture, and the
-application names both (`A:/res/wallpaper-1.png`, `.jpg`). What is drawn
-is the PNG [?] (*Touch: onboarding*). A trace of the 4.12.0 home screen
-from the `touch-restored` state shows no codec start in 2 s, only DMA2D
-blends. The Pro's wallpaper does not draw (*Pro application 4.21.0*).
+application names both (`A:/res/wallpaper-1.png`, `.jpg`). **What is
+drawn is the PNG**, settled on rsemu 0.0.32 (2026-12-10), where the codec
+works (the Pro's wallpapers decode through it, *Pro application 4.21.0*):
+in 4.2.0's `touch-restored` state, with the wallpaper on the screen, the
+codec has never parsed a header since power-on (`JPEG_CONFR3` still 0,
+`CONFR1` 0x100, `CR` only `JCEN`, `SR` idle), nothing starts it in 3 s
+of the home screen, and the DMA2D only blends (`FGPFCCR` never YCbCr).
+The screen is the picture under a dimming layer (each channel about 0.92
+times the file's, less 3 to 7): fitted so, it is 2.9 / 1.3 / 2.7 levels
+of 255 from `wallpaper-1.png` and 3.0 / 1.6 / 2.9 from the JPEG (a
+smooth picture, so the two files are close; the PNG is closer in every
+channel). So the Touch draws its wallpaper through LVGL's PNG decoder,
+in software, as it did when no codec decode could finish.
 
 ### Touch: onboarding
 
@@ -1010,6 +1019,12 @@ stops at its first screen as before. The glyph font was learned again
 a loaded machine): **84 of 84** on 4.0.0 - 4.12.0 (the first pass 42 of
 42 in 72 minutes, the second 42 of 42 in 9.4 minutes); 3.4.0 stops at its
 first screen as before.
+
+**Re-run on rsemu 0.0.32** (2026-12-10, the six scenarios in one matrix,
+`--versions all --jobs 3`, 107 minutes on a loaded shared host): **84 of
+84** on 4.0.0 - 4.12.0; 3.4.0 stops at its first screen as before. The
+JPEG codec works on this release (rsemu#234, #235), and nothing changed
+for the Touch: its wallpapers are PNGs (*Touch: MDMA and JPEG*).
 
 Host time per run (the prefix states cached as the matrix goes): the
 factory flow and first screen 2.6 minutes, onboarding 3.1 and restore 3.7
