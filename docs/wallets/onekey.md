@@ -130,6 +130,8 @@ loaded machine. The glyph font had to be learned again (the old one was
 lost); the Model One's templates (`trezor-t1b1.glyphs`) read most of the
 Classic's 5 x 7 face unchanged, and the PIN wheel's check mark, which
 3.12.0 never needed read (its wheel lands on it), is in it now.
+**Re-run on rsemu 0.0.31** (2026-12-10, the same command, the prefix
+cache filled as it went): **60 of 60** in 1274 s.
 
 | release | onboarding | restore | passphrase | sign-btc | sign-message |
 |---|---|---|---|---|---|
@@ -520,6 +522,10 @@ their size appears in the traces from the lock screen to the home screen,
 and the codec could not have finished one. So they were decoded earlier,
 and not through the codec: the application's software decoder [?].
 
+On rsemu 0.0.31 (2026-12-10) the six scenarios of `scenarios/onekey-pro/`
+pass, **6 of 6** (`wltemu matrix --versions 4.21.0 --jobs 3`, 660 s, the
+prefix cache filled as it went).
+
 **Pro: onboarding** (`scenarios/onekey-pro/onboarding.wlt`, 2026-12-09):
 English, "Set a PIN" (1234 twice: `E5 00 01` in the master SE), the
 fingerprint skipped, "Create New Wallet": 12 words from the SE's random
@@ -851,11 +857,18 @@ in its HardFault handler's "System problem detected. Internal error
 plain RAM, a stop-gap that let the init through and decoded nothing
 ([rsemu#216](https://github.com/rsemu/rsemu/issues/216)). rsemu 0.0.30
 models both (`st.mdma`, `st.jpeg`: baseline decoding, the codec's FIFO
-requests served by the MDMA), the stop-gap is gone from both H7 boards,
-and the Touch's JPEG wallpaper (`res/wallpaper-*.jpg`) decodes through
-them: its home screen shows it (2026-12-10, 4.12.0). On the Pro the
-icons decode but its full-screen wallpaper does not yet (*Pro application
-4.21.0*).
+requests served by the MDMA), and the stop-gap is gone from both H7
+boards. The Touch's home screen shows its wallpaper (4.12.0). That was
+first taken as a JPEG decoded through the two parts. It cannot be, on
+0.0.30 or 0.0.31: `st.jpeg` drives its MDMA triggers only on two control
+bits the H7 does not have
+([rsemu#234](https://github.com/rsemu/rsemu/issues/234), *Pro application
+4.21.0*), so no decode through the MDMA finishes. Its package holds
+`wallpaper-1` as both a PNG and a JPEG of the same picture, and the
+application names both (`A:/res/wallpaper-1.png`, `.jpg`). What is drawn
+is the PNG [?] (*Touch: onboarding*). A trace of the 4.12.0 home screen
+from the `touch-restored` state shows no codec start in 2 s, only DMA2D
+blends. The Pro's wallpaper does not draw (*Pro application 4.21.0*).
 
 ### Touch: onboarding
 
@@ -988,6 +1001,11 @@ codec are rsemu's, so the wallpapers decode), the same two passes, `--jobs
 the font knew the `s` that wrap leaves alone on the second line); 3.4.0
 stops at its first screen as before. The glyph font was learned again
 (the old one was lost), from the emulator's renders.
+
+**Re-run on rsemu 0.0.31** (2026-12-10, the same two passes, `--jobs 3`,
+a loaded machine): **84 of 84** on 4.0.0 - 4.12.0 (the first pass 42 of
+42 in 72 minutes, the second 42 of 42 in 9.4 minutes); 3.4.0 stops at its
+first screen as before.
 
 Host time per run (the prefix states cached as the matrix goes): the
 factory flow and first screen 2.6 minutes, onboarding 3.1 and restore 3.7
@@ -1420,7 +1438,8 @@ same five scenarios): the listing now offers **twenty images** of sixteen
 releases, 3.14.0 and 3.10.0-3.10.2 from their assets with the SE app
 appended (below), and **100 of 100** pass, 2125 s of wall time on a loaded
 machine. 3.10.x run unverified (no digest; byte-identical to OneKey's
-update host's copies).
+update host's copies). **Re-run on rsemu 0.0.31** (2026-12-10, the same
+command): **100 of 100** again, in 1598 s.
 
 | release | build | onboarding | restore | passphrase | sign-btc | sign-message |
 |---|---|---|---|---|---|---|
