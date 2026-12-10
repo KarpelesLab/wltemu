@@ -621,7 +621,7 @@ png     after-pin.png
 | `card expect <name-or-glob> [within <time>]` | exactly one file matches (polls every 500 ms of virtual time) |
 | `card save <file>` | the whole card image |
 | `camera qr <text>` | hold a QR code of the text (level M; alphanumeric mode when every character is in its set, as phone wallets show BBQr and upper-case UR, byte mode otherwise; `wltemu::drive::qr::encode_auto`) in front of the camera, black on white in a 640 x 480 picture; it stays until the next `camera` step (Passport, Krux) |
-| `camera qr-close <text>` | the same code held close, as a person holds a dense code up to fill the viewfinder: the code and its four-module quiet zone fill the height of a 4:3 picture, four pixels a module (`CameraImage::qr_close`). A single UR of a whole PSBT on the Passport (`scenarios/passport/sign-qr-single.wlt`) |
+| `camera qr-close <text>` | the same code held close, as a person holds a dense code up to fill the viewfinder: the code and its four-module quiet zone fill the height of a 4:3 picture, four pixels a module (`CameraImage::qr_close`). A single UR of a whole PSBT on the Passport (`scenarios/passport/sign-qr-single.wlt`). Both steps go through `Wallet::camera_qr(text, QrDistance::Normal / Close)`, the call the web UI's distance choice, the server's `camera {qr, distance}` and wasm's `wltemu_camera_qr_at` make |
 | `camera <file.png>` / `camera none` | a picture from a file instead / nothing in front of the lens |
 | `camera noise [SEED]` | a 64 x 48 picture of random colours (SplitMix64 from SEED, default 0; the sensor scales it to its frame), the same every run: the scene for a wallet that draws entropy from its camera (Krux's New Mnemonic -> Via Camera) |
 | `qr <text>` | (variables expanded) hold a code up to a QR *scanner module* (`Wallet::show_code`; Specter DIY's GM65): `text` is what the module decodes, verbatim, no picture is drawn. Codes shown faster than the firmware reads them queue, so the parts of an animated QR can follow one another. The web UI's way in is the server's `showCode` call (`{code: "text"}`, or `{upload: true}` for the binary message sent just before, a code that is not text; answers `null` or the board's refusal) and wasm's `wltemu_show_code(ptr, len)` (`null` or the error as a JSON string in the result buffer) |
@@ -1258,8 +1258,12 @@ a text box, a button, and an *image…* picker. Which kind of lens comes from
 the catalog's chips:
 
 - **A camera** (Passport, Krux): the firmware reads frames from an image
-  sensor. *Show as QR* holds a QR code of the text in front of it
-  (`CameraImage::qr`, as a scenario's `camera qr`); *image…* holds a picture
+  sensor. *Show as QR* holds a QR code of the text in front of it, at the
+  distance chosen beside it (`Wallet::camera_qr` with a `QrDistance`):
+  *normal*, centred in a 640 x 480 picture (`CameraImage::qr`, a
+  scenario's `camera qr`), or *close*, filling the view's height as a
+  person holds a dense code (`CameraImage::qr_close`, a scenario's
+  `camera qr-close`); the log says *held close*. *image…* holds a picture
   (any format the browser decodes, scaled down to fit 1280 x 960, as RGB);
   *nothing* takes it away. What is shown stays until replaced.
 - **A QR scanner** (Specter DIY's GM65, the Coldcard Q's module): the module
@@ -1273,7 +1277,7 @@ console shows.
 
 | | browser build | `wltemu serve` |
 |---|---|---|
-| QR code of text | `wltemu_camera_qr(ptr, len)` (`len` 0: nothing) | `camera {qr}` (`{}`: nothing) |
+| QR code of text | `wltemu_camera_qr_at(ptr, len, distance)`: `distance` 0 normal, 1 close (`len` 0: nothing); `wltemu_camera_qr(ptr, len)` is it at 0 | `camera {qr, distance}`: `distance` `"normal"` (the default) or `"close"` (`{}`: nothing) |
 | a picture | `wltemu_camera_image(width, height, ptr, len)`: `len` is `width * height` grey bytes or three times that (RGB), row-major from the top | `camera {image: {width, height}}`, the pixels as the binary message sent just before |
 | scanner text | `wltemu_show_code(ptr, len)` | `showCode {code}` |
 

@@ -112,6 +112,23 @@ export function passport() {
   return f;
 }
 
+/**
+ * A dense code's text: a single-part UR of `n` bytewords (minimal form, two
+ * upper-case letters a byte), the shape a phone wallet shows a whole PSBT
+ * in. Made up, deterministic (a 32-bit LCG); not a valid CBOR payload,
+ * which the camera controls do not need.
+ */
+export function denseUr(n = 300) {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  let x = 0x1234_5678;
+  let t = "UR:CRYPTO-PSBT/";
+  for (let i = 0; i < n * 2; i++) {
+    x = (Math.imul(x, 1_103_515_245) + 12_345) >>> 0;
+    t += letters[(x >>> 16) % 26];
+  }
+  return t;
+}
+
 /** tests/specter.rs's image: a vector table at 0x08000000, every vector a `b .` at 0x08000040. */
 export function specter() {
   const f = new Uint8Array(0x44);

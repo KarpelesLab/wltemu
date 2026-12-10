@@ -184,6 +184,7 @@ screenshot.
 | image reports | the panel's report of a Trezor, Passport, Specter DIY and BitBox02 image (no page error on any) |
 | firmware from the server's cache | (cached images) a listed Model One 1.12.1 fetched by the server boots and restarts; a OneKey Classic 3.12.0 boots on its pinned stock bootloader 2.0.0 and draws |
 | camera | on a Passport: a QR code of text, a PNG, nothing |
+| camera: QR distance | on a Passport: the distance choice offers *normal* and *close*; a dense UR shown *close* is logged *held close* and shown as *QR (close)*, then at *normal*; a text too long for any code is refused by the emulator |
 | scenarios tab | a scenario on an uploaded image runs to *passed* |
 | scenarios tab: resumed | a scenario with a `checkpoint` run twice: the second resumes there (*resumed from checkpoint*, the kept steps marked) and ends on the same screen; in the tab, the storage view lists the prefix state and *clear* makes the next run start over (`wltemu serve` keeps its states in the test's work directory) |
 | scenarios tab: engine | over the server: a scenario with a `checkpoint` run on the JIT shows *on JIT*, then on the interpreter *on interpreter*, resumes from the prefix state and ends on the same screen; the device view's choice follows (skipped when the server lacks the `jit` feature). In the tab: no choice, *on interpreter* |

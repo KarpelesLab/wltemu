@@ -814,6 +814,37 @@ const TESTS = [
     },
   ],
   [
+    "camera: a dense QR code held close, and back to normal",
+    async (t) => {
+      // The web UI's way to a scenario's `camera qr-close`: the distance is a
+      // `Wallet::camera_qr` option (wasm's `wltemu_camera_qr_at`, the
+      // server's `camera {qr, distance}`).
+      await t.open("?model=passport-founders");
+      await t.firmware(file("synthetic-passport.bin", fx.passport()));
+      await t.logged("running synthetic-passport.bin");
+      await t.until(`!!document.querySelector(".lens select.distance")`, "the distance choice");
+      const opts = await t.eval(`__t.all(".lens select.distance option").map((o) => o.value).join(",")`);
+      assert(opts === "normal,close", `distances offered: ${opts}`);
+      assert((await t.eval(`document.querySelector(".lens select.distance").value`)) === "normal", "the default distance is normal");
+      const ur = fx.denseUr();
+      await t.fill(".lens input.qrtext", ur);
+      await t.fill(".lens select.distance", "close");
+      await t.click(".lens button", "show as QR");
+      await t.logged(`(${ur.length} bytes, held close)`);
+      await t.until(`document.querySelector(".lens .now")?.textContent.startsWith("QR (close): UR:CRYPTO-PSBT/")`, "the close code shown");
+      await t.fill(".lens select.distance", "normal");
+      await t.click(".lens button", "show as QR");
+      await t.logged(`(${ur.length} bytes)`);
+      await t.until(`document.querySelector(".lens .now")?.textContent.startsWith("QR: UR:CRYPTO-PSBT/")`, "the normal code shown");
+      await t.noErrors();
+      // Too long for any QR code, at either distance: the emulator says so.
+      await t.fill(".lens input.qrtext", fx.denseUr(2200));
+      await t.fill(".lens select.distance", "close");
+      await t.click(".lens button", "show as QR");
+      await t.logged("too long for a QR code");
+    },
+  ],
+  [
     "QR scanner: a code read by the module (Specter DIY)",
     async (t) => {
       await t.open("?model=specter-diy");

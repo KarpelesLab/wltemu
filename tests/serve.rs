@@ -529,6 +529,66 @@ fn the_trezor_panel_talks_to_a_stock_model_one() {
     assert!(s.contains("\"value\":\"trezor.io\""), "{s}");
 }
 
+/// The web UI's camera call: a QR code of text at either distance
+/// (`Wallet::camera_qr`, the one way a scenario's `camera qr` /
+/// `camera qr-close` goes too), taken away, refused at a distance that is
+/// neither, too long for a code, and on a board without a camera.
+#[cfg(feature = "passport")]
+#[test]
+fn the_camera_call_holds_a_code_at_either_distance() {
+    let addr = start(PathBuf::from("/nonexistent"));
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+    ws.call(1, "camera", "{\"qr\":\"HELLO\"}");
+    assert!(ws.reply(1).contains("\"error\":\"no session"));
+
+    // tests/passport.rs's image: a vector table and a `b .`.
+    let mut code = vec![0u8; 0x44];
+    code[0..4].copy_from_slice(&0x2408_0000u32.to_le_bytes());
+    code[4..8].copy_from_slice(&0x0802_0841u32.to_le_bytes());
+    code[0x40..0x42].copy_from_slice(&[0xfe, 0xe7]);
+    let mut img = vec![0u8; 0x800];
+    img[..4].copy_from_slice(b"SSAP");
+    img[8..20].copy_from_slice(b"Dec 06, 2026");
+    img[0x16..0x1b].copy_from_slice(b"0.0.1");
+    img[0x1e..0x22].copy_from_slice(&(code.len() as u32).to_le_bytes());
+    img.extend_from_slice(&code);
+    ws.send(2, &img);
+    ws.call(2, "open", "{\"model\":\"passport-founders\"}");
+    let r = ws.reply(2);
+    assert!(r.contains("\"ok\":true"), "{r}");
+
+    let dense = format!("UR:CRYPTO-PSBT/{}", "LPAMCHCF".repeat(80));
+    let ok = |id| format!("{{\"id\":{id},\"ok\":null}}");
+    for (id, args) in [
+        (3, format!("{{\"qr\":\"{dense}\"}}")),
+        (4, format!("{{\"qr\":\"{dense}\",\"distance\":\"normal\"}}")),
+        (5, format!("{{\"qr\":\"{dense}\",\"distance\":\"close\"}}")),
+        (6, String::from("{}")),
+    ] {
+        ws.call(id, "camera", &args);
+        assert_eq!(ws.reply(id), ok(id), "{args}");
+    }
+    ws.call(7, "camera", "{\"qr\":\"HELLO\",\"distance\":\"far\"}");
+    let r = ws.reply(7);
+    assert!(r.contains("\"error\":\"camera: the distance is"), "{r}");
+    let long = "A".repeat(5000);
+    ws.call(
+        8,
+        "camera",
+        &format!("{{\"qr\":\"{long}\",\"distance\":\"close\"}}"),
+    );
+    let r = ws.reply(8);
+    assert!(r.contains("too long for a QR code"), "{r}");
+
+    // A board without a camera says so, at either distance.
+    ws.send(2, &synthetic_mk3());
+    ws.call(9, "open", "{\"model\":\"coldcard-mk3\"}");
+    ws.reply(9);
+    ws.call(10, "camera", "{\"qr\":\"HELLO\",\"distance\":\"close\"}");
+    let r = ws.reply(10);
+    assert!(r.contains("a camera on this board"), "{r}");
+}
+
 #[test]
 fn cross_origin_websockets_are_refused() {
     let addr = start(PathBuf::from("/nonexistent"));

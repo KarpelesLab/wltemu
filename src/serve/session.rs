@@ -543,18 +543,26 @@ impl Session {
                 return self.push_frame(true);
             }
             // `{"call":"camera","args":{"qr":"text"}}` holds a QR code of the
-            // text in front of the camera; no `qr` takes it away (wasm's
-            // `wltemu_camera_qr`, a scenario's `camera qr`).
+            // text in front of the camera, `"distance":"close"` held close
+            // (`"normal"`, the default: at reading distance; `QrDistance`,
+            // `Wallet::camera_qr`); no `qr` takes it away (wasm's
+            // `wltemu_camera_qr_at`, a scenario's `camera qr`/`qr-close`).
             // `{"image":{"width":w,"height":h}}`: a picture instead, the
             // binary message sent just before (grey or RGB, row-major; wasm's
             // `wltemu_camera_image`).
-            "camera" => match self.wallet.as_mut() {
-                None => Err(String::from("no session")),
-                Some(w) => match (args.get("qr").str(), args.get("image")) {
-                    (Some(t), _) => match crate::wallet::CameraImage::qr(t.as_bytes()) {
-                        Some(img) => w.wallet_mut().camera(Some(img)),
-                        None => Err(crate::Error::BadImage("too long for a QR code")),
-                    },
+            "camera" => match (
+                self.wallet.as_mut(),
+                args.get("distance").str().map_or(
+                    Some(Default::default()),
+                    crate::wallet::QrDistance::from_name,
+                ),
+            ) {
+                (None, _) => Err(String::from("no session")),
+                (Some(_), None) => Err(String::from(
+                    "camera: the distance is \"normal\" or \"close\"",
+                )),
+                (Some(w), Some(distance)) => match (args.get("qr").str(), args.get("image")) {
+                    (Some(t), _) => w.wallet_mut().camera_qr(t.as_bytes(), distance),
                     (None, i) if i.get("width").num().is_some() => {
                         let px = self.bytes.take().unwrap_or_default();
                         let (wd, ht) = (

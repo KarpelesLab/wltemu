@@ -327,40 +327,65 @@ pub extern "C" fn wltemu_input(kind: u32, a: u32, b: u32, down: u32) {
 }
 
 /// Hold a QR code of the `len` bytes at `ptr` in front of the session's
-/// camera (`len` 0: take it away). The reply is `null`, or the error as a
-/// JSON string (no camera on this board, too long for a QR code). The same
-/// as the server's `camera` call and a scenario's `camera qr`.
+/// camera at reading distance (`len` 0: take it away):
+/// [`wltemu_camera_qr_at`] with `distance` 0.
 ///
 /// # Safety
 ///
 /// `ptr` must point at `len` initialised bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wltemu_camera_qr(ptr: *const u8, len: u32) -> u32 {
+    // SAFETY: the caller's guarantee, passed on.
+    unsafe { wltemu_camera_qr_at(ptr, len, 0) }
+}
+
+/// Hold a QR code of the `len` bytes at `ptr` in front of the session's
+/// camera (`len` 0: take it away), at `distance`: 0 at reading distance,
+/// 1 held close ([`crate::wallet::QrDistance`]). The reply is `null`, or
+/// the error as a JSON string (no camera on this board, too long for a QR
+/// code, an unknown distance). The same as the server's `camera {qr,
+/// distance}` and a scenario's `camera qr` / `camera qr-close`
+/// ([`crate::wallet::Wallet::camera_qr`]).
+///
+/// # Safety
+///
+/// `ptr` must point at `len` initialised bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wltemu_camera_qr_at(ptr: *const u8, len: u32, distance: u32) -> u32 {
+    use crate::wallet::QrDistance;
     // SAFETY: the caller guarantees `len` readable bytes at `ptr`.
     let text = unsafe { core::slice::from_raw_parts(ptr, len as usize) };
-    let out = SESSION.with(|s| match s.borrow_mut().as_mut() {
-        Some(w) => match crate::wallet::CameraImage::qr(text) {
-            Some(img) => w
-                .wallet_mut()
-                .camera((!text.is_empty()).then_some(img))
-                .map_or_else(
-                    |e| {
-                        let mut o = String::new();
-                        crate::json::string(&mut o, &alloc::format!("{e}"));
-                        o
-                    },
-                    |()| String::from("null"),
-                ),
-            None => String::from("\"too long for a QR code\""),
-        },
-        None => String::from("\"no session\""),
+    let distance = match distance {
+        0 => Some(QrDistance::Normal),
+        1 => Some(QrDistance::Close),
+        _ => None,
+    };
+    let out = SESSION.with(|s| match (s.borrow_mut().as_mut(), distance) {
+        (None, _) => String::from("\"no session\""),
+        (Some(_), None) => String::from("\"the distance is 0 (normal) or 1 (close)\""),
+        (Some(w), Some(d)) => {
+            let w = w.wallet_mut();
+            if text.is_empty() {
+                w.camera(None)
+            } else {
+                w.camera_qr(text, d)
+            }
+            .map_or_else(
+                |e| {
+                    let mut o = String::new();
+                    crate::json::string(&mut o, &alloc::format!("{e}"));
+                    o
+                },
+                |()| String::from("null"),
+            )
+        }
     });
     reply(out)
 }
 
 /// Hold a picture in front of the session's camera: `width` x `height`,
 /// row-major from the top, `len` bytes at `ptr` of one grey level per pixel
-/// or three (RGB). The reply is as [`wltemu_camera_qr`]'s. The same as the
+/// or three (RGB). The reply is as [`wltemu_camera_qr_at`]'s. The same as the
 /// server's `camera {image}` and a scenario's `camera <file.png>`.
 ///
 /// # Safety

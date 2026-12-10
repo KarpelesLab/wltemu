@@ -240,6 +240,15 @@ impl CameraImage {
         })
     }
 
+    /// A QR code of `data` held at `distance`: [`CameraImage::qr`] or
+    /// [`CameraImage::qr_close`].
+    pub fn qr_at(data: &[u8], distance: QrDistance) -> Option<CameraImage> {
+        match distance {
+            QrDistance::Normal => CameraImage::qr(data),
+            QrDistance::Close => CameraImage::qr_close(data),
+        }
+    }
+
     /// rsemu's form of it, for a board's camera scene.
     #[cfg(any(feature = "krux", feature = "passport"))]
     pub(crate) fn into_rsemu(self) -> rsemu::dev::camera::Image {
@@ -251,6 +260,41 @@ impl CameraImage {
         };
         // The sizes were checked where the picture was made.
         img.unwrap_or_else(|_| rsemu::dev::camera::Image::gray8(1, 1, alloc::vec![0]).expect("1x1"))
+    }
+}
+
+/// How far from the lens a QR code is held ([`Wallet::camera_qr`]): the
+/// one option every front end offers with a code of text (a scenario's
+/// `camera qr` / `camera qr-close`, the web UI's distance choice, the
+/// server's `camera {qr, distance}`, wasm's `wltemu_camera_qr_at`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum QrDistance {
+    /// At reading distance: the code centred in a 640 x 480 picture with
+    /// room around it ([`CameraImage::qr`]).
+    #[default]
+    Normal,
+    /// Held close, as a person holds a dense code up to fill the
+    /// viewfinder: the code and its quiet zone fill the picture's height,
+    /// four pixels a module ([`CameraImage::qr_close`]).
+    Close,
+}
+
+impl QrDistance {
+    /// Its name on the wire and in the UI: `normal` or `close`.
+    pub fn name(self) -> &'static str {
+        match self {
+            QrDistance::Normal => "normal",
+            QrDistance::Close => "close",
+        }
+    }
+
+    /// The distance [`QrDistance::name`] names.
+    pub fn from_name(name: &str) -> Option<QrDistance> {
+        match name {
+            "normal" => Some(QrDistance::Normal),
+            "close" => Some(QrDistance::Close),
+            _ => None,
+        }
     }
 }
 
@@ -393,6 +437,14 @@ pub trait Wallet: Send + core::fmt::Debug {
         let _ = image;
         Err(Error::Unimplemented("a camera on this board"))
     }
+    /// Hold a QR code of `text` in front of the camera at `distance`
+    /// ([`CameraImage::qr_at`], then [`Wallet::camera`]): the one way every
+    /// front end shows a code of text (scenario, web UI, server, wasm).
+    fn camera_qr(&mut self, text: &[u8], distance: QrDistance) -> Result<()> {
+        let image =
+            CameraImage::qr_at(text, distance).ok_or(Error::BadImage("too long for a QR code"))?;
+        self.camera(Some(image))
+    }
     /// Unplug and replug: a power-on reset that keeps what is non-volatile
     /// (flash, secure-element EEPROM) and loses the rest. A Coldcard asks for
     /// it after provisioning its secure elements ("Replug").
@@ -492,6 +544,9 @@ impl Wallet for Opened {
     }
     fn camera(&mut self, image: Option<CameraImage>) -> Result<()> {
         self.board.camera(image)
+    }
+    fn camera_qr(&mut self, text: &[u8], distance: QrDistance) -> Result<()> {
+        self.board.camera_qr(text, distance)
     }
     fn run_for(&mut self, ns: u64) -> Result<()> {
         self.board.run_for(ns)
@@ -1006,5 +1061,66 @@ pub fn carries_bootloader(model: &str, image: &[u8]) -> bool {
             m.id == "trezor-t1b1" && trezor::t1::bootloader_in(image).is_some()
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A board with a camera and nothing else: it keeps what it is shown.
+    #[derive(Debug, Default)]
+    struct Lens(Option<CameraImage>);
+
+    impl Wallet for Lens {
+        fn model(&self) -> &'static Model {
+            crate::catalog::model("passport-founders").expect("in the catalog")
+        }
+        fn run_for(&mut self, _: u64) -> Result<()> {
+            Ok(())
+        }
+        fn frame(&self) -> Frame<'_> {
+            Frame {
+                width: 0,
+                height: 0,
+                rgba: &[],
+                generation: 0,
+            }
+        }
+        fn input(&mut self, _: InputEvent) {}
+        fn entropy(&self) -> alloc::vec::Vec<EntropyCount> {
+            alloc::vec::Vec::new()
+        }
+        fn usb_take(&mut self) -> Box<[u8]> {
+            Box::new([])
+        }
+        fn usb_send(&mut self, _: &[u8]) {}
+        fn camera(&mut self, image: Option<CameraImage>) -> Result<()> {
+            self.0 = image;
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_code_of_text_is_held_at_the_distance_asked() {
+        let mut w = Lens::default();
+        let text = b"UR:CRYPTO-PSBT/HELLO";
+        let size = |w: &Lens| w.0.as_ref().map(|i| (i.width, i.height));
+        w.camera_qr(text, QrDistance::Normal).unwrap();
+        assert_eq!(w.0, CameraImage::qr(text));
+        assert_eq!(size(&w), Some((640, 480)));
+        w.camera_qr(text, QrDistance::Close).unwrap();
+        assert_eq!(w.0, CameraImage::qr_close(text));
+        // Version 1 (21 modules) and its quiet zone, four pixels a module.
+        assert_eq!(size(&w), Some((154, 116)));
+        assert_eq!(
+            w.camera_qr(&[b'A'; 5000], QrDistance::Close),
+            Err(Error::BadImage("too long for a QR code"))
+        );
+        for d in [QrDistance::Normal, QrDistance::Close] {
+            assert_eq!(QrDistance::from_name(d.name()), Some(d));
+        }
+        assert_eq!(QrDistance::from_name("far"), None);
+        assert_eq!(QrDistance::default(), QrDistance::Normal);
     }
 }

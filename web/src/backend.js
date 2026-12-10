@@ -182,10 +182,16 @@ export class WasmBackend {
     else this.e.wltemu_input(2, ev.x, ev.y, d);
   }
 
-  /** Hold a QR code of `text` in front of the camera (`""`: take it away). */
-  cameraQr(text) {
-    if (!this.e.wltemu_camera_qr) throw new Error("this wltemu.wasm predates the camera; rebuild it");
-    const r = JSON.parse(this.#withBytes(enc.encode(text), (p, n) => this.#result(this.e.wltemu_camera_qr(p, n))));
+  /**
+   * Hold a QR code of `text` in front of the camera (`""`: take it away),
+   * at `distance`: "normal" (reading distance) or "close" (filling the
+   * view's height, as a dense code is held; `Wallet::camera_qr`).
+   */
+  cameraQr(text, distance = "normal") {
+    if (!this.e.wltemu_camera_qr_at) throw new Error("this wltemu.wasm predates the QR distance; rebuild it");
+    const d = { normal: 0, close: 1 }[distance];
+    if (d === undefined) throw new Error(`the distance is "normal" or "close", not ${JSON.stringify(distance)}`);
+    const r = JSON.parse(this.#withBytes(enc.encode(text), (p, n) => this.#result(this.e.wltemu_camera_qr_at(p, n, d))));
     if (r !== null) throw new Error(r);
   }
 
@@ -438,8 +444,8 @@ export class WsBackend {
   /** The last pushed frame. */
   frame() { return this.#frame; }
   input(ev) { this.#send("input", ev); }
-  /** Hold a QR code of `text` in front of the camera (`""`: take it away). */
-  cameraQr(text) { return this.#call("camera", text ? { qr: text } : {}); }
+  /** As WasmBackend.cameraQr. */
+  cameraQr(text, distance = "normal") { return this.#call("camera", text ? { qr: text, distance } : {}); }
   /** As WasmBackend.cameraImage: the pixels travel as the binary message before the call. */
   cameraImage(width, height, pixels) { return this.#call("camera", { image: { width, height } }, pixels); }
   /** As WasmBackend.showCode. */

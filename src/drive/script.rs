@@ -4310,7 +4310,7 @@ fn trezor_step(
 
 /// A `camera` step.
 fn camera(d: &mut Driver, op: &CameraOp, host: &mut dyn Host) -> Result<(), DriveError> {
-    use crate::wallet::CameraImage;
+    use crate::wallet::{CameraImage, QrDistance};
     let err = |e: &str| DriveError::Unsupported(format!("camera: {e}"));
     let image = match op {
         CameraOp::None => None,
@@ -4336,12 +4336,18 @@ fn camera(d: &mut Driver, op: &CameraOp, host: &mut dyn Host) -> Result<(), Driv
                 pixels,
             })
         }
-        CameraOp::Qr(text) => {
-            Some(CameraImage::qr(text.as_bytes()).ok_or_else(|| err("too long for a QR code"))?)
+        // A code of text goes the way every front end's does.
+        CameraOp::Qr(text) | CameraOp::QrClose(text) => {
+            let distance = if matches!(op, CameraOp::QrClose(_)) {
+                QrDistance::Close
+            } else {
+                QrDistance::Normal
+            };
+            return d
+                .wallet_mut()
+                .camera_qr(text.as_bytes(), distance)
+                .map_err(DriveError::Wallet);
         }
-        CameraOp::QrClose(text) => Some(
-            CameraImage::qr_close(text.as_bytes()).ok_or_else(|| err("too long for a QR code"))?,
-        ),
         CameraOp::Picture(f) => {
             let bytes = host.load(f).map_err(|e| err(&e))?;
             let p = super::png::decode(&bytes).map_err(err)?;
