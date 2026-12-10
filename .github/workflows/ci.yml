@@ -29,6 +29,8 @@ jobs:
       - run: cargo test --features jit --test jit
       # The page against `wltemu serve` (target/debug/wltemu, which the
       # tests just built), in a headless Chrome: web/README.md, "Browser tests".
+      # Debug builds optimise the dependencies (Cargo.toml, profile.dev), so
+      # this debug binary emulates within 1.4x of a release one.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -39,10 +41,12 @@ jobs:
       # The library without the CLI or any wallet: the no_std core must build.
       - run: cargo build --no-default-features
       # Each wallet family alone, so a feature never leans on another; and
-      # the Bitcoin checks, which must stay no_std.
+      # the Bitcoin checks, which must stay no_std. Checked, not built: the
+      # library links nothing, and a build would compile the (optimised)
+      # dependencies once more per feature set.
       - run: |
           for f in coldcard trezor onekey btc passport krux bitbox specter keepkey ledger jit; do
-            cargo build --no-default-features --features "$f"
+            cargo check --no-default-features --features "$f"
           done
 
   msrv:

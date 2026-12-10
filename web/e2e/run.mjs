@@ -51,9 +51,11 @@ const KEEP = flag("--keep");
 const BUILD = !flag("--no-build");
 const SLOW = flag("--slow");
 // How long a synthetic scenario run may take to reach its verdict. CI's
-// server mode runs the debug `wltemu` the tests built, on a two-core runner:
-// a run that takes a second in the browser build takes 15-30 s there, and the
-// checkpoint test runs two of them back to back.
+// server mode runs the debug `wltemu` the tests built, on a two-core runner.
+// That binary's emulation was ~8x slower than a release one's (15-30 s for a
+// run the browser build ends in a second) until debug builds optimised the
+// dependencies (Cargo.toml, profile.dev: 0.8 s for that run and 2.3 s for the
+// checkpoint test's two, on two local cores); the margin stays.
 const RUN_MS = 180_000;
 
 const work = mkdtempSync(join(tmpdir(), "wltemu-e2e-work-"));

@@ -323,3 +323,14 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 opt-level = 3
 lto = "thin"
+
+# Dependencies optimised in debug builds: the emulation itself (rsemu's cores
+# and devices, and the crates they call) is all in them, and at opt-level 0 a debug
+# `wltemu` emulates ~8x slower than a release one. At 1 it is within 1.4x of
+# release, `cargo test` runs ~5x faster (73 s -> 15 s on two threads), and the
+# browser tests' server mode (CI runs the debug `wltemu` `cargo test` built) is
+# ~4x faster; wltemu's own code stays at 0. The cost is in building the
+# dependencies: rsemu takes ~2.4x as long (48 s instead of 20 s at -j4), once
+# per feature set (measured 2026-12-10; web/README.md, "Browser tests").
+[profile.dev.package."*"]
+opt-level = 1

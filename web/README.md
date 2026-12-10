@@ -198,6 +198,16 @@ screenshot.
 CI runs them on both backends (`.github/workflows/ci.yml`): the wasm job
 after the page build, the test job against the debug `wltemu` that
 `cargo test` built. Only the synthetic tests run there (no firmware cache).
+That debug binary is fast enough because debug builds optimise the
+dependencies, where all the emulation is (Cargo.toml, `profile.dev.package."*"`
+at opt-level 1). Measured on two cores (`taskset -c 2,3`), the
+checkpoint scenario (750 ms of virtual time): 5.7 s with the dependencies at
+opt-level 0, 0.87 s at 1, 0.79 s at 2, 0.66 s for the release binary; rsemu
+alone at 1 gives 2.8 s (the crates it calls matter too). The server path
+adds nothing measurable on top of the emulation: `wltemu script` and a
+server-mode run of the same scenario take the same time. The browser tests'
+scenario runs, server mode, two cores: 2.6 s and 11.6 s before, 0.8 s and
+2.3 s after.
 
 Firmware images are fetched by the browser straight from their publishers
 (Coldcard archive, data.trezor.io) or dropped in by the user; nothing is
