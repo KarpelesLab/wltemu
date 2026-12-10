@@ -26,11 +26,11 @@ as the Founder's Edition is inferred `[?]`: the repository never names it.
 |---|---|---|
 | STM32H753VIT6, LQFP100 | 8 MHz ceramic resonator; **no LSE** (PC14/PC15 open) | rsemu `stm32h753` |
 | Sharp memory LCD, LS018B7DH02 `[?]` (230 x 303) | SPI1: SCLK PA5, SI PA7, SCS PA15 (active high, the inverter U19 not fitted); EXTCOMIN PA8 (TIM1_CH1; EXTMODE tied high); DISP PE15; frontlight enable PB8 (TIM4_CH3) | `sharp.memlcd` on SPI1's bus, selected by the SPI's NSS (black-box: PA15 is AF, `CFG2.SSOE`, `SSIOP`), `bit-order = msb`; frontlight not modelled |
-| ATECC608A | single wire on PA0 (4.7 k pull-up); its GPIO drives the red/blue LEDs | `atmel.atecc` (608A) on the `se` SWI link, UART4 its host end (from the image's code: 230.4k 7N1 half-duplex, a 24-bit receiver timeout, the wake a `0x00` at 115.2k); configured and locked as a bootloader leaves it (stand-in, below); its own 1 GHz oscillator (STOP-GAP, below) |
+| ATECC608A | single wire on PA0 (4.7 k pull-up); its GPIO drives the red/blue LEDs | `atmel.atecc` (608A) on the `se` SWI link, UART4 its host end (from the image's code: 230.4k 7N1 half-duplex, a 24-bit receiver timeout, the wake a `0x00` at 115.2k); configured and locked as a bootloader leaves it (stand-in, below); its own 1 MHz oscillator, the domain of the model's execution times |
 | ADP5587 keypad controller | I2C2 (PB10, PB11), INT PB12, reset PE2 (ANDed with NRST); address 0x34 (data sheet, `-R7`) | `adi.adp5587`; every key a switch from one ADP5587 pin to ground (two `keypad.matrix`, 16 + 2 keys) |
 | OVM7690 camera | DCMI: D0-D7 PC6 PC7 PE0 PE1 PE4 PD3 PE5 PE6, PIXCLK PA6, HSYNC PA4, VSYNC PB7; SCCB on I2C1 (PB6, PB9); PWDN PE7; XCLK a 24 MHz oscillator on the camera board | `camera.sensor` (`ovm7690`) on I2C1, the MCU file's DCMI |
 | MX25V1635F, 16 Mbit SPI NOR | SPI4: NSS PE11, SCK PE12, MISO PE13, MOSI PE14 | `flash.spinor` on SPI4's wired link, selected by PE11 (black-box: a GPIO, `SSM`) |
-| microSD | SDMMC1 (D0-D3 PC8-PC11, CK PC12, CMD PD2); card detect PE3, 10 k pull-up | `sd.card` (a 32 MiB card; the slot starts empty, `Wallet::insert_card`); `cd` on PE3, low with a card (the firmware sees a card so wired) `[?]`; SDMMC1's IDMA given the system bus (STOP-GAP, below) |
+| microSD | SDMMC1 (D0-D3 PC8-PC11, CK PC12, CMD PD2); card detect PE3, 10 k pull-up | `sd.card` (a 32 MiB card; the slot starts empty, `Wallet::insert_card`); `cd` on PE3, low with a card (the firmware sees a card so wired) `[?]`; SDMMC1's IDMA on rsemu's `sdmmc1bus` (0.0.31) |
 | power | push-button load switch (XC6192) with PWR_SHDN on PB2; 2 x AAA; no PMIC or fuel gauge; PWRMON_V on PC4 (ADC12_INP4) = supply x 47.5k/(22k+47.5k) (R6, R34); PWRMON_I on PC5 (ADC12_INP8) = 5 ohm x load current (R28 50 mohm, U14 x100); ADC reference VREF+ = 2.5 V (MCP1501-25, U20) | the ADC levels: VREF+ 2.5 V, PWRMON_V 2050 mV (3.0 V of cells), PWRMON_I 250 mV (50 mA `[?]`); the load switch is not modelled (PWR_SHDN high leaves the core spinning) |
 | avalanche noise source | two channels on PC0/PC1 (ADC), enables PD8-PD10 | not modelled (reads as the ADC's default) |
 | light sensor, board revision | PC2_C (ADC3_INP0); revision ladder PC3_C (ADC3_INP1) = 1.4 V ("Rev D1/E1", against the 2.5 V VREF+) | the ladder at 1400 mV; the light sensor mid-scale |
@@ -91,42 +91,39 @@ never `Lock` or a configuration write), so it needs:
   output, high. `BOOT_LEFTOVERS` in `src/wallet/passport.rs` does that by
   bus writes before the first instruction.
 
-**STOP-GAP: the SE's 1 GHz oscillator
-([rsemu#225](https://github.com/rsemu/rsemu/issues/225)).** rsemu's ATECC
-model takes each command's data-sheet *maximum* execution time (`Nonce`
-29 ms) and, as the part does, ignores the wire while busy. The firmware asks
-for the answer with the transmit flag (`0x88`) right after a command, then
-again every 0.42 ms, up to 101 times without a wake in between, so the
-command ends in the middle of one of those flags. rsemu 0.0.30 handles that
-([rsemu#214](https://github.com/rsemu/rsemu/issues/214), fixed): after a
+**Gone with rsemu 0.0.31: the SE's 1 GHz oscillator
+([rsemu#225](https://github.com/rsemu/rsemu/issues/225), fixed).** rsemu's
+ATECC model takes each command's data-sheet *maximum* execution time
+(`Nonce` 29 ms) and, as the part does, ignores the wire while busy. The
+firmware asks for the answer with the transmit flag (`0x88`) right after a
+command, then again every 0.42 ms, up to 101 times without a wake in
+between, so the command ends in the middle of one of those flags. After a
 busy spell the part starts its next byte only on a token that follows an
-idle line, at least two token frames after the last. But it stamps each
-token that comes from the UART with its own last published tick, not the
-instant the frame was on the wire, so inside one flag some tokens land on
-the same tick and the next two frames later (gaps of 39, 39, 0, 78 µs, read
-with a decoder on the wire, a local patch, not committed). The part takes a
-78 µs gap for the idle line, starts a byte on the fourth token of a flag,
-reads every poll as `0x11`, never answers, and the firmware gives up
-(`pin_setup_attempt() ERROR: 1`). Syncing the part before it stamps a token
-(as rsemu already does for the I2C wake pulse) fixes it; that is the
-issue. Meanwhile the part runs on an oscillator of its own at 1 GHz (the
-model counts its times in ticks of a 1 MHz domain), so every command ends
-before the host's first poll and no token reaches a busy part. The watchdog
-and the I/O timeout are given in those ticks, so they keep the data sheet's
-1.3 s and 65 ms. What this changes: the device answers each command at once
-instead of after its execution time (a PIN check is that much faster than
-on a unit).
+idle line ([rsemu#214](https://github.com/rsemu/rsemu/issues/214), 0.0.30).
+Up to 0.0.30 it stamped each token from the UART with its own last
+published tick, not the instant the frame was on the wire, so inside one
+flag some tokens landed on the same tick and the next two frames later;
+the part took that gap for the idle line, started a byte mid-flag, read
+every poll as `0x11` and never answered (`pin_setup_attempt() ERROR: 1`).
+wltemu ran the part on an oscillator of its own at 1 GHz meanwhile, so
+every command ended before the first poll (and answered at once, faster
+than a unit). Since 0.0.31 a token carries its edge's instant on the wire,
+so the part is back on its own 1 MHz oscillator with the data sheet's
+default watchdog and I/O timeout: a PIN check or a seed read takes the
+execution times a unit's does. The four scenarios pass on it (below; each
+a few seconds of virtual time longer than with the stop-gap).
 
 **Gone with rsemu 0.0.31: SDMMC1's IDMA bus
 ([rsemu#230](https://github.com/rsemu/rsemu/issues/230)).** `stm32h753`
 now gives `sdmmc1` its own bus (`sdmmc1bus`, RM0433 §55.3: the IDMA is a
 bus master on the D1 matrix), so the board's edit adding `space = mem` is
-gone. The microSD scenarios (onboarding's backup, `sign-psbt.wlt`) need
-re-running on 0.0.31 to confirm.
+gone. Confirmed on 0.0.31 by the microSD scenarios: onboarding's backup
+written to a blank card and `sign-psbt.wlt`'s PSBT read and the signed one
+written back (2026-12-10).
 
 ## Status
 
-v2.4.0 on rsemu 0.0.30 (the Cortex-M7's double-precision FPU,
+v2.4.0 on rsemu 0.0.31 (the Cortex-M7's double-precision FPU,
 [rsemu#187](https://github.com/rsemu/rsemu/issues/187), fixed: the
 `vadd.f64` that stopped 0.0.28 runs since 0.0.29): the board init prints its clocks on
 USART2 (480/480/240/120/120 MHz), MicroPython starts `main.py`, reads its
@@ -173,14 +170,14 @@ its screens with a font learned from the board's own frames
 learn`, as docs/automation.md says), and checks what the device derives
 with wltemu's btc steps (outscript), never with Foundation's software.
 
-| scenario | what it does | checks | result (rsemu 0.0.30, 2026-12-10) |
+| scenario | what it does | checks | result (rsemu 0.0.31, 2026-12-10) |
 |---|---|---|---|
 | `setup.inc` | welcome, Manual Setup, Terms of Use, PIN 123456 set twice (stored by the ATECC608A), firmware update declined; `checkpoint passport-seed-menu` | the screens' texts | shared prefix |
 | `abandon.inc` | Import Seed -> Save Seed -> 12 Words; each word typed as its phone-keypad digits (abandon 2226366, about 22688) and the first match read before it is picked; the repeat-words warning; the first backup skipped; `checkpoint passport-abandon` | the match list | shared prefix |
-| `restore.wlt` | `abandon.inc`, then Settings -> Device -> About and Account Tools -> Explore Addresses -> Segwit -> Receive | master fingerprint 73C5DA0A; the first receive address read as text and from its QR code, both the words' m/84'/0'/0'/0/0 | **PASSED**, 95 s virtual, 13 min from power-on (the prefixes made on the way) |
-| `passphrase.wlt` | `abandon.inc`, More -> Enter Passphrase, `TREZOR` multi-tap in capitals (8, 777, 33, 9999, 666, 777) | the fingerprint the device shows (B4E3F5ED) is the words' with passphrase TREZOR; the passphrase wallet's first address (text and QR) | **PASSED**, 98 s virtual, 2.4 min from `passport-abandon` |
-| `onboarding.wlt` | a blank card in, Create New Seed -> 12 Words; the 20-digit Backup Code read off the screen and typed back for its quiz; the backup written to `/sd/backups/<fingerprint>-backup-001.7z`; the 12 words viewed and read | a valid BIP-39 mnemonic; the backup on the card; the About fingerprint and the first address (text and QR) derived from the words read | **PASSED**, 76 s virtual, 6 min from `passport-seed-menu` |
-| `sign-psbt.wlt` | `abandon.inc`, a card with `unsigned.psbt`, Sign with microSD; the device verifies the change, shows output, change and fee, signs, writes `unsigned-signed-001.psbt` (Base64, as it came) | the amounts and the destination read off the review; the signed PSBT finalized and extracted, its input verified under Bitcoin Core's script rules, the outputs paid | **PASSED**, 95 s virtual, 2 min from `passport-abandon` |
+| `restore.wlt` | `abandon.inc`, then Settings -> Device -> About and Account Tools -> Explore Addresses -> Segwit -> Receive | master fingerprint 73C5DA0A; the first receive address read as text and from its QR code, both the words' m/84'/0'/0'/0/0 | **PASSED**, 106 s virtual, 12 min from power-on (the prefixes made on the way) |
+| `passphrase.wlt` | `abandon.inc`, More -> Enter Passphrase, `TREZOR` multi-tap in capitals (8, 777, 33, 9999, 666, 777) | the fingerprint the device shows (B4E3F5ED) is the words' with passphrase TREZOR; the passphrase wallet's first address (text and QR) | **PASSED**, 110 s virtual, 2.2 min from `passport-abandon` |
+| `onboarding.wlt` | a blank card in, Create New Seed -> 12 Words; the 20-digit Backup Code read off the screen and typed back for its quiz; the backup written to `/sd/backups/<fingerprint>-backup-001.7z`; the 12 words viewed and read | a valid BIP-39 mnemonic; the backup on the card; the About fingerprint and the first address (text and QR) derived from the words read | **PASSED**, 88 s virtual, 6.3 min from `passport-seed-menu` |
+| `sign-psbt.wlt` | `abandon.inc`, a card with `unsigned.psbt`, Sign with microSD; the device verifies the change, shows output, change and fee, signs, writes `unsigned-signed-001.psbt` (Base64, as it came) | the amounts and the destination read off the review; the signed PSBT finalized and extracted, its input verified under Bitcoin Core's script rules, the outputs paid | **PASSED**, 106 s virtual, 2.1 min from `passport-abandon` |
 
 Notes from driving it:
 
@@ -236,14 +233,15 @@ read with a decoder on the wire (a local bring-up patch, not committed).
    out of busy in the middle of a host byte) would fix it; wltemu clocks
    the part at 1 GHz meanwhile.
 
-3. [rsemu#225](https://github.com/rsemu/rsemu/issues/225) **`atmel.atecc` (SWI): tokens from a UART host are stamped with the
+3. [rsemu#225](https://github.com/rsemu/rsemu/issues/225) (fixed in 0.0.31) **`atmel.atecc` (SWI): tokens from a UART host are stamped with the
    part's last published tick, so the #214 resync fires mid-flag.** The
    tokens of one flag arrive 39, 39, 0, 78 µs apart in the part's ticks;
    after a busy spell the part starts a byte on the fourth token of a
    transmit flag and reads every poll as `0x11`. Syncing the part in
    `SwiSlave::token` before stamping fixes it (checked with a local patch:
    the firmware then reaches its blank-unit path with the part on its own
-   1 MHz clock). wltemu keeps the 1 GHz stop-gap until it is fixed.
+   1 MHz clock). Fixed in 0.0.31 (a link token carries its edge's
+   instant); the 1 GHz stop-gap is gone.
 
 ### Upstream: [rsemu#219](https://github.com/rsemu/rsemu/issues/219)
 
