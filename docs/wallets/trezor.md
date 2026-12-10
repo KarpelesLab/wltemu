@@ -846,19 +846,94 @@ the bootloader:
   dropped. The stand-in now leaves the DMA2D a Secure master
   (`SECCFGR3.DMA2DSEC`, `t3::TZSC_SECURE`, the Safe 5 only) [?], and
   2.7.2 – 2.8.3 draw their UI and run the scenarios (below). Only that
-  bit: with all three words as the later stages leave them (tried), 2.8.9
-  on 2.1.16 lost the restore's word-count tap; with the privilege words
-  too, 2.8.3 never answered on USB. What else the boardloader leaves in
-  the TZSC is not known.
-- **2.1.9** (from 2.8.7) does not start any firmware on the stand-in: it
-  polls RCC and three GPIO ports every 100 µs for good. Not looked into
-  further.
+  bit: what else the boardloader leaves in the TZSC is in *The TZSC the
+  boardloader leaves*, below.
+- **2.1.9** (from 2.8.7) did not start any firmware on the stand-in: it
+  polled RCC and three GPIO ports every 100 µs for good. **Found
+  2026-12-10** (from the image's code and black-box): that is its
+  `HAL_Delay`-like wait (`0x0C019180`), which reads a tick count at
+  `0x30000680` that only its SysTick handler (`0x0C01CE2C`) increments,
+  and `WLTEMU_EXC` showed SysTick off (`syst=0x0/0`). 2.1.9 never programs
+  SysTick (no SysTick register in its image; 2.1.10 and 2.1.16 program it,
+  2.1.10 to a reload of 159 999), and its reset handler ends with `cpsie
+  f`, as every Trezor stage's does. So the boardloader leaves SysTick
+  running [?], as on the Model T (bootloaders 2.0.2 and 2.0.3), and enters
+  the bootloader with `FAULTMASK` set. The stand-in now does both on the
+  Safe 5 (`t3::SYSTICK_T3T1`: 1 ms of the 160 MHz core, reload 159 999,
+  `CSR` = 7, the last step; `direct::image_masked` on both U5 boards), and
+  2.1.9 starts 2.8.7 (and 2.8.3), which enumerate. The other bootloaders
+  are unaffected: 2.1.10 and 2.1.16 program SysTick over it, 2.1.16 stops
+  it before its jump.
 
-So 2.7.2 – 2.8.3 run on the 2.1.10 the emulator itself produces (2.8.9's,
-read out of the emulated flash), not on what `bootloader auto` gives them
-(2.11.0's 2.1.16, which stops SysTick). The 2.1.10 is never kept in the
-repository; `WLTEMU_BOOTLOADER=<file>` or a scenario's `bootloader <file>`
-supplies it.
+**`bootloader auto` produces them** (2026-12-10). A firmware that
+installs its own bootloader leaves it in flash, so the emulator itself
+can make the unpublished ones: `t3::installed_bootloader` runs the
+release on a bootloader, waits until another bootloader is in flash, and
+reads it back twice, 200 ms apart (`TRZB` header, the model's tag, the
+header's lengths at +4 and +12). `sources::TREZOR_DERIVED_BOOTLOADERS`
+names how each is made, and `bootloader auto` (the CLI, `wltemu matrix`,
+`wltemu serve`) takes them as if published, running the install once and
+keeping the result in the firmware cache (`files/trezor/derived/`, with
+its first-seen SHA-256 beside it; never in the repository):
+
+| bootloader | installed by | over | bytes | then runs |
+|---|---|---|---|---|
+| 2.1.9 | 2.8.7 | 2.1.16 (published) | 115 712 | 2.8.7 |
+| 2.1.8 | 2.8.3 | that 2.1.9 | 115 712 | 2.8.3, and 2.7.2 – 2.8.1 (which name 2.1.6) |
+| 2.1.10 | 2.8.9 | 2.1.16 | 123 904 | 2.8.9 – 2.10.0 |
+
+So every Safe 5 release runs on the bootloader it names, as on a device
+updated to it, except 2.7.2 – 2.8.1: none of them was seen to install
+its 2.1.6 over 2.1.8 – 2.1.10 (`wltemu fw installed-bootloader`: nothing
+installed within 10 s; why is not established [?]), so they run on
+2.8.3's 2.1.8, as on a device downgraded from 2.8.3. Each starts and
+enumerates on it (2.7.2, 2.8.0, 2.8.1, 2.8.3 on 2.1.8; 2.8.7 on 2.1.9;
+2.8.9, 2.10.0 on 2.1.10). `wltemu fw installed-bootloader <model> <version> <bootloader
+file> <out>` makes one by hand. The browser build cannot run the install
+and still passes them over as unpublished.
+
+**The TZSC the boardloader leaves** (2026-12-10, rsemu 0.0.32,
+RM0456 Rev 7 §5 and black-box). GTZC1's TZSC resets every `SECCFGRx` and
+`PRIVCFGRx` to 0 (§5.6.2, §5.6.5: every securable peripheral Non-secure
+and unprivileged); TZEN = 1 makes only the MPCBBs reset Secure and
+privileged (§5.4.6). `WLTEMU_PEEK` of `TZSC_CR`, `SECCFGR1`–`3` and
+`PRIVCFGR1`–`3` once each stage runs:
+
+| stage | `SECCFGR1`–`3` | `PRIVCFGR1`–`3` | `TZSC_CR.LCK` |
+|---|---|---|---|
+| bootloader 2.1.16 + firmware 2.13.1 | `000FFFFF` `000001FF` `007FFFFF` | the same | 0 |
+| firmware 2.8.7 (on 2.1.9), 2.8.9 (on 2.1.10 or 2.1.16) | the same | the same but `PRIVCFGR3` = `007FFFDF` (the DMA2D unprivileged) | 0 |
+| bootloaders 2.1.8 – 2.1.10, firmware 2.7.2 – 2.8.3 | never written: what the stage before left | the same | 0 |
+
+So only the older stages see the boardloader's values, and what they show:
+
+- **`PRIVCFGR1`–`3` clear.** With all three set as the later stages set
+  them (tried, not kept), 2.7.2 and 2.8.3 on 2.1.8 never enumerate on USB:
+  their thread mode runs unprivileged, and an unprivileged access to a
+  privileged peripheral reads zero and is ignored (§5.4.2). On a device
+  they enumerate, so the boardloader leaves them clear (their reset
+  value).
+- **`SECCFGR3.DMA2DSEC` set** (above): with it clear the DMA2D, a Non-secure
+  master then, cannot write the Secure frame buffer.
+- **The other `SECCFGR` bits: not observable from these stages.** A
+  peripheral's bit only refuses Non-secure transactions (§5.4.2: a Secure
+  access to a Non-secure peripheral passes); every stage runs Secure, and
+  the bus masters they drive besides the core are the DMA2D and the
+  GPDMA, whose channels carry their own security (§17.4.14). With all
+  three words as 2.1.16 sets them (tried, not kept), 2.7.2, 2.8.1 and
+  2.8.3 boot and enumerate as before and 2.8.3 passes `restore.wlt`.
+  Round 3's "2.8.9 on 2.1.16 lost the word-count tap" with them was not
+  the TZSC: with the DMA2D bit alone, seeds 2 – 4 of the same build lost
+  it too. `WLTEMU_TOUCH_I2C=1` showed why: the scenario tapped "Tap to
+  continue" while the lock screen still held still before the terms came
+  up, the firmware read only that tap's lift-up, and every later tap
+  landed a screen early. The Safe 5's `recover-abandon.inc` and
+  `onboarding.wlt` now take the device's `ButtonRequest` (the terms are up)
+  before they tap.
+
+The stand-in keeps the one bit the evidence needs (`t3::TZSC_SECURE`); the
+rest is the reset value, which no stage seen can tell from the later
+stages' values [?].
 
 **Safe 3 rev. B 2.8.3 and 2.8.7 on 2.1.10: the clock.** (2026-12-09, from
 the image's code and black-box.) They stopped on "Cannot initialize
@@ -1627,9 +1702,10 @@ everything, above.
 - Model T: what its boardloader really hands over (the stand-in's table is
   what bootloaders 2.0.2–2.1.16 were seen to need; that it leaves SysTick
   running, and at what rate, is inferred from bootloaders 2.0.2 and 2.0.3
-  waiting on a tick they never start, *Version matrix*); what else a
-  bootloader leaves that 2.4+ need for direct boot (not SysTick: 2.1.4
-  leaves it running, as the stub does); PD12 (TE), PC4
+  waiting on a tick they never start, *Version matrix*), and that it
+  enters the bootloader with `FAULTMASK` set as the bootloader enters the
+  firmware (inferred from every bootloader's reset handler ending in
+  `cpsie f`); PD12 (TE), PC4
   (touch /INT) and PC5 against a schematic or teardown; the touch panel's
   mounting transform.
 - Safe 5 and Safe 3 rev. B: the exact MCU part and its crystal; what the
@@ -1663,13 +1739,14 @@ everything, above.
   parts sit on I2C2-I2C5 and which buses carry the display, touch, BLE,
   OPTIGA and TROPIC01; whether PE5 is the side button. Everything past
   the PMIC (rsemu#239).
-- Safe 5: what bootloader 2.1.9 (2.8.7's) polls for good on the stand-in;
-  whether a device on 2.1.16 accepts 2.7.2 – 2.8.3 at all.
+- Safe 5: whether a device on 2.1.16 accepts 2.7.2 – 2.8.3 at all; why
+  2.7.2 – 2.8.1 install no 2.1.6 over 2.1.8 – 2.1.10 (a downgrade
+  refused?); that the boardloader leaves SysTick running at 1 ms
+  (bootloader 2.1.9 relies on it, *Firmware that installs its own
+  bootloader*).
 - On the U5 boards the second `OpenApplication` succeeded even with no
   OPTIGA reset at all (before rsemu#232 was fixed); why is not
   established.
-- Model T direct boot of 2.4+: what a bootloader leaves besides SysTick
-  that the firmware's DRBG start relies on.
 - The glyph fonts live outside the repository and can be lost (the Safe 5's
   was, 2026-12-10): a way to keep them reproducibly (re-learnable from a
   scripted tour) would make the matrices repeatable on another machine.

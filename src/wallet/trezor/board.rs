@@ -106,6 +106,24 @@ impl Board {
             ),
             None => String::from(spec.fragment),
         };
+        // WLTEMU_TOUCH_I2C=1: the touch controller moves to a bus of its
+        // own and a tap on its bus prints every transfer (a bring-up trace).
+        #[cfg(feature = "std")]
+        let touch_tap = std::env::var_os("WLTEMU_TOUCH_I2C")
+            .and(spec.touch)
+            .and_then(|_| {
+                let at = fragment.find("\"focaltech.ft6x06\"")?;
+                let key = "bus      = \"";
+                let b = at + fragment[at..].find(key)? + key.len();
+                let e = b + fragment[b..].find('"')?;
+                Some((b, e, String::from(&fragment[b..e])))
+            });
+        #[cfg(not(feature = "std"))]
+        let touch_tap: Option<(usize, usize, String)> = None;
+        let mut fragment = fragment;
+        if let Some((b, e, _)) = &touch_tap {
+            fragment.replace_range(*b..*e, tap::TOUCH_BUS);
+        }
         let source = crate::board::compose_with(entry.source, spec.edits, spec.name, &fragment)?;
 
         let engine = spec.engine;
@@ -165,6 +183,14 @@ impl Board {
             Some(port) => Some(touch::open(&options.realize.hosts, port).map_err(rs)?),
             None => None,
         };
+        if let (Some((_, _, bus)), Some(panel)) = (&touch_tap, &touch) {
+            let part: Arc<Captured<dyn I2cSlave>> = Arc::new(Captured::new());
+            let slave: Arc<dyn I2cSlave> = panel.clone();
+            part.push(&slave);
+            i2c_buses::open(&options.realize.hosts, bus)
+                .and_then(|b| b.attach(Arc::new(tap::OptigaTap::labelled(part, true, "touch"))))
+                .map_err(rs)?;
+        }
 
         let machine = rsemu::machine::build(spec.name, &source, &registry, &options).map_err(rs)?;
         // WLTEMU_SPI=<bus>: print the bursts on that bus's chip select 0.

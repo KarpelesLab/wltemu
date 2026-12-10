@@ -21,6 +21,9 @@ use rsemu::core::sync::{LockRank, Mutex};
 
 /// The bus the part is moved to.
 pub const INNER_BUS: &str = "wltemu-optiga-tap";
+/// The bus the touch controller is moved to under `WLTEMU_TOUCH_I2C=1`
+/// (the same tap, on the touch panel's bus: a bring-up trace).
+pub const TOUCH_BUS: &str = "wltemu-touch-tap";
 
 #[derive(Debug, Default)]
 struct State {
@@ -37,14 +40,26 @@ struct State {
 pub struct OptigaTap {
     part: Arc<Captured<dyn I2cSlave>>,
     print: bool,
+    /// What the trace calls the part.
+    label: &'static str,
     state: Mutex<State>,
 }
 
 impl OptigaTap {
     pub fn new(part: Arc<Captured<dyn I2cSlave>>, print: bool) -> OptigaTap {
+        OptigaTap::labelled(part, print, "optiga")
+    }
+
+    /// A tap whose trace names the part `label`.
+    pub fn labelled(
+        part: Arc<Captured<dyn I2cSlave>>,
+        print: bool,
+        label: &'static str,
+    ) -> OptigaTap {
         OptigaTap {
             part,
             print,
+            label,
             state: Mutex::with_rank(LockRank::LEAF, State::default()),
         }
     }
@@ -56,13 +71,13 @@ impl OptigaTap {
             (s.dir.take(), core::mem::take(&mut s.bytes))
         };
         if let (true, Some(dir)) = (self.print, dir) {
-            print(dir, &bytes);
+            print(self.label, dir, &bytes);
         }
     }
 }
 
 #[cfg(feature = "std")]
-fn print(dir: Direction, bytes: &[u8]) {
+fn print(label: &str, dir: Direction, bytes: &[u8]) {
     use core::fmt::Write;
     let mut s = alloc::string::String::new();
     for b in bytes {
@@ -72,11 +87,11 @@ fn print(dir: Direction, bytes: &[u8]) {
         Direction::Write => "->",
         Direction::Read => "<-",
     };
-    std::eprintln!("optiga {arrow} {s}");
+    std::eprintln!("{label} {arrow} {s}");
 }
 
 #[cfg(not(feature = "std"))]
-fn print(_dir: Direction, _bytes: &[u8]) {}
+fn print(_label: &str, _dir: Direction, _bytes: &[u8]) {}
 
 impl I2cSlave for OptigaTap {
     fn address(&self, address: Address, dir: Direction) -> Ack {

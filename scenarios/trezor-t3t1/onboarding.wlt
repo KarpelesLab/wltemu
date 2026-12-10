@@ -20,7 +20,11 @@ run     3s
 trezor  start
 trezor  send   Initialize
 trezor  expect Features initialized=false within 30s
+trezor  autoack off              # tap only once the terms are up (recover-abandon.inc)
 trezor  send   ResetDevice strength=128 label=wltemu backup_type=Bip39
+trezor  expect ButtonRequest within 30s
+trezor  send   ButtonAck
+trezor  autoack on
 settle  500ms within 20s
 png     terms.png
 include next.inc                # Tap to continue

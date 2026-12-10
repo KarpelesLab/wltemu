@@ -47,6 +47,10 @@
 //!   diagnostics, and `WLTEMU_STEP=<µs>` single-steps the core from that
 //!   instant and prints the last 64 instructions before a fault status bit
 //!   rises (the rest of the machine nearly stands still meanwhile);
+//!   `WLTEMU_TOUCH_I2C=1` prints every transfer with the touch controller
+//!   whose board file names its bus (the Safe 5: `touch -> 00`,
+//!   `touch <- 000001803c004e`), `WLTEMU_OPTIGA=1` every
+//!   one with the OPTIGA;
 //! - Coldcard: `WLTEMU_SE1=1` prints every SE1 command and response on the
 //!   single wire, `WLTEMU_EXC=1` adds VTOR, the fault status registers,
 //!   `PRIMASK`/`BASEPRI`, r0-r4 and the exceptions taken to the

@@ -150,6 +150,63 @@ pub const TREZOR_UNPUBLISHED_BOOTLOADERS: &[(&str, &str)] = &[
     ("t3w1", "2.1.17"),
 ];
 
+/// Unpublished bootloaders wltemu produces itself, by model slug: the
+/// bootloader `version` that the firmware release `installer` installs at
+/// its first start over the bootloader `on` (published, or itself one of
+/// these, listed before), read back out of the emulated flash
+/// (docs/wallets/trezor.md, *Firmware that installs its own bootloader*).
+/// `bootloader auto` takes them as if published (the CLI and `wltemu serve`
+/// run the install once and keep the result in the firmware cache, never in
+/// the repository; the browser build cannot, and passes them over as
+/// unpublished). On the Safe 5, none of 2.1.6 – 2.1.10 is published and
+/// 2.11.0's 2.1.16 stops a SysTick that 2.7.2 – 2.8.3 never start, so a
+/// release runs on the bootloader it names, as on a device updated to it:
+/// 2.8.7 installs 2.1.9 over 2.1.16, 2.8.3 its 2.1.8 over that 2.1.9, 2.8.9
+/// its 2.1.10 over 2.1.16. 2.7.2 – 2.8.1 name 2.1.6, which none of them
+/// was seen to install over 2.1.8 – 2.1.10 (why is not established [?]):
+/// they run on 2.8.3's 2.1.8, as on a device downgraded from 2.8.3.
+pub const TREZOR_DERIVED_BOOTLOADERS: &[DerivedBootloader] = &[
+    DerivedBootloader {
+        slug: "t3t1",
+        version: "2.1.9",
+        installer: "2.8.7",
+        on: "2.1.16",
+    },
+    DerivedBootloader {
+        slug: "t3t1",
+        version: "2.1.8",
+        installer: "2.8.3",
+        on: "2.1.9",
+    },
+    DerivedBootloader {
+        slug: "t3t1",
+        version: "2.1.10",
+        installer: "2.8.9",
+        on: "2.1.16",
+    },
+];
+
+/// One of [`TREZOR_DERIVED_BOOTLOADERS`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DerivedBootloader {
+    /// The model's slug (`t3t1`).
+    pub slug: &'static str,
+    /// The bootloader produced.
+    pub version: &'static str,
+    /// The firmware release that installs it.
+    pub installer: &'static str,
+    /// The published bootloader it is installed over.
+    pub on: &'static str,
+}
+
+/// The entry of [`TREZOR_DERIVED_BOOTLOADERS`] for bootloader `version` of
+/// the model `slug`, if wltemu produces that one.
+pub fn trezor_derived_bootloader(slug: &str, version: &str) -> Option<&'static DerivedBootloader> {
+    TREZOR_DERIVED_BOOTLOADERS
+        .iter()
+        .find(|d| d.slug == slug && d.version == version)
+}
+
 /// One release of Trezor's manifest (`releases.json`), with the bootloader
 /// it runs on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,6 +224,9 @@ pub struct TrezorRelease {
     pub bootloader: String,
     /// The release `bootloader` was borrowed from, if it was.
     pub bootloader_from: Option<String>,
+    /// `bootloader` is not published: wltemu produces it
+    /// ([`TREZOR_DERIVED_BOOTLOADERS`]).
+    pub derived: bool,
     /// The unpublished bootloader the release names, when `bootloader` is
     /// borrowed in its place.
     pub unpublished: Option<String>,
@@ -176,10 +236,19 @@ impl TrezorRelease {
     /// The listing note: `bootloader 2.1.16` or `bootloader 2.1.16 (as 2.6.0
     /// names)`, which [`note_bootloader`] reads back.
     pub fn note(&self) -> String {
+        let by = if self.derived {
+            "; installed by wltemu"
+        } else {
+            ""
+        };
         match (&self.bootloader_from, &self.unpublished) {
             _ if self.bootloader.is_empty() => String::from("bootloader ?"),
+            (None, _) if self.derived => format!(
+                "bootloader {} (not published; installed by wltemu)",
+                self.bootloader
+            ),
             (Some(from), Some(named)) => format!(
-                "bootloader {} (as {from} names; {named} is not published)",
+                "bootloader {} (as {from} names; {named} is not published{by})",
                 self.bootloader
             ),
             (Some(from), None) => format!("bootloader {} (as {from} names)", self.bootloader),
@@ -202,10 +271,13 @@ pub fn trezor_releases(
             .collect::<alloc::vec::Vec<_>>()
             .join(".")
     };
+    // Not to be had: neither published nor produced by wltemu.
+    let derived = |b: &str| trezor_derived_bootloader(slug, b).is_some();
     let unpublished = |b: &str| {
         TREZOR_UNPUBLISHED_BOOTLOADERS
             .iter()
             .any(|&(s, v)| s == slug && v == b)
+            && !derived(b)
     };
     // (version, url, the bootloader it names)
     let listed: alloc::vec::Vec<(String, &str, String)> = manifest
@@ -252,6 +324,7 @@ pub fn trezor_releases(
             TrezorRelease {
                 version: version.clone(),
                 url: String::from(*url),
+                derived: derived(&bootloader),
                 bootloader,
                 unpublished: unpub.filter(|_| bootloader_from.is_some()),
                 bootloader_from,
@@ -855,19 +928,27 @@ mod tests {
         .unwrap();
         assert_eq!(trezor_releases("t2b1", &m2)[1].bootloader, "2.1.16");
         // A run of unpublished ones (the Safe 5's 2.1.6–2.1.10) is passed
-        // over to the nearest release naming a published one.
+        // over to the nearest release naming one to be had: published, or
+        // produced by wltemu (2.1.10).
         let m3 = crate::json::parse(
             br#"[{"version":[2,11,0],"bootloader_version":[2,1,16],"url":"a"},
                  {"version":[2,10,0],"bootloader_version":[2,1,10],"url":"b"},
                  {"version":[2,8,1],"bootloader_version":[2,1,6],"url":"c"}]"#,
         )
         .unwrap();
+        // On the Safe 5 wltemu produces 2.1.10 (installed by 2.8.9): it is
+        // taken as if published.
         let r3 = trezor_releases("t3t1", &m3);
         assert_eq!(
-            r3[2].note(),
-            "bootloader 2.1.16 (as 2.11.0 names; 2.1.6 is not published)"
+            r3[1].note(),
+            "bootloader 2.1.10 (not published; installed by wltemu)"
         );
-        assert_eq!(r3[1].bootloader, "2.1.16");
+        assert_eq!(
+            r3[2].note(),
+            "bootloader 2.1.10 (as 2.10.0 names; 2.1.6 is not published; installed by wltemu)"
+        );
+        assert_eq!(note_bootloader(&r3[2].note()), Some("2.1.10"));
+        assert!(r3[2].derived && !r3[0].derived);
         // The Safe 7: 2.1.17 (2.12.0 on) borrows 2.11.1's 2.1.16; 2.1.14 and
         // 2.1.15 (2.9.3 – 2.10.0) have no earlier release naming a published
         // one, so they borrow 2.11.0's.

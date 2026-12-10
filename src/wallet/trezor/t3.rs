@@ -28,13 +28,17 @@
 //! * the boardloader is not published, so the sectors from `0x0C004000` up to
 //!   the bootloader hold our stub ([`direct`]), with SECBOOTADD0 pointing at
 //!   it (an edit of the MCU file's `boot`). It enters the bootloader (or,
-//!   with none given, the firmware: direct boot, lower fidelity). Its
-//!   hand-off table is short: the RNG running ([`HANDOFF`]) and, on the Safe
-//!   3, the clock tree at 160 MHz ([`CLOCK_T3B1`]), the SRAM unprivileged
-//!   ([`sram_unprivileged`]) and the OLED up on SPI1 ([`HANDOFF_T3B1`]),
-//!   which the older releases (bootloader 2.1.10, firmware 2.8.3–2.10.0)
-//!   expect; the later ones set up their clocks, the GTZC, pins, the FSMC
-//!   or SPI and the panel themselves.
+//!   with none given, the firmware: direct boot, lower fidelity), with
+//!   `FAULTMASK` set ([`direct::image_masked`]), as every Trezor stage seen
+//!   enters the next. Its hand-off table is short: the RNG running
+//!   ([`HANDOFF`]), the clock tree at 160 MHz ([`CLOCK_T3B1`]) and the SRAM
+//!   unprivileged ([`sram_unprivileged`]); on the Safe 3 the OLED up on
+//!   SPI1 ([`HANDOFF_T3B1`]), on the Safe 5 the panel's pins and the panel
+//!   ([`HANDOFF_T3T1`]), the DMA2D a Secure master ([`TZSC_SECURE`]) and
+//!   SysTick running ([`SYSTICK_T3T1`]). The older releases (bootloaders
+//!   2.1.8 – 2.1.10, firmware 2.7.2 – 2.10.0) expect these; the later ones
+//!   set up their clocks, the GTZC, SysTick, pins, the FSMC or SPI and the
+//!   panel themselves.
 //!
 //! What a real boot chain does and this does not: verify signatures, set the
 //! option bytes, the watermarks and write protection, and whatever else the
@@ -311,15 +315,39 @@ fn t3b1_handoff() -> Vec<direct::Step> {
 }
 
 /// The Safe 5's: [`CLOCK_T3B1`], the SRAM unprivileged
-/// ([`sram_unprivileged`]), [`HANDOFF`], then [`HANDOFF_T3T1`].
+/// ([`sram_unprivileged`]), [`HANDOFF`], [`HANDOFF_T3T1`], the DMA2D a
+/// Secure master ([`TZSC_SECURE`]), then SysTick running
+/// ([`SYSTICK_T3T1`], last, so no tick lands in the stub).
 fn t3t1_handoff() -> Vec<direct::Step> {
     let mut v = CLOCK_T3B1.to_vec();
     v.extend(sram_unprivileged());
     v.extend_from_slice(HANDOFF);
     v.extend_from_slice(HANDOFF_T3T1);
     v.extend_from_slice(TZSC_SECURE);
+    v.extend_from_slice(SYSTICK_T3T1);
     v
 }
+
+/// The Safe 5's SysTick as its boardloader leaves it [?]: running, its
+/// interrupt on, at 1 ms of the 160 MHz core ([`CLOCK_T3B1`]): reload
+/// 159 999, the current value cleared, `CSR` = `ENABLE | TICKINT |
+/// CLKSOURCE` (ARMv8-M ARM DDI 0553 §B11.1; the Secure SysTick, the one the
+/// core reaches at `0xE000E010` in Secure state). From the image's code:
+/// bootloader 2.1.9 (which firmware 2.8.7 installs) waits in its delays on
+/// a tick count at `0x30000680` that only its SysTick handler
+/// (`0x0C01CE2C`) increments, and never programs SysTick (no SysTick
+/// register in its image); with SysTick off it polled RCC and three GPIO
+/// ports for good on a black screen (`syst=0x0/0`). Bootloaders 2.1.10 and
+/// 2.1.16 program it themselves (2.1.10 to this same reload), the Model T's
+/// bootloaders 2.0.2 and 2.0.3 need it the same way
+/// ([`super::t2::boardloader_handoff`]). The stub enters the next stage
+/// with `FAULTMASK` set ([`direct::image_masked`]), so no tick lands before
+/// that stage's reset handler has set up its RAM.
+const SYSTICK_T3T1: &[direct::Step] = &[
+    direct::Step::Word(0xe000_e014, 160_000 - 1),
+    direct::Step::Word(0xe000_e018, 0),
+    direct::Step::Word(0xe000_e010, 0x7),
+];
 
 /// The Safe 5's DMA2D as its boardloader leaves it [?]: a Secure master
 /// (`GTZC1_TZSC_SECCFGR3.DMA2DSEC`, bit 5; RM0456 Rev 7 §5.4, Table 4, and
@@ -329,11 +357,22 @@ fn t3t1_handoff() -> Vec<direct::Step> {
 /// a Non-secure master, the MPCBBs drop its writes, and the screen showed
 /// only the strokes the CPU drew while the UI never moved on. Bootloader
 /// 2.1.16 and firmware 2.8.7 and later program the whole TZSC themselves
-/// (`SECCFGR1`–`3` = `0x000FFFFF`/`0x000001FF`/`0x007FFFFF`). Only this bit
-/// is left: with all three words so (tried, not kept), 2.8.9 on 2.1.16 lost
-/// the restore's word-count tap, and with the privilege words too 2.8.3
-/// never answered on USB, so what the boardloader leaves beyond the DMA2D
-/// is not known.
+/// (`SECCFGR1`–`3` = `0x000FFFFF`/`0x000001FF`/`0x007FFFFF`, `PRIVCFGR`
+/// the same but 2.8.7/2.8.9's DMA2D bit). What else the boardloader
+/// leaves, established as far as black-box allows (2026-12-10, rsemu
+/// 0.0.32; docs/wallets/trezor.md, *The TZSC the boardloader leaves*):
+/// `PRIVCFGR1`–`3` clear, their reset value (RM0456 §5.6.5): with all
+/// three set as the later stages leave them (tried, not kept) 2.7.2 and
+/// 2.8.3, whose thread mode runs unprivileged, never enumerate on USB
+/// (an unprivileged access to a privileged peripheral reads zero, §5.4.2).
+/// The other `SECCFGR` bits cannot be told apart from these stages: a
+/// peripheral's bit only refuses Non-secure transactions (§5.4.2), every
+/// stage here runs Secure, the only other bus masters these stages drive
+/// are the DMA2D and the GPDMA (whose channels carry their own security,
+/// §17.4.14), and with all three words set (tried, not kept) 2.8.3 still passes
+/// `restore.wlt`. (Round 3's "2.8.9 lost the word-count tap" with them was
+/// the scenario tapping before the terms were up, which other timings hit
+/// without them too.) So only this bit is left.
 const TZSC_SECURE: &[direct::Step] = &[direct::Step::Word(TZSC + 0x18, 1 << 5)];
 /// GTZC1's TZSC at its Secure alias (RM0456 Rev 7 §5.3).
 const TZSC: u32 = 0x5003_2400;
@@ -422,7 +461,7 @@ fn flash_image(
     if let Some(bl) = bootloader_image {
         boot::place(&mut flash, FLASH_BASE, BOOTLOADER_BASE, bl)?;
     }
-    let stub = direct::image(STUB_BASE, vectors, &handoff);
+    let stub = direct::image_masked(STUB_BASE, vectors, &handoff);
     debug_assert!(stub.len() <= (CAPABILITIES - STUB_BASE) as usize);
     boot::place(&mut flash, FLASH_BASE, STUB_BASE, &stub)?;
     boot::place(
@@ -531,6 +570,64 @@ impl SafeU5 {
     pub fn peek32(&self, addr: u32) -> Option<u32> {
         self.board.peek32(addr)
     }
+
+    /// The bootloader in flash now, as a file: its `TRZB` header's length
+    /// (+4) plus its code's (+12) bytes from [`BOOTLOADER_BASE`]. `None`
+    /// when no bootloader for this model is there.
+    pub fn bootloader_in_flash(&self) -> Option<Vec<u8>> {
+        let word = |a: u32| self.peek32(a);
+        if word(BOOTLOADER_BASE)? != u32::from_le_bytes(*b"TRZB") {
+            return None;
+        }
+        let len = word(BOOTLOADER_BASE + 4)?.checked_add(word(BOOTLOADER_BASE + 12)?)?;
+        if len as usize > BOOTLOADER_MAX || len % 4 != 0 {
+            return None;
+        }
+        let mut out = Vec::with_capacity(len as usize);
+        for a in (BOOTLOADER_BASE..BOOTLOADER_BASE + len).step_by(4) {
+            out.extend_from_slice(&word(a)?.to_le_bytes());
+        }
+        bootloader(&out, variant(self.model).ok()?.tag).map(|_| out)
+    }
+}
+
+/// The bootloader the firmware `installer` (of model `id`) installs at its
+/// first start over the published bootloader `base`, read back out of the
+/// emulated flash: how `bootloader auto` produces a bootloader Trezor does
+/// not publish (docs/wallets/trezor.md, *Firmware that installs its own
+/// bootloader*). Runs at most `max_ms` of virtual time. Once a bootloader
+/// other than `base` is in flash it runs on 500 ms and reads it twice,
+/// 200 ms apart; the two reads must agree (the firmware checked the
+/// carried one's signature and hash before writing it; we only read what
+/// it wrote). Errors when nothing else was installed.
+pub fn installed_bootloader(
+    id: &str,
+    installer: &[u8],
+    base: &[u8],
+    max_ms: u64,
+) -> Result<Vec<u8>> {
+    const MS: u64 = 1_000_000;
+    let mut w = SafeU5::open(id, installer, Some(base))?;
+    let mut ms = 0;
+    while ms < max_ms {
+        w.run_for(100 * MS)?;
+        ms += 100;
+        if w.bootloader_in_flash().is_some_and(|b| b != base) {
+            w.run_for(500 * MS)?;
+            let first = w.bootloader_in_flash();
+            w.run_for(200 * MS)?;
+            let second = w.bootloader_in_flash();
+            return match (first, second) {
+                (Some(a), Some(b)) if a == b => Ok(a),
+                _ => Err(Error::BadImage(
+                    "the bootloader the firmware installed did not settle",
+                )),
+            };
+        }
+    }
+    Err(Error::BadImage(
+        "the firmware installed no other bootloader in the time given",
+    ))
 }
 
 impl Wallet for SafeU5 {
@@ -618,7 +715,7 @@ mod tests {
         let stub = (STUB_BASE - FLASH_BASE) as usize;
         assert_eq!(&flash[stub + 4..stub + 8], &0x0c00_4009u32.to_le_bytes());
         assert_eq!(
-            &flash[stub + 0x54..stub + 0x58],
+            &flash[stub + 0x58..stub + 0x5c],
             &0x0c05_0800u32.to_le_bytes()
         );
         assert_eq!(flash[0x5_0000], 0);

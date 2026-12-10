@@ -168,11 +168,24 @@ A's 2.1.8; `TREZOR_UNPUBLISHED_BOOTLOADERS` in `src/firmware/sources.rs`,
 and the page's copy) `bootloader auto` takes the bootloader the nearest
 earlier release names (`t2b1` 2.8.7–2.10.0: 2.8.0's 2.1.4, as on a device
 updated from 2.8.0; `t2t1` 2.8.1: 2.7.2's 2.1.4; `t3w1` 2.12.0–2.13.1: 2.11.1's 2.1.16), or with none the nearest
-later one's (`t3b1` 2.8.3–2.8.9: 2.8.10's 2.1.10; `t3t1` 2.7.2–2.10.0:
-2.11.0's 2.1.16; `t3w1` 2.9.3–2.10.0: 2.11.0's 2.1.16; `t2t1` 2.0.5–2.0.9, which carry no bootloader and so
-keep it: 2.0.10's 2.0.2); the listing's note says so (`bootloader 2.1.4
-(as 2.8.0 names; 2.1.8 is not published)`). Borrowed is not always
-runnable: the Safe 5's 2.7.2–2.8.3 wait on a SysTick that 2.1.16 stops.
+later one's (`t3b1` 2.8.3–2.8.9: 2.8.10's 2.1.10; `t3w1` 2.9.3–2.10.0: 2.11.0's 2.1.16; `t2t1` 2.0.5–2.0.9,
+which carry no bootloader and so keep it: 2.0.10's 2.0.2); the listing's
+note says so (`bootloader 2.1.4 (as 2.8.0 names; 2.1.8 is not
+published)`).
+
+The Safe 5's are **made by wltemu** instead (`TREZOR_DERIVED_BOOTLOADERS`,
+since 2026-12-10): none of 2.1.6–2.1.10 is published, and 2.11.0's 2.1.16
+stops a SysTick that 2.7.2–2.8.3 never start. `bootloader auto` runs the
+release that installs one (2.8.7 → 2.1.9 over 2.1.16, 2.8.3 → 2.1.8 over
+that 2.1.9, 2.8.9 → 2.1.10 over 2.1.16) in the emulator, reads the
+bootloader back out of its flash and keeps it in the cache
+(`files/trezor/derived/`, never in the repository), then treats it as
+published: 2.8.7 runs on 2.1.9, 2.8.3 on 2.1.8, 2.8.9–2.10.0 on 2.1.10,
+and 2.7.2–2.8.1 (whose 2.1.6 no release installs) on 2.8.3's 2.1.8
+(`bootloader 2.1.8 (as 2.8.3 names; 2.1.6 is not published; installed by
+wltemu)`). The CLI, `wltemu matrix` and `wltemu serve` do this; the
+browser build cannot and still borrows 2.11.0's 2.1.16 for them
+(docs/wallets/trezor.md, *Firmware that installs its own bootloader*).
 
 Each starts with a `TRZB` header: its length at +4 (0x400; the vector table
 follows), the version at +16 and, from 2.1.x, the model tag at +24 (`T2T1`).

@@ -531,6 +531,10 @@ pub fn bootloader_auto(
     let path = sources::trezor_bootloader_auto(model.internal, &image.note)
         .map_err(|why| format!("{}: {why}", image.label()))?;
     let v = sources::note_bootloader(&image.note).unwrap_or_default();
+    let slug = model.internal.to_ascii_lowercase();
+    if let Some(d) = sources::trezor_derived_bootloader(&slug, v) {
+        return derived_bootloader(cache, model, d);
+    }
     let [url, mirror] = sources::trezor_data_urls(&path);
     let e = Entry {
         source: "trezor".into(),
@@ -544,6 +548,91 @@ pub fn bootloader_auto(
         note: String::new(),
     };
     let (_, b) = fetch(cache, &e)?;
+    Ok((e, b))
+}
+
+/// A bootloader Trezor does not publish, as wltemu produces it
+/// ([`sources::TREZOR_DERIVED_BOOTLOADERS`]): the firmware release
+/// `d.installer` run on the published bootloader `d.on` until it has
+/// installed the one it carries, read back out of the emulated flash
+/// ([`wltemu::wallet::trezor::t3::installed_bootloader`]). Kept in the
+/// firmware cache (`files/trezor/derived/`, never in the repository) with
+/// its first-seen SHA-256 beside it, like a download; the install is run
+/// again when the file is missing or does not match it.
+pub fn derived_bootloader(
+    cache: &Cache,
+    model: &Model,
+    d: &sources::DerivedBootloader,
+) -> Result<(Entry, Vec<u8>), String> {
+    let file = format!("bootloader-{}-{}.bin", d.slug, d.version);
+    let e = Entry {
+        source: "trezor/derived".into(),
+        version: d.version.into(),
+        factory: false,
+        file: file.clone(),
+        date: String::new(),
+        url: String::new(),
+        mirrors: Vec::new(),
+        sha256: None,
+        note: format!(
+            "installed by {} {} over bootloader {}, read back from the emulated flash",
+            model.id, d.installer, d.on
+        ),
+    };
+    let path = cache.file_path(&e);
+    let side = path.with_file_name(format!("{file}.sha256"));
+    if let (Ok(b), Ok(want)) = (std::fs::read(&path), std::fs::read_to_string(&side))
+        && hex(&sha256(&b)) == want.trim()
+    {
+        return Ok((e, b));
+    }
+    let mut warn = Vec::new();
+    let v = list(cache, model, &mut warn)?;
+    let inst = find(&v, d.installer, false, None)
+        .ok_or_else(|| format!("{}: no published image {}", model.id, d.installer))?;
+    let (_, inst_bytes) = fetch(cache, inst)?;
+    // The bootloader it installs over: published, or produced the same
+    // way (the table lists those first, so this ends).
+    let on_bytes = match sources::trezor_derived_bootloader(d.slug, d.on) {
+        Some(under) => derived_bootloader(cache, model, under)?.1,
+        None => {
+            let [url, mirror] =
+                sources::trezor_data_urls(&sources::trezor_bootloader_path(d.slug, d.on));
+            let on = Entry {
+                source: "trezor".into(),
+                version: d.on.into(),
+                factory: false,
+                file: format!("bootloader-{}-{}.bin", d.slug, d.on),
+                date: String::new(),
+                url,
+                mirrors: vec![mirror],
+                sha256: None,
+                note: String::new(),
+            };
+            fetch(cache, &on)?.1
+        }
+    };
+    eprintln!(
+        "{file}: not published; running {} {} on bootloader {} to install it",
+        model.id, d.installer, d.on
+    );
+    let b =
+        wltemu::wallet::trezor::t3::installed_bootloader(model.id, &inst_bytes, &on_bytes, 10_000)
+            .map_err(|why| format!("{file}: {why}"))?;
+    // `installed_bootloader` checked the header (`TRZB`, the model's tag).
+    let got = b.get(16..19).map(|v| format!("{}.{}.{}", v[0], v[1], v[2]));
+    if got.as_deref() != Some(d.version) {
+        return Err(format!(
+            "{file}: {} {} installed bootloader {}, not {}",
+            model.id,
+            d.installer,
+            got.as_deref().unwrap_or("?"),
+            d.version
+        ));
+    }
+    write_atomic(&path, &b)?;
+    write_atomic(&side, format!("{}\n", hex(&sha256(&b))).as_bytes())?;
+    eprintln!("{file}: {} bytes, kept in {}", b.len(), path.display());
     Ok((e, b))
 }
 
@@ -797,7 +886,25 @@ pub fn main(mut args: Vec<String>) -> Result<(), String> {
             }
             Ok(())
         }
-        _ => Err("usage:\n  wltemu fw list <model> [--source S] [--cache DIR]\n  wltemu fw fetch <model> <version|file> [--factory] [--bootloader] [--source S] [--cache DIR]".into()),
+        ["installed-bootloader", model, version, on, out] => {
+            // A bring-up aid: the bootloader the Safe 5 / Safe 3 rev. B
+            // release `version` installs over the bootloader file `on`, as
+            // `bootloader auto` produces the ones in
+            // `TREZOR_DERIVED_BOOTLOADERS`. Written to `out`, which must be
+            // outside the repository (it is the vendor's code).
+            let m = model_arg(model)?;
+            let v = list(&cache, m, &mut warn)?;
+            let e = find(&v, version, false, None)
+                .ok_or_else(|| format!("{model}: no image {version:?}"))?;
+            let (_, b) = fetch(&cache, e)?;
+            let on = std::fs::read(on).map_err(|e| format!("{on}: {e}"))?;
+            let bl = wltemu::wallet::trezor::t3::installed_bootloader(m.id, &b, &on, 10_000)
+                .map_err(|e| e.to_string())?;
+            write_atomic(Path::new(out), &bl)?;
+            eprintln!("{out}: {} bytes, version {}.{}.{}", bl.len(), bl[16], bl[17], bl[18]);
+            Ok(())
+        }
+        _ => Err("usage:\n  wltemu fw list <model> [--source S] [--cache DIR]\n  wltemu fw fetch <model> <version|file> [--factory] [--bootloader] [--source S] [--cache DIR]\n  wltemu fw installed-bootloader <model> <version> <bootloader file> <out>".into()),
     };
     for w in warn {
         eprintln!("warning: {w}");

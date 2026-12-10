@@ -18,7 +18,15 @@ run     3s
 trezor  start
 trezor  send   Initialize
 trezor  expect Features initialized=false within 30s
+# Tap only once the terms are up, as a person does: the device sends its
+# ButtonRequest when they are. The lock screen can hold still for 500 ms
+# before (2.8.9, depending on timing), and a tap then is lost but for its
+# lift-up (`WLTEMU_TOUCH_I2C=1`), so every later tap lands a screen early.
+trezor  autoack off
 trezor  send   RecoveryDevice word_count=12 label=wltemu enforce_wordlist=true
+trezor  expect ButtonRequest within 30s
+trezor  send   ButtonAck
+trezor  autoack on
 settle  500ms within 30s
 include next.inc                # the terms
 # "Select the number of words in your backup": 12. Wait for it (a tap
