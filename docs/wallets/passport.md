@@ -117,15 +117,12 @@ and the I/O timeout are given in those ticks, so they keep the data sheet's
 instead of after its execution time (a PIN check is that much faster than
 on a unit).
 
-**STOP-GAP: SDMMC1's IDMA has no bus
-([rsemu#230](https://github.com/rsemu/rsemu/issues/230)).** rsemu 0.0.30's
-`stm32h753` file gives `sdmmc1` no `space`, so every IDMA transfer ends at
-once with `IDMATE` and moves nothing. v2.4.0 writes its first microSD
-backup with CMD17/CMD24 under IDMA (single buffer in AXI SRAM) and spun in
-thread mode on `STA = 0x080C4000`. `src/wallet/passport.rs` adds
-`space = mem` to the MCU file's `sdmmc1` (RM0433 §55.3: the IDMA is a bus
-master on the D1 matrix; it reaches only AXI SRAM, QUADSPI and FMC there,
-and `mem` is a superset).
+**Gone with rsemu 0.0.31: SDMMC1's IDMA bus
+([rsemu#230](https://github.com/rsemu/rsemu/issues/230)).** `stm32h753`
+now gives `sdmmc1` its own bus (`sdmmc1bus`, RM0433 §55.3: the IDMA is a
+bus master on the D1 matrix), so the board's edit adding `space = mem` is
+gone. The microSD scenarios (onboarding's backup, `sign-psbt.wlt`) need
+re-running on 0.0.31 to confirm.
 
 ## Status
 
