@@ -209,11 +209,14 @@ Notes from driving it:
   saved on the scan screen (`state save`) and the parts held up by
   `tests/passport.rs` (`WLTEMU_PASSPORT_STATE`, `_QR`, `_PEEK`):
   - same result on the interpreter and the JIT, and for every fragment
-    size that passes the size check: 10-, 20- and 30-byte fragments give
-    "Part declares 37 / 19 / 13 fragments, this decoder supports at most
-    0"; 60 and 200 give "The fragment size (66 / 197 bytes) is too big".
-    So the fragment-size limit is a non-zero number between those, and
-    only the sequence-count limit reads 0;
+    size that passes the size check: fragments of at most 10, 20, 30, 40
+    and 45 bytes give "Part declares 37 / 19 / 13 / 10 / 9 fragments,
+    this decoder supports at most 0"; at most 50, 60 and 200 give "The
+    fragment size (59 / 66 / 197 bytes) is too big". The size it reports
+    is the whole CBOR part (the fragment, 46 / 53 / 184 bytes of the
+    367-byte message, plus 13 bytes of header), so the part-size limit is
+    54 to 58 bytes, non-zero and plausible for the device; only the
+    sequence-count limit reads 0;
   - the camera path is as the firmware set it up: the OVM7690 programmed
     for 396 x 330 (RGB565 as rsemu reads `REG12`, white `FFFF`), DCMI in snapshot mode, DMA2
     stream 1 from `DCMI_DR` into `0x30002384` (word transfers, normal
