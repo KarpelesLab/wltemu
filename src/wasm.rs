@@ -209,18 +209,7 @@ pub unsafe extern "C" fn wltemu_derive_bootloader(
     };
     let id = core::str::from_utf8(id).unwrap_or("");
     let version = core::str::from_utf8(version).unwrap_or("");
-    let r = crate::catalog::model(id)
-        .ok_or_else(|| alloc::format!("{id}: unknown model"))
-        .and_then(|m| {
-            let slug = m.internal.to_ascii_lowercase();
-            crate::firmware::sources::trezor_derived_bootloader(&slug, version)
-                .ok_or_else(|| alloc::format!("{id}: wltemu makes no bootloader {version}"))
-        })
-        .and_then(|d| {
-            crate::wallet::trezor::t3::derived_bootloader(id, d, installer, base)
-                .map_err(|e| alloc::format!("{e}"))
-        });
-    match r {
+    match crate::wallet::trezor::t3::derived_bootloader_named(id, version, installer, base) {
         Ok(bytes) => {
             RESULT.with(|r| *r.borrow_mut() = bytes);
             1

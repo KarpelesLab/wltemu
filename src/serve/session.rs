@@ -21,7 +21,12 @@
 //! ([`crate::json::bootloader_auto`]; the browser build asks
 //! `wltemu_scenario` the same, and makes a derived one in the page with
 //! `wltemu_derive_bootloader`; here `firmwareFetch {bootloader: true}`
-//! makes it, as `wltemu fw` does).
+//! makes it, as `wltemu fw` does; a page that fetched the files itself
+//! sends them with `deriveBootloader {model, version, installer: n}`, the
+//! binary message before it being the installing release's image, n bytes,
+//! then the bootloader it goes over (none for one the release carries),
+//! and gets the bootloader back as a binary message of type 3 (below) and
+//! then `{"bytes": n}`).
 //! Without an `id`, a call gets no answer (inputs are sent that way).
 //!
 //! Engines ([`crate::wallet::Engine`]; docs/automation.md, "Engines"):
@@ -98,6 +103,9 @@
 //! 1  u8×3 reserved, 0
 //! 4       the .wltstate file
 //! ```
+//!
+//! Server → page, binary type 3: a bootloader `deriveBootloader` made, laid
+//! out as type 2 (`3`, three zero bytes, then the file).
 
 use std::io::{self, BufReader};
 use std::net::{Shutdown, TcpStream};
@@ -136,6 +144,12 @@ pub(super) enum Event {
         id: Value,
         reply: Result<String, String>,
         staged: Option<Staged>,
+    },
+    /// `deriveBootloader` done on its thread: the bootloader's bytes for
+    /// request `id`, or why not.
+    Derived {
+        id: Value,
+        reply: Result<Vec<u8>, String>,
     },
 }
 
@@ -287,6 +301,19 @@ impl Session {
                     if staged.is_some() {
                         self.staged = staged;
                     }
+                    self.reply(&id, reply)?;
+                }
+                Some(Event::Derived { id, reply }) => {
+                    let reply = match reply {
+                        Ok(b) => {
+                            let mut m = Vec::with_capacity(4 + b.len());
+                            m.extend_from_slice(&[3, 0, 0, 0]);
+                            m.extend_from_slice(&b);
+                            ws::write_binary(&mut self.out, &m)?;
+                            Ok(format!("{{\"bytes\":{}}}", b.len()))
+                        }
+                        Err(e) => Err(e),
+                    };
                     self.reply(&id, reply)?;
                 }
                 None if self.running() && self.ahead().is_none() => self.step()?,
@@ -462,6 +489,7 @@ impl Session {
                 Ok(o)
             }
             "firmwareList" | "firmwareFetch" => return self.firmware(call, &id, args),
+            "deriveBootloader" => return self.derive_bootloader(&id, args),
             "open" if args.get("staged").truthy() => {
                 let model = args.get("model").str().unwrap_or("");
                 let engine = match self.engine_arg(args) {
@@ -851,6 +879,35 @@ impl Session {
             let (reply, staged) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
                 .unwrap_or_else(|_| (Err("the firmware fetch panicked".into()), None));
             let _ = tx.send(Event::Firmware { id, reply, staged });
+        });
+        Ok(())
+    }
+
+    /// `deriveBootloader {model, version, installer: n}`: the unpublished
+    /// Trezor bootloader `version`, made from bytes the page fetched itself
+    /// (the binary message before: the installing release's image, n bytes,
+    /// then the bootloader it goes over, possibly none), on a thread of its
+    /// own ([`crate::wallet::trezor::t3::derived_bootloader_named`], what the
+    /// browser build's `wltemu_derive_bootloader` runs). Answered with
+    /// [`Event::Derived`].
+    fn derive_bootloader(&mut self, id: &Value, args: &Value) -> io::Result<()> {
+        let mut installer = self.bytes.take().unwrap_or_default();
+        let base = match args.get("installer").num() {
+            Some(n) if n >= 0.0 && n as usize <= installer.len() => installer.split_off(n as usize),
+            _ => return self.reply(id, Err("installer: not the length of what was sent".into())),
+        };
+        let model = args.get("model").str().unwrap_or("").to_string();
+        let version = args.get("version").str().unwrap_or("").to_string();
+        let tx = self.tx.clone();
+        let id = id.clone();
+        std::thread::spawn(move || {
+            let reply = std::panic::catch_unwind(|| {
+                crate::wallet::trezor::t3::derived_bootloader_named(
+                    &model, &version, &installer, &base,
+                )
+            })
+            .unwrap_or_else(|_| Err("making the bootloader panicked".into()));
+            let _ = tx.send(Event::Derived { id, reply });
         });
         Ok(())
     }

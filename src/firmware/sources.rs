@@ -167,7 +167,12 @@ pub const TREZOR_UNPUBLISHED_BOOTLOADERS: &[(&str, &str)] = &[
 /// – 2.1.16: its monotonic version (1, the header's byte at +29) is below
 /// theirs (2), and those bootloaders refuse these releases too ("Cannot
 /// downgrade to this version", "Firmware downgrade protection"), so a
-/// device that runs them is on the 2.1.6 they carry.
+/// device that runs them is on the 2.1.6 they carry. The Safe 3 rev. B's
+/// first releases, 2.8.3 – 2.8.9, carry one and the same 2.1.8, which each
+/// writes at its first start: a device that runs one of them is on it,
+/// whatever its factory wrote before. The web page keeps a copy of this
+/// list (`web/src/firmware/index.js`; `tests/trezor_web_lists.rs` fails
+/// when the two differ).
 pub const TREZOR_DERIVED_BOOTLOADERS: &[DerivedBootloader] = &[
     DerivedBootloader {
         slug: "t3t1",
@@ -192,6 +197,12 @@ pub const TREZOR_DERIVED_BOOTLOADERS: &[DerivedBootloader] = &[
         version: "2.1.10",
         installer: "2.8.9",
         on: "2.1.16",
+    },
+    DerivedBootloader {
+        slug: "t3b1",
+        version: "2.1.8",
+        installer: "2.8.3",
+        on: "",
     },
 ];
 
@@ -960,8 +971,7 @@ mod tests {
         );
         assert_eq!(note_bootloader(&r3[2].note()), Some("2.1.6"));
         assert!(r3[2].derived && !r3[0].derived);
-        // One that wltemu does not make is passed over to the nearest
-        // release naming one to be had (the Safe 3 rev. B's 2.1.8).
+        // The Safe 3 rev. B's 2.1.8, carried by 2.8.3 – 2.8.9: made too.
         let m5 = crate::json::parse(
             br#"[{"version":[2,8,10],"bootloader_version":[2,1,10],"url":"a"},
                  {"version":[2,8,9],"bootloader_version":[2,1,8],"url":"b"}]"#,
@@ -969,6 +979,12 @@ mod tests {
         .unwrap();
         assert_eq!(
             trezor_releases("t3b1", &m5)[1].note(),
+            "bootloader 2.1.8 (not published; installed by wltemu)"
+        );
+        // One that wltemu does not make is passed over to the nearest
+        // release naming one to be had (the Safe 3 rev. A's 2.1.8, above).
+        assert_eq!(
+            trezor_releases("t2b1", &m5)[1].note(),
             "bootloader 2.1.10 (as 2.8.10 names; 2.1.8 is not published)"
         );
         // The Safe 7: 2.1.17 (2.12.0 on) borrows 2.11.1's 2.1.16; 2.1.14 and

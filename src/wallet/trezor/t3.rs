@@ -34,8 +34,8 @@
 //!   ([`HANDOFF`]), the clock tree at 160 MHz ([`CLOCK_T3B1`]) and the SRAM
 //!   unprivileged ([`sram_unprivileged`]); on the Safe 3 the OLED up on
 //!   SPI1 ([`HANDOFF_T3B1`]), on the Safe 5 the panel's pins and the panel
-//!   ([`HANDOFF_T3T1`]), the DMA2D a Secure master ([`TZSC_SECURE`]) and
-//!   SysTick running ([`SYSTICK_T3T1`]). The older releases (bootloaders
+//!   ([`HANDOFF_T3T1`]) and the DMA2D a Secure master ([`TZSC_SECURE`]);
+//!   on both, last, SysTick running ([`SYSTICK`]). The older releases (bootloaders
 //!   2.1.8 – 2.1.10, firmware 2.7.2 – 2.10.0) expect these; the later ones
 //!   set up their clocks, the GTZC, SysTick, pins, the FSMC or SPI and the
 //!   panel themselves.
@@ -290,7 +290,8 @@ pub const OLED_INIT: &[u8] = &[
 ];
 
 /// [`CLOCK_T3B1`], the SRAM unprivileged ([`sram_unprivileged`]),
-/// [`HANDOFF`], then [`HANDOFF_T3B1`], then [`OLED_INIT`] over SPI1.
+/// [`HANDOFF`], then [`HANDOFF_T3B1`], then [`OLED_INIT`] over SPI1, then
+/// SysTick running ([`SYSTICK`], last).
 fn t3b1_handoff() -> Vec<direct::Step> {
     use direct::Step::{Byte, Wait, Word};
     let mut v = CLOCK_T3B1.to_vec();
@@ -311,24 +312,25 @@ fn t3b1_handoff() -> Vec<direct::Step> {
         v.push(Word(SPI1 + 0x18, (1 << 3) | (1 << 4)));
         v.push(Word(SPI1, 0));
     }
+    v.extend_from_slice(SYSTICK);
     v
 }
 
 /// The Safe 5's: [`CLOCK_T3B1`], the SRAM unprivileged
 /// ([`sram_unprivileged`]), [`HANDOFF`], [`HANDOFF_T3T1`], the DMA2D a
 /// Secure master ([`TZSC_SECURE`]), then SysTick running
-/// ([`SYSTICK_T3T1`], last, so no tick lands in the stub).
+/// ([`SYSTICK`], last, so no tick lands in the stub).
 fn t3t1_handoff() -> Vec<direct::Step> {
     let mut v = CLOCK_T3B1.to_vec();
     v.extend(sram_unprivileged());
     v.extend_from_slice(HANDOFF);
     v.extend_from_slice(HANDOFF_T3T1);
     v.extend_from_slice(TZSC_SECURE);
-    v.extend_from_slice(SYSTICK_T3T1);
+    v.extend_from_slice(SYSTICK);
     v
 }
 
-/// The Safe 5's SysTick as its boardloader leaves it [?]: running, its
+/// SysTick as the boardloader of both boards leaves it [?]: running, its
 /// interrupt on, at 1 ms of the 160 MHz core ([`CLOCK_T3B1`]): reload
 /// 159 999, the current value cleared, `CSR` = `ENABLE | TICKINT |
 /// CLKSOURCE` (ARMv8-M ARM DDI 0553 §B11.1; the Secure SysTick, the one the
@@ -337,13 +339,17 @@ fn t3t1_handoff() -> Vec<direct::Step> {
 /// a tick count at `0x30000680` that only its SysTick handler
 /// (`0x0C01CE2C`) increments, and never programs SysTick (no SysTick
 /// register in its image); with SysTick off it polled RCC and three GPIO
-/// ports for good on a black screen (`syst=0x0/0`). Bootloaders 2.1.10 and
+/// ports for good on a black screen (`syst=0x0/0`). The Safe 3 rev. B's
+/// bootloader 2.1.8 (carried by its 2.8.3 – 2.8.9) does the same: started
+/// by the stand-in with SysTick off, it sat at `0x0C0191B0` on its boot
+/// screen for good, re-reading a word at `0x3000066C`, USB never up
+/// (`WLTEMU_EXC`, 2026-12-11). Bootloaders 2.1.10 and
 /// 2.1.16 program it themselves (2.1.10 to this same reload), the Model T's
 /// bootloaders 2.0.2 and 2.0.3 need it the same way
 /// ([`super::t2::boardloader_handoff`]). The stub enters the next stage
 /// with `FAULTMASK` set ([`direct::image_masked`]), so no tick lands before
 /// that stage's reset handler has set up its RAM.
-const SYSTICK_T3T1: &[direct::Step] = &[
+const SYSTICK: &[direct::Step] = &[
     direct::Step::Word(0xe000_e014, 160_000 - 1),
     direct::Step::Word(0xe000_e018, 0),
     direct::Step::Word(0xe000_e010, 0x7),
@@ -703,6 +709,26 @@ pub fn derived_bootloader(
         ));
     }
     Ok(b)
+}
+
+/// [`derived_bootloader`] by name: `bootloader auto`'s unpublished bootloader
+/// `version` of the model with catalog id `id`, one of
+/// [`crate::firmware::sources::TREZOR_DERIVED_BOOTLOADERS`], from the image
+/// of the release that installs it (`installer`) and the bootloader it goes
+/// over (`base`; empty for one the release carries). What a front end
+/// calls with bytes it fetched itself: the browser build
+/// (`wltemu_derive_bootloader`) and `wltemu serve` (`deriveBootloader`).
+pub fn derived_bootloader_named(
+    id: &str,
+    version: &str,
+    installer: &[u8],
+    base: &[u8],
+) -> core::result::Result<Vec<u8>, alloc::string::String> {
+    let m = crate::catalog::model(id).ok_or_else(|| alloc::format!("{id}: unknown model"))?;
+    let slug = m.internal.to_ascii_lowercase();
+    let d = crate::firmware::sources::trezor_derived_bootloader(&slug, version)
+        .ok_or_else(|| alloc::format!("{id}: wltemu makes no bootloader {version}"))?;
+    derived_bootloader(id, d, installer, base).map_err(|e| alloc::format!("{e}"))
 }
 
 impl Wallet for SafeU5 {

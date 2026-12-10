@@ -215,6 +215,21 @@ fn safe_5_2_7_2_carries_bootloader_2_1_6() {
     assert_eq!(bl[29], 1);
 }
 
+/// Safe 3 rev. B 2.8.3 – 2.8.9 carry one and the same bootloader 2.1.8,
+/// monotonic version 2 as 2.1.10's (`WLTEMU_T3B1_CARRIER`: one of those
+/// images).
+#[test]
+fn safe_3_rev_b_2_8_3_carries_bootloader_2_1_8() {
+    let Some(p) = std::env::var_os("WLTEMU_T3B1_CARRIER") else {
+        return;
+    };
+    let img = std::fs::read(p).unwrap();
+    let bl = wltemu::wallet::trezor::t3::carried_bootloader("trezor-t3b1", &img).unwrap();
+    assert_eq!(&bl[16..19], &[2, 1, 8]);
+    assert_eq!(&bl[24..28], b"T3B1");
+    assert_eq!(bl[29], 2);
+}
+
 /// A release that installs its own bootloader leaves it to be read back
 /// (`WLTEMU_T3T1_INSTALLER`: e.g. 2.8.9, with `WLTEMU_T3T1_BOOTLOADER`
 /// 2.1.16, over which it installs 2.1.10). Run it with `--release` until

@@ -777,11 +777,12 @@ bootloader, replaced at the first start by the one it carries. `bootloader
 auto` does exactly that for every unpublished bootloader a manifest names
 (docs/firmware.md, *Model T, Safe 5 and Safe 3 rev. B bootloaders*): the
 nearest earlier release's bootloader (Safe 3 rev. A: 2.8.0's 2.1.4; Model
-T 2.8.1: 2.7.2's 2.1.4), or with none, the nearest later one's (rev. B:
-2.8.10's 2.1.10, as on a device downgraded from 2.8.10; Safe 5 2.7.2 –
-2.10.0, which name 2.1.6 – 2.1.10, none published: 2.11.0's 2.1.16; Model
+T 2.8.1: 2.7.2's 2.1.4), or with none, the nearest later one's (Model
 T 2.0.5 – 2.0.9, which name 2.0.0 and carry no bootloader: 2.0.10's
-2.0.2, kept).
+2.0.2, kept). The Safe 5's 2.1.6 – 2.1.10 and the rev. B's 2.1.8 (until
+2026-12-10 and 2026-12-11, taken from 2.11.0's 2.1.16 and 2.8.10's
+2.1.10) are made by wltemu instead (*`bootloader auto` produces them*,
+below).
 
 **Safe 5 2.7.2 – 2.8.3 on 2.1.16: SysTick.** From the image's code
 (2026-12-09): bootloader 2.1.16 writes 0 to `SYST_CSR` before it starts the
@@ -887,6 +888,7 @@ its first-seen SHA-256 beside it; never in the repository):
 | 2.1.9 | 2.8.7 | 2.1.16 (published) | 115 712 | 2.8.7 |
 | 2.1.8 | 2.8.3 | that 2.1.9 | 115 712 | 2.8.3 |
 | 2.1.10 | 2.8.9 | 2.1.16 | 123 904 | 2.8.9 – 2.10.0 |
+| Safe 3 rev. B 2.1.8 | carried by 2.8.3 (the same in 2.8.7 and 2.8.9), inflated | | 96 768 | 2.8.3 – 2.8.9 (since 2026-12-11) |
 
 So every Safe 5 release runs on the bootloader it names, as on a device
 updated to it (or, for 2.7.2 – 2.8.1, as one that never left them).
@@ -903,7 +905,14 @@ makes is the CLI's byte for byte (`web/e2e/run.mjs`, "Safe 5 2.8.7: the
 bootloader Trezor does not publish, made in the page", which runs on
 cached images and skips without them; 2.1.9 in about 3 s in headless
 Chrome). Over `wltemu serve` the server makes them, as `wltemu fw` does
-(`firmwareFetch` with the bootloader).
+(`firmwareFetch` with the bootloader); a page on a server that fetches no
+firmware, which fetches the files itself, has the server make it from
+them (`deriveBootloader`, since 2026-12-11: the same
+`t3::derived_bootloader_named` as `wltemu_derive_bootloader`;
+`tests/serve.rs`). The page's copies of `TREZOR_DERIVED_BOOTLOADERS`
+and `TREZOR_UNPUBLISHED_BOOTLOADERS` (`web/src/firmware/index.js`, which
+it needs before any wasm is loaded) are checked against the library's by
+`tests/trezor_web_lists.rs`.
 
 **2.7.2 – 2.8.1 and bootloader 2.1.6** (settled 2026-12-10, from the
 images and by running them). Until then these three ran on 2.8.3's 2.1.8,
@@ -1048,6 +1057,31 @@ On bootloader 2.1.16 or 2.1.18 instead 2.8.3 waits forever in a
 `HAL_Delay`-like `WFI` loop at `0x0C082544` on a tick SysTick never moves
 (both stop SysTick before the jump, as the Safe 5 2.7.2 – 2.8.3 case
 above); `bootloader auto` does not use them for it.
+
+**Safe 3 rev. B 2.8.3 – 2.8.9 on their own 2.1.8** (2026-12-11, from the
+images and black-box). Until then they ran on 2.8.10's 2.1.10, as on a
+device downgraded from 2.8.10, and wrote their 2.1.8 over it at the first
+start. A device that left the factory with one of them never saw 2.1.10:
+2.8.3 is the rev. B's first release (the manifest's `min_firmware_version`
+for every later one), and all three releases carry **one and the same
+2.1.8** (inflated by `t3::carried_bootloader`: SHA-256 `7d18d81e…`,
+96 768 bytes, monotonic byte 2), which 2.8.3 writes over 2.1.10 byte for
+byte (`wltemu fw installed-bootloader`). The method is sound: 2.8.10's
+carried 2.1.10 is the published `bootloader-t3b1-2.1.10.bin` byte for
+byte. Whatever the factory wrote first (the manifests' `min_bootloader_version`
+is 2.1.7, never published [?]), a unit running 2.8.3 – 2.8.9 is on that
+2.1.8 from its first start on. So `bootloader auto` now inflates it from
+2.8.3 (`TREZOR_DERIVED_BOOTLOADERS`) and they boot on it directly.
+
+On it they first sat on the bootloader's boot screen (the padlock and
+"Trezor Safe 3") with USB down: `WLTEMU_EXC` showed the core in 2.1.8
+(`VTOR` = `0x0C010400`) at `0x0C0191B0`, re-reading a word at
+`0x3000066C`, SysTick off (`syst=0x0/0`): the same wait the Safe 5's
+2.1.9 makes on a tick only its SysTick handler moves. The rev. B's
+stand-in now leaves SysTick running too (`t3::SYSTICK`, as on the Safe 5,
+last in the hand-off); 2.1.8 starts 2.8.3, which enumerates by 5.5 s.
+Bootloaders 2.1.10, 2.1.16 and 2.1.18 program SysTick (or stop it)
+themselves, over it.
 
 **"INTERNAL ERROR / SO @ 0x0C06AA74"** (Safe 3 rev. B, 2.13.1 installed
 through 2.1.16, `bootloader-update.wlt` with seeds 1 and 7 of 1–7): a
@@ -1205,7 +1239,7 @@ was shared with other work):
 | Safe 3 | 2.11.0 – 2.13.1 (10) | 2.1.16, 2.1.18 | **pass** (1–2 min) | **pass** (6.5–9.5 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.10, 2.9.1, 2.9.4, 2.10.0 | 2.1.10 | **pass** (1–1.5 min) | **pass** (6.5–8 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.9.0 | 2.1.10 | stops on first boot (below) | | | | |
-| Safe 3 | 2.8.9 | 2.1.10 (2.8.10's; 2.1.8 is not published), replaced by its own 2.1.8 | **pass** | **pass** | **pass** | **pass** | **pass** |
+| Safe 3 | 2.8.9 | 2.1.8, the one it carries (not published; `bootloader auto` inflates it from 2.8.3, since 2026-12-11; before, 2.8.10's 2.1.10, replaced by it) | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.7 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.3 | the same | **pass** | **pass** | **pass** | **pass** | **pass** |
 
@@ -1307,6 +1341,12 @@ new build, 2862 s): **90 of 90** in one matrix run, 2.9.0 replugged once
 after its first-boot crash (`first-boot.inc`, *2.9.0's first-boot
 crash*).
 
+**2.8.3 – 2.8.9 on their own 2.1.8** (2026-12-11, rsemu 0.0.32, the
+stand-in leaving SysTick running, `--versions all --jobs 3`, an empty
+prefix cache for the new build, 2937 s): **90 of 90** in one matrix run,
+2.8.3 – 2.8.9 booting straight on the 2.1.8 they carry (*Firmware that
+installs its own bootloader*), every other release as before.
+
 Safe 5: 50 of the 50 runnable runs pass (1897 s of wall time); the
 2.8.9 – 2.10.0 rows are of 2026-12-09 (rsemu 0.0.29, `--jobs 3`, the
 prefix cache on: 25 of 25, 2.8.10 – 2.10.0 in 723 s of wall time), once
@@ -1378,10 +1418,12 @@ Older releases:
   and the firmware never sets up the display either (below, *The display
   hand-off*). With both in the stand-in, all five scenarios pass on 2.8.10,
   2.9.1, 2.9.4 and 2.10.0 (2.9.0: its first-boot crash, above).
-  2.8.3–2.8.9 name bootloader 2.1.8, not published: `bootloader auto` runs
-  them on 2.8.10's 2.1.10, over which they install the 2.1.8 they carry.
-  2.8.9, 2.8.7 and 2.8.3 run, 2.8.3 once the stand-in leaves the SRAM
-  unprivileged (*Firmware that installs its own bootloader*).
+  2.8.3–2.8.9 name bootloader 2.1.8, not published, and carry it (one and
+  the same in all three): `bootloader auto` inflates it from 2.8.3 and
+  runs them on it (since 2026-12-11; before, on 2.8.10's 2.1.10, over
+  which they installed it). 2.8.9, 2.8.7 and 2.8.3 run, 2.8.3 once the
+  stand-in leaves the SRAM unprivileged, all three on 2.1.8 once it
+  leaves SysTick running (*Firmware that installs its own bootloader*).
 
 #### 2.9.0's first-boot crash
 
@@ -1854,7 +1896,7 @@ everything, above.
   bootloaders). So what the stand-in leaves stays inferred from what the
   stages after it need, and keeps its `[?]`: SysTick running at the
   boardloader's hand-over (the Model T's bootloaders 2.0.2 / 2.0.3, the
-  rev. A's 2.1.4 and the Safe 5's 2.1.9 wait on a tick they never start),
+  rev. A's 2.1.4, the Safe 5's 2.1.9 and the rev. B's 2.1.8 wait on a tick they never start),
   `FAULTMASK` set at it (every bootloader's and firmware's reset handler
   ends with `cpsie f`, and every bootloader's own jump runs `cpsid f`,
   the same hand-over one stage on), and of GTZC1's TZSC only
@@ -1892,8 +1934,9 @@ everything, above.
   parts sit on I2C2-I2C5 and which buses carry the display, touch, BLE,
   OPTIGA and TROPIC01; whether PE5 is the side button. Everything past
   the PMIC (rsemu#239).
-- Safe 5: that the boardloader leaves SysTick running at 1 ms
-  (bootloader 2.1.9 waits on it; 2.1.6, 2.1.8 and 2.1.9 hold no SysTick
+- Safe 5 and Safe 3 rev. B: that the boardloader leaves SysTick running
+  at 1 ms (the Safe 5's bootloader 2.1.9 and the rev. B's 2.1.8 wait on
+  it; 2.1.6, 2.1.8 and 2.1.9 hold no SysTick
   register address, *Firmware that installs its own bootloader*). (Whether a device on 2.1.16 accepts 2.7.2 – 2.8.3, and why
   2.7.2 – 2.8.1 install no 2.1.6 over a later bootloader, are settled
   there: their monotonic version.)

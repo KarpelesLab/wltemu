@@ -279,6 +279,8 @@ export class WsBackend {
   #frame = null;
   // The last save state the server sent (binary type 2), for `saveState`.
   #state = null;
+  // The last bootloader `deriveBootloader` made (binary type 3).
+  #derived = null;
 
   constructor(ws) {
     this.ws = ws;
@@ -324,6 +326,10 @@ export class WsBackend {
     const v = new DataView(buf);
     if (v.getUint8(0) === 2) {
       this.#state = new Uint8Array(buf.slice(4));
+      return;
+    }
+    if (v.getUint8(0) === 3) {
+      this.#derived = new Uint8Array(buf.slice(4));
       return;
     }
     if (v.getUint8(0) !== 1) return;
@@ -386,6 +392,23 @@ export class WsBackend {
   version() { return this.#call("version"); }
   catalog() { return this.#call("catalog"); }
   bootloaderAuto(modelId, note) { return this.#call("bootloaderAuto", { model: modelId, note }); }
+  /**
+   * As WasmBackend.deriveBootloader, made by the server from the files the
+   * page fetched (for a page whose server fetches no firmware itself):
+   * `installer` then `base` travel as one binary message, the bootloader
+   * comes back as one before the answer.
+   */
+  async deriveBootloader(modelId, version, installer, base) {
+    const both = new Uint8Array(installer.length + base.length);
+    both.set(installer);
+    both.set(base, installer.length);
+    this.#derived = null;
+    await this.#call("deriveBootloader", { model: modelId, version, installer: installer.length }, both);
+    const b = this.#derived;
+    this.#derived = null;
+    if (!b) throw new Error("the server sent no bootloader");
+    return b;
+  }
   inspect(bytes) { return this.#call("inspect", {}, bytes); }
   /**
    * `{default, available, native}`: the server's engine (`--engine`), the

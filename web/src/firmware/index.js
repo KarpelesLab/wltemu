@@ -309,7 +309,8 @@ export async function listVersions(model, src) {
 // Unpublished bootloaders wltemu makes itself, by model slug and version:
 // the release that installs it and the bootloader it is installed over
 // (empty: the one the release carries, inflated from its image)
-// (src/firmware/sources.rs `TREZOR_DERIVED_BOOTLOADERS`, the same list).
+// (src/firmware/sources.rs `TREZOR_DERIVED_BOOTLOADERS`, the same list:
+// tests/trezor_web_lists.rs fails when the two differ).
 // The page makes them as the CLI does (`derivedBootloader`).
 const TREZOR_DERIVED_BOOTLOADERS = {
   t3t1: {
@@ -318,10 +319,14 @@ const TREZOR_DERIVED_BOOTLOADERS = {
     "2.1.8": { installer: "2.8.3", on: "2.1.9" },
     "2.1.10": { installer: "2.8.9", on: "2.1.16" },
   },
+  t3b1: {
+    "2.1.8": { installer: "2.8.3", on: "" },
+  },
 };
 
 // Bootloaders a Trezor manifest names that are not published, by model slug
-// (src/firmware/sources.rs `TREZOR_UNPUBLISHED_BOOTLOADERS`, the same list).
+// (src/firmware/sources.rs `TREZOR_UNPUBLISHED_BOOTLOADERS`, the same list:
+// tests/trezor_web_lists.rs checks it).
 const TREZOR_UNPUBLISHED_BOOTLOADERS = {
   t2t1: ["2.0.0", "2.1.6"],
   t2b1: ["2.1.8"],
@@ -459,7 +464,8 @@ const DERIVED_KEY = (file) => `https://wltemu.invalid/trezor/derived/${file}`;
  * src/firmware/sources.rs `TREZOR_DERIVED_BOOTLOADERS`): the release
  * `installer` run over the bootloader `on` (published, or made the same
  * way first) until it has installed the one it carries, read back out of
- * the emulated flash (`backend.deriveBootloader`, in a worker of its own),
+ * the emulated flash (`backend.deriveBootloader`: in the tab, in a worker of
+ * its own; over `wltemu serve`, by the server from the files fetched here),
  * as `wltemu fw` makes it. Kept in this browser's cache after the first
  * time.
  */
@@ -476,7 +482,7 @@ export async function derivedBootloader(model, d, backend, log = () => {}) {
     await store.delete(DERIVED_KEY(d.file)).catch(() => {});
   }
   if (!backend.deriveBootloader) {
-    throw new Error(`${d.file} is not published, and this backend cannot make it in the page: fetch the release through the server`);
+    throw new Error(`${d.file} is not published, and this backend cannot make it`);
   }
   // The release that installs it, from the model's Trezor listing.
   const src = model.firmware.find((s) => s.source === "trezor-data");

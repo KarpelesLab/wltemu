@@ -435,6 +435,60 @@ fn push_with(ws: &mut Ws, push: &str, needle: &str) -> String {
     }
 }
 
+/// `deriveBootloader`: the page fetched the release itself (its server
+/// fetches no firmware) and the server makes the unpublished bootloader
+/// from it, as the browser build's `wltemu_derive_bootloader` does; the
+/// bytes come back as a binary message of type 3 before the answer. Here
+/// the Safe 3 rev. B's 2.1.8, the one its 2.8.3 carries, in a synthetic
+/// image: one stored DEFLATE block (RFC 1951 §3.2.4) whose address the
+/// image holds.
+#[cfg(feature = "trezor")]
+#[test]
+fn the_server_makes_a_bootloader_from_files_the_page_fetched() {
+    let mut bl = vec![0u8; 0x500];
+    bl[..4].copy_from_slice(b"TRZB");
+    bl[4..8].copy_from_slice(&0x400u32.to_le_bytes());
+    bl[12..16].copy_from_slice(&0x100u32.to_le_bytes());
+    bl[16..19].copy_from_slice(&[2, 1, 8]);
+    bl[24..28].copy_from_slice(b"T3B1");
+    let mut img = vec![0u8; 0x100];
+    let at = img.len() + 4;
+    img.extend_from_slice(&(0x0c05_0000 + at as u32).to_le_bytes());
+    let n = bl.len() as u16;
+    img.push(0x01);
+    img.extend_from_slice(&n.to_le_bytes());
+    img.extend_from_slice(&(!n).to_le_bytes());
+    img.extend_from_slice(&bl);
+
+    let addr = start(PathBuf::from("/nonexistent"));
+    let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+    ws.send(2, &img);
+    let args = format!(
+        "{{\"model\":\"trezor-t3b1\",\"version\":\"2.1.8\",\"installer\":{}}}",
+        img.len()
+    );
+    ws.call(1, "deriveBootloader", &args);
+    let got = loop {
+        let (op, p) = ws.recv();
+        if op == 2 && p[0] == 3 {
+            break p[4..].to_vec();
+        }
+    };
+    assert_eq!(got, bl);
+    assert_eq!(
+        ws.reply(1),
+        format!("{{\"id\":1,\"ok\":{{\"bytes\":{}}}}}", bl.len())
+    );
+    // One wltemu does not make.
+    ws.send(2, &img);
+    ws.call(
+        2,
+        "deriveBootloader",
+        "{\"model\":\"trezor-t3b1\",\"version\":\"2.1.7\",\"installer\":0}",
+    );
+    assert!(ws.reply(2).contains("makes no bootloader 2.1.7"));
+}
+
 /// The Trezor host panel's calls (src/drive/trezor/live.rs): the schema, a
 /// session on the open wallet, a message sent with JSON fields, and the
 /// history pushed as it grows.

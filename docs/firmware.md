@@ -168,13 +168,15 @@ A's 2.1.8; `TREZOR_UNPUBLISHED_BOOTLOADERS` in `src/firmware/sources.rs`,
 and the page's copy) `bootloader auto` takes the bootloader the nearest
 earlier release names (`t2b1` 2.8.7–2.10.0: 2.8.0's 2.1.4, as on a device
 updated from 2.8.0; `t2t1` 2.8.1: 2.7.2's 2.1.4; `t3w1` 2.12.0–2.13.1: 2.11.1's 2.1.16), or with none the nearest
-later one's (`t3b1` 2.8.3–2.8.9: 2.8.10's 2.1.10; `t3w1` 2.9.3–2.10.0: 2.11.0's 2.1.16; `t2t1` 2.0.5–2.0.9,
+later one's (`t3w1` 2.9.3–2.10.0: 2.11.0's 2.1.16; `t2t1` 2.0.5–2.0.9,
 which carry no bootloader and so keep it: 2.0.10's 2.0.2); the listing's
 note says so (`bootloader 2.1.4 (as 2.8.0 names; 2.1.8 is not
 published)`).
 
-The Safe 5's are **made by wltemu** instead (`TREZOR_DERIVED_BOOTLOADERS`,
-since 2026-12-10): none of 2.1.6–2.1.10 is published, and 2.11.0's 2.1.16
+The Safe 5's and the Safe 3 rev. B's 2.1.8 are **made by wltemu** instead
+(`TREZOR_DERIVED_BOOTLOADERS`, since 2026-12-10; the rev. B's since
+2026-12-11, before which 2.8.3–2.8.9 ran on 2.8.10's 2.1.10 and installed
+their 2.1.8 over it): none of 2.1.6–2.1.10 is published, and 2.11.0's 2.1.16
 stops a SysTick that 2.7.2–2.8.3 never start. `bootloader auto` inflates
 the 2.1.6 that 2.7.2 carries (a raw DEFLATE stream in its image,
 `t3::carried_bootloader`), and runs the release that installs each other
@@ -183,7 +185,11 @@ one (2.8.7 → 2.1.9 over 2.1.16, 2.8.3 → 2.1.8 over that 2.1.9, 2.8.9 →
 its flash. It keeps each in the cache (`files/trezor/derived/`, never in
 the repository) and then treats it as published: 2.7.2–2.8.1 run on
 2.1.6, 2.8.7 on 2.1.9, 2.8.3 on 2.1.8, 2.8.9–2.10.0 on 2.1.10 (`bootloader
-2.1.6 (not published; installed by wltemu)`). The CLI, `wltemu matrix`,
+2.1.6 (not published; installed by wltemu)`). The rev. B's 2.8.3, 2.8.7
+and 2.8.9 carry one and the same 2.1.8 (SHA-256 `7d18d81e…`, the bytes
+2.8.3 writes over 2.1.10, and 2.8.10's carried 2.1.10 is the published
+file byte for byte), which `bootloader auto` inflates from 2.8.3's image.
+The CLI, `wltemu matrix`,
 `wltemu serve` and the browser build all do this; the page runs the same
 library code in a worker and keeps the result in the browser's Cache
 Storage (docs/wallets/trezor.md, *Firmware that installs its own
@@ -195,9 +201,9 @@ follows), the version at +16 and, from 2.1.x, the model tag at +24 (`T2T1`).
 manifests carry no `bootloader_hash` field. Their provenance is the
 first-party host and the path pattern the Model One files verify on.
 
-No boardloader is published for any model, and the update images carry their
-bootloader only in a form that cannot be lifted out (`TRZB` occurs once per
-image, inside the code). So a Model T runs its stock bootloader behind a
+No boardloader is published for any model, and no image carries one (the
+bootloader a Safe 5 or Safe 3 rev. B release carries is a DEFLATE stream,
+above; the boardloader is in none). So a Model T runs its stock bootloader behind a
 boardloader stand-in of ours, or boots the firmware directly
 (docs/wallets/trezor.md, *Model T*).
 
