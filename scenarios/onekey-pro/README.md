@@ -51,11 +51,11 @@ and the import run once and the others resume from them.
   (`fir[m:15 w]are`), the quiz's choices in a semibold one. The matcher's
   space width is 8 columns: a label in the light face reads without its
   spaces ("EnterPassphrase"), so the scenarios match a word of it.
-- **Not on the screen**: the full-screen wallpaper shows LVGL's "No
-  data" on the lock and home screens. Two rsemu gaps stop its decoding:
-  the JPEG codec's MDMA triggers (rsemu#234) and the DMA2D's YCbCr
-  conversion (rsemu#235); see docs/wallets/onekey.md, *Pro application
-  4.21.0*. The app drawer's icons draw. No scenario reads the wallpaper.
+- **The wallpaper**: the default one (`wallpaper-7.jpg`) is all black;
+  it is decoded by the JPEG codec, MDMA and DMA2D since rsemu 0.0.32
+  (rsemu#234, #235; until then the lock screen read LVGL's "No data").
+  The app drawer's icons are the package's PNGs. No scenario reads the
+  wallpaper (docs/wallets/onekey.md, *Pro application 4.21.0*).
 
 ## Prerequisites
 
@@ -87,4 +87,5 @@ six passing on 4.21.0). Re-run on rsemu 0.0.30 with no stop-gap
 (2026-12-10, a loaded machine): **all six pass** on 4.21.0; first screen
 8.0 s virtual (76 s host), onboarding 53 s virtual, the import 76 s
 virtual (6.4 minutes host), signing and passphrase 22-85 s host each
-from `pro-restored`. The prefix states are about 7 MiB each.
+from `pro-restored`. The prefix states are about 7 MiB each. On rsemu
+0.0.32 (2026-12-10) all six pass again (`wltemu matrix --jobs 2`, 657 s).
