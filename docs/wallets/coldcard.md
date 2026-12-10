@@ -1105,12 +1105,20 @@ reset, ~15 min of host time), then Settings → Debug:
   of virtual time CatCard shows "No PIN set" and is `39f2:0401
   configured`, and in CatCard's framing (docs/USB.md, "The protocol")
   `Ping` echoes "hello" and `Identify` answers protocol 2, board `mk3`,
-  version `7.0.0b1` (60 s of host time). **Not exercised**: ckcc mode
-  (Settings → Hardware On/Off → USB mode → ckcc, `D13E:CC10`, CatCard
-  docs/USB.md) needs a PIN and a walk through CatCard's menus, and wltemu
-  has no CatCard font to read them by; the paired `ncry` channel and
-  everything behind it (host-wallet commands, upgrades) need a pairing
-  code compared on the screen, the same.
+  version `7.0.0b1`. **Then its ckcc mode**, driven on the keypad (the keys
+  pressed blind and checked against screenshots: wltemu has no CatCard
+  font): PIN 12-3456 chosen and logged in, New → 12 words from the TRNGs
+  (the quiz skipped: its choices are shuffled at a rhythm the steps move,
+  and CatCard's 3-pixel face draws `m` and a leading `n` alike), "Mstr
+  [5DB1E991]"; Settings → Hardware On/Off → USB mode → ckcc ("computers
+  will see it as a Coldcard"), and the device re-enumerates as `d13e:cc10`.
+  wltemu's own ckcc host then runs `ncry` v1 (`mypb` xfp 5db1e991), `vers`
+  ("7.0.0b1 ... mk3"), `ping`, and the BIP-84 account xpub; the
+  fingerprint, the master xpub and the account xpub are checked against
+  the 12 words (read off the screen once; the seeded TRNGs draw them every
+  run). 237 s of virtual time, 317 s of host time. **Not exercised**:
+  CatCard's paired `ncry` channel and what is behind it (host-wallet
+  commands, upgrades): they need a pairing code compared on the screen.
 - **What runs now**: everything above about the card, the `card` scenario
   steps, and the ckcc bridge's framing and socket (unit tests). On stock
   4.2.0 the card is read and written by the self-test and by Ready To Sign
