@@ -803,6 +803,22 @@ the bootloader:
   on that 2.1.10 reach their lock screens and enumerate**
   (`1209:53c1` configured within 8 s). Releases on 2.1.16, and the
   Safe 3 rev. B's 2.8.3 on its 2.1.10, are unaffected (checked).
+  Their screen still showed only fragments (the lock screen's rings, a
+  few vertical strokes, no text) and the UI never moved on to
+  `ResetDevice`'s screens. **Also the stand-in:** these releases and
+  that 2.1.10 never program GTZC1's TZSC (`SECCFGR1`–`3`, `PRIVCFGR1`–`3`
+  all read zero, where 2.1.16 and firmware 2.8.7 – 2.13.1 leave
+  `SECCFGR` = `0x000FFFFF` / `0x000001FF` / `0x007FFFFF`), and they draw
+  through the DMA2D (two million DMA2D register reads in 2 s): with
+  `SECCFGR3.DMA2DSEC` clear the DMA2D is a Non-secure master (RM0456 Rev
+  7 §5.4, Table 4), so its writes into the Secure frame buffer were
+  dropped. The stand-in now leaves the DMA2D a Secure master
+  (`SECCFGR3.DMA2DSEC`, `t3::TZSC_SECURE`, the Safe 5 only) [?], and
+  2.7.2 – 2.8.3 draw their UI and run the scenarios (below). Only that
+  bit: with all three words as the later stages leave them (tried), 2.8.9
+  on 2.1.16 lost the restore's word-count tap; with the privilege words
+  too, 2.8.3 never answered on USB. What else the boardloader leaves in
+  the TZSC is not known.
 - **2.1.9** (from 2.8.7) does not start any firmware on the stand-in: it
   polls RCC and three GPIO ports every 100 µs for good. Not looked into
   further.
@@ -1268,7 +1284,8 @@ Common to both:
 | TAMP in use | the firmware writes `TAMP_CR2` first thing; IRQ 4 (TAMP) is handled |
 | USB on OTG_FS | IRQ 73 is handled by every image |
 | GPDMA1 channel 12 feeds HASH at request 89 | Safe 5 bootloader: `C12TR2 = 0x459` (REQSEL 89, destination request), `HASH_CR = 0x62028` (SHA-256, DMAE, MDMAT); IRQ 84 (channel 12) handled by every image |
-| SRAM1–3 unprivileged at the firmware's start [?] | firmware 2.8.3 runs its thread mode unprivileged on SRAM1/SRAM2 and, as its bootloader 2.1.8 and 2.1.10, never programs the GTZC, whose MPCBBs reset privileged with TZEN = 1 (RM0456 §5.4.6); later stages program them themselves. Our stand-in clears every `MPCBBz_PRIVCFGRx` (`t3::sram_unprivileged`) |
+| SRAM1–3 unprivileged at the firmware's start [?] | firmware 2.8.3 runs its thread mode unprivileged on SRAM1/SRAM2 and, as its bootloader 2.1.8 and 2.1.10, never programs the GTZC, whose MPCBBs reset privileged with TZEN = 1 (RM0456 §5.4.6); later stages program them themselves. Our stand-in clears every `MPCBBz_PRIVCFGRx` (`t3::sram_unprivileged`; all 32 of SRAM3's since 2026-12-10) |
+| Safe 5: the DMA2D a Secure master at the firmware's start [?] | 2.7.2 – 2.8.3 and bootloader 2.1.10 never program the TZSC, yet draw through the DMA2D into Secure SRAM; 2.1.16 and 2.8.7+ leave `SECCFGR1`–`3` = `0x000FFFFF`/`0x000001FF`/`0x007FFFFF`. Our stand-in sets `SECCFGR3.DMA2DSEC` only (`t3::TZSC_SECURE`) |
 | Clock: SYSCLK = PLL1 at 160 MHz, from **HSI16** (M = 1, N = 10, R = 1) | `RCC_CR = 0x0300F505` (HSI16, HSI48, SHSI, PLL1 on; HSE off), `CFGR1 = 0xF`, `PLL1CFGR = 0x0004000E` (`PLL1SRC` = 10: HSI16, RM0456 §11.8), `PLL1DIVR = 0x00000809`; `SystemCoreClock` = 160 000 000 in the firmware. Bootloaders 2.1.16/2.1.18 and firmware 2.8.9+ set it up; bootloader 2.1.10 and firmware 2.8.3/2.8.7 do not, so the boardloader leaves it so [?], and our stand-in does (`t3::CLOCK_T3B1`) |
 
 Safe 5 (T3T1):

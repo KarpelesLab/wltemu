@@ -21,8 +21,18 @@ trezor  expect Features initialized=false within 30s
 trezor  send   RecoveryDevice word_count=12 label=wltemu enforce_wordlist=true
 settle  500ms within 30s
 include next.inc                # the terms
-touch   60 78                   # "Select the number of words": 12
-settle  500ms within 30s
+# "Select the number of words in your backup": 12. Wait for it (a tap
+# while the terms are still up is lost to them), and tap again while it
+# stays; a release that words it otherwise reads no match and just taps.
+repeat  10
+  break if screen ~ "number of"
+  run     300ms
+end
+repeat  3
+  touch   60 78
+  settle  500ms within 30s
+  break if not screen ~ "number of"
+end
 include next.inc                # "Enter each word of your wallet backup in order"
 repeat  12
   wait    region 30 10 180 30 ~ "of 12" within 60s

@@ -323,23 +323,20 @@ fn t3t1_handoff() -> Vec<direct::Step> {
     v
 }
 
-/// The Safe 5's peripherals and bus masters as its boardloader leaves them
-/// [?]: every securable one Secure (`GTZC1_TZSC_SECCFGR1`–`3` =
-/// `0x000FFFFF`, `0x000001FF`, `0x007FFFFF`), the values bootloader 2.1.16
-/// and firmware 2.8.7 – 2.13.1 program (`WLTEMU_PEEK` at 4 s), RM0456 Rev 7
-/// §5.8. Firmware 2.7.2 – 2.8.3 and the 2.1.10 they run on never program the
-/// TZSC (all six words read zero there), yet draw through the DMA2D into
-/// their frame buffer in Secure SRAM: with `SECCFGR3.DMA2DSEC` clear the
-/// accelerator is a Non-secure master (§5.4, Table 4), the MPCBBs drop its
-/// writes, and the screen showed only the strokes the CPU drew while the UI
-/// never moved on. The privilege words (`PRIVCFGRx`) are left at zero, as the
-/// SRAM's are ([`sram_unprivileged`]): 2.8.3 runs its thread mode
-/// unprivileged. Later stages write their own values over these.
-const TZSC_SECURE: &[direct::Step] = &[
-    direct::Step::Word(TZSC + 0x10, 0x000f_ffff),
-    direct::Step::Word(TZSC + 0x14, 0x0000_01ff),
-    direct::Step::Word(TZSC + 0x18, 0x007f_ffff),
-];
+/// The Safe 5's DMA2D as its boardloader leaves it [?]: a Secure master
+/// (`GTZC1_TZSC_SECCFGR3.DMA2DSEC`, bit 5; RM0456 Rev 7 §5.4, Table 4, and
+/// §5.8). Firmware 2.7.2 – 2.8.3 and the 2.1.10 they run on never program
+/// the TZSC (all of it reads zero there), yet draw through the DMA2D into
+/// their frame buffer in Secure SRAM: with the bit clear the accelerator is
+/// a Non-secure master, the MPCBBs drop its writes, and the screen showed
+/// only the strokes the CPU drew while the UI never moved on. Bootloader
+/// 2.1.16 and firmware 2.8.7 and later program the whole TZSC themselves
+/// (`SECCFGR1`–`3` = `0x000FFFFF`/`0x000001FF`/`0x007FFFFF`). Only this bit
+/// is left: with all three words so (tried, not kept), 2.8.9 on 2.1.16 lost
+/// the restore's word-count tap, and with the privilege words too 2.8.3
+/// never answered on USB, so what the boardloader leaves beyond the DMA2D
+/// is not known.
+const TZSC_SECURE: &[direct::Step] = &[direct::Step::Word(TZSC + 0x18, 1 << 5)];
 /// GTZC1's TZSC at its Secure alias (RM0456 Rev 7 §5.3).
 const TZSC: u32 = 0x5003_2400;
 

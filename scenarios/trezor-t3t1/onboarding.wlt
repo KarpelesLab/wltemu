@@ -36,13 +36,14 @@ png     wallet-created.png
 repeat  8
   settle  500ms within 30s
   break if region 0 72 30 18 ~ "1."
+  break if region 0 92 30 18 ~ "1."   # 2.7.2: the word page laid out lower
   include next.inc
 end
 
 env     WORDS ""
 repeat  12
   settle  500ms within 30s
-  append  WORDS region 10 90 220 60 nospace
+  append  WORDS region 10 90 220 60 or 30 110 200 50 nospace
   png     word-$N.png
   include next.inc
 end

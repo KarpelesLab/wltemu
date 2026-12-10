@@ -42,7 +42,9 @@ wltemu matrix --model trezor-t3t1 --versions 2.11.1,2.12.5,2.13.1 --jobs 4 \
    carry, as on a device downgraded from 2.11.0. All five scenarios pass
    on 2.8.7, 2.8.9, 2.8.10, 2.9.1, 2.9.4 and 2.10.0; 2.9.0 crashes on first
    boot (the release's own bug), and 2.7.2–2.8.3 wait on a SysTick that
-   2.1.16 stopped
+   2.1.16 stopped. Those four run on the 2.1.10 that 2.8.9 installs, read
+   out of the emulated flash (never kept in the repository): copy the
+   scenarios and point their `bootloader` lines at that file
    (docs/wallets/trezor.md, *Safe 5, What runs*).
 3. The glyph font `trezor-t3t1.glyphs`, learned from emulator renders of
    the vendor's fonts, so not in the repository; looked up beside the
@@ -52,7 +54,9 @@ wltemu matrix --model trezor-t3t1 --versions 2.11.1,2.12.5,2.13.1 --jobs 4 \
    screen: a run that meets a new screen or a new word reads `?` and needs
    that screen learned. 2.8.9 draws nearly every glyph (digits included)
    slightly apart from 2.8.10's and later: its screens are learned on
-   their own.
+   their own. Keep the font in the glyph directory's history (a local git
+   repository): commit after learning, and restore from there rather than
+   relearn if it shrinks (it was lost once, 2026-12-10).
 
 ## Running
 
