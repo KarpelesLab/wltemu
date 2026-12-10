@@ -59,6 +59,13 @@ pub struct Prepared {
     pub engine: EngineUsed,
     /// Its side effects.
     pub host: Box<dyn Host + Send>,
+    /// The font's file, where the front end read it from one (the CLI's
+    /// glyph directory; the browser keeps its fonts in the page): named by
+    /// the note on glyphs the font lacks ([`script::UnknownGlyphs::note`]).
+    pub font_file: Option<String>,
+    /// Where the host saves the run's `final.png` on disk, if it does
+    /// (`wltemu serve`'s run directory): named by the same note.
+    pub final_png: Option<String>,
 }
 
 impl fmt::Debug for Prepared {
@@ -192,6 +199,8 @@ pub fn execute(
         mut driver,
         engine,
         host,
+        font_file,
+        final_png,
     } = p;
     // `,"engine":...,"engineAsked":...[,"engineNote":...]`, in `started`
     // and `done`.
@@ -260,6 +269,19 @@ pub fn execute(
     sink.frame(driver.wallet());
     // The last screen, as `wltemu script` keeps it.
     let _ = proxy.save("final.png", &o.final_png);
+    // Glyphs on the final screen the font lacks: the note `wltemu script`
+    // and `wltemu matrix` print, in the run's log (before `sh` below takes
+    // the lock `log` needs) and in `done` (the page puts it in its log).
+    let unknown = o.unknown_glyphs.as_ref().map_or_else(String::new, |u| {
+        let note = u.note(font_file.as_deref(), final_png.as_deref());
+        proxy.log(&note);
+        format!(
+            ",\"unknownGlyphs\":{{\"count\":{},\"font\":{},\"note\":{}}}",
+            u.count,
+            js(&u.font),
+            js(&note)
+        )
+    });
     let mut sh = shared.lock().unwrap_or_else(|e| e.into_inner());
     sh.poll();
     let cancelled = sink.stopped();
@@ -297,7 +319,7 @@ pub fn execute(
     drop(driver);
     drop(shared);
     sink.done(format!(
-        "{{\"push\":\"run\",\"run\":{},\"event\":\"done\",\"passed\":{passed},\"cancelled\":{cancelled},\"virtualMs\":{virtual_ms},\"wallMs\":{wall_ms},\"finalHash\":\"{final_hash:016x}\",\"resumed\":{resumed}{eng},\"failure\":{failure},\"report\":{rep}}}",
+        "{{\"push\":\"run\",\"run\":{},\"event\":\"done\",\"passed\":{passed},\"cancelled\":{cancelled},\"virtualMs\":{virtual_ms},\"wallMs\":{wall_ms},\"finalHash\":\"{final_hash:016x}\",\"resumed\":{resumed}{eng}{unknown},\"failure\":{failure},\"report\":{rep}}}",
         out.id
     ));
 }

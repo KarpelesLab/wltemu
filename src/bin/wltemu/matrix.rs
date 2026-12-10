@@ -141,9 +141,11 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
         }
     }
     let m = wltemu::catalog::model(&model).ok_or_else(|| format!("{model}: unknown model"))?;
-    let fonts: Vec<Option<Font>> = ls
+    // Each scenario's font, and the file it came from (what a run failing
+    // on glyphs the font lacks names, to teach them).
+    let fonts: Vec<Option<(std::path::PathBuf, Font)>> = ls
         .iter()
-        .map(|l| cli_script::font(l, font_over.as_deref()))
+        .map(|l| cli_script::font_at(l, font_over.as_deref()))
         .collect::<Result<_, _>>()?;
 
     let mut warn = Vec::new();
@@ -303,7 +305,7 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                             b,
                             boots[job.scenario].0.as_deref(),
                             boots[job.scenario].1.as_deref(),
-                            fonts[job.scenario].clone(),
+                            fonts[job.scenario].as_ref().map(|(_, f)| f.clone()),
                             &mut host,
                             &mut (),
                         )
@@ -353,6 +355,23 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
                             ""
                         }
                     );
+                    // The note `wltemu script` prints for a failure on
+                    // glyphs the font lacks, for this row's final screen.
+                    if let Ok(o) = &run.outcome
+                        && let Some(u) = &o.unknown_glyphs
+                    {
+                        let file = fonts[job.scenario]
+                            .as_ref()
+                            .map(|(p, _)| p.display().to_string());
+                        eprintln!(
+                            "  {:<18} {}",
+                            run.version,
+                            u.note(
+                                file.as_deref(),
+                                Some(&dir.join("final.png").display().to_string())
+                            )
+                        );
+                    }
                     results.lock().unwrap()[job.scenario][job.version] = Some(run);
                 }
             });

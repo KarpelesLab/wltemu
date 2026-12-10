@@ -1679,6 +1679,46 @@ pub struct Outcome {
     pub final_png: Vec<u8>,
     /// Log lines (`show`, notes).
     pub log: Vec<String>,
+    /// A failed run whose final screen holds glyphs the font cannot read
+    /// (each read as `?`): what every front end reports so the font can be
+    /// taught them ([`UnknownGlyphs::note`]). `None` for a run that passed,
+    /// one with no font, or a screen the font reads whole.
+    pub unknown_glyphs: Option<UnknownGlyphs>,
+}
+
+/// Glyphs on a failed run's final screen that its font does not know
+/// ([`super::glyph::Font::unknown_glyphs`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownGlyphs {
+    /// How many.
+    pub count: usize,
+    /// The font's name (its `# font` header).
+    pub font: String,
+}
+
+impl UnknownGlyphs {
+    /// The one note every front end prints (`wltemu script`, each row of
+    /// `wltemu matrix`, the log of a run from the web UI): how many glyphs,
+    /// which font, and how to see and teach them. `font_file` is the font's
+    /// file and `frame` the saved final screen, where the front end knows
+    /// them (the browser build knows neither: its font is the one stored in
+    /// the page, its final screen the run's `final.png`).
+    pub fn note(&self, font_file: Option<&str>, frame: Option<&str>) -> String {
+        let file = font_file.unwrap_or("<font file>");
+        let frame = frame.unwrap_or("final.png");
+        let mut s = format!(
+            "note: {} glyph(s) on the final screen are unknown to font {:?}",
+            self.count, self.font
+        );
+        if let Some(f) = font_file {
+            s += &format!(" ({f})");
+        }
+        s += &format!(
+            ", read as `?`; see them with `wltemu glyphs show {frame} --font {file}` and teach them with \
+             `wltemu glyphs learn {file} {frame} --text \"line 1|line 2\"` (docs/automation.md, \"Reading text\")"
+        );
+        s
+    }
 }
 
 impl Outcome {
@@ -4855,6 +4895,17 @@ fn finish(mut out: Outcome, d: &Driver) -> Outcome {
     out.virtual_ns = d.now_ns();
     out.final_hash = d.frame_hash();
     out.final_png = d.png();
+    // A failure on a screen holding glyphs the font does not know: what
+    // every front end says, to teach them from that very screen.
+    if !out.passed()
+        && let Some(font) = d.font()
+    {
+        let count = font.unknown_glyphs(&d.bitmap());
+        out.unknown_glyphs = (count > 0).then(|| UnknownGlyphs {
+            count,
+            font: font.name.clone(),
+        });
+    }
     out
 }
 

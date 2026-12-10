@@ -333,6 +333,9 @@ fn prepare(
         driver,
         engine,
         host: Box::new(host),
+        // The page keeps its fonts and final screens itself.
+        font_file: None,
+        final_png: None,
     })
 }
 

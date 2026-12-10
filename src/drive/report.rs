@@ -90,10 +90,18 @@ pub fn json(model: &str, scenario: &str, runs: &[VersionRun]) -> String {
         if let Ok(o) = &r.outcome {
             let _ = write!(
                 s,
-                ",\"virtual_ms\":{},\"final_hash\":\"{:016x}\",\"steps\":[",
+                ",\"virtual_ms\":{},\"final_hash\":\"{:016x}\"",
                 o.virtual_ns / 1_000_000,
                 o.final_hash
             );
+            // Glyphs of the final screen the font lacks (a failed run):
+            // what `wltemu script` and each matrix row note, to teach them.
+            if let Some(u) = &o.unknown_glyphs {
+                let _ = write!(s, ",\"unknown_glyphs\":{{\"count\":{},\"font\":", u.count);
+                json::string(&mut s, &u.font);
+                s.push('}');
+            }
+            s += ",\"steps\":[";
             for (k, st) in o.steps.iter().enumerate() {
                 if k > 0 {
                     s.push(',');

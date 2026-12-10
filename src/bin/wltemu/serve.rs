@@ -116,10 +116,11 @@ impl Scenarios for DirScenarios {
         };
         let boot = script::bootloader(&l, &model, &self.cache, entry.as_ref())?;
         let res = script::resources(&l, &model, &self.cache, entry.as_ref())?;
-        let font = script::font(&l, None)?;
+        let (font_file, font) = script::font_at(&l, None)?.unzip();
         if req.seed.is_some() {
             l.scenario.seed = req.seed;
         }
+        let final_png = req.out_dir.join("final.png").display().to_string();
         let mut host = DirHost::new(req.out_dir, false, l.dir.clone());
         host.prefix = self.prefix.clone();
         host.firmware = Some((model.clone(), self.cache.clone()));
@@ -140,6 +141,8 @@ impl Scenarios for DirScenarios {
             driver,
             engine,
             host: Box::new(host),
+            font_file: font_file.map(|f| f.display().to_string()),
+            final_png: Some(final_png),
         })
     }
 }

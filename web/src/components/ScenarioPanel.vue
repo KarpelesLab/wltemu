@@ -141,6 +141,9 @@ async function start() {
         if (m.event === "done") {
           if (run.value.log.length > LOG_MAX) run.value.log.splice(0, run.value.log.length - LOG_MAX);
           emit("log", `${m.run ? `run ${m.run}: ` : ""}${item.value?.path ?? ""} ${verdict.value}`, m.passed ? "info" : "warn");
+          // Glyphs on the final screen the font lacks: the runner's note
+          // (src/drive/script.rs UnknownGlyphs::note), as `wltemu script` says it.
+          if (m.unknownGlyphs?.note) emit("log", m.unknownGlyphs.note, "warn");
         }
       },
       frame: (f) => (frame.value = f),

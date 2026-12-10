@@ -692,6 +692,9 @@ mod runs {
 
     const LONG: &str = "model coldcard-mk3\nrun 1s\nrun 60s\n";
 
+    /// Fails on a screen of lit pixels its (empty) font cannot read.
+    const GLYPHS: &str = "model coldcard-mk3\nrun 300ms\nexpect screen == 0000000000000000\n";
+
     const WIRE: &str = "model coldcard-mk3\n\
         trezor start\n\
         trezor send GetFeatures\n\
@@ -709,6 +712,7 @@ mod runs {
                 ("tiny.wlt", TINY),
                 ("slow/long.wlt", LONG),
                 ("wire.wlt", WIRE),
+                ("glyphs.wlt", GLYPHS),
             ]
             .iter()
             .map(|(p, t)| {
@@ -722,6 +726,7 @@ mod runs {
                 "tiny.wlt" => Ok(TINY.into()),
                 "slow/long.wlt" => Ok(LONG.into()),
                 "wire.wlt" => Ok(WIRE.into()),
+                "glyphs.wlt" => Ok(GLYPHS.into()),
                 _ => Err(format!("{path}: no such scenario")),
             }
         }
@@ -739,11 +744,20 @@ mod runs {
                 rx: Reassembly::default(),
                 tx: Vec::new(),
             };
+            let mut driver = Driver::new(Box::new(w));
+            let glyphs = req.path == "glyphs.wlt";
+            if glyphs {
+                driver.set_font(Some(wltemu::drive::glyph::Font {
+                    name: "blink".into(),
+                    ..Default::default()
+                }));
+            }
+            let final_png = req.out_dir.join("final.png").display().to_string();
             Ok(Prepared {
                 scenario,
                 model: model.id.into(),
                 image: "test.bin".into(),
-                driver: Driver::new(Box::new(w)),
+                driver,
                 // A fake wallet: no cores; the engine asked is the one it
                 // "runs" on.
                 engine: wltemu::wallet::EngineUsed {
@@ -755,6 +769,8 @@ mod runs {
                     dir: req.out_dir,
                     started: Vec::new(),
                 }),
+                font_file: glyphs.then(|| "/fonts/blink.glyphs".into()),
+                final_png: Some(final_png),
             })
         }
     }
@@ -903,6 +919,44 @@ mod runs {
             &format!("GET /runs/{id}/%2e%2e/{id}/shot.png HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
         );
         assert!(status.contains("404"), "{status}");
+        let _ = std::fs::remove_dir_all(&runs);
+    }
+
+    /// A run failing on glyphs its font lacks says so, as `wltemu script`
+    /// and `wltemu matrix` do: in its log, in `done` (the page logs it) and
+    /// in its report.
+    #[test]
+    fn a_failure_on_unknown_glyphs_names_the_font_to_teach() {
+        let (addr, _, runs) = server("glyphs");
+        let mut ws = Ws::connect(&addr, &format!("http://{addr}")).unwrap();
+        ws.call(1, "runScenario", "{\"path\":\"glyphs.wlt\"}");
+        let id = run_id(&ws.reply(1));
+        let (msgs, _) = until_done(&mut ws);
+        let frame = runs.join(id.to_string()).join("final.png");
+        let note = format!(
+            "glyph(s) on the final screen are unknown to font \\\"blink\\\" (/fonts/blink.glyphs), read as `?`; \
+             see them with `wltemu glyphs show {} --font /fonts/blink.glyphs`",
+            frame.display()
+        );
+        assert!(
+            msgs.iter()
+                .any(|m| m.contains("\"event\":\"log\"") && m.contains(&note)),
+            "{note} in {msgs:#?}"
+        );
+        let done = msgs.last().unwrap();
+        assert!(
+            done.contains("\"passed\":false")
+                && done.contains("\"unknownGlyphs\":{\"count\":")
+                && done.contains("\"font\":\"blink\",\"note\":")
+                && done.contains(&note)
+                && done.contains("\"unknown_glyphs\":{\"count\":"),
+            "{done}"
+        );
+        // A run that passes says nothing of the kind.
+        ws.call(2, "runScenario", "{\"path\":\"slow/long.wlt\",\"speed\":0}");
+        run_id(&ws.reply(2));
+        let (msgs, _) = until_done(&mut ws);
+        assert!(!msgs.last().unwrap().contains("unknownGlyphs"));
         let _ = std::fs::remove_dir_all(&runs);
     }
 
@@ -1079,6 +1133,8 @@ mod prefix_runs {
                 driver,
                 engine,
                 host: Box::new(host),
+                font_file: None,
+                final_png: None,
             })
         }
     }

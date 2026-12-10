@@ -489,10 +489,18 @@ other work tree (beside a scenario in a wltemu checkout) is never committed
 there, nor one in a directory that is no repository: both only get a
 warning, and the font is written either way.
 
-When `wltemu script` fails and the final screen holds glyphs its font
-cannot read, it says so after the failure: how many, which font file, and
-the `glyphs show` / `glyphs learn` commands to run on the `final.png` it
-saved in `--out`.
+When a run fails and the final screen holds glyphs its font cannot read,
+every front end says so after the failure, in the same words (the runner's
+`Outcome::unknown_glyphs`, `UnknownGlyphs::note`): how many, which font
+file, and the `glyphs show` / `glyphs learn` commands to run on the
+`final.png` it saved. `wltemu script` prints it (the `final.png` in
+`--out`); `wltemu matrix` prints it under the failing row (that row's
+`<version>/final.png`) and its `report.json` gives the run an
+`unknown_glyphs: {count, font}`; a run from the web UI logs it in the run's
+log and the page's console, and its `done` message carries it as
+`unknownGlyphs: {count, font, note}` (`wltemu serve` names the font file and
+the run directory's `final.png`; the browser build, which keeps its font in
+the page, names neither).
 
 ### Touching letters
 
@@ -986,7 +994,7 @@ as text pushes `{"push":"run","run":<id>,"event":<event>,...}`:
 | `file` | `name, url, bytes` | a file saved (`png`, `card get`, `card save`, `final.png`); `url` is under `files` |
 | `status` | `virtualMs, speed, entropy` | about five times a second while time runs (`entropy` as the session's status push) |
 | `resumed` | `index, line, checkpoint, atMs` | the run resumed from the prefix state kept at the `checkpoint` step `index` ("Prefix states"), at `atMs`: the `step` events before it replayed the results of the run that kept the state |
-| `done` | `passed, cancelled, virtualMs, wallMs, finalHash, resumed, engine, engineAsked, engineNote?, failure: {line, source, error} \| null, report` — or `passed: false, error` when it could not start | the end; `resumed` is the `resumed` event's fields or `null`; `report` is the JSON `wltemu matrix` writes (`drive::report::json`), for a matrix of one |
+| `done` | `passed, cancelled, virtualMs, wallMs, finalHash, resumed, engine, engineAsked, engineNote?, unknownGlyphs?, failure: {line, source, error} \| null, report` — or `passed: false, error` when it could not start | the end; `resumed` is the `resumed` event's fields or `null`; `report` is the JSON `wltemu matrix` writes (`drive::report::json`), for a matrix of one; `unknownGlyphs: {count, font, note}` when it failed on a screen with glyphs its font lacks (the note `wltemu script` prints, also logged) |
 
 On the page, the step list gets a *trezor wire* pane beside it for a scenario
 with `trezor` steps (each message labelled with the line of the step that

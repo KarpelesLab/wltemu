@@ -68,13 +68,9 @@ pub fn glyph_dir() -> PathBuf {
         .join("glyphs")
 }
 
-/// Load the font a scenario names (or the override).
-pub fn font(l: &Loaded, over: Option<&str>) -> Result<Option<Font>, String> {
-    font_at(l, over).map(|f| f.map(|(_, f)| f))
-}
-
 /// The font a scenario names (or the override), and the file it was read
-/// from: what a failure on glyphs it does not know names, to learn them.
+/// from: what a failure on glyphs it does not know names, to learn them
+/// ([`wltemu::drive::script::UnknownGlyphs::note`]).
 pub fn font_at(l: &Loaded, over: Option<&str>) -> Result<Option<(PathBuf, Font)>, String> {
     let Some(name) = over.map(str::to_string).or_else(|| l.scenario.font.clone()) else {
         return Ok(None);
@@ -820,25 +816,20 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     // The last screen, as the matrix keeps it: what a failure looked like.
     let _ = host.save("final.png", &o.final_png);
     // A failure on a screen holding glyphs the font does not know: say
-    // which font and how to teach it them, from that very screen.
-    if !o.passed()
-        && let (Some(font), Some(file)) = (d.font(), &font_file)
-    {
-        let n = font.unknown_glyphs(&d.bitmap());
-        if n > 0 {
-            let frame = out_dir.join("final.png");
-            eprintln!(
-                "  note: {n} glyph(s) on the final screen are unknown to font {:?} ({}), read as `?`; \
-                 see them with `wltemu glyphs show {} --font {}` and teach them with \
-                 `wltemu glyphs learn {} {} --text \"line 1|line 2\"` (docs/automation.md, \"Reading text\")",
-                font.name,
-                file.display(),
-                frame.display(),
-                file.display(),
-                file.display(),
-                frame.display()
-            );
-        }
+    // which font and how to teach it them, from that very screen (the
+    // runner's note, as `wltemu matrix` and `wltemu serve` say it).
+    if let Some(u) = &o.unknown_glyphs {
+        let frame = out_dir.join("final.png");
+        eprintln!(
+            "  {}",
+            u.note(
+                font_file
+                    .as_ref()
+                    .map(|f| f.display().to_string())
+                    .as_deref(),
+                Some(&frame.display().to_string())
+            )
+        );
     }
     eprintln!(
         "{}: {} ms of virtual time in {:.1?}; final screen {:016x}",
