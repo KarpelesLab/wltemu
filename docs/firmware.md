@@ -175,17 +175,19 @@ published)`).
 
 The Safe 5's are **made by wltemu** instead (`TREZOR_DERIVED_BOOTLOADERS`,
 since 2026-12-10): none of 2.1.6–2.1.10 is published, and 2.11.0's 2.1.16
-stops a SysTick that 2.7.2–2.8.3 never start. `bootloader auto` runs the
-release that installs one (2.8.7 → 2.1.9 over 2.1.16, 2.8.3 → 2.1.8 over
-that 2.1.9, 2.8.9 → 2.1.10 over 2.1.16) in the emulator, reads the
-bootloader back out of its flash and keeps it in the cache
-(`files/trezor/derived/`, never in the repository), then treats it as
-published: 2.8.7 runs on 2.1.9, 2.8.3 on 2.1.8, 2.8.9–2.10.0 on 2.1.10,
-and 2.7.2–2.8.1 (whose 2.1.6 no release installs) on 2.8.3's 2.1.8
-(`bootloader 2.1.8 (as 2.8.3 names; 2.1.6 is not published; installed by
-wltemu)`). The CLI, `wltemu matrix` and `wltemu serve` do this; the
-browser build cannot and still borrows 2.11.0's 2.1.16 for them
-(docs/wallets/trezor.md, *Firmware that installs its own bootloader*).
+stops a SysTick that 2.7.2–2.8.3 never start. `bootloader auto` inflates
+the 2.1.6 that 2.7.2 carries (a raw DEFLATE stream in its image,
+`t3::carried_bootloader`), and runs the release that installs each other
+one (2.8.7 → 2.1.9 over 2.1.16, 2.8.3 → 2.1.8 over that 2.1.9, 2.8.9 →
+2.1.10 over 2.1.16) in the emulator, reading the bootloader back out of
+its flash. It keeps each in the cache (`files/trezor/derived/`, never in
+the repository) and then treats it as published: 2.7.2–2.8.1 run on
+2.1.6, 2.8.7 on 2.1.9, 2.8.3 on 2.1.8, 2.8.9–2.10.0 on 2.1.10 (`bootloader
+2.1.6 (not published; installed by wltemu)`). The CLI, `wltemu matrix`,
+`wltemu serve` and the browser build all do this; the page runs the same
+library code in a worker and keeps the result in the browser's Cache
+Storage (docs/wallets/trezor.md, *Firmware that installs its own
+bootloader*).
 
 Each starts with a `TRZB` header: its length at +4 (0x400; the vector table
 follows), the version at +16 and, from 2.1.x, the model tag at +24 (`T2T1`).

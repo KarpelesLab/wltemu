@@ -1711,7 +1711,10 @@ here, since its first-boot crash is in the U5 boards' flash code.
 had not met. With those learned, all 7 were re-run and passed. So
 **105 of 105**. **Re-run on rsemu 0.0.31** (2026-12-10, `--versions all
 --jobs 3`, the prefix cache on, 3652 s): **105 of 105** in one matrix
-run, the font untouched. `bootloader-update.wlt` passes too, with the OPTIGA
+run, the font untouched. **Re-run with the stand-in entering the
+bootloader with `FAULTMASK` set** (rsemu 0.0.32, 2026-12-10, `--jobs 3`,
+an empty prefix cache for the new build, 3705 s): **105 of 105**.
+`bootloader-update.wlt` passes too, with the OPTIGA
 reset stop-gap (*Stop-gaps in wltemu*).
 
 70 of the 70 runnable runs pass. The 2.8.7 – 2.10.0 row is of 2026-12-09
