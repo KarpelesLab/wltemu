@@ -24,7 +24,6 @@ use core::fmt::Write as _;
 use rsemu::bus::swi::{SwiSlave, Token};
 use rsemu::core::Captured;
 use rsemu::core::sync::{LockRank, Mutex};
-use rsemu::dev::atmel::atecc::Atecc;
 
 use crate::wallet::state::{Reader, Writer};
 
@@ -257,41 +256,23 @@ impl Decoder {
 /// The MCU's UART is pointed at one link and the part sits on another; the
 /// tap is the slave on the UART's link and hands every token on to the part
 /// unchanged, decoding both directions on the way. It changes no timing: a
-/// token reaches the part in the same call that delivered it.
-///
-/// STOP-GAP (rsemu#225): a token the host sends while the part is busy is
-/// not handed on. rsemu 0.0.30's part, having seen tokens while busy, starts
-/// its next byte only on a token that follows an idle line (rsemu#214), and
-/// it stamps a token from the UART link with its own last published tick
-/// rather than the instant the frame was on the wire, so inside a transmit
-/// flag it sees gaps of two token frames and resynchronises mid-flag. The
-/// Mk4/Mk5/Q bootloader polls through `GenDig` on slot 3 while provisioning
-/// SE1; the part then misreads every flag, never answers, and the unit
-/// stops on a blank screen five seconds after reset. The part ignores those
-/// tokens anyway (DS40002249B §8.2), and the next token after the command
-/// then starts a byte, as on rsemu 0.0.29. Goes when rsemu#225 stamps link
-/// tokens with their frame's own instant.
+/// token reaches the part in the same call that delivered it, with the
+/// instant its frame began on the line (`SwiSlave::token_at`, rsemu#225),
+/// tokens the host sends while the part is busy included (the part ignores
+/// those, DS40002249B §8.2).
 #[derive(Debug)]
 pub(crate) struct Se1Tap {
     /// The part, once the machine has constructed it.
     part: Arc<Captured<dyn SwiSlave>>,
-    /// The same part as an ATECC, to ask whether it is busy (the STOP-GAP
-    /// above).
-    atecc: Arc<Captured<Atecc>>,
     decoder: Mutex<Decoder>,
 }
 
 impl Se1Tap {
     /// A tap for the part `part` will capture. `print` echoes each decoded
     /// line to stderr (with `std`).
-    pub(crate) fn new(
-        part: Arc<Captured<dyn SwiSlave>>,
-        atecc: Arc<Captured<Atecc>>,
-        print: bool,
-    ) -> Se1Tap {
+    pub(crate) fn new(part: Arc<Captured<dyn SwiSlave>>, print: bool) -> Se1Tap {
         Se1Tap {
             part,
-            atecc,
             decoder: Mutex::with_rank(
                 LockRank::LEAF,
                 Decoder {
@@ -358,12 +339,19 @@ impl Se1Tap {
 impl SwiSlave for Se1Tap {
     fn token(&self, token: Token, low_ns: u64) {
         self.decoder.lock().host_token(token, low_ns);
-        // STOP-GAP (rsemu#225): see the type's docs.
-        if self.atecc.last().is_some_and(|p| p.busy()) {
-            return;
-        }
         if let Some(part) = self.part.last() {
             part.token(token, low_ns);
+        }
+    }
+
+    /// The link's timed delivery, handed on with its instant: the part
+    /// frames its input by the gaps between tokens (DS40002249B §8.2), and
+    /// a tap that dropped the instant would have it stamp each token with
+    /// its own last published position instead (rsemu#225).
+    fn token_at(&self, token: Token, low_ns: u64, from_present_ps: i64) {
+        self.decoder.lock().host_token(token, low_ns);
+        if let Some(part) = self.part.last() {
+            part.token_at(token, low_ns, from_present_ps);
         }
     }
 

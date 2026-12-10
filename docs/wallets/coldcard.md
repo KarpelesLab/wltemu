@@ -86,19 +86,19 @@ se1   <- status 00 (ok)
 The diagnostics line carries `se1-commands=`, the last decoded line and the
 part's serial.
 
-**STOP-GAP (rsemu#225), in the tap.** On rsemu 0.0.30 the Mk4 (and any
-L4S5 Coldcard) stopped five seconds after its first reset on a blank
-screen: the bootloader provisions SE1 and keeps sending the transmit flag
-while `GenDig` (slot 3) runs; 0.0.30's part, having seen tokens while busy,
-starts its next byte only after an idle line (rsemu#214), but it stamps a
+**The tap hands on each token's instant (rsemu#225).** On rsemu 0.0.30 the
+Mk4 (and any L4S5 Coldcard) stopped five seconds after its first reset on a
+blank screen: the bootloader provisions SE1 and keeps sending the transmit
+flag while `GenDig` (slot 3) runs; the part, having seen tokens while busy,
+starts its next byte only after an idle line (rsemu#214), and it stamped a
 token from the UART link with its own last published tick, so inside a flag
-it sees gaps of two token frames (47, 31, 78 ticks for tokens a frame
-apart), resynchronises mid-flag and never answers again (47 commands in
-instead of 87). The tap now holds back a token the host sends while the
-part is busy (`Atecc::busy`); the part ignores those anyway
-(DS40002249B §8.2), and framing starts with the next token as on 0.0.29.
-The evidence is on rsemu#225; the stop-gap goes when link tokens carry
-their frame's instant.
+it saw gaps of two token frames, resynchronised mid-flag and never answered
+again (47 commands in instead of 87). wltemu then held back the tokens the
+busy part ignores (a STOP-GAP). rsemu 0.0.31 delivers a link token with the
+instant its frame began (`SwiSlave::token_at`), and the tap forwards that
+call as it is; the stop-gap is gone. A tap that only implemented `token`
+would drop the instant and bring the mute part back (seen on 0.0.31 before
+the tap forwarded `token_at`: the same 47 commands and a stopped unit).
 
 **The genuine light** (hw-reference gpio.md, "Indicator LEDs") is SE1's
 own GPIO, configured as an authorisation output on slot 14: every board
@@ -834,7 +834,19 @@ the end:
   `v` is answered on the first read, the self-test's GPU step draws the
   GPU's test pattern and asks "GPU Test okay?", and host time is no
   worse. Filed as [rsemu#215](https://github.com/rsemu/rsemu/issues/215) (the bridge cannot
-  bring the target chip up to date while a stretch holds the bus).
+  bring the target chip up to date while a stretch holds the bus), closed
+  in 0.0.30. **On rsemu 0.0.31 (2026-12-10) the quantum is still needed**:
+  with the default 1 ms and no listener on the bus, the 1.5.3Q factory
+  self-test still dies in `gpu.py:222 get-version` (48 s of virtual time
+  into `restore-qr.wlt`). Through `WLTEMU_GPU_I2C`, 30 s after reset: 1 ms
+  and 250 us read `ff` for every `v`, 100 us and 20 us "1.3.3". The
+  C011's cycle stamps show why: at 20 us it runs 1,207 cycles between the
+  `v` write and the read that follows the STOP, and serves STOPF; at 1 ms
+  only 166, and it has not executed the command when the read arrives.
+  Filed as [rsemu#233](https://github.com/rsemu/rsemu/issues/233); the
+  20 us quantum stays (a STOP-GAP for it). The quantum is not what makes
+  the Q slow: 30 s of virtual time take 218 s of host time at 1 ms and
+  232 s at 20 us (about 7x slower than real time either way).
 - **Stray pixels, traced** (2026-12-08). With the GPU running on 0.0.29
   the panel picked up runs of orange and purple stripes (the GPU's colours,
   `0xFD60` and the same bytes swapped) over text the main MCU drew: the
@@ -1058,26 +1070,28 @@ reset, ~15 min of host time), then Settings → Debug:
   /CATCARD.LOG", and `card ls` on the host listed `hello.txt` (16 bytes) and
   `CATCARD.LOG` (565 bytes); `card get CATCARD.LOG` read it back (it starts
   `boot: loader left NVIC ...`, and logs `usb: started`).
-- **USB does not enumerate, so ckcc cannot reach CatCard: rsemu's
-  `usb.dwc2` reads one bit of `DIEPTSIZ0.PKTCNT`
-  ([rsemu#228](https://github.com/rsemu/rsemu/issues/228)).** CatCard
-  attaches the OTG core at 36.4 s ("usb: started" in its log). The host
-  reads the device descriptor at address 0 and sets address 1; at address 1
-  the configuration descriptor's first 9 bytes come back, but the read of
-  the whole set is NAKed until the host's 5 s timeout, on every try.
-  Traced on rsemu 0.0.30 (2026-12-10; a local build printing endpoint
+- **USB enumerates since rsemu 0.0.31, and CatCard's own protocol
+  answers.** On 0.0.30 the host read the device descriptor and set address
+  1, then the read of the whole configuration was NAKed until the host's
+  5 s timeout, on every try. Traced then (a local build printing endpoint
   zero's register writes and every IN token's verdict): CatCard answers
   its 118-byte configuration in one transfer, `DIEPTSIZ0 = 0x0010_0076`
   (`PKTCNT` 2, `XFRSIZ` 118), 120 bytes in the TX FIFO and `EPENA|CNAK`,
   which RM0351 §47.15.48 allows (`PKTCNT[1:0]`, bits 20:19; only
-  `DOEPTSIZ0`'s is one bit, §47.15.53). rsemu masks both with one bit, so
-  it sees zero packets and NAKs every IN token (about 3,500, then the
-  timeout). With a two-bit mask the same run enumerates (`39f2:0401
-  configured`). The firmware is right and the model is not; filed, no
-  stop-gap (nothing in the scenarios sends a 65-127 byte control reply;
-  stock firmware's descriptors are 64 bytes or less). CatCard's default USB
-  mode is its own protocol (`39F2:0401`); the stock protocol for `ckcc`
-  needs Settings → Hardware → USB mode → ckcc (CatCard docs/USB.md).
+  `DOEPTSIZ0`'s is one bit, §47.15.53); rsemu masked both with one bit
+  ([rsemu#228](https://github.com/rsemu/rsemu/issues/228), fixed in
+  0.0.31). On 0.0.31 (2026-12-10), `scenarios/coldcard-mk3-catcard-usb.wlt`
+  (CatCard 7.0.0-beta1 on the v3.0.6 bootloader; neither image is in the
+  manifest, so `--image` and `WLTEMU_BOOTLOADER` name them) passes: at 45 s
+  of virtual time CatCard shows "No PIN set" and is `39f2:0401
+  configured`, and in CatCard's framing (docs/USB.md, "The protocol")
+  `Ping` echoes "hello" and `Identify` answers protocol 2, board `mk3`,
+  version `7.0.0b1` (60 s of host time). **Not exercised**: ckcc mode
+  (Settings → Hardware On/Off → USB mode → ckcc, `D13E:CC10`, CatCard
+  docs/USB.md) needs a PIN and a walk through CatCard's menus, and wltemu
+  has no CatCard font to read them by; the paired `ncry` channel and
+  everything behind it (host-wallet commands, upgrades) need a pairing
+  code compared on the screen, the same.
 - **What runs now**: everything above about the card, the `card` scenario
   steps, and the ckcc bridge's framing and socket (unit tests). On stock
   4.2.0 the card is read and written by the self-test and by Ready To Sign
@@ -1126,26 +1140,22 @@ Open:
 - Two chips on one machine (the Q): the C011 polls its I2C and stretches
   SCL until it gets round to it, and with rsemu's 1 ms quantum the main
   firmware's transactions to it are lost; wltemu runs the Q at a 20 us
-  quantum (`GPU_QUANTUM_NS`): [rsemu#215](https://github.com/rsemu/rsemu/issues/215) (the
-  bridge, or the scheduler, could bring the target chip up to the
-  initiator's time while a stretch holds the bus). 0.0.30 closes it (a
-  stretching target answers within the round it was addressed), but on
-  0.0.30 with the default 1 ms quantum all six `v` of the first 30 s still
-  read `ff` (with 20 us: "1.3.3"), seen through `WLTEMU_GPU_I2C`'s
-  go-between, which may itself hide the fix from the bridge (noted on
-  #215). The 20 us quantum stays until that is settled.
+  quantum (`GPU_QUANTUM_NS`). [rsemu#215](https://github.com/rsemu/rsemu/issues/215)
+  (closed in 0.0.30) lets a stretching target answer within the round it
+  was addressed, but on 0.0.31 the default quantum still loses the read
+  that follows a `v`'s STOP, with or without wltemu's `WLTEMU_GPU_I2C`
+  go-between: [rsemu#233](https://github.com/rsemu/rsemu/issues/233)
+  ("The Q's GPU" above). The 20 us quantum stays until that is fixed.
 - Closed by rsemu 0.0.30 (2026-12-10): **#217** (the C011 behind its
   APB bridge, writes held for an M0+: wltemu's derived template is gone),
   **#218** (the L4 DMA no longer re-arms a finished channel: Mk3 4.0.1 and
-  4.0.2 pass their SPI NOR self-test, Mk3 above), **#215** (below).
+  4.0.2 pass their SPI NOR self-test, Mk3 above), **#215** (above, with #233).
 - ST25DV: check the -64K variant's memory size.
-- USB OTG FS (`dwc2`): `DIEPTSIZ0.PKTCNT` read as one bit, so CatCard Mk3's
-  118-byte configuration is NAKed forever:
-  [rsemu#228](https://github.com/rsemu/rsemu/issues/228) (Host I/O above).
-- `atmel.atecc` (SWI): tokens from a UART link stamped with the part's last
-  published tick, so 0.0.30's resync (#214) fires mid-flag and the Mk4/Mk5/Q
-  bootloader's SE1 goes mute: [rsemu#225](https://github.com/rsemu/rsemu/issues/225),
-  wltemu's STOP-GAP in the SE1 tap ("Watching SE1").
+- Closed by rsemu 0.0.31 (2026-12-10): **#225** (`atmel.atecc` stamps a
+  UART host's tokens with their frame's instant, `SwiSlave::token_at`: the
+  SE1 tap forwards it and its STOP-GAP is gone, "Watching SE1"), **#228**
+  (`usb.dwc2` reads `DIEPTSIZ0.PKTCNT` as two bits: CatCard Mk3
+  enumerates, "Checked against CatCard Mk3").
 
 ## CatCard
 

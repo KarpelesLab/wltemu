@@ -217,6 +217,9 @@ const GPU_INSTANCE: &str = "instance gpu = stm32c011(";
 /// self-test died in `get_version` (docs/wallets/coldcard.md, "The Q's
 /// GPU"). With 20 us turns each command is answered on the first read, as
 /// gpu.md describes the bench, at no cost in host time worth measuring.
+/// rsemu 0.0.30 closed rsemu#215, but on 0.0.31 the default quantum still
+/// loses every `v` and the self-test dies in `get_version` (250 us too;
+/// 100 us and 20 us answer): STOP-GAP for rsemu#233.
 const GPU_QUANTUM_NS: u64 = 20_000;
 /// The file the board includes for the C011: rsemu's `stm32c011` chip
 /// template, which it ships behind `machine-stm32c011` (rsemu#186) and
@@ -600,7 +603,7 @@ impl Coldcard {
         let print = std::env::var_os("WLTEMU_SE1").is_some();
         #[cfg(not(feature = "std"))]
         let print = false;
-        let tap = Arc::new(se::Se1Tap::new(wire, Arc::clone(&parts), print));
+        let tap = Arc::new(se::Se1Tap::new(wire, print));
         let mut options = BuildOptions::new()
             .with_classes(classes)
             .with_bindings(bindings)
