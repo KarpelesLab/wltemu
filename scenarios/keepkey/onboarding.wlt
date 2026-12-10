@@ -13,10 +13,7 @@ bootloader auto
 font       keepkey-k1-14.glyphs
 seed       1
 
-wait    screen lit  within 20s
-trezor  start
-trezor  send   Initialize
-trezor  expect Features initialized=false within 10s
+include boot.inc
 trezor  send   ResetDevice strength=128 label=wltemu
 trezor  expect EntropyRequest within 30s
 trezor  send   EntropyAck entropy=hex:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08

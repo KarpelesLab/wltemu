@@ -77,7 +77,7 @@ Tried on both 1.x bootloaders (boot, `Initialize`, `Features`), behind
 | 5.6.1 - 6.0.4 | **runs**: home screen, `Features` | "Please update your bootloader." |
 | 5.5.0 | **runs** | "Hotpatch failed. Contact support." |
 | 5.1.0 - 5.4.1 | "Unknown bootloader. Contact support." | "Hotpatch failed. Contact support." |
-| 5.0.0 (pre-release) | "BOOT ABORTED" | "UNOFFICIAL FIRMWARE" (asks to continue) |
+| 5.0.0 (pre-release) | "BOOT ABORTED" | "UNOFFICIAL FIRMWARE" (asks to continue; held, it boots and **runs**) |
 | 1.0.3 - 5.0.1 | | **runs** (the "SALT" logo at start, then the same screens) |
 
 Up to rsemu 0.0.29 the rows marked *runs* for 1.0.3-5.0.1 and 5.5.0 drew
@@ -174,7 +174,7 @@ show its spaces as `\x20` and scroll its second line in.
 
 ### Scrambled-word recovery (1.0.3 to 6.2.2)
 
-Observed on 6.2.2 (and run on every release from 1.0.3 to 6.2.2 but 5.0.0 and 5.1-5.4), with
+Observed on 6.2.2 (and run on every release from 1.0.3 to 6.2.2 but 5.1-5.4), with
 `RecoveryDevice word_count=12 enforce_wordlist=true`:
 
 - One intro to confirm ("When entering your recovery seed, enter the words
@@ -230,14 +230,28 @@ auto` has boot code for 56 of them: all but 5.1.0 - 5.4.1):
 | 5.8.0 - 6.0.4 (10, bootloader 1.1.0) | pass | pass (scrambled words) | pass | pass | pass |
 | 5.5.0 - 5.7.0 (3, bootloader 1.1.0) | pass | pass (scrambled words; BIP-84 asked, P2PKH answered) | pass | pass (P2PKH spend: no native segwit) | pass |
 | 1.0.3 - 5.0.1 (10 but the 5.0.0 pre-release, bootloader 1.0.x `v4.0.1`) | pass | pass (as 5.5.0) | pass | pass (P2PKH spend) | pass |
-| 5.0.0 (pre-release) | "UNOFFICIAL FIRMWARE / Do you want to continue booting?" on 1.0.x, which the scenarios do not answer: fail, as the device would stop there | | | | |
+| 5.0.0 (pre-release, bootloader 1.0.x `v4.0.1`) | pass (the unofficial-firmware question answered, below) | pass (as 5.5.0) | pass | pass (P2PKH spend) | pass |
 | 5.1.0 - 5.4.1 (5) | no boot code (*Firmware before 6.1*) | | | | |
 
 So all 55 releases with boot code and a signed image run all five: 275
 of 275 runs pass (7534 s of wall time at `--jobs 3` on a loaded shared
-host); the 30 others are 5.0.0's five, stopped at its unofficial-firmware
+host); the 30 others were 5.0.0's five, stopped at its unofficial-firmware
 question, and 5.1.0 to 5.4.1's twenty-five, refused for want of a
-bootloader. Onboarding and restore ran on every release, and passphrase,
+bootloader.
+
+**5.0.0 since 2026-12-10, rsemu 0.0.31.** The pre-release is not signed
+with KeepKey's release keys, so bootloader 1.0.x asks "UNOFFICIAL FIRMWARE
+/ Do you want to continue booting?" (at ~2.3 s) before it starts it. That
+is the device's own flow, so the scenarios answer it as a person does:
+`boot.inc` (shared by `onboarding.wlt` and `recover-abandon.inc`) holds
+the button while the question is up; the corner icon fills over about
+2.5 s and turns into a check mark, and the firmware starts once the
+button is let go (a 1.2 s hold is not taken: the icon empties again). The
+`Initialize` sent before is answered by the firmware. With that, 5.0.0
+runs all five: `wltemu matrix ... --versions 5.0.0,5.0.1,6.2.2,7.14.3
+--jobs 2` passes 20 of 20 on rsemu 0.0.31 (663 s; the other three
+releases checked for the shared `boot.inc`). So 56 releases run all
+five, 280 runs (the other 55 last run as a whole on 0.0.30, above). Onboarding and restore ran on every release, and passphrase,
 sign-btc and sign-message resumed from the restore's prefix state.
 1.0.3 to 5.7.0 recover by scrambled words, answer the BIP-84 path with
 its P2PKH address and sign a P2PKH spend paying a legacy address
@@ -253,7 +267,7 @@ transaction face and 5.6.1's bold legacy address on the transaction
 screen.
 
 What is left: 5.1.0 - 5.4.1 (no bootloader KeepKey published as a file
-runs them) and the 5.0.0 pre-release.
+runs them).
 
 ## Open questions
 

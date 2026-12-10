@@ -21,10 +21,7 @@ seed       1
 
 env     MNEMONIC "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 
-wait    screen lit  within 20s
-trezor  start
-trezor  send   Initialize
-trezor  expect Features initialized=false within 10s
+include boot.inc
 trezor  send   RecoveryDevice word_count=12 label=wltemu enforce_wordlist=true
 # An intro to confirm: "... substitution cipher ..." from 6.3, "When
 # entering your recovery seed, enter the words in the order that the

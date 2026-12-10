@@ -39,6 +39,9 @@
 //!   (`WLTEMU_PROFILE_FROM=<ms>` skips the start);
 //! - `WLTEMU_FRAMES=<ms>`: the screen every `<ms>`, when it changed;
 //! - `WLTEMU_FAULTS=1`: every address the firmware bus-faults on, once each;
+//! - `WLTEMU_PEEK=<hex>,...`: the 32-bit words at those addresses, read as
+//!   a debugger reads them, added to the diagnostics (Coldcard, Trezor,
+//!   KeepKey);
 //! - Trezor: `WLTEMU_EXC=1` adds whether the core sleeps and the exceptions
 //!   taken (by vector, counted from the first diagnostics line) to the
 //!   diagnostics, and `WLTEMU_STEP=<µs>` single-steps the core from that
@@ -46,10 +49,9 @@
 //!   rises (the rest of the machine nearly stands still meanwhile);
 //! - Coldcard: `WLTEMU_SE1=1` prints every SE1 command and response on the
 //!   single wire, `WLTEMU_EXC=1` adds VTOR, the fault status registers,
-//!   `PRIMASK`/`BASEPRI`, r0-r4 and the exceptions taken to the diagnostics,
-//!   and `WLTEMU_PEEK=<hex>,...` the 32-bit words at those addresses; on the
-//!   Q, `WLTEMU_GPU_I2C=1` prints every address, byte and acknowledge on the
-//!   GPU co-processor's I2C bus.
+//!   `PRIMASK`/`BASEPRI`, r0-r4 and the exceptions taken to the
+//!   diagnostics; on the Q, `WLTEMU_GPU_I2C=1` prints every address, byte
+//!   and acknowledge on the GPU co-processor's I2C bus.
 
 use std::process::ExitCode;
 

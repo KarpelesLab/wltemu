@@ -19,6 +19,10 @@ deterministic.
 | `sign-btc.wlt` | `SignTx`: a P2WPKH spend (one input, an external output, change; on 5.6.1 and 5.7.0, which have no native segwit, the same plan as a P2PKH spend paying a legacy address); the session answers every `TxRequest` (legacy `TxAck`); the output address and amount, then the total and the fee, read on the OLED and confirmed | the input's signature verified against the spent output (BIP-143, or the legacy sighash for P2PKH; Bitcoin Core's standard script rules); outputs and fee compared |
 | `sign-message.wlt` | `SignMessage`: the message shown on the device and confirmed | the signature verified by public-key recovery against the address |
 
+`boot.inc` powers on and asks for `Features` (shared by `onboarding.wlt` and
+`recover-abandon.inc`); on the 5.0.0 pre-release it first answers bootloader
+1.0.x's "UNOFFICIAL FIRMWARE / Do you want to continue booting?" by holding
+the button until its icon turns into a check mark, as on the device.
 `recover-abandon.inc` is the restore the last four share (`include`), ending
 in `checkpoint restored` (a prefix cache resumes there); `confirm.inc` holds
 the button to confirm (1.2 s, again for 3.5 s on 5.x, which wants it held
