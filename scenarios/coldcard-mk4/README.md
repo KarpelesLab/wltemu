@@ -30,16 +30,20 @@ once.
 
 ## What runs, and on what
 
-**rsemu 0.0.30**, 2026-12-10, the 23 stock factory images on the Mk4
-board, `wltemu matrix --factory --versions all` (3 jobs, 9,997 s of host
+**rsemu 0.0.31**, 2026-12-10, the 23 stock factory images on the Mk4
+board, `wltemu matrix --factory --versions all` (3 jobs, 9,797 s of host
 time): **85 of 105** on the fifteen releases that leave the factory, the
-same results as on 0.0.29, release by release (the table below). The Mk5
-gives 38 of 42, as before. On 0.0.30 every unit first stopped on a blank
-screen five seconds after its first reset: the bootloader's SE1
-provisioning went mute on rsemu#225, and wltemu's SE1 tap now holds back
-the tokens the busy part ignores (a STOP-GAP, docs/wallets/coldcard.md,
-"Watching SE1"). The font was re-learned on 2026-12-10 (it carries
-`pitch 13`).
+same results as on 0.0.29 and 0.0.30, release by release (the table
+below). The Mk5 (`--model coldcard-mk5`, the six `mk` images) gives 38 of
+42 (3,331 s), the other four ckcc v3 refused, as before. SE1's tap no
+longer holds anything back: 0.0.31 hands each SE1 token on with the instant its frame was on the wire (rsemu#225),
+and the tap forwards that (docs/wallets/coldcard.md, "Watching SE1").
+
+On rsemu 0.0.30 the same matrix gave the same 85 of 105 and the Mk5 38 of
+42, once wltemu's SE1 tap held back the tokens the busy part ignores (a
+STOP-GAP, now gone): every unit first stopped on a blank screen five
+seconds after its first reset, the bootloader's SE1 provisioning mute on
+rsemu#225. The font was re-learned on 2026-12-10 (it carries `pitch 13`).
 
 On rsemu 0.0.29, 2026-12-08, the same matrix gave the same 85 of 105:
 
@@ -92,8 +96,8 @@ as RM0432 says, and `restore.wlt` passes on the Mk4 with 5.6.3 without the
 stop-gap. The whole Mk4 matrix above is on 0.0.29.
 
 **The Mk5** (`model coldcard-mk5`, the `mk` factory images 5.5.0 to
-5.6.3, the ones built for it) runs every scenario on 0.0.29 and on 0.0.30
-(2026-12-10, 3,699 s of host time): `wltemu matrix --model coldcard-mk5
+5.6.3, the ones built for it) runs every scenario on 0.0.29, on 0.0.30
+(2026-12-10, 3,699 s of host time) and on 0.0.31 (2026-12-10, 3,331 s): `wltemu matrix --model coldcard-mk5
 --factory --versions all`, 38 of 42, the four others ckcc v3 refused as on
 the Mk4, with the Mk4's font and regions. On
 0.0.28 it passed only factory.inc and pin.inc: its bootloader sends the

@@ -426,11 +426,14 @@ state on released 0.0.28 (2026-12-07) at the end:
      words', `show` puts BIP-84's first address on the OLED, and
      `unsigned.psbt` is reviewed and signed; the download finalizes to a
      transaction whose input verifies.
-- **On rsemu 0.0.30 (2026-12-10)** the same matrix gives the same **85 of
-  105** on the Mk4, release by release, and the Mk5's six images 38 of 42
-  (scenarios/coldcard-mk4/README.md), once the SE1 tap holds back tokens
-  sent while the part is busy (STOP-GAP for rsemu#225, "Watching SE1";
-  without it every unit stopped five seconds after its first reset).
+- **On rsemu 0.0.31 (2026-12-10)** the same matrix gives the same **85 of
+  105** on the Mk4, release by release (9,797 s of host time, 3 jobs), and
+  the Mk5's six images 38 of 42 (3,331 s), with no SE1 stop-gap: the tap
+  forwards each token's instant (rsemu#225, "Watching SE1").
+- **On rsemu 0.0.30 (2026-12-10)** the same 85 of 105 and 38 of 42, once
+  the SE1 tap held back tokens sent while the part is busy (a STOP-GAP for
+  rsemu#225, gone in 0.0.31; without it every unit stopped five seconds
+  after its first reset).
 - **On rsemu 0.0.29 (2026-12-08), all 23 Mk4 factory images, 5.1.1 to
   5.6.3**, `wltemu matrix --factory` (prefix states; the 5.1.x/5.2.x
   rows rerun after the scenario fixes below): **85 of 105** on the
