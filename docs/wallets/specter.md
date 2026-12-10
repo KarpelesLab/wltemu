@@ -187,23 +187,18 @@ how `/qspi` is mounted and read.
   `replug` step). The DISCO's reset (NRST) and user (PA0) buttons are not
   inputs yet.
 - The Shield / Shield Lite (smartcard, battery) are not modelled.
-- rsemu's JIT (`wltemu --engine jit`, docs/automation.md "Engines") made
-  this board slower, not faster, on 0.0.29: 3 s of virtual time from
-  power-on took 13.2 s on the interpreter and 18.2 s on the JIT (the same
-  final state). rsemu 0.0.30 closes
+- rsemu's JIT (`wltemu --engine jit`, docs/automation.md "Engines"): faster
+  than the interpreter since rsemu 0.0.30 closed
   [rsemu#220](https://github.com/rsemu/rsemu/issues/220) (blocks through
-  the SRAM remap alias, refused pages stepped as the interpreter does);
-  not re-measured here yet (the default build has no `jit` feature).
-  As filed: **`cpu.arm.v7m` `jit-host`: code run
-  through the SRAM-at-`0x0` remap is never translated, and the hand-back
-  costs more than interpreting.** STM32F469 (`stm32f469`, rsemu 0.0.29),
-  Specter DIY `initial_firmware_v1.10.5.bin`: the start-up code copies the
-  bootloader into SRAM and remaps SRAM to `0x00000000` (SYSCFG `MEMRMP`);
-  the bootloader then runs there (pc `0x0000078e` at 3 s). `jit_stats`
-  after 3 s: `lifted:63 compiled:138838 retired:887780
-  interpreted:277625190`, so nearly every instruction is run by the
-  interpreter in a block's place (the page at `0x0` is presumably not a
-  plain `ReadCache` span, so `admissible` refuses it), and that path is
-  1.38 times the interpreter's own cost. Wanted: blocks through the remap
-  alias (it is plain SRAM behind it), and in any case a refused page
-  remembered so it costs no more than the interpreter.
+  the SRAM remap alias, refused pages stepped as the interpreter does).
+  Measured on rsemu 0.0.31 (2026-12-10), one build with the `jit` feature
+  (`cargo build --release --features jit`), each scenario from power-on on
+  either engine, one after the other, on a shared host at a load of 20 to
+  30: `boot.wlt` (16 s virtual) 48.9 s interpreter / 38.4 s JIT (x1.27),
+  `restore.wlt` (195 s) 588 / 484 s (x1.21), `onboarding.wlt` (112 s)
+  343 / 273 s (x1.26), `passphrase.wlt` (202 s) 591 / 439 s (x1.35). The
+  same virtual times and final screens on both, every check passing. On
+  0.0.29 the JIT had been slower (3 s from power-on: 13.2 s interpreter,
+  18.2 s JIT), nearly every instruction of the bootloader, run from SRAM
+  through the remap at `0x0`, stepped by the interpreter in a block's
+  place at a cost above the interpreter's own.
