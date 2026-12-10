@@ -1043,7 +1043,8 @@ was shared with other work):
 | Safe 5 | 2.8.9 – 2.10.0 but 2.9.0 (5) | 2.1.16 (2.11.0's; 2.1.10 is not published), replaced by its own 2.1.10 | **pass** (2–2.5 min) | **pass** (2.5–3 min) | **pass** | **pass** | **pass** |
 | Safe 5 | 2.9.0 | the same | stops on first boot, as the Safe 3's (below) | | | | |
 | Safe 5 | 2.8.7 | 2.1.16 (2.1.9 is not published) | **pass** (the older UI: "Swipe up") | **pass** | **pass** | **pass** | **pass** |
-| Safe 5 | 2.7.2 – 2.8.3 (4) | 2.1.16 (2.1.6, 2.1.8 are not published) | wait on a SysTick the bootloader stopped (*Firmware that installs its own bootloader*) | | | | |
+| Safe 5 | 2.7.2 – 2.8.3 (4) | 2.1.16 (`bootloader auto`; 2.1.6, 2.1.8 are not published) | wait on a SysTick the bootloader stopped (*Firmware that installs its own bootloader*) | | | | |
+| Safe 5 | 2.7.2 – 2.8.3 (4) | the 2.1.10 2.8.9 installs, read out of the emulated flash and supplied (rsemu 0.0.31, since 2026-12-10) | **pass** | **pass** | **pass** | **pass** | **pass** |
 | Safe 3 | 2.11.0 – 2.13.1 (10) | 2.1.16, 2.1.18 | **pass** (1–2 min) | **pass** (6.5–9.5 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.8.10, 2.9.1, 2.9.4, 2.10.0 | 2.1.10 | **pass** (1–1.5 min) | **pass** (6.5–8 min) | **pass** | **pass** | **pass** |
 | Safe 3 | 2.9.0 | 2.1.10 | stops on first boot (below) | | | | |
@@ -1061,7 +1062,24 @@ variant of most glyphs: 2.8.9 and 2.8.7 a pixel apart, 2.10.0 asks
 "Select word N of 12:" with a colon) were learned and pass too. The
 recovery's "Word N of 12" is learned run by run, the words coming in
 order (a script that reruns the restore and labels the title with the
-next number). Matrix results below.
+next number).
+
+`wltemu matrix --versions all --jobs 3` (rsemu 0.0.31, the prefix cache
+on, 3576 s of wall time, 2026-12-10): **70 of 105**. The 35 others: the
+five scenarios of 2.9.0 (its first-boot crash, below) and of 2.7.2 –
+2.8.3 on `bootloader auto`'s 2.1.16 (they wait on SysTick), 25; and ten
+glyphs the font had not met (the onboarding's words on 2.9.1, the check's
+`v` on 2.11.0 – 2.12.4, two passphrase screens on 2.8.7 / 2.8.9). All ten
+pass once learned and re-run. Then 2.7.2 – 2.8.3 on the emulator-made
+2.1.10 (copies of the scenarios with `bootloader <file>`, after the two
+stand-in fixes below): 14 of 20 in one matrix, the six others glyphs
+(2.7.2 draws its word page lower, which `onboarding.wlt` now reads too),
+all passing once learned. So **every release but 2.9.0 passes all five**:
+75 runs on `bootloader auto`, 20 on the supplied 2.1.10. The early
+releases' matrix ran the final build; the 70 and the ten re-runs ran
+before the DMA2D hand-off (`t3::TZSC_SECURE`), which bootloader 2.1.16
+overwrites (2.8.9's set and 2.9.1's onboarding re-run on the final build:
+pass).
 
 **On rsemu 0.0.30 (2026-12-10): the Safe 5's scenarios were not re-run.**
 Its glyph font (`trezor-t3t1.glyphs`) is gone: it lived outside the
@@ -1180,8 +1198,8 @@ Older releases:
   2.13.1 with the same scenarios). The older UI's strings ("Swipe up",
   no "Tap to continue") are in every Safe 5 image before 2.8.9 (2.7.2 –
   2.8.7); 2.8.9 is the first with the newer one. 2.7.2 – 2.8.3 wait on a SysTick bootloader 2.1.16 stopped (*Firmware
-  that installs its own bootloader*): not runnable without their own
-  bootloader.
+  that installs its own bootloader*): not runnable on it; on the 2.1.10
+  that 2.8.9 installs they run all five (since 2026-12-10).
 - **Safe 3 2.8.10–2.10.0** run on their bootloader 2.1.10, which reads the
   RNG first thing without setting it up (it spins on `RNG_SR.DRDY` at
   `0x520C0804`): the boardloader must leave it clocked and enabled, and our
