@@ -543,6 +543,40 @@ fatal but waits for good on a black screen in its first delay. So the
 bootloader leaves something else the firmware relies on, not found
 [?]. Direct boot is a fallback; with a bootloader these releases boot.
 
+Narrowed on rsemu 0.0.31 (2026-12-10), black-box:
+
+- **It is a start-up race with the first SysTick interrupt.** With the
+  stub's first SysTick period stretched to `0xFFFFFF` (about 100 ms;
+  tried, not kept: the firmware never reprograms SysTick, so its ticks
+  then stay 100 ms long) 2.4.3 shows no fatal and runs on into its delays.
+  With SysTick configured but off (`CSR` = 0) it waits in its first delay
+  for good (`CSR` stays 0: the firmware never enables SysTick itself).
+- **The bootloader reprograms SysTick for the firmware.** Bootloader
+  2.1.4 runs with a reload of 179 999 (its 180 MHz) and the firmware's
+  reset handler starts with 167 999 already there (`WLTEMU_EXC` at 1850 ms
+  of `bootloader-t2t1-2.1.4.bin` + 2.4.3), the value the stub leaves; so
+  the bootloader rewrites it before the jump, and its first tick lands
+  late enough.
+- **Not RAM contents:** CCM (`0x10000000`, 64 KiB) or SRAM (`0x20000000`,
+  192 KiB) filled with `0xFF` before the run (a debugger's write; tried,
+  not kept) gives the same fatal, so the firmware does not depend on
+  something the bootloader leaves in memory.
+
+- **The jump itself** (`WLTEMU_STEP` from 1840 ms with
+  `WLTEMU_STEP_PC=08077eac`, the firmware's reset handler, which prints
+  the last 64 instructions before the PC gets there): bootloader 2.1.4
+  zeroes SRAM up to `0x20030000` word by word, clears the registers, loads
+  the firmware's SP, writes `VTOR` and branches. At that instant SysTick
+  runs with its interrupt on (`CSR` = `0x10007`, reload 167 999), PRIMASK
+  and BASEPRI are clear, the SysTick priority is 0: what the stub leaves,
+  but for `CONTROL.FPCA` (set, from the bootloader's own FP use) and the
+  PLL's dividers (`PLLCFGR` = `0x27402A04`, M = 4, N = 168, the same
+  168 MHz as the stub's M = 8, N = 336) and SYSCFG's clock
+  (`RCC_APB2ENR` = `0x4000`). The stub with the bootloader's `PLLCFGR`, or
+  with SYSCFG clocked (each tried, not kept), still stops on the fatal.
+
+Why the bootloader's start does not race is still not established [?].
+
 ### Board facts and how each was established
 
 All black-box, from published images running here (MMIO profiles, register
@@ -1160,9 +1194,12 @@ read: no side effects), and `WLTEMU_SPI=<bus>` prints every burst on that
 transactional SPI bus's chip select 0 (`trezor/tap.rs`, `SpiLog`), both on
 every Trezor board. `WLTEMU_STEP=<µs>` (`board::Board::step_trace`)
 single-steps the core from that instant of virtual time and, when `CFSR`
-or `HFSR` turns non-zero, prints the last 64 instructions (PC, xPSR, SP,
-LR, r0–r3 and the four words at SP, read as a debugger reads them) and
-exits: the instruction a fault comes from, before its handler runs. Not
+or `HFSR` turns non-zero (or the PC reaches `WLTEMU_STEP_PC=<hex>`),
+prints the last 64 instructions (PC, xPSR, SP, LR, r0–r3 and the four
+words at SP, read as a debugger reads them) and exits: the instruction a
+fault comes from, before its handler runs. `WLTEMU_EXC=1` adds SysTick,
+PRIMASK, BASEPRI, CONTROL, r0–r7, the SVC/PendSV/SysTick priorities,
+PRIGROUP, CCR and the NVIC enables to every diagnostics line. Not
 timing-faithful: the rest of the machine runs only a nanosecond every 256
 instructions or while the core sleeps, so start it just before the fault
 (from a `WLTEMU_TRACE=1` run).

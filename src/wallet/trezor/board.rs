@@ -287,7 +287,8 @@ impl Board {
     /// `WLTEMU_STEP=<µs>`: from that instant of virtual time on, run the
     /// core one instruction at a time, keep the last 64 (PC, xPSR, SP, LR,
     /// r0–r3 and the four words at SP), and when a fault status bit rises
-    /// (`CFSR`/`HFSR`) print them and exit: the instruction a fault comes
+    /// (`CFSR`/`HFSR`), or the PC reaches `WLTEMU_STEP_PC=<hex>`, print them
+    /// and exit: the instruction a fault comes
     /// from, before its handler runs over the evidence. A bring-up aid, and
     /// not timing-faithful: while the core steps, the rest of the machine
     /// stands still but for a nanosecond every 256 instructions or while the
@@ -297,6 +298,10 @@ impl Board {
     fn step_trace(&mut self, ns: u64) -> Option<Result<()>> {
         let from: u64 = std::env::var("WLTEMU_STEP").ok()?.parse().ok()?;
         let from = from * 1_000;
+        // WLTEMU_STEP_PC=<hex>: stop there too, as on a fault.
+        let stop_pc = std::env::var("WLTEMU_STEP_PC")
+            .ok()
+            .and_then(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok());
         let start = self.machine.now().as_nanos();
         if start + ns <= from {
             return None;
@@ -331,8 +336,12 @@ impl Board {
             }
             c.step();
             let (cfsr, hfsr) = c.with_sys(|sys| (sys.cfsr, sys.hfsr));
-            if cfsr | hfsr != 0 {
-                std::eprintln!("WLTEMU_STEP: the last instructions before the fault:");
+            let reached = stop_pc.is_some_and(|a| c.pc() & !1 == a & !1);
+            if cfsr | hfsr != 0 || reached {
+                std::eprintln!(
+                    "WLTEMU_STEP: the last instructions before the {}:",
+                    if reached { "stop address" } else { "fault" }
+                );
                 for l in &ring {
                     std::eprintln!("  {l}");
                 }
