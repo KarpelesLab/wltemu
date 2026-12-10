@@ -620,8 +620,10 @@ pub static MODELS: &[Model] = &[
         name: "Trezor Safe 7",
         internal: "T3W1",
         year: 2025,
+        // A 4 MiB STM32U5 with SRAM5, the LTDC, DSI, GFXMMU and JPEG: the
+        // images' stacks and addresses (docs/wallets/trezor.md, *Safe 7*).
         mcu: Chip {
-            part: "STM32U5 [?]",
+            part: "STM32U5G9-class [?]",
             role: "Cortex-M33 with TrustZone",
             trng: true,
         },
@@ -657,6 +659,9 @@ pub static MODELS: &[Model] = &[
         },
         input: &[Input::Touch("capacitive [?]")],
         firmware: &[FirmwareSource::TrezorData { slug: "t3w1" }],
+        // A bring-up board on rsemu's stm32u5g9-tz: bootloader 2.1.16 runs
+        // 80 ms and then waits on the LPTIMs rsemu lacks (rsemu#236); no
+        // screen yet, so still planned.
         status: Status::Planned,
     },
     // ---- OneKey ------------------------------------------------------------

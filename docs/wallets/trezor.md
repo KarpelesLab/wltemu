@@ -1256,6 +1256,19 @@ Safe 3 rev. B (T3B1):
   neither the wire nor the stop-gap (why is not established). So the stop-gap stays on all
   three boards.
 
+  **Why, found on rsemu 0.0.31** (2026-12-10; 0.0.31's OPTIGA model is
+  0.0.30's, byte for byte): the wire never reaches the part. A built
+  `stm32f427` with `wire gpiod.p9 -> optiga.rst`, PD9 made an output and
+  driven low by ordinary bus writes (`IDR` reads it low), leaves
+  `Optiga::held_in_reset()` false. The model's `Device::sink` builds the
+  `rst`/`vcc` sink on the fly, and rsemu's realizer keeps only a weak
+  reference to a sink (its own comment says such a sink is dead at once).
+  Filed as [rsemu#232](https://github.com/rsemu/rsemu/issues/232); the
+  same on rsemu's master. The Safe 3 rev. A's `bootloader-update.wlt` with
+  the wire and without the stop-gap still fails (the updated 2.13.1 never
+  answers `Features`), so the stop-gap stays on all three boards until
+  #232 lands.
+
 Before that, none since rsemu 0.0.28. rsemu 0.0.27 placed the U5's I2C1–4, SPI1–3,
 OTG_FS, GPDMA1's request lines (HASH at request 89), TAMP and SAES
 (rsemu#149); 0.0.28 fixed the last three this board worked around: the
@@ -1402,11 +1415,17 @@ everything, above.
   input, so a firmware that resets the part by its pin keeps talking to a
   part with a stale link layer (*Firmware that installs its own
   bootloader*): [rsemu#221](https://github.com/rsemu/rsemu/issues/221),
-  in 0.0.30 (`rst`, `vcc`). A board wire to `rst` did not reset the part on
-  the F4 board (reported on #221, 2026-12-10); the stop-gap
+  in 0.0.30 (`rst`, `vcc`). A board wire to `rst` does not reach the part:
+  the model builds its `rst`/`vcc` sinks on the fly and the wire keeps a
+  weak reference, dead at once
+  ([rsemu#232](https://github.com/rsemu/rsemu/issues/232), filed
+  2026-12-10, still so in 0.0.31 and on rsemu's master); the stop-gap
   `board::ResetPin` stays.
 - Safe 7: [rsemu#229](https://github.com/rsemu/rsemu/issues/229), an
-  STM32U5G9-class machine (*Safe 7*).
+  STM32U5G9-class machine, in 0.0.31 (`stm32u5g9-tz`);
+  [rsemu#236](https://github.com/rsemu/rsemu/issues/236) (filed
+  2026-12-10): the U5's LPTIM1/3/4, the 4 MiB part's flash registers past
+  `+0xFC` and RAMCFG, which bootloader 2.1.16 stops on (*Safe 7*).
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
   DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
   0.0.27; #151 (ST7789 glass polarity), #155 (OPTIGA HMAC authorization)
@@ -1467,10 +1486,12 @@ everything, above.
   whether the boardloader leaves SysTick running (bootloader 2.1.4 needs
   it, *Safe 3 rev. A, Boot*) and sends the panel the same 25 bytes as the
   firmware.
-- Safe 7 MCU part (STM32U5G9-class [?], rsemu#229), display resolution,
+- Safe 7 MCU part (STM32U5G9-class [?]), display resolution and panel,
   BLE part (an nRF52-class part running a Zephyr image [?]) and its link,
-  the TROPIC01's bus and pins; its secure-monitor image; the `TRZQ`
-  bootloader header's fields.
+  the TROPIC01's and OPTIGA's buses and pins; what the boardloader leaves;
+  the board-capabilities block's place (`0x0C00BF00` [?]); the `TRZQ`
+  header's fields at +0x20 and +0x28. Everything past the LPTIM wait
+  (rsemu#236).
 - Safe 5 2.7.2 – 2.8.3: on the 2.1.10 that 2.8.9 installs, the MemManage
   fault at a NULL-based address right after the OPTIGA's
   `OpenApplication` (*Firmware that installs its own bootloader*). Is it
@@ -1493,7 +1514,7 @@ Safe 3 rev. A's column, from the same day, before its board was built):
 
 | | Safe 3 rev. A (T2B1) | Safe 7 (T3W1) |
 |---|---|---|
-| image | `TRZV` + `TRZF` (code at +0x600), model tag `T2B1`, 1.5 MiB | `TRZV` + `TRZF`, then at +0x800 a `TSEC` image tagged `T3W1` (a secure monitor [?]) with its own `TRZV`/`TRZF` further on (+0x3094, +0x9DBEC); 2.3 MiB |
+| image | `TRZV` + `TRZF` (code at +0x600), model tag `T2B1`, 1.5 MiB | `TRZV` + `TRZF`, then at +0x800 a `TSEC` image tagged `T3W1` (a secure monitor [?]); the later `TRZV`/`TRZF` hits (+0x3094, +0x9DBEC) are those magics inside code, not headers (2026-12-10); 2.3 MiB |
 | MCU | an **STM32F4 with CCM RAM** (initial SP `0x10002800`; RCC `0x40023800` and the flash interface `0x40023C00` among its literals; reset vector `0x08051655`, so the firmware runs from `0x0804xxxx` as on the Model T); F427/F429 like the Model T [?] | an **STM32U5-class** part: RCC at `0x46020C00` and its Secure alias `0x56020C00` among the most used literals, both Non-secure (`0x4xxxxxxx`) and Secure (`0x5xxxxxxx`) peripheral aliases; which U5 (the U5G with its larger SRAM and display blocks?) is not settled [?] |
 | bootloader | published: `bootloader-t2b1-2.1.16.bin`, `-2.1.18.bin` answer at data.trezor.io | `bootloader-t3w1-2.1.17.bin` (what the manifest names): 404, not published |
 | can it boot here | yes: built the same day (*Safe 3 rev. A (T2B1)* above): the F4 machine, the OLED on SPI4, the OPTIGA on I2C2 | not without a bootloader: direct boot would also have to stand in for the secure monitor's hand-off. TROPIC01 and BLE parts on top |
@@ -1531,9 +1552,57 @@ honest yet: the MCU is not one rsemu has.
   LPUART1/USART literals [?]) are not established.
 - Also named in the image: a fuel gauge, haptics, NFC. Not looked into.
 
-Next step once rsemu#229 lands: the board on that machine, bootloader
-2.1.16 behind the boardloader stand-in, and from there the TROPIC01 and
-the BLE part.
+### Bring-up on rsemu 0.0.31 (2026-12-10)
+
+rsemu#229 landed in 0.0.31 as `stm32u5g9-tz`. A bring-up board is in:
+`src/wallet/trezor/t3w1.rs`, `machines/trezor-t3w1.board`, catalog
+status still **Planned** (no screen).
+
+**Flash layout**, black-box (strings and pointers read as data, the
+vector tables, and running the images):
+
+| what | where | evidence |
+|---|---|---|
+| secret area | `0x0C000000`–`0x0C003FFF`, left erased | as on the U585 boards [?] |
+| boardloader (our stand-in) | `0x0C004000`; SECBOOTADD0 edited to it | the bootloader holds `0x0C004000` as a literal (4 times) |
+| board-capabilities block | `0x0C00BF00` [?] | a literal 9 times in bootloader 2.1.16, 11 in firmware 2.11.1; the place, not the format, is the inference |
+| bootloader (`TRZQ`) | `0x0C01E000`, header `0x4000` (its length at +0x1C), vectors at `0x0C022000` | 187 pointers land on string starts with that base, at most 4 with any other page; the reset vector `0x0C033161` falls in its code. Its size, `0x3C000` at +0x24, ends it at the firmware |
+| firmware | `0x0C05E000` (Secure) / `0x0805E000` (Non-secure) | 211 (Secure) and 10 357 (Non-secure) pointers of 2.11.1 land on string starts with that base, at most 24 / 1104 elsewhere. `TRZV` (0x400), `TRZF` (0x400), then a `TSEC` header at +0x800 and the secure monitor's vectors at +0xC00 (2.11.1: SP `0x300C3000`, reset `0x0C071759`); the Non-secure firmware's vectors at +0x28000 in 2.11.1 (SP `0x20263000`, reset `0x0808E5B9`), +0x38000 in 2.13.1 |
+
+The `TRZQ` header: `TRZQ`, the tag `T3W1` at +4, the version at +12
+(`02 01 10`: 2.1.16), the header length at +0x1C, the code length at
++0x24; what `0x218` at +0x20 and `0x0C3C0000` at +0x28 are is not
+established. Firmware 2.11.1 carries 2.1.16 verbatim (at `0x1E9050`) and
+2.13.1 carries **2.1.17** (at `0x2024E4`), the version 2.12.0 – 2.13.1
+name and that is not published; 2.9.3 – 2.10.0 name 2.1.14 and 2.1.15,
+not published either (2026-12-10).
+
+**What the bootloader does on it** (2.1.16 with firmware 2.11.1):
+
+1. Runs, Secure, from `0x0C033161`; clocks GPIOA–E, the RNG, the FSMC,
+   RAMCFG, GTZC1/2 and the backup SRAM.
+2. At 79 ms it bus-faults on `FLASH + 0x100` (`PRIVBB2R5`: the 4 MiB
+   part's flash registers run to `+0x10C`, rsemu maps `0x100` bytes),
+   then on RAMCFG (`0x50026100`, not in the machine) and on LPTIM1
+   (`0x56004410`, not modelled). All three are filed as **rsemu#236**;
+   the board maps plain RAM over them (stop-gaps naming the issue).
+3. With RAM there it programs LPTIM1 and LPTIM3 (`CR` = 5, `CCR1` =
+   16000, on HSI16 by `RCC_CCIPR3` = `0xA00` [?]: a 1 ms period), polls
+   each timer's `ISR` bit 8 until a software timeout (about 1.1 s each),
+   and then spins for good reading both timers' registers: a timebase
+   built on them, by the look of it. RAM does not count, so it never
+   leaves. Nothing outside the MCU has been touched by then: no panel,
+   no I2C or SPI transfer, USB off.
+
+So the Safe 7 waits on rsemu#236 (the U5 LPTIM). After that, in order:
+the display (LTDC + DSI; the panel is not identified [?], rsemu's DSI
+panels are the OTM8009A and NT35510, which would be a declared
+stand-in), the touch controller, the OPTIGA's and the TROPIC01's buses
+(rsemu has both parts), the BLE co-processor (an nRF52-class part [?]
+on a UART [?]; rsemu has `nrf52832`/`nrf52840` machines, or a declared
+protocol-level stand-in), and the power parts. `WLTEMU_T3W1_BOARD=<file>`
+reads the board file at run time, so wiring can be tried without a
+rebuild.
 
 ## Wire protocol
 

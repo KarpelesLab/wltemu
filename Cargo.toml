@@ -114,6 +114,9 @@ trezor = [
     "rsemu/machine-stm32u585-tz",
     "rsemu/dev-stm32-i2c-v2",
     "rsemu/dev-optiga",
+    # Safe 7: the STM32U5G9 with TrustZone enabled (machines/trezor-t3w1.board).
+    "rsemu/machine-stm32u5g9-tz",
+    "rsemu/dev-tropic01",
 ]
 
 # OneKey: Classic / Classic 1S (STM32F2-class), Touch / Pro (STM32H7-class,

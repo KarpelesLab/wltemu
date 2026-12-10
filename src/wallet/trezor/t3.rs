@@ -46,8 +46,10 @@
 //! enumerated (docs/wallets/trezor.md has the account). rsemu 0.0.28 fixed
 //! the OPTIGA's HMAC authorization (rsemu#155), the CRS (rsemu#156) and the
 //! IPS glass's polarity (rsemu#151, `glass` in the Safe 5's board file). One
-//! stop-gap is back: the OPTIGA's reset pin (`super::board::ResetPin`): 0.0.30's
-//! model has the pin, but a board wire to it did not reset the part.
+//! stop-gap is back: the OPTIGA's reset pin (`super::board::ResetPin`): the
+//! model has the pin since 0.0.30, but its sink is built on the fly and a
+//! wire keeps only a weak reference to it, so it never moves (rsemu#232,
+//! still so in 0.0.31).
 
 use alloc::boxed::Box;
 use alloc::vec;

@@ -30,6 +30,7 @@ pub mod t1;
 pub mod t2;
 pub mod t2b1;
 pub mod t3;
+pub mod t3w1;
 pub(crate) mod tap;
 
 pub(crate) fn open(
@@ -59,6 +60,7 @@ pub(crate) fn open(
         "T2T1" => t2::open(model, bytes, &img, bootloader, seed, engine),
         "T2B1" => t2b1::open(model, bytes, &img, bootloader, seed, engine),
         "T3B1" | "T3T1" => t3::open(model, bytes, &img, bootloader, seed, engine),
+        "T3W1" => t3w1::open(model, bytes, &img, bootloader, seed, engine),
         _ => Err(Error::Unimplemented("Trezor board")),
     }
 }

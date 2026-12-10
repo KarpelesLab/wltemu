@@ -67,11 +67,12 @@ pub(crate) struct Spec<'a> {
 
 /// A GPIO output that holds the OPTIGA in reset while it is driven low.
 ///
-/// **STOP-GAP** (rsemu#221): rsemu 0.0.29's `infineon.optiga` had no reset or
-/// supply input; 0.0.30's has `rst` and `vcc`, but a board wire from the
-/// GPIO the firmware pulses did not reset the part (the Safe 3 rev. A's
-/// second `OpenApplication` still met the old link state; reported on
-/// rsemu#221, docs/wallets/trezor.md, *Stop-gaps in wltemu*). Without it, a
+/// **STOP-GAP** (rsemu#232): rsemu 0.0.29's `infineon.optiga` had no reset or
+/// supply input (rsemu#221); 0.0.30 and 0.0.31 have `rst` and `vcc`, but the
+/// model builds those sinks on the fly in `Device::sink` and the realizer
+/// keeps only a weak reference, so a `wire` to `rst` is dead before its
+/// first edge (rsemu#232; seen with a built `stm32f427` whose PD9 goes low:
+/// `Optiga::held_in_reset` stays false). Without it, a
 /// firmware that resets the part by its pin, as 2.13.1 does each time it starts the OPTIGA, would
 /// find it keeping its link state, and fail on "Cannot initialize optiga"
 /// once the part has been talked to before (docs/wallets/trezor.md, *Stop-gaps
@@ -513,9 +514,20 @@ impl Board {
             use rsemu::core::device::Device as _;
             rsemu::core::trace::enable(rsemu::core::trace::Channel::EXC);
             // SysTick's CSR and reload, and PRIMASK (the SCS is not on the
-            // debug read path).
+            // debug read path), and r0-r7.
             let (csr, rvr) = self.cpu.with_sys(|sys| (sys.syst_csr, sys.syst_rvr));
             s += &alloc::format!(" syst={csr:#x}/{rvr} primask={}", self.cpu.regs().primask);
+            s += &alloc::format!(
+                " r0-r7={:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x} {:08x}",
+                self.cpu.reg(0),
+                self.cpu.reg(1),
+                self.cpu.reg(2),
+                self.cpu.reg(3),
+                self.cpu.reg(4),
+                self.cpu.reg(5),
+                self.cpu.reg(6),
+                self.cpu.reg(7)
+            );
             s += &alloc::format!(" asleep={} exc=", self.cpu.is_asleep());
             for e in self.cpu.exceptions().unwrap_or_default() {
                 s += &alloc::format!("{}:{} ", e.name, e.count);
