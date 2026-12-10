@@ -21,13 +21,17 @@
 //!   (Non-secure alias, `0x0805E000`) of 2.11.1 land on string starts with
 //!   that base.
 //!
-//! # How far it gets (rsemu 0.0.31)
+//! # How far it gets (rsemu 0.0.32)
 //!
-//! Bootloader 2.1.16 runs its first 80 ms, then programs LPTIM1 and LPTIM3,
-//! which rsemu does not model (rsemu#236), and waits on them for good. No
-//! screen, no USB. The board file maps plain RAM over the blocks the
-//! machine lacks (stop-gaps naming the issue) so the wait shows; nothing of
-//! the board outside the MCU is wired yet.
+//! rsemu 0.0.32 has the U5's LPTIMs, the 4 MiB part's flash registers and
+//! RAMCFG (rsemu#236), so bootloader 2.1.16 runs on: it clears its SRAM,
+//! starts its drivers (the RTC, which needs the clock [`HANDOFF`] leaves,
+//! and its power manager, whose PMIC, an nPM1300 at 0x6B on I2C1, is not
+//! modelled: rsemu#239), and with the power manager down takes a cold
+//! start for "no power": it blinks, and 3 s later restarts with a boot
+//! command into its off path, which waits 5 s for the BLE part's status
+//! and restarts again, for good. No screen, no USB. The power button
+//! (PE5) is wired; holding it changes the path but not the outcome.
 //!
 //! Bring-up knob (native builds): `WLTEMU_T3W1_BOARD=<file>` reads the
 //! board file from there instead of the built-in one, so wiring can be
@@ -36,10 +40,10 @@
 //! # What is not modelled
 //!
 //! The boardloader (not published: the stand-in leaves only what is listed
-//! in [`HANDOFF`]), the low-power timers, the display path past the LTDC,
-//! the touch controller, the OPTIGA and TROPIC01 (their buses are not
-//! known), the BLE co-processor, the fuel gauge, haptics, NFC and wireless
-//! charging: see docs/wallets/trezor.md, *Safe 7*.
+//! in [`HANDOFF`]), the nPM1300 PMIC (rsemu#239), the display path past
+//! the LTDC, the touch controller, the OPTIGA and TROPIC01 (their buses are
+//! not known), the BLE co-processor, haptics, NFC and the STWLC32 wireless
+//! charging receiver: see docs/wallets/trezor.md, *Safe 7*.
 
 use alloc::boxed::Box;
 use alloc::vec;
@@ -78,19 +82,106 @@ const STUB_BASE: u32 = FLASH_BASE + 0x4000;
 const CAPABILITIES: u32 = 0x0c00_bf00;
 
 /// What our boardloader stand-in leaves: the RNG clocked and running, the
-/// FPU on, as on the Safe 5 (`super::t3`) [?].
+/// FPU on, as on the Safe 5 (`super::t3`) [?]; and the RTC running on the
+/// LSE.
+///
+/// The RTC: bootloader 2.1.16 initialises it (`RTC_ICSR.INIT`, then waits
+/// on `INITF` for 1000 ticks) without selecting its clock first, so an
+/// earlier stage, or the backup domain kept from an earlier boot, has left
+/// `RCC_BDCR` with the LSE on, `RTCSEL` = LSE and `RTCEN` (RM0456 Rev 7
+/// §11.8.39); with no RTC clock it fails `INITF`, shows nothing and resets
+/// after 3 s, for good. That it is the LSE is the bootloader's own choice:
+/// its routine that sets up the RTC clock (run later, from its code)
+/// writes `RTCSEL` = 01 [?]. `BDCR` takes writes only with
+/// `PWR_DBPR.DBP` (§10.10.12), which needs the PWR clock (`RCC_AHB3ENR`
+/// bit 2). The RTC's register clock, `RCC_APB3ENR.RTCAPBEN` (§11.8.30),
+/// is left on too: the bootloader sets only its Sleep-mode twin
+/// (`APB3SMENR`) before using the RTC, and with it off the RTC reads zero.
 const HANDOFF: &[direct::Step] = &[
     direct::Step::Word(0x4602_0c8c, 1 << 18),
     direct::Step::Word(0x420c_0800, 1 << 2),
     direct::Step::Word(0xe000_ed88, 0x00f0_0000),
+    direct::Step::Word(0x4602_0c94, 1 << 2),
+    direct::Step::Word(0x4602_0828, 1),
+    direct::Step::Word(0x4602_0cf0, 1),
+    direct::Step::Wait(0x4602_0cf0, 1 << 1),
+    direct::Step::Word(0x4602_0cf0, (1 << 15) | (1 << 8) | 1),
+    direct::Step::Word(0x4602_0ca8, 1 << 21),
 ];
 
-/// SECBOOTADD0 at the stub.
-const EDITS: &[crate::board::Edit] = &[crate::board::Edit {
-    find: "  param boot         = 0x0C000000",
-    replace: "  param boot         = 0x0C004000",
-    why: "SECBOOTADD0 at the boardloader, past the secret area",
-}];
+/// SECBOOTADD0 at the stub, and the board's HSE crystal.
+///
+/// The HSE: bootloader 2.1.16 runs SYSCLK from PLL1 on the HSE with M = 2,
+/// N = 10, R = 1 (`RCC_PLL1CFGR` = `0x0004010F`, `PLL1DIVR` = `0x809`,
+/// RM0456 Rev 7 §11.8.6, §11.8.9), not bypassed (`RCC_CR.HSEBYP` clear),
+/// and keeps 160 000 cycles a millisecond and 160 a microsecond for its
+/// SysTick tick and delays: it expects 160 MHz, the part's maximum, so a
+/// 32 MHz crystal [?] (read from the image's code). On the machine's
+/// 16 MHz Discovery crystal the core ran at 80 MHz and every timeout took
+/// twice as long. rsemu's RCC rates the clock tree against its `hse`
+/// parameter, which must be the `osc hse` the tree hangs off, so both
+/// move, and each fixed domain the machine derives from the crystal is
+/// re-divided to keep its rate. **STOP-GAP** (rsemu#238): the machine has
+/// no parameter for its crystal.
+const EDITS: &[crate::board::Edit] = &[
+    crate::board::Edit {
+        find: "  param boot         = 0x0C000000",
+        replace: "  param boot         = 0x0C004000",
+        why: "SECBOOTADD0 at the boardloader, past the secret area",
+    },
+    // The 32 MHz crystal, and every fixed domain the machine derives
+    // from it kept at its rate (rsemu#238).
+    crate::board::Edit {
+        find: "  osc hse = 16000000 Hz",
+        replace: "  osc hse = 32000000 Hz",
+        why: "the board's 32 MHz HSE [?]",
+    },
+    crate::board::Edit {
+        find: "    clock   = hse\n    variant = \"u5\"\n    hse     = 16000000",
+        replace: "    clock   = hse / 2\n    variant = \"u5\"\n    hse     = 32000000",
+        why: "RCC runs PLL1 over the 32 MHz HSE",
+    },
+    crate::board::Edit {
+        find: "  object sysclk  \"clock\" { clock = hse / 4 }",
+        replace: "  object sysclk  \"clock\" { clock = hse / 8 }",
+        why: "MSIS's 4 MHz",
+    },
+    crate::board::Edit {
+        find: "  object pixclk  \"clock\" { clock = hse * 25 / 16 }",
+        replace: "  object pixclk  \"clock\" { clock = hse * 25 / 32 }",
+        why: "the LTDC's 25 MHz",
+    },
+    crate::board::Edit {
+        find: "  object laneclk \"clock\" { clock = hse * 125 / 32 }",
+        replace: "  object laneclk \"clock\" { clock = hse * 125 / 64 }",
+        why: "the DSI's 62.5 MHz",
+    },
+    crate::board::Edit {
+        find: "  object eflash \"st.flash\" {\n    clock   = hse\n",
+        replace: "  object eflash \"st.flash\" {\n    clock   = hse / 2\n",
+        why: "the flash's 16 MHz timing clock",
+    },
+    crate::board::Edit {
+        find: "  object pwr \"st.pwr\" { clock = hse,",
+        replace: "  object pwr \"st.pwr\" { clock = hse / 2,",
+        why: "PWR's 16 MHz",
+    },
+    crate::board::Edit {
+        find: "  object rng  \"st.rng\"  { clock = hse * 3,",
+        replace: "  object rng  \"st.rng\"  { clock = hse * 3 / 2,",
+        why: "the RNG's 48 MHz",
+    },
+    crate::board::Edit {
+        find: "  object otgfs \"usb.dwc2\" { clock = hse * 3,",
+        replace: "  object otgfs \"usb.dwc2\" { clock = hse * 3 / 2,",
+        why: "USB's 48 MHz",
+    },
+    crate::board::Edit {
+        find: "  object sdmmc1 \"stm32.sdmmc\" { clock = hse * 3,",
+        replace: "  object sdmmc1 \"stm32.sdmmc\" { clock = hse * 3 / 2,",
+        why: "SDMMC's 48 MHz",
+    },
+];
 
 /// How the board was started.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +208,19 @@ pub fn bootloader(bytes: &[u8]) -> Option<(u32, [u8; 3])> {
     let hdr = u32::from_le_bytes(bytes.get(0x1c..0x20)?.try_into().ok()?);
     let v = bytes.get(12..15)?;
     ((hdr as usize) < bytes.len()).then_some((hdr, [v[0], v[1], v[2]]))
+}
+
+/// Where the first code of a firmware image starts, relative to its vendor
+/// header: past the `TRZV`/`TRZF` headers, and past the secure monitor's
+/// `TSEC` header (`0x400` bytes, its vectors after it) when there is one,
+/// as in every Safe 7 image (docs/wallets/trezor.md, *Safe 7*).
+fn secure_vectors(bytes: &[u8], img: &TrezorImage) -> u32 {
+    let at = img.code_offset as usize;
+    if bytes.get(at..at + 4) == Some(b"TSEC") {
+        img.code_offset + 0x400
+    } else {
+        img.code_offset
+    }
 }
 
 fn flash_image(bytes: &[u8], bootloader_image: Option<&[u8]>, vectors: u32) -> Result<Vec<u8>> {
@@ -155,7 +259,7 @@ pub(crate) fn open(
             (flash, Boot::Stock { version })
         }
         _ => (
-            flash_image(bytes, None, FIRMWARE_BASE + img.code_offset)?,
+            flash_image(bytes, None, FIRMWARE_BASE + secure_vectors(bytes, img))?,
             Boot::Direct,
         ),
     };
@@ -179,8 +283,7 @@ pub(crate) fn open(
         seed,
         engine,
         optiga: None,
-        buttons: false,
-        optiga_reset: None,
+        buttons: true,
     })?;
     Ok(Box::new(Safe7 { model, board, how }))
 }
@@ -207,8 +310,11 @@ impl Wallet for Safe7 {
     }
 
     fn input(&mut self, ev: InputEvent) {
-        if let InputEvent::Touch { x, y, down } = ev {
-            self.board.touch(x, y, down);
+        match ev {
+            InputEvent::Touch { x, y, down } => self.board.touch(x, y, down),
+            // The one button, the board file's keypad `power`.
+            InputEvent::Button { index: 0, down } => self.board.press("power", down),
+            _ => {}
         }
     }
 

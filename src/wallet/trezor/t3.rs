@@ -45,17 +45,15 @@
 //! Both reach their lock screens on their stock bootloaders, with USB
 //! enumerated (docs/wallets/trezor.md has the account). rsemu 0.0.28 fixed
 //! the OPTIGA's HMAC authorization (rsemu#155), the CRS (rsemu#156) and the
-//! IPS glass's polarity (rsemu#151, `glass` in the Safe 5's board file). One
-//! stop-gap is back: the OPTIGA's reset pin (`super::board::ResetPin`): the
-//! model has the pin since 0.0.30, but its sink is built on the fly and a
-//! wire keeps only a weak reference to it, so it never moves (rsemu#232,
-//! still so in 0.0.31).
+//! IPS glass's polarity (rsemu#151, `glass` in the Safe 5's board file). The
+//! OPTIGA's reset pin is a `wire` to the part's `rst` in the board files
+//! (rsemu#232, fixed in 0.0.32, ended the stop-gap that stood in for it).
 
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::board::{Board, ResetPin, Spec};
+use super::board::{Board, Spec};
 use super::boot;
 use super::direct;
 use crate::catalog::{Input, Model};
@@ -357,11 +355,6 @@ struct Variant {
     optiga: &'static str,
     /// What our boardloader stand-in leaves.
     handoff: fn() -> Vec<direct::Step>,
-    /// The pin the firmware pulses low to reset the OPTIGA (from the image's
-    /// code: 2.13.1's OPTIGA start-up drives it low for 10 ms, then high,
-    /// and waits 20 ms; whether it is the part's reset or its supply is not
-    /// known [?]).
-    optiga_reset: ResetPin,
 }
 
 const T3B1: Variant = Variant {
@@ -370,11 +363,6 @@ const T3B1: Variant = Variant {
     touch: None,
     optiga: "i2c1",
     handoff: t3b1_handoff,
-    // PE13; PF13, an open-drain output, is held low through it [?].
-    optiga_reset: ResetPin {
-        port: 0x5202_1000,
-        pin: 13,
-    },
 };
 
 const T3T1: Variant = Variant {
@@ -383,11 +371,6 @@ const T3T1: Variant = Variant {
     touch: Some("touch"),
     optiga: "i2c3",
     handoff: t3t1_handoff,
-    // PB1; PF13, an open-drain output, is held low through it [?].
-    optiga_reset: ResetPin {
-        port: 0x5202_0400,
-        pin: 1,
-    },
 };
 
 fn variant(model: &Model) -> Result<&'static Variant> {
@@ -505,7 +488,6 @@ fn build(
         engine,
         optiga: Some(v.optiga),
         buttons: v.touch.is_none(),
-        optiga_reset: Some(v.optiga_reset),
     })?;
     Ok(SafeU5 { model, board, how })
 }

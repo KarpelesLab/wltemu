@@ -1381,6 +1381,16 @@ Safe 3 rev. B (T3B1):
   answers `Features`), so the stop-gap stays on all three boards until
   #232 lands.
 
+  **Fixed in rsemu 0.0.32** (2026-12-10): the stop-gap is gone. The three
+  board files wire the pin to the part (`wire gpiod.p9 -> optiga.rst`
+  on the Safe 3 rev. A, PE13 on the rev. B, PB1 on the Safe 5, each
+  pulled up until the firmware drives it [?]). A built Safe 3 rev. A board
+  with PD9 made an output and driven low has `Optiga::held_in_reset()`
+  true, and false again once PD9 goes high (the unit test
+  `t2b1::tests::pd9_low_holds_the_optiga_in_reset`). With it, the
+  `bootloader-update.wlt` of the Safe 3 rev. A and B and of the Safe 5
+  pass (2.13.1 starts on the OPTIGA after its own bootloader install).
+
 Before that, none since rsemu 0.0.28. rsemu 0.0.27 placed the U5's I2C1–4, SPI1–3,
 OTG_FS, GPDMA1's request lines (HASH at request 89), TAMP and SAES
 (rsemu#149); 0.0.28 fixed the last three this board worked around: the
@@ -1532,14 +1542,23 @@ everything, above.
   in 0.0.30 (`rst`, `vcc`). A board wire to `rst` does not reach the part:
   the model builds its `rst`/`vcc` sinks on the fly and the wire keeps a
   weak reference, dead at once
-  ([rsemu#232](https://github.com/rsemu/rsemu/issues/232), filed
-  2026-12-10, still so in 0.0.31 and on rsemu's master); the stop-gap
-  `board::ResetPin` stays.
+  ([rsemu#232](https://github.com/rsemu/rsemu/issues/232)), fixed in
+  0.0.32: the boards wire the pin, and the stop-gap `board::ResetPin` is
+  gone.
 - Safe 7: [rsemu#229](https://github.com/rsemu/rsemu/issues/229), an
   STM32U5G9-class machine, in 0.0.31 (`stm32u5g9-tz`);
-  [rsemu#236](https://github.com/rsemu/rsemu/issues/236) (filed
-  2026-12-10): the U5's LPTIM1/3/4, the 4 MiB part's flash registers past
-  `+0xFC` and RAMCFG, which bootloader 2.1.16 stops on (*Safe 7*).
+  [rsemu#236](https://github.com/rsemu/rsemu/issues/236): the U5's
+  LPTIM1/3/4, the 4 MiB part's flash registers past `+0xFC` and RAMCFG,
+  in 0.0.32 (the board's RAM stop-gaps are gone);
+  [rsemu#238](https://github.com/rsemu/rsemu/issues/238) (filed
+  2026-12-10): the HSE crystal is not a machine parameter, and `st.rcc`
+  rates the tree against its `hse` parameter, so the board's 32 MHz
+  crystal takes ten edits of the MCU file (stop-gap in `t3w1.rs`);
+  [rsemu#239](https://github.com/rsemu/rsemu/issues/239) (filed
+  2026-12-10): the nPM1300 PMIC, where the bootloader now stops;
+  [rsemu#240](https://github.com/rsemu/rsemu/issues/240) (filed
+  2026-12-10): SYSCFG and GPIOJ are not mapped (stop-gaps in the board
+  file).
 - Safe 5 and Safe 3 rev. B: rsemu#147 (ST7789 `COLMOD`), #148 (HASH under
   DMA) and #149's U5 I2C, SPI, OTG_FS, GPDMA requests, TAMP and SAES are in
   0.0.27; #151 (ST7789 glass polarity), #155 (OPTIGA HMAC authorization)
@@ -1604,12 +1623,16 @@ everything, above.
   BLE part (an nRF52-class part running a Zephyr image [?]) and its link,
   the TROPIC01's and OPTIGA's buses and pins; what the boardloader leaves;
   the board-capabilities block's place (`0x0C00BF00` [?]); the `TRZQ`
-  header's fields at +0x20 and +0x28. Everything past the LPTIM wait
-  (rsemu#236).
+  header's fields at +0x20 and +0x28. The HSE (32 MHz, inferred from the
+  PLL set-up and the 160 MHz SysTick [?]); whether the boardloader sets
+  up the RTC clock or the backup domain keeps it from the factory; which
+  parts sit on I2C2-I2C5 and which buses carry the display, touch, BLE,
+  OPTIGA and TROPIC01; whether PE5 is the side button. Everything past
+  the PMIC (rsemu#239).
 - Safe 5: what bootloader 2.1.9 (2.8.7's) polls for good on the stand-in;
   whether a device on 2.1.16 accepts 2.7.2 – 2.8.3 at all.
-- The OPTIGA `rst` wire (rsemu#232). On the U5 boards the second
-  `OpenApplication` succeeds even with no reset at all; why is not
+- On the U5 boards the second `OpenApplication` succeeded even with no
+  OPTIGA reset at all (before rsemu#232 was fixed); why is not
   established.
 - Model T direct boot of 2.4+: what a bootloader leaves besides SysTick
   that the firmware's DRBG start relies on.
@@ -1713,6 +1736,65 @@ on a UART [?]; rsemu has `nrf52832`/`nrf52840` machines, or a declared
 protocol-level stand-in), and the power parts. `WLTEMU_T3W1_BOARD=<file>`
 reads the board file at run time, so wiring can be tried without a
 rebuild.
+
+### On rsemu 0.0.32 (2026-12-10)
+
+rsemu#236 landed: the board's RAM stop-gaps over LPTIM1/3, the flash
+registers and RAMCFG are gone, and the bootloader runs on rsemu's own
+models. What it needed next, and what it stops on now (bootloader 2.1.16
+with firmware 2.11.1 or 2.13.1; the same on both):
+
+1. **The RTC clock.** Bootloader 2.1.16 initialises the RTC
+   (`RTC_ICSR.INIT`, then a 1000-tick wait on `INITF`) without selecting
+   its clock (its `HAL_RTC_MspInit` is empty, from the image's code), so
+   the stage before it, or the backup domain kept from an earlier boot,
+   leaves `RCC_BDCR` with the LSE on, `RTCSEL` = LSE and `RTCEN`, and the
+   RTC's register clock (`RCC_APB3ENR.RTCAPBEN`) on. Without them it
+   failed `INITF` and restarted 3 s later, for good. The boardloader
+   stand-in now leaves them (`t3w1::HANDOFF`); that it is the LSE is the
+   bootloader's own choice (its RTC clock routine, run on another path,
+   writes `RTCSEL` = 01) [?].
+2. **The crystal.** The bootloader runs PLL1 on the HSE with M = 2,
+   N = 10, R = 1 and counts 160 000 cycles a millisecond (its SysTick
+   reload and its own cycles-per-ms variable, read with `WLTEMU_PEEK`): a
+   160 MHz core on a **32 MHz HSE** [?]. On the machine's 16 MHz it ran at
+   80 MHz and SysTick at 500 Hz, every timeout twice as long. The board
+   edits the crystal and re-divides every fixed domain the MCU file
+   derives from it (stop-gap, rsemu#238).
+3. **The power button**, PE5, read with the MCU's pull-up, low = pressed
+   (from the image's code); wired as a 1x1 keypad `power`, and in the
+   catalog.
+4. **The I2C buses** (the bootloader's bus table, from the image's code):
+   I2C1 on PG13/PG14, I2C2 on PF0/PF1, I2C3 on PC0/PC1, I2C4 on
+   PD12/PD13, I2C5 on PD0/PD1 [?] (pin order not settled). The PMIC is on
+   I2C1 at 0x6B, its interrupt on PH13 [?].
+
+**Where it stops: the nPM1300 PMIC** (Nordic; "npm1300 I2C error" in the
+image). At a cold start (no boot command left at `0x30000000` by a
+previous stage) the bootloader starts its power manager, whose first act
+is to talk to the PMIC; with nothing at 0x6B its init fails, the power
+manager reports nothing, and the bootloader takes the start as one it
+should not power on for: it blinks (`LPTIM`-driven), and 3 s later
+restarts with a boot command (`0x2_4EEE8828`) into its off path, which
+waits 5 s for the BLE part's status ("Could not read BLE status"), 1 s
+more, and restarts the same way, for good. No screen is drawn and USB
+stays off. Holding the power button changes the path (a 2 s hold loop)
+but not the outcome. rsemu has no nPM1300: filed as
+[rsemu#239](https://github.com/rsemu/rsemu/issues/239).
+
+**Direct boot** (no bootloader) now enters the firmware's secure monitor
+at `+0xC00` past its `TSEC` header (the stand-in jumped to the header
+before). 2.11.1's monitor wrote SYSCFG and GPIOJ, which the machine does
+not map ([rsemu#240](https://github.com/rsemu/rsemu/issues/240); stop-gaps
+in the board file: GPIOJ a real `st.gpio`, SYSCFG plain RAM), then runs,
+talks on I2C4, and restarts every ~150 ms; not looked into further (the
+PMIC is the likely cause [?]).
+
+Next, in order: the nPM1300 (rsemu#239, or a declared stop-gap), then
+whatever the bootloader asks for on its way to a screen: the haptic
+driver and the STWLC32 wireless-charging receiver (both named in its
+error strings), the BLE part (an nRF52-class part [?] answering a status
+query), the display (LTDC + DSI, panel not identified [?]) and touch.
 
 ## Wire protocol
 

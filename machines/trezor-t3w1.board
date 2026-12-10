@@ -1,38 +1,59 @@
   # Trezor Safe 7 (T3W1): the board around the MCU. Bring-up only.
   #
   # Spliced into rsemu's `stm32u5g9-tz` machine (the STM32U5G9 with
-  # TrustZone enabled, rsemu#229) by src/board. Every name not declared here
-  # is the MCU file's.
+  # TrustZone enabled, rsemu#229) by src/board, with the edits in
+  # src/wallet/trezor/t3w1.rs (SECBOOTADD0, the 32 MHz HSE). Every name not
+  # declared here is the MCU file's.
   #
   # Sources: black-box observation of the published bootloader 2.1.16
-  # running here (the addresses it faults on, the registers it leaves
-  # programmed, read with WLTEMU_PEEK; docs/wallets/trezor.md, *Safe 7*);
-  # ST RM0456 Rev 7 for the memory map.
+  # running here (the registers it leaves programmed, read with
+  # WLTEMU_PEEK), and its machine code read as data (the I2C bus table, the
+  # pins it reads; docs/wallets/trezor.md, *Safe 7*); ST RM0456 Rev 7 for
+  # the memory map. The Trezor source is GPL-3.0 and is not read.
   #
-  # Nothing of the board is wired yet: the bootloader stops on the MCU's
-  # missing low-power timers (rsemu#236, below) before it touches a part
-  # outside the MCU. The display (LTDC + DSI, a panel not identified [?]),
-  # the touch controller, the OPTIGA and TROPIC01 buses, the BLE
-  # co-processor, the fuel gauge and the haptics are all still to be found.
+  # What the bootloader's I2C bus table holds (from the image's code; which
+  # part sits on which bus is known only for the PMIC):
+  #
+  #   bus 0: I2C1, SCL PG14 / SDA PG13 [?], AF4: the nPM1300 PMIC at 0x6B
+  #          (its interrupt on PH13 [?]); not modelled (rsemu#239)
+  #   bus 1: I2C2 on PF0/PF1 [?]   bus 2: I2C3 on PC0/PC1 [?]
+  #   bus 3: I2C4 on PD12/PD13 [?] bus 4: I2C5 on PD0/PD1 [?]
+  #
+  # Not wired yet: the PMIC (above), the display (LTDC + DSI, a panel not
+  # identified [?]), the touch controller, the OPTIGA and TROPIC01 buses,
+  # the BLE co-processor, the STWLC32 wireless-charging receiver and the
+  # haptic driver (the bootloader names all three in its error strings).
 
-  # -- STOP-GAPS (rsemu#236): blocks the U5G9 machine lacks, as plain RAM ---
+  # -- the power button: a switch to ground [?] on PE5 ------------------------
   #
-  # The 4 MiB part's FLASH_PRIVBB2R5-R8 at FLASH + 0x100..0x10C (RM0456
-  # §7.9), past the 0x100 bytes rsemu maps: a bus fault at 79 ms without it.
-  object flashx "ram" { size = 256 }
-  map mem 0x40022100 size 256 = flashx
-  map mem 0x50022100 size 256 = flashx
-  # RAMCFG (RM0456 §6), not in the machine: a bus fault at 79 ms without it.
-  object ramcfg "ram" { size = 1K }
-  map mem 0x40026000 size 1K = ramcfg
-  map mem 0x50026000 size 1K = ramcfg
-  # LPTIM1 and LPTIM3 (RM0456 §56), not modelled: the bootloader programs
-  # them (CR = 5, CCR1 = 16000) and waits on their flags and counters. On
-  # RAM nothing counts, so it spins there for good: this only shows where
-  # it waits, it does not stand in for the timers.
-  object lptim1 "ram" { size = 1K }
-  map mem 0x46004400 size 1K = lptim1
-  map mem 0x56004400 size 1K = lptim1
-  object lptim3 "ram" { size = 1K }
-  map mem 0x46004800 size 1K = lptim3
-  map mem 0x56004800 size 1K = lptim3
+  # From the image's code: the bootloader configures PE5 as an input with
+  # the MCU's pull-up and reads it as its button (low = pressed); with no
+  # boot command from a previous stage it powers on only when the PMIC
+  # reports enough power, and a press decides between on and off (the
+  # "Release the button" prompt). A 1x1 keypad.matrix whose row is the
+  # ground rail, as the Safe 3's buttons.
+  object buttons "keypad.matrix" {
+    rows   = 1
+    cols   = 1
+    diodes = false
+    layout = "power"
+  }
+  wire gnd          -> buttons.row0
+  wire buttons.col0 -> gpioe.in5 { pull = "up" }
+
+  # -- STOP-GAPS (rsemu#240): MCU blocks the U5G9 machine does not map ------
+  #
+  # Firmware 2.11.1's secure monitor (direct boot) writes SYSCFG_SECCFGR
+  # (RM0456 Rev 7 §15) and GPIOJ_SECCFGR first thing, and bus-faults on
+  # both. GPIOJ is the same `st.gpio` as ports A-I, clocked by
+  # RCC_AHB2ENR1.GPIOJEN (bit 9). SYSCFG is plain RAM: its latches hold
+  # what is written, and the compensation cell's ready flags (CCCSR) never
+  # rise.
+  object gpioj "st.gpio" { variant = "u5", moder-reset = 0xffffffff }
+  map mem 0x42022400 size 0x34 = gpioj
+  map mem 0x52022400 size 0x34 = gpioj
+  wire rcc.ahb2en9  -> gpioj.enable
+  wire rcc.ahb2rst9 -> gpioj.reset
+  object syscfgx "ram" { size = 1K }
+  map mem 0x46000400 size 1K = syscfgx
+  map mem 0x56000400 size 1K = syscfgx

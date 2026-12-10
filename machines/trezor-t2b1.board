@@ -47,6 +47,12 @@
   # (src/wallet/trezor/t2b1.rs), so the board's tap sits on the named bus.
   object optiga "infineon.optiga" { bus = "i2c2", seed = seed }
 
+  # The OPTIGA's reset (datasheet Table 6, pin 9, active low) on PD9: from
+  # the image's code, 2.13.1's OPTIGA start-up drives it low for 10 ms, then
+  # high, and waits 20 ms (the part's reset or its supply [?]). Pulled up
+  # until the firmware drives it [?].
+  wire gpiod.p9 -> optiga.rst { pull = "up" }
+
   # -- buttons: two switches to ground [?], on PC10 and PE15, read with the
   # MCU's own pull-ups (GPIOC PUPDR bit 20, GPIOE PUPDR bit 30). With the two
   # pins left floating the bootloader stays in its own menu ("CONNECT"), as

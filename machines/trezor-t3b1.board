@@ -46,6 +46,12 @@
   # (CR2.SADD = 0x60), the part's default.
   object optiga "infineon.optiga" { bus = "i2c1", seed = seed }
 
+  # The OPTIGA's reset (datasheet Table 6, pin 9, active low) on PE13: from
+  # the image's code, 2.13.1's OPTIGA start-up drives it low for 10 ms, then
+  # high, and waits 20 ms (the part's reset or its supply [?]). Pulled up
+  # until the firmware drives it [?].
+  wire gpioe.p13 -> optiga.rst { pull = "up" }
+
 
   # -- buttons: two switches to ground [?], on PC11 and PD10, read with the
   # MCU's own pull-ups (PUPDR = 01 on both). With the two pins left

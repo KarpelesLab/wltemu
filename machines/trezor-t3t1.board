@@ -76,3 +76,9 @@
   # does is not modelled yet.
   object optiga "infineon.optiga" { bus = "i2c3", seed = seed }
 
+  # The OPTIGA's reset (datasheet Table 6, pin 9, active low) on PB1: from
+  # the image's code, 2.13.1's OPTIGA start-up drives it low for 10 ms, then
+  # high, and waits 20 ms (the part's reset or its supply [?]). Pulled up
+  # until the firmware drives it [?].
+  wire gpiob.p1 -> optiga.rst { pull = "up" }
+

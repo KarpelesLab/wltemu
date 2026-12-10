@@ -657,11 +657,13 @@ pub static MODELS: &[Model] = &[
             height: 520,
             format: PixelFormat::Rgb565,
         },
-        input: &[Input::Touch("capacitive [?]")],
+        // The power button on PE5 (from the bootloader's code).
+        input: &[Input::Touch("capacitive [?]"), Input::Buttons(&["power"])],
         firmware: &[FirmwareSource::TrezorData { slug: "t3w1" }],
         // A bring-up board on rsemu's stm32u5g9-tz: bootloader 2.1.16 runs
-        // 80 ms and then waits on the LPTIMs rsemu lacks (rsemu#236); no
-        // screen yet, so still planned.
+        // its start-up and stops on the nPM1300 PMIC rsemu lacks
+        // (rsemu#239), restarting into its off path; no screen yet, so
+        // still planned.
         status: Status::Planned,
     },
     // ---- OneKey ------------------------------------------------------------

@@ -10,7 +10,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use rsemu::bus::i2c::{Ack, Address, Direction, I2cSlave, buses as i2c_buses};
+use rsemu::bus::i2c::{I2cSlave, buses as i2c_buses};
 use rsemu::core::Captured;
 use rsemu::core::clock::GlobalTime;
 use rsemu::core::entropy::EntropyMeter;
@@ -27,9 +27,6 @@ use crate::board::Edit;
 use crate::wallet::usb::{FRAME_NS, UsbHost};
 use crate::wallet::{EntropyCount, Frame};
 use crate::{Error, Result};
-
-/// The OPTIGA's I²C address, the part's default (0x30).
-const OPTIGA_ADDRESS: Address = Address::Seven(0x30);
 
 /// How to build one board.
 pub(crate) struct Spec<'a> {
@@ -60,33 +57,6 @@ pub(crate) struct Spec<'a> {
     pub optiga: Option<&'a str>,
     /// Whether the fragment has a `keypad.matrix` on the default port.
     pub buttons: bool,
-    /// The GPIO pin the firmware pulses to reset (or power-cycle) the
-    /// OPTIGA, if the board has one: [`ResetPin`].
-    pub optiga_reset: Option<ResetPin>,
-}
-
-/// A GPIO output that holds the OPTIGA in reset while it is driven low.
-///
-/// **STOP-GAP** (rsemu#232): rsemu 0.0.29's `infineon.optiga` had no reset or
-/// supply input (rsemu#221); 0.0.30 and 0.0.31 have `rst` and `vcc`, but the
-/// model builds those sinks on the fly in `Device::sink` and the realizer
-/// keeps only a weak reference, so a `wire` to `rst` is dead before its
-/// first edge (rsemu#232; seen with a built `stm32f427` whose PD9 goes low:
-/// `Optiga::held_in_reset` stays false). Without it, a
-/// firmware that resets the part by its pin, as 2.13.1 does each time it starts the OPTIGA, would
-/// find it keeping its link state, and fail on "Cannot initialize optiga"
-/// once the part has been talked to before (docs/wallets/trezor.md, *Stop-gaps
-/// in wltemu*). Until the model has the pin, the board looks at the pin
-/// between slices (a debugger's read: `MODER` says output, `ODR` says low)
-/// and gives the part the warm reset its `SOFT_RESET` register gives (IFX
-/// I2C Protocol Specification, Table 2-1), which the model documents as the
-/// same reset as the pin's.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ResetPin {
-    /// The port's base address (`MODER` at +0, `ODR` at +0x14).
-    pub port: u32,
-    /// The pin number.
-    pub pin: u32,
 }
 
 /// A built board.
@@ -101,8 +71,10 @@ pub(crate) struct Board {
     touch: Option<Arc<Panel>>,
     keys: Option<Arc<Keys>>,
     usb: Option<UsbHost>,
-    /// The OPTIGA's reset pin and the part, for [`ResetPin`].
-    optiga_reset: Option<(ResetPin, Arc<Captured<dyn I2cSlave>>)>,
+    /// The OPTIGA, when the board taps its bus. Its reset pin is a `wire`
+    /// to `optiga.rst` in the board file; the diagnostics say when the part
+    /// is held in reset.
+    optiga: Option<Arc<Optiga>>,
 }
 
 impl core::fmt::Debug for Board {
@@ -148,12 +120,15 @@ impl Board {
             Ok(cpu)
         });
         let optiga: Arc<Captured<dyn I2cSlave>> = Arc::new(Captured::new());
+        let part: Arc<Captured<Optiga>> = Arc::new(Captured::new());
         if tapped.is_some() {
             let kept = Arc::clone(&optiga);
+            let kept_part = Arc::clone(&part);
             bindings.replace("infineon.optiga", move |props| {
-                let part = Arc::new(Optiga::new(props)?);
-                kept.push(&part.slave());
-                Ok(part)
+                let p = Arc::new(Optiga::new(props)?);
+                kept.push(&p.slave());
+                kept_part.push(&p);
+                Ok(p)
             });
         }
         let mut options = BuildOptions::new()
@@ -175,10 +150,6 @@ impl Board {
                 .and_then(|b| b.attach(Arc::new(tap::OptigaTap::new(Arc::clone(&optiga), print))))
                 .map_err(rs)?;
         }
-        let optiga_reset = spec
-            .optiga_reset
-            .filter(|_| tapped.is_some())
-            .map(|pin| (pin, optiga));
         let usb = match spec.usb {
             Some(name) => Some(UsbHost::new(
                 rsemu::bus::usb::buses::open(&options.realize.hosts, name, 1).map_err(rs)?,
@@ -238,7 +209,7 @@ impl Board {
             touch,
             keys,
             usb,
-            optiga_reset,
+            optiga: part.last(),
         };
         b.refresh();
         Ok(b)
@@ -277,7 +248,6 @@ impl Board {
             if let Some(u) = self.usb.as_mut() {
                 u.frame();
             }
-            self.optiga_reset_pin();
             left -= step;
         }
         self.refresh();
@@ -351,27 +321,6 @@ impl Board {
         }
         self.refresh();
         Some(Ok(()))
-    }
-
-    /// [`ResetPin`]: while the pin is an output driven low, keep the OPTIGA
-    /// in its warm reset, by a write of its `SOFT_RESET` register (0x88).
-    fn optiga_reset_pin(&self) {
-        let Some((pin, part)) = &self.optiga_reset else {
-            return;
-        };
-        let moder = self.peek32(pin.port).unwrap_or(0) >> (2 * pin.pin) & 3;
-        let odr = self.peek32(pin.port + 0x14).unwrap_or(1 << pin.pin) >> pin.pin & 1;
-        if moder != 1 || odr != 0 {
-            return;
-        }
-        if let Some(p) = part.last()
-            && p.address(OPTIGA_ADDRESS, Direction::Write) == Ack::Ack
-        {
-            for b in [0x88, 0x00, 0x00] {
-                p.write(b);
-            }
-            p.stop();
-        }
     }
 
     /// Bytes the device sent on its IN endpoint since the last call.
@@ -475,6 +424,27 @@ impl Board {
             .collect()
     }
 
+    /// A debugger's write of a 32-bit word of the MCU's address space (for
+    /// tests: driving a pin as firmware would).
+    #[cfg(test)]
+    pub fn poke32(&self, addr: u32, value: u32) {
+        use rsemu::core::space::MemAttrs;
+        use rsemu::core::value::Width;
+        let mem = self.machine.space("mem").expect("the MCU's space");
+        mem.write(
+            u64::from(addr),
+            Width::U32,
+            u64::from(value),
+            MemAttrs::DEFAULT,
+        )
+        .expect("an answering register");
+    }
+
+    /// Whether the board's OPTIGA is held in reset by its `rst` pin.
+    pub fn optiga_held_in_reset(&self) -> bool {
+        self.optiga.as_ref().is_some_and(|p| p.held_in_reset())
+    }
+
     pub fn diag(&self) -> String {
         let (faults, addr) = self.cpu.bus_faults();
         let mut s = alloc::format!(
@@ -486,6 +456,9 @@ impl Board {
         );
         if faults > 0 {
             s += &alloc::format!(" (last at {addr:#010x})");
+        }
+        if self.optiga_held_in_reset() {
+            s += " optiga=held-in-reset";
         }
         let (cfsr, hfsr, bfar, mmfar, vtor) = self
             .cpu

@@ -19,7 +19,7 @@ use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::board::{Board, ResetPin, Spec};
+use super::board::{Board, Spec};
 use super::boot;
 use super::direct::{self, Step};
 use super::t2;
@@ -206,13 +206,6 @@ fn build(
         engine,
         optiga: Some("i2c2"),
         buttons: true,
-        // PD9: from the image's code, 2.13.1's OPTIGA start-up drives it low
-        // for 10 ms, then high, and waits 20 ms (the part's reset or its
-        // supply [?]).
-        optiga_reset: Some(ResetPin {
-            port: GPIOD,
-            pin: 9,
-        }),
     })?;
     Ok(SafeF4 { model, board, how })
 }
@@ -294,5 +287,45 @@ impl Wallet for SafeF4 {
 
     fn load_board(&mut self, bytes: &[u8]) -> Result<()> {
         self.board.load(self.model.id, bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// rsemu#232, fixed in 0.0.32: the board file's `wire gpiod.p9 ->
+    /// optiga.rst` reaches the part. PD9 driven low holds it in reset,
+    /// driven high lets it go; nothing in wltemu stands in for the pin.
+    #[test]
+    fn pd9_low_holds_the_optiga_in_reset() {
+        let flash = flash_image(&[0u8; 0x1000], None, t2::FIRMWARE_BASE + 0x400).unwrap();
+        let mut board = Board::build(Spec {
+            name: "trezor-t2b1",
+            mcu: MCU,
+            edits: EDITS,
+            fragment: FRAGMENT,
+            media: vec![("firmware", flash)],
+            entropy: ENTROPY,
+            touch: None,
+            usb: Some("usbhs"),
+            seed: None,
+            engine: crate::wallet::Engine::default(),
+            optiga: Some("i2c2"),
+            buttons: true,
+        })
+        .unwrap();
+        board.run_for(1_000_000).unwrap();
+        assert!(!board.optiga_held_in_reset(), "pulled up at power-on");
+        // GPIOD clocked (RCC_AHB1ENR.GPIODEN), PD9 an output (MODER 01),
+        // driven low (ODR), as the firmware's OPTIGA start-up does.
+        board.poke32(RCC + 0x30, 1 << 3);
+        board.poke32(GPIOD + 0x14, 0);
+        board.poke32(GPIOD, 1 << 18);
+        board.run_for(1_000_000).unwrap();
+        assert!(board.optiga_held_in_reset());
+        board.poke32(GPIOD + 0x14, 1 << 9);
+        board.run_for(1_000_000).unwrap();
+        assert!(!board.optiga_held_in_reset());
     }
 }
