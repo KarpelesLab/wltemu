@@ -96,10 +96,13 @@ A highlighted menu item is dark on amber; its letters are separate
 templates, learned the same way from a screen where it is highlighted.
 (Relearned 2026-12-10 from 1.5.3Q renders, about 170 templates; the
 body face's upper-case J and Z were added the same day from the
-passphrase editor with "JKQXZ" typed, where K, Q and X already read. The
-highlighted face still lacks most capitals: a highlighted title such as
-"Are you SURE ?!?" reads as unknown glyphs, so scenarios wait on body
-text.) A
+passphrase editor with "JKQXZ" typed, where K, Q and X already read.
+On 2026-12-10 the highlighted face's `x ( ) v / V f b` were learned from
+the Empty Wallet, Advanced/Tools and Settings menus with each item
+highlighted in turn; every item of those three menus now reads
+highlighted, and so does the title "Are you SURE ?!?", which
+`reflash-gpu.wlt` checks. Highlighted capitals seen: A C D E F H I K L
+M N O P R S T U V W; B G J Q X Y Z have not been checked highlighted.) A
 question mark reads like an unknown glyph, so `nth` is given the quiz
 title without it: `region 10 18 78 16`, inside the highlight bar, reads
 "Word 6 i" or "Word 10". The

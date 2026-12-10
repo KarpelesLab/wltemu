@@ -66,6 +66,7 @@ run     300ms
 run     500ms
 press   enter
 wait    region 0 16 310 224 ~ "Do not proceed unless you know" within 10s
+expect  region 0 14 310 26 ~ "Are you SURE ?!?"
 run     1s
 press   down
 run     300ms
