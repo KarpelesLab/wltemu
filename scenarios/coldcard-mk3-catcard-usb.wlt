@@ -13,7 +13,7 @@
 # status 0000 is Ok. `usb expect` takes its hex as one word.
 #
 # Then a person chooses PIN 12-3456, logs in, makes a 12-word wallet from
-# the device's TRNGs (its quiz skipped), and picks Settings -> Hardware
+# the device's TRNGs (its quiz answered off the screen), and picks Settings -> Hardware
 # On/Off -> USB mode -> ckcc ("computers will see it as a Coldcard"); the
 # device re-enumerates as D13E:CC10 and a desktop wallet's ckcc session
 # runs: `ncry` v1 and `mypb`, `vers`, `ping`, the BIP-84 account xpub. The
@@ -21,9 +21,10 @@
 # (wltemu::drive::btc), which were read off the screen on 2026-12-10: the
 # TRNGs are seeded, so this machine seed always draws them.
 #
-# No font for CatCard's screens: the keys are pressed blind, at times
-# checked against screenshots (the png steps), and the USB replies are what
-# is checked.
+# Most keys are pressed on timing, checked at the quiz and at "Wallet
+# created" against the screen (`catcard-mk3.glyphs`, made from CatCard's
+# font tables) and at times against screenshots (the png steps); the USB
+# replies are what is checked.
 #
 # Both halves come from the firmware cache: CatCard 7.0.0-beta1 from its
 # GitHub release (TibaneLabs/catcard, the plain build: every chain, no
@@ -33,6 +34,7 @@
 #   wltemu script scenarios/coldcard-mk3-catcard-usb.wlt --out /tmp/catcard-usb
 
 model      coldcard-mk3
+font       catcard-mk3.glyphs
 image      fw:7.0.0-beta1
 bootloader fw:3.0.6
 
@@ -91,10 +93,10 @@ run 10s
 png     catcard-menu.png
 # The menu (New, Import, Utils, Settings, ...): New -> 12 words (second)
 # -> "Create wallet?" -> "Add your own?" (device only) -> "Entropy OK" ->
-# the words, scrolled to the end -> the quiz, skipped ("Skip the check?
-# store without confirming words?", yes): its choices are shuffled from
-# the TRNGs at a rhythm the USB steps above move, and wltemu has no font
-# for CatCard's 3-pixel face to answer it by.
+# the words, scrolled to the end -> the quiz ("Which is word N?", three
+# numbered choices), answered from the words: read off the OLED with
+# CatCard's own faces (`catcard-mk3.glyphs`, docs/wallets/coldcard.md,
+# "CatCard"), the word picked by its number, its choice's key pressed.
 press ok
 run 2s
 press 8
@@ -123,12 +125,82 @@ press 8
 press 8
 press 8
 run 300ms
+# The last page of words (the numbers and words left of x = 80; the
+# picture right of them is noise art): the twelfth is the last of WORDS.
+expect  region 0 46 80 18 ~ "12 bacon"
 press ok
 run 3s
-press ok
-run 2s
-press ok
-run 2s
+wait    region 0 0 122 64 ~ "Which is word"   within 10s
+png     catcard-quiz.png
+repeat 12
+  break if region 0 0 122 64 !~ "Which is word"
+  # Which word: the title's number (`nth` refuses a text with a `?`, which
+  # reads like an unknown glyph, so each title is matched whole).
+  repeat 1
+    break if region 0 0 122 15 !~ "word 1?"
+    nth   W "$WORDS" "1"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 2?"
+    nth   W "$WORDS" "2"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 3?"
+    nth   W "$WORDS" "3"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 4?"
+    nth   W "$WORDS" "4"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 5?"
+    nth   W "$WORDS" "5"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 6?"
+    nth   W "$WORDS" "6"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 7?"
+    nth   W "$WORDS" "7"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 8?"
+    nth   W "$WORDS" "8"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 9?"
+    nth   W "$WORDS" "9"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 10?"
+    nth   W "$WORDS" "10"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 11?"
+    nth   W "$WORDS" "11"
+  end
+  repeat 1
+    break if region 0 0 122 15 !~ "word 12?"
+    nth   W "$WORDS" "12"
+  end
+  repeat 1
+    break if region 0 0 122 64 !~ "1 $W"
+    press 1
+    run   2s
+  end
+  repeat 1
+    break if region 0 0 122 64 !~ "2 $W"
+    press 2
+    run   2s
+  end
+  repeat 1
+    break if region 0 0 122 64 !~ "3 $W"
+    press 3
+    run   2s
+  end
+end
+wait    region 0 0 122 64 ~ "Wallet created"  within 10s
 png     catcard-wallet-created.png
 # "Wallet created": the home menu (Sign, Addresses, Utils, Derive,
 # Settings, Help), "Mstr [5DB1E991]".

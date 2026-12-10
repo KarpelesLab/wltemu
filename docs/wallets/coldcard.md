@@ -1137,18 +1137,17 @@ reset, ~15 min of host time), then Settings → Debug:
   of virtual time CatCard shows "No PIN set" and is `39f2:0401
   configured`, and in CatCard's framing (docs/USB.md, "The protocol")
   `Ping` echoes "hello" and `Identify` answers protocol 2, board `mk3`,
-  version `7.0.0b1`. **Then its ckcc mode**, driven on the keypad (the keys
-  pressed blind and checked against screenshots: wltemu has no CatCard
-  font): PIN 12-3456 chosen and logged in, New → 12 words from the TRNGs
-  (the quiz skipped: its choices are shuffled at a rhythm the steps move,
-  and CatCard's 3-pixel face draws `m` and a leading `n` alike), "Mstr
-  [5DB1E991]"; Settings → Hardware On/Off → USB mode → ckcc ("computers
+  version `7.0.0b1`. **Then its ckcc mode**, driven on the keypad: PIN
+  12-3456 chosen and logged in, New → 12 words from the TRNGs, the last
+  page checked ("12 bacon") and the quiz answered off the OLED since
+  2026-12-10 with `catcard-mk3.glyphs` ("Which is word 1?" and "Which is
+  word 12?", three numbered choices each), "Mstr [5DB1E991]"; Settings → Hardware On/Off → USB mode → ckcc ("computers
   will see it as a Coldcard"), and the device re-enumerates as `d13e:cc10`.
   wltemu's own ckcc host then runs `ncry` v1 (`mypb` xfp 5db1e991), `vers`
   ("7.0.0b1 ... mk3"), `ping`, and the BIP-84 account xpub; the
   fingerprint, the master xpub and the account xpub are checked against
   the 12 words (read off the screen once; the seeded TRNGs draw them every
-  run). 237 s of virtual time, 317 s of host time.
+  run). 241 s of virtual time, 345 s of host time (rsemu 0.0.32).
 - **The paired channel** (`ncry` v2, CatCard docs/USB.md, "The encrypted
   channel"), 2026-12-10 on rsemu 0.0.32:
   `scenarios/coldcard-mk3-catcard-pair.wlt` passes (122 s of virtual
