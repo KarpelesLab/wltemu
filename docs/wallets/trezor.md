@@ -1389,7 +1389,9 @@ Safe 3 rev. B (T3B1):
   true, and false again once PD9 goes high (the unit test
   `t2b1::tests::pd9_low_holds_the_optiga_in_reset`). With it, the
   `bootloader-update.wlt` of the Safe 3 rev. A and B and of the Safe 5
-  pass (2.13.1 starts on the OPTIGA after its own bootloader install).
+  pass (2.13.1 starts on the OPTIGA after its own bootloader install),
+  and the five-scenario matrices are unchanged: Safe 3 rev. A 105 of 105
+  on 21 releases, rev. B 85 of 90 (the five others 2.9.0's own crash).
 
 Before that, none since rsemu 0.0.28. rsemu 0.0.27 placed the U5's I2C1–4, SPI1–3,
 OTG_FS, GPDMA1's request lines (HASH at request 89), TAMP and SAES
