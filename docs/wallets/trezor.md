@@ -344,6 +344,11 @@ prefix cache on, 5747 s of wall time on a shared host): **250 of 250
 pass** in one matrix run, every scenario on every release, the font
 untouched since 0.0.30.
 
+**Re-run on rsemu 0.0.32** (2026-12-10, the boardloader stand-in now
+entering the bootloader with `FAULTMASK` set, *Direct boot of 2.4+*;
+`--versions all --jobs 3`, an empty prefix cache, 5496 s of wall time):
+**250 of 250 pass** in one matrix run.
+
 **2026-12-09** (rsemu 0.0.29, `bootloader auto` now borrowing for the
 unpublished 2.0.0 and 2.1.6, docs/firmware.md): 2.8.1, 5 of 5; 2.0.5 –
 2.0.9, 13 of 25, the onboarding passing on all five and everything on
