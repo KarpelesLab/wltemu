@@ -322,7 +322,7 @@ pub(crate) fn open(
             Ok(Box::new(cc))
         }
         "mk4" | "mk5" => {
-            let flash = program(&dfu, MK4_FLASH)?;
+            let flash = program(&dfu, boot, MK4_FLASH)?;
             // A plain Mk4+ release is the application alone; the bootloader
             // ships in the `-factory` image of the same line (docs/firmware.md).
             if flash[..8].iter().all(|&b| b == 0xFF) {
@@ -352,7 +352,7 @@ pub(crate) fn open(
             Ok(Box::new(cc))
         }
         "q1" => {
-            let flash = program(&dfu, MK4_FLASH)?;
+            let flash = program(&dfu, boot, MK4_FLASH)?;
             if flash[..8].iter().all(|&b| b == 0xFF) {
                 return Err(Error::BadImage(
                     "no bootloader at 0x08000000: a plain Q release carries the application only; open the -factory image of the same release",
@@ -427,9 +427,22 @@ fn q1_key(code: u32) -> Option<&'static str> {
 
 /// Program every element of a release into an erased flash array of `size`
 /// bytes: erased flash reads 0xFF, and each element lands at its own address.
-fn program(dfu: &crate::firmware::dfuse::DfuSe, size: usize) -> Result<Vec<u8>> {
+/// Flash as `dfu` programs it. `boot`: the release whose bootloader the
+/// flash already holds (`BootMemory`'s kept bootloader, a scenario's
+/// `bootloader`): its elements that `dfu` does not cover stay, as flashing
+/// an update leaves the bootloader on a device ([`boot_elements`]), so a
+/// plain Mk4/Mk5/Q release boots on what a factory image left.
+fn program(
+    dfu: &crate::firmware::dfuse::DfuSe,
+    boot: Option<&[u8]>,
+    size: usize,
+) -> Result<Vec<u8>> {
     let mut flash = vec![0xFFu8; size];
-    for e in dfu.elements() {
+    let kept = match boot {
+        Some(b) => boot_elements(dfu, b)?,
+        None => Vec::new(),
+    };
+    for e in dfu.elements().chain(kept.iter()) {
         let off = e.address.checked_sub(FLASH_BASE).map(|o| o as usize);
         let range = off.and_then(|o| Some(o..o.checked_add(e.data.len())?));
         let range = range

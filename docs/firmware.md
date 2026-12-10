@@ -81,6 +81,11 @@ The lists steer to that order (`firmware::sources::coldcard_order` and
 and the page all put a release's `(factory)` build before its plain one,
 and mark a plain Mk4/Mk5/Q build "needs factory image first" (`needsFactory`
 in `firmwareList`, "needs a factory image first" in `fw list`; an edge build has no factory build of its own, so any factory image of its line goes first).
+A page link `?version=<v>` follows the list: a plain Mk4/Mk5/Q build that has
+a factory build of its release opens that factory build (the log says so),
+over the server's list or the page's own; one with none (an edge build) opens
+as asked, with a warning. Scenarios' `fw:<v>` stay exact (`fw:<v>:factory`
+for the factory build), as on the command line.
 
 ## Trezor
 

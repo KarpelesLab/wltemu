@@ -1,6 +1,6 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { bootCode, download, listVersions, needsBootCode, pickVersion, sourceLabel } from "../firmware/index.js";
+import { bootCode, download, linkVersion, listVersions, needsBootCode, sourceLabel } from "../firmware/index.js";
 
 const props = defineProps({ model: Object, backend: Object, onImage: Function });
 const emit = defineEmits(["log"]);
@@ -56,12 +56,17 @@ onMounted(async () => {
   }
   // `?version=4.1.9` boots that published version (the first source that has
   // it, so the vendor's own before CatCard), so a link can open a running
-  // device. Only listed, checksummed versions: never an arbitrary URL.
+  // device. Only listed, checksummed versions: never an arbitrary URL. A
+  // plain Coldcard Mk4/Mk5/Q build opens as its release's factory build, as
+  // the list steers (linkVersion), over the server's list or the page's own.
   const want = new URLSearchParams(location.search).get("version");
   if (!want) return;
   for (const s of sources.value) {
-    const v = pickVersion(s.versions, want);
-    if (v) return fetchVersion(s, v);
+    const v = linkVersion(s.versions, want);
+    if (!v) continue;
+    if (v.label !== want) emit("log", `version ${want}: opening ${v.label}, which carries the bootloader the plain build needs in flash`, "info");
+    else if (v.needsFactory) emit("log", `version ${want} carries no bootloader and this release has no factory build: it boots only on a bootloader a factory image left in flash`, "warn");
+    return fetchVersion(s, v);
   }
   emit("log", `version ${want} is not published for ${props.model.name}`, "warn");
 });

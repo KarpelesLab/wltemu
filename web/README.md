@@ -158,6 +158,13 @@ It builds the page into a temporary directory with the scenarios of
 `wltemu serve --listen 127.0.0.1:0` on it, and runs every test in a fresh tab
 of a throwaway profile per backend. The images are synthetic
 (`e2e/fixtures.mjs`: the same few-instruction images the Rust tests build).
+Coinkite's list is synthetic too: the test build pins a fresh RSA key in
+place of Coinkite's release key (`WLTEMU_E2E_COINKITE_KEY`, a module read by
+`vite.config.js` in place of `src/firmware/coinkite-key.ts`; a normal build
+never sets it), the tests clearsign a `signatures.txt` with it
+(`fixtures.mjs` `pgpKey`), and the tab's requests to the archive are answered
+over the DevTools protocol (`Page.route` in `cdp.mjs`), so the page's whole
+path runs, signature check included. With `--no-build` that test skips.
 Tests that want a published image (the Trezor host talking to a Model One,
 a listed version fetched by the server, `--slow`'s scenario) take it from
 the firmware cache (`~/.cache/wltemu/fw`, or `$WLTEMU_FW_CACHE`) and skip
@@ -173,6 +180,7 @@ screenshot.
 | bootloader in flash | a release brings its bootloader; an application alone then runs on it; *boot directly* runs it without |
 | trezor host: generic form | `GetAddress` with a multisig of two pubkeys (nested messages, paths, hex bytes) and two signatures (repeated bytes): what was sent, field by field; *edit & resend* refills the form and the changed message goes out |
 | firmware panel over the server (offline) | a `wltemu serve` of its own on a cache holding a CatCard list and image, the network a dead proxy: Coinkite's list fails in its place, 9.9.9 is listed, fetched by the server (verified) and boots; *restart* has the server fetch it again; a state saved on it, loaded after another image ran, re-opens it through the server; the storage view lists it as the server's |
+| firmware list steers to the factory image | a synthetic Coinkite list of a Mk4 release (plain build listed first) and an older plain build: the list puts *9.9.9 (factory)* first and marks the plain builds *needs factory image first*; `?version=9.9.9` opens the factory build (in the tab: verified, boots, and the plain build then boots on the bootloader it left; `?version=9.9.8`, with no factory build, opens as asked with a warning). Over the server, whose Coinkite list is checked against Coinkite's own key, the server's `firmwareList` answer is replaced by the same release in its shape (its order and `needsFactory` are tests/serve.rs's) and the test checks that the page asks the server for the factory file |
 | image reports | the panel's report of a Trezor, Passport, Specter DIY and BitBox02 image (no page error on any) |
 | firmware from the server's cache | (cached images) a listed Model One 1.12.1 fetched by the server boots and restarts; a OneKey Classic 3.12.0 boots on its pinned stock bootloader 2.0.0 and draws |
 | camera | on a Passport: a QR code of text, a PNG, nothing |

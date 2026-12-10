@@ -132,6 +132,36 @@ export class Page {
     await this.c.send("DOM.setFileInputFiles", { files, objectId: r.result.objectId });
   }
 
+  /** Run `source` in every document this tab loads, before the page's own scripts. */
+  async addInitScript(source) {
+    await this.c.send("Page.addScriptToEvaluateOnNewDocument", { source });
+  }
+
+  /**
+   * Answer the page's requests whose URL matches one of `patterns` (CDP
+   * wildcards: `*`, `?`) with `answer(url)`: `{status, body, type}`, sent
+   * with CORS open as a CDN's are; `null` lets the request through.
+   * Requests the patterns do not match never pause.
+   */
+  async route(patterns, answer) {
+    this.c.on("Fetch.requestPaused", async (p) => {
+      const r = answer(p.request.url);
+      if (!r) return this.c.send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {});
+      await this.c
+        .send("Fetch.fulfillRequest", {
+          requestId: p.requestId,
+          responseCode: r.status ?? 200,
+          responseHeaders: [
+            { name: "Access-Control-Allow-Origin", value: "*" },
+            { name: "Content-Type", value: r.type ?? "application/octet-stream" },
+          ],
+          body: Buffer.from(r.body).toString("base64"),
+        })
+        .catch(() => {});
+    });
+    await this.c.send("Fetch.enable", { patterns: patterns.map((urlPattern) => ({ urlPattern })) });
+  }
+
   /** Save downloads (`a.download`) into `dir`. */
   async downloadsTo(dir) {
     await this.c.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dir }).catch(() =>

@@ -176,6 +176,22 @@ export function pickVersion(versions, label) {
   return same.find((x) => !(x.note ?? "").split(/[\s·]+/).includes("btc")) ?? same[0];
 }
 
+/**
+ * The build a `?version=` link opens, as the list steers: the version's
+ * entry ([`pickVersion`]), except that a plain Coldcard Mk4/Mk5/Q build
+ * (`needsFactory`) gives way to its release's `(factory)` build, listed just
+ * before it, which carries the bootloader the plain one needs in flash and
+ * boots the same release (src/firmware/sources.rs `coldcard_needs_factory`).
+ * `?version=5.4.5 (factory)` names the factory build itself; a plain build
+ * with no factory build of its own (an edge release) is still the answer.
+ * Scenarios' `fw:<v>` stay exact (`fw:<v>:factory` asks for the other).
+ */
+export function linkVersion(versions, label) {
+  const v = pickVersion(versions, label);
+  if (!v?.needsFactory) return v;
+  return pickVersion(versions, `${label} (factory)`) ?? v;
+}
+
 /** A short name for a source, for the version list's headings. */
 export function sourceLabel(src) {
   return { "coldcard-archive": "Coinkite (signed)", "trezor-data": "Trezor" }[src.source] ?? src.label ?? src.repo;

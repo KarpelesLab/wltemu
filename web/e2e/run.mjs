@@ -70,14 +70,22 @@ function binary() {
 
 // -- the page and the two ways to serve it -------------------------------------
 
+// The Coinkite release key the test build pins in place of Coinkite's own
+// (vite.config.js, `WLTEMU_E2E_COINKITE_KEY`): the tests sign a synthetic
+// signatures.txt with it, so the page's list, signature check included, runs
+// on synthetic files. Only a page built here has it (not with --no-build).
+const COINKITE = fx.pgpKey();
+
 function buildPage() {
   if (!existsSync(join(WEB, "public/wltemu.wasm"))) {
     console.warn("note: web/public/wltemu.wasm is missing: the wasm mode will fail to load (web/README.md)");
   }
+  const key = join(work, "coinkite-key.e2e.js");
+  writeFileSync(key, `export const COINKITE_KEY = ${JSON.stringify(COINKITE.armored)};\nexport const COINKITE_FINGERPRINT = ${JSON.stringify(COINKITE.fingerprint)};\n`);
   const r = spawnSync("npx", ["vite", "build", "--outDir", dist, "--emptyOutDir", "--logLevel", "warn"], {
     cwd: WEB,
     stdio: "inherit",
-    env: { ...process.env, WLTEMU_EXTRA_SCENARIOS: join(WEB, "e2e/scenarios") },
+    env: { ...process.env, WLTEMU_EXTRA_SCENARIOS: join(WEB, "e2e/scenarios"), WLTEMU_E2E_COINKITE_KEY: key },
   });
   if (r.status !== 0) throw new Error("vite build failed");
 }
@@ -555,6 +563,110 @@ const TESTS = [
         assert(!thrown.length, `the page threw: ${thrown.join(" | ")}`);
       } finally {
         srv.close();
+      }
+    },
+  ],
+  [
+    "the firmware list steers to the factory image, and ?version= lands on it (synthetic Coinkite list)",
+    async (t) => {
+      // One Mk4/Mk5 release as Coinkite lists it, the plain build first:
+      // its factory build carries the bootloader the plain one needs.
+      const factory = "2026-09-30T2026-v9.9.9-mk-coldcard-factory.dfu";
+      const plain = "2026-09-30T2025-v9.9.9-mk-coldcard.dfu";
+      const older = "2026-08-01T1200-v9.9.8-mk-coldcard.dfu";
+      const files = [[plain, fx.mk4Plain()], [factory, fx.mk4Factory()], [older, fx.mk4Plain()]];
+      let u = t;
+      let srv;
+      if (t.mode === "wasm") {
+        // The page fetches Coinkite's signed list and the images itself:
+        // answered here, the list signed with the key this build pins.
+        if (!BUILD) skip("only a page built by this run pins the test key (not --no-build)");
+        const archive = "TibaneLabs/coldcard-firmware-archive";
+        await t.p.route([`https://raw.githubusercontent.com/${archive}/*`, `https://media.githubusercontent.com/media/${archive}/*`, "https://api.github.com/repos/TibaneLabs/catcard/*"], (url) => {
+          if (url.endsWith("/signatures.txt")) return { body: Buffer.from(COINKITE.clearsign(fx.coinkiteSums(files))), type: "text/plain" };
+          if (url.includes("api.github.com")) return { body: Buffer.from("[]"), type: "application/json" };
+          const f = files.find(([n]) => url.endsWith(`/${n}`));
+          return f ? { body: f[1] } : { status: 404, body: Buffer.alloc(0) };
+        });
+      } else {
+        // The server lists Coinkite's builds itself, against Coinkite's own
+        // key (src/bin/wltemu/fw.rs; its order and `needsFactory` are
+        // tests/serve.rs's and sources.rs's to check): its answer for the
+        // Coinkite source is replaced by the same release as it lists it,
+        // and the page's `firmwareFetch` calls recorded. The server runs
+        // offline on an empty cache, so the fetch itself fails.
+        const sha = (b) => createHash("sha256").update(b).digest("hex");
+        const listed = [
+          { file: factory, label: "9.9.9 (factory)", date: "2026-09-30", sha256: sha(files[1][1]), note: "", needsFactory: false },
+          { file: plain, label: "9.9.9", date: "2026-09-30", sha256: sha(files[0][1]), note: "", needsFactory: true },
+          { file: older, label: "9.9.8", date: "2026-08-01", sha256: sha(files[2][1]), note: "", needsFactory: true },
+        ];
+        await t.p.addInitScript(`(() => {
+          const LIST = ${JSON.stringify(listed)};
+          const Native = WebSocket;
+          window.__e2eFetches = [];
+          window.WebSocket = class extends Native {
+            #lists = new Set();
+            send(d) {
+              if (typeof d === "string") {
+                const m = JSON.parse(d);
+                if (m.call === "firmwareList" && m.args?.model === "coldcard-mk4") this.#lists.add(m.id);
+                if (m.call === "firmwareFetch") window.__e2eFetches.push(m.args);
+              }
+              return super.send(d);
+            }
+            addEventListener(type, fn, opts) {
+              if (type !== "message") return super.addEventListener(type, fn, opts);
+              return super.addEventListener(type, (ev) => {
+                if (typeof ev.data === "string") {
+                  const m = JSON.parse(ev.data);
+                  if (this.#lists.has(m.id) && Array.isArray(m.ok)) {
+                    m.ok[0] = { versions: LIST, warnings: [] };
+                    return fn({ data: JSON.stringify(m) });
+                  }
+                }
+                return fn(ev);
+              }, opts);
+            }
+          };
+        })();`);
+        const cache = join(work, "fwcache-empty");
+        mkdirSync(cache, { recursive: true });
+        srv = await serveNative(binary(), { cache, offline: true });
+        u = new T(t.p, "server", srv.origin);
+      }
+      try {
+        // The list: the release's factory build first, its plain build
+        // marked as needing it.
+        await u.open("?model=coldcard-mk4");
+        const rows = `__t.all(".side .versions")[0]?.querySelectorAll("li")`;
+        await u.until(`${rows}?.length === 3`, "Coinkite's three builds listed", 30_000);
+        const shown = await u.eval(`[...${rows}].map((li) => li.querySelector(".mono").textContent + (li.querySelector(".needs") ? " +needs" : ""))`);
+        assert(JSON.stringify(shown) === JSON.stringify(["9.9.9 (factory)", "9.9.9 +needs", "9.9.8 +needs"]), `the factory build first, the plain ones marked: ${JSON.stringify(shown)}`);
+
+        // ?version=9.9.9 names the plain build and lands on the factory one.
+        await u.open("?model=coldcard-mk4&version=9.9.9");
+        await u.logged("version 9.9.9: opening 9.9.9 (factory)", 30_000);
+        if (t.mode === "wasm") {
+          await u.logged("Coinkite (signed) 9.9.9 (factory): SHA-256 verified");
+          await u.logged("Coldcard Mk4: running Coinkite (signed) 9.9.9 (factory)");
+          // The plain build then boots on the bootloader that left in flash.
+          await u.until(`parseFloat(document.querySelector(".stage-head .speed")?.textContent.slice(1)) > 0`, "the factory image to run");
+          await u.eval(`[...${rows}][1].querySelector("button").click()`);
+          await u.logged("running Coinkite (signed) 9.9.9 on the bootloader already in flash");
+          await u.noErrors();
+        } else {
+          const asked = await u.until(`window.__e2eFetches.length && window.__e2eFetches`, "the page to ask the server for an image");
+          assert(asked.length === 1 && asked[0].file === factory && asked[0].source === 0, `the server asked for the factory build: ${JSON.stringify(asked)}`);
+        }
+        // A plain build with no factory build of its own opens as asked, with a warning.
+        if (t.mode === "wasm") {
+          await u.open("?model=coldcard-mk4&version=9.9.8");
+          await u.logged("version 9.9.8 carries no bootloader and this release has no factory build");
+          await u.logged("Coinkite (signed) 9.9.8: SHA-256 verified");
+        }
+      } finally {
+        srv?.close();
       }
     },
   ],

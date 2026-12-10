@@ -84,6 +84,31 @@ fn a_plain_mk4_release_is_refused_with_a_pointer_to_the_factory_image() {
     assert!(e.contains("-factory"), "{e}");
 }
 
+/// A plain release boots on the bootloader a factory image left in flash,
+/// as an update does on a device: what the front ends' `BootMemory` gives it
+/// (the page then says "on the bootloader already in flash").
+#[test]
+fn a_plain_mk4_release_boots_on_the_bootloader_a_factory_image_left() {
+    let plain = dfuse(&[(0x0802_0000, &[0u8; 16])]);
+    let mut flash = wltemu::wallet::BootMemory::default();
+    for model in ["coldcard-mk4", "coldcard-mk5", "coldcard-q1"] {
+        flash.clear();
+        assert!(
+            flash.open(model, &plain, None).is_err(),
+            "{model}: nothing in flash yet"
+        );
+        flash
+            .open(model, &factory(), None)
+            .expect("the factory image boots");
+        let (mut w, used) = flash
+            .open(model, &plain, None)
+            .expect("the plain one boots");
+        assert_eq!(used, wltemu::wallet::BootUsed::Kept, "{model}");
+        w.run_for(2_000_000).expect("runs");
+        assert!(w.diag().contains("pc=0x08000100"), "{model}: {}", w.diag());
+    }
+}
+
 /// A stock factory image boots its real bootloader, which provisions both
 /// secure elements, commits the pairing secret and asks for a replug; wltemu
 /// replugs it and the second boot draws "Verifying". Runs only when

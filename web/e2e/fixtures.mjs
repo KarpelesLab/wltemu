@@ -2,6 +2,8 @@
 // tests build (vendor firmware is never committed, CLAUDE.md). Each is a few
 // instructions that spin forever, in a container the emulator accepts.
 
+import { createHash, generateKeyPairSync, sign as rsaSign } from "node:crypto";
+
 const le32 = (b, o, v) => {
   b[o] = v & 0xff;
   b[o + 1] = (v >>> 8) & 0xff;
@@ -199,4 +201,114 @@ export function zip(entries) {
     o += p.length;
   }
   return out;
+}
+
+/**
+ * A Mk4-shaped factory image (tests/coldcard_mk4.rs `factory`): the
+ * application at 0x08020000 and a bootloader at 0x08000000 whose reset
+ * handler is a `b .` at 0x08000100.
+ */
+export function mk4Factory() {
+  const boot = new Uint8Array(0x104).fill(0xff);
+  le32(boot, 0, 0x200a_0000);
+  le32(boot, 4, 0x0800_0101);
+  boot.set([0xfe, 0xe7], 0x100);
+  return dfuse([
+    [0x0802_0000, new Uint8Array(16)],
+    [0x0800_0000, boot],
+  ]);
+}
+
+/** The plain build of the same release: the application only. */
+export function mk4Plain() {
+  return dfuse([[0x0802_0000, new Uint8Array(16)]]);
+}
+
+// -- an OpenPGP signer (RFC 4880), for a synthetic Coinkite signatures.txt ----
+//
+// The page checks Coinkite's list against the pinned release key
+// (web/src/firmware/pgp.ts: a v4 RSA key, one v4 canonical-text signature
+// over SHA-256). The browser tests build the page with a test key pinned
+// instead (`WLTEMU_E2E_COINKITE_KEY`, vite.config.js) and sign their own
+// list with it: the page's whole path, signature check included, on
+// synthetic files.
+
+const be = (n, bytes) => Uint8Array.from({ length: bytes }, (_, i) => (n / 2 ** (8 * (bytes - 1 - i))) & 0xff);
+const cat = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
+  return out;
+};
+
+/** A multiprecision integer (RFC 4880 §3.2): its bit count, then its bytes, no leading zeros. */
+function mpi(bytes) {
+  let i = 0;
+  while (i < bytes.length - 1 && bytes[i] === 0) i++;
+  const b = bytes.subarray(i);
+  const bits = (b.length - 1) * 8 + (32 - Math.clz32(b[0]));
+  return cat(be(bits, 2), b);
+}
+
+/** A new-format packet (RFC 4880 §4.2.2). */
+function packet(tag, body) {
+  const n = body.length;
+  const len = n < 192 ? [n] : n < 8384 ? [((n - 192) >> 8) + 192, (n - 192) & 0xff] : [255, ...be(n, 4)];
+  return cat(Uint8Array.from([0xc0 | tag, ...len]), body);
+}
+
+/** RFC 4880 §6.1. */
+function crc24(data) {
+  let crc = 0xb704ce;
+  for (const b of data) {
+    crc ^= b << 16;
+    for (let i = 0; i < 8; i++) {
+      crc <<= 1;
+      if (crc & 0x1000000) crc ^= 0x1864cfb;
+    }
+  }
+  return crc & 0xffffff;
+}
+
+function armor(kind, data) {
+  const b64 = Buffer.from(data).toString("base64").match(/.{1,64}/g).join("\n");
+  const crc = Buffer.from(be(crc24(data), 3)).toString("base64");
+  return `-----BEGIN ${kind}-----\n\n${b64}\n=${crc}\n-----END ${kind}-----`;
+}
+
+/**
+ * A fresh RSA signing key: `{armored, fingerprint, clearsign(text)}`, the
+ * public key block and v4 fingerprint (lower-case hex) to pin, and a signer
+ * of clearsigned messages (RFC 4880 §7) that the key verifies.
+ */
+export function pgpKey() {
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = publicKey.export({ format: "jwk" });
+  const created = 1_765_000_000;
+  const body = cat(Uint8Array.from([4]), be(created, 4), Uint8Array.from([1]), mpi(Buffer.from(jwk.n, "base64url")), mpi(Buffer.from(jwk.e, "base64url")));
+  const fp = createHash("sha1").update(cat(Uint8Array.from([0x99]), be(body.length, 2), body)).digest();
+  const clearsign = (text) => {
+    const lines = text.split("\n");
+    const canonical = new TextEncoder().encode(lines.map((l) => l.replace(/[ \t]+$/, "")).join("\r\n"));
+    const hashed = cat(
+      Uint8Array.from([5, 2]), be(created, 4), // signature creation time
+      Uint8Array.from([22, 33, 4]), fp, // issuer fingerprint
+    );
+    const head = cat(Uint8Array.from([4, 0x01, 1, 8]), be(hashed.length, 2), hashed);
+    const signed = cat(canonical, head, Uint8Array.from([0x04, 0xff]), be(head.length, 4));
+    const digest = createHash("sha256").update(signed).digest();
+    const sig = rsaSign("sha256", signed, privateKey);
+    const unhashed = cat(Uint8Array.from([9, 16]), fp.subarray(12)); // issuer key ID
+    const pkt = packet(2, cat(head, be(unhashed.length, 2), unhashed, digest.subarray(0, 2), mpi(sig)));
+    const escaped = lines.map((l) => (l.startsWith("-") ? `- ${l}` : l)).join("\n");
+    return `-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n${escaped}\n${armor("PGP SIGNATURE", pkt)}\n`;
+  };
+  return { armored: armor("PGP PUBLIC KEY BLOCK", packet(6, body)), fingerprint: fp.toString("hex"), clearsign };
+}
+
+/**
+ * A Coinkite `signatures.txt` body (`<sha256>  <file>` lines) for `files`,
+ * `[name, bytes]`, as the archive lists its builds.
+ */
+export function coinkiteSums(files) {
+  return files.map(([name, bytes]) => `${createHash("sha256").update(bytes).digest("hex")}  ${name}`).join("\n");
 }

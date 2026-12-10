@@ -53,12 +53,27 @@ function scenarios() {
   };
 }
 
+// The browser tests (e2e/) pin a test key of their own in place of Coinkite's
+// release key, `WLTEMU_E2E_COINKITE_KEY=<module>` (exporting COINKITE_KEY and
+// COINKITE_FINGERPRINT as src/firmware/coinkite-key.ts does), to sign a
+// synthetic signatures.txt the page then checks like the real one. A normal
+// build (Pages, `wltemu serve`'s dist) never sets it.
+const E2E_KEY = process.env.WLTEMU_E2E_COINKITE_KEY ? resolve(process.env.WLTEMU_E2E_COINKITE_KEY) : null;
+
+function e2eKey() {
+  return {
+    name: "wltemu-e2e-coinkite-key",
+    enforce: "pre",
+    resolveId: (id) => (E2E_KEY && id.endsWith("/coinkite-key.ts") ? E2E_KEY : null),
+  };
+}
+
 export default defineConfig({
   // Relative: the site lives under /wltemu/ on GitHub Pages, at / when
   // `wltemu serve` hosts it, and in dist/ under any static server. The page
   // fetches ./wltemu.wasm relative to itself in all three.
   base: "./",
-  plugins: [vue(), scenarios()],
+  plugins: [vue(), scenarios(), e2eKey()],
   define: { __WLTEMU_WASM_HASH__: JSON.stringify(wasmHash) },
   // public/ is copied verbatim: that is where the cargo-built wltemu.wasm goes.
   publicDir: "public",

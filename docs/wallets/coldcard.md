@@ -324,8 +324,13 @@ state on released 0.0.28 (2026-12-07) at the end:
   resolves it against the internal pull-up as low and counts a weak
   contention.
 - **Plain Mk4+ releases carry no bootloader**, so a board boots from a
-  `-factory` image. Opening a plain release fails with an error that says so.
-  On the web: `?model=coldcard-mk4&version=5.6.3 (factory)`.
+  `-factory` image. Opening a plain release fails with an error that says so,
+  unless a factory image of the model ran first in the same page or server:
+  its bootloader stays in flash (`wallet::BootMemory`), as an update leaves
+  it on a device, and the plain release boots on it. On the web,
+  `?model=coldcard-mk4&version=5.6.3` opens `5.6.3 (factory)`, as the list
+  steers (`linkVersion` in web/src/firmware/index.js); `version=5.6.3
+  (factory)` names it outright.
 - **The factory flow runs to the second boot on the released rsemu.** The
   stock v5.4.5 (`mk4`) and v5.6.3 (`mk`) factory bootloaders, on both
   boards:
