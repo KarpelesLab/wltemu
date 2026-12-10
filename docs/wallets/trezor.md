@@ -1312,7 +1312,10 @@ Older releases:
   no "Tap to continue") are in every Safe 5 image before 2.8.9 (2.7.2 –
   2.8.7); 2.8.9 is the first with the newer one. 2.7.2 – 2.8.3 wait on a SysTick bootloader 2.1.16 stopped (*Firmware
   that installs its own bootloader*): not runnable on it; on the 2.1.10
-  that 2.8.9 installs they run all five (since 2026-12-10).
+  that 2.8.9 installs they run all five (since 2026-12-10). Since
+  2026-12-10 (later) `bootloader auto` no longer borrows 2.1.16 for any
+  of them: it makes 2.1.8, 2.1.9 and 2.1.10 itself, and each release runs
+  on the bootloader it names (2.7.2 – 2.8.1 on 2.1.8).
 - **Safe 3 2.8.10–2.10.0** run on their bootloader 2.1.10, which reads the
   RNG first thing without setting it up (it spins on `RNG_SR.DRDY` at
   `0x520C0804`): the boardloader must leave it clocked and enabled, and our
@@ -1654,6 +1657,11 @@ everything, above.
   ([rsemu#232](https://github.com/rsemu/rsemu/issues/232)), fixed in
   0.0.32: the boards wire the pin, and the stop-gap `board::ResetPin` is
   gone.
+- Safe 5: `st.gpdma`'s burst counters (`u8`) overflow on a linear
+  channel's 256th beat, a panic in a build with overflow checks (a debug
+  `wltemu`, `cargo test`): firmware 2.8.9 hits it within its first second
+  ([rsemu#242](https://github.com/rsemu/rsemu/issues/242), filed
+  2026-12-10). Release builds only wrap a counter nothing reads there.
 - Safe 7: [rsemu#229](https://github.com/rsemu/rsemu/issues/229), an
   STM32U5G9-class machine, in 0.0.31 (`stm32u5g9-tz`);
   [rsemu#236](https://github.com/rsemu/rsemu/issues/236): the U5's

@@ -146,3 +146,44 @@ fn a_safe_5_release_runs() {
 fn a_safe_3_release_runs() {
     a_release_runs("trezor-t3b1", "T3B1", true);
 }
+
+/// The bootloader in flash reads back as the file it came from: its `TRZB`
+/// header's length (+4) plus its code's (+12), how `bootloader auto` keeps
+/// one a release installed (`t3::installed_bootloader`).
+#[test]
+fn the_bootloader_in_flash_reads_back_whole() {
+    let mut bl = vec![0u8; 0x500];
+    bl[..4].copy_from_slice(b"TRZB");
+    bl[4..8].copy_from_slice(&0x400u32.to_le_bytes());
+    bl[12..16].copy_from_slice(&0x100u32.to_le_bytes());
+    bl[16..19].copy_from_slice(&[2, 1, 99]);
+    bl[24..28].copy_from_slice(b"T3T1");
+    for (i, b) in bl[0x400..].iter_mut().enumerate() {
+        *b = i as u8;
+    }
+    let w = SafeU5::open("trezor-t3t1", &image(b"T3T1", &looping()), Some(&bl)).unwrap();
+    assert_eq!(w.bootloader_in_flash().as_deref(), Some(&bl[..]));
+    let w = SafeU5::open("trezor-t3t1", &image(b"T3T1", &looping()), None).unwrap();
+    assert_eq!(w.bootloader_in_flash(), None);
+}
+
+/// A release that installs its own bootloader leaves it to be read back
+/// (`WLTEMU_T3T1_INSTALLER`: e.g. 2.8.9, with `WLTEMU_T3T1_BOOTLOADER`
+/// 2.1.16, over which it installs 2.1.10). Run it with `--release` until
+/// rsemu#242 is fixed: in a build with overflow checks the GPDMA's burst
+/// counter panics on 2.8.9's first linear transfer of 256 beats.
+#[test]
+fn a_safe_5_release_installs_its_bootloader() {
+    let (Some(inst), Some(base)) = (
+        std::env::var_os("WLTEMU_T3T1_INSTALLER"),
+        std::env::var_os("WLTEMU_T3T1_BOOTLOADER"),
+    ) else {
+        return;
+    };
+    let inst = std::fs::read(inst).unwrap();
+    let base = std::fs::read(base).unwrap();
+    let got = wltemu::wallet::trezor::t3::installed_bootloader("trezor-t3t1", &inst, &base, 10_000)
+        .unwrap();
+    assert!(got.starts_with(b"TRZB") && &got[24..28] == b"T3T1");
+    assert_ne!(got, base);
+}
