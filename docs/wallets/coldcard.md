@@ -1271,8 +1271,17 @@ differ; the earlier note that the 3-pixel face draws them alike is not
 borne out by the face. Like the vendor fonts, it lives in
 `~/.local/share/wltemu/glyphs/`, not in the repository. The Mk3's menu
 reads with regions narrower than the scroll bar (x < 122), which
-otherwise joins the lines. The Q's faces (peep 10x20 and 7x14) are not
-made yet.
+otherwise joins the lines. `catcard-q1.glyphs` is made the same way from
+the Q build's faces (peep 10x20 and 7x14, 186 templates, no two alike) and
+reads every glyph of CatCard's first screen on the Q board.
+
+**CatCard on the Q board** (2026-12-10, rsemu 0.0.32, black-box): `image
+fw:7.0.0-beta1` with `bootloader fw:1.5.3Q:factory` boots; at 60 s of
+virtual time (271 s of host time) it shows "No PIN set / ENTER choose a
+PIN" under its status bar ("SHIFT SYM CAPS MASTER"), USB `39f2:0401`
+configured, genuine light red (dev-signed), and the GPU still blank
+(`gpu=blank`: CatCard does not program the C011). No scenario drives it
+further yet.
 
 **CatCard Mk3 on the stock Mk3 bootloader** (2026-12-05). A CatCard `.dfu`
 carries no bootloader, so it runs on the bootloader element (`0x08000000`,
