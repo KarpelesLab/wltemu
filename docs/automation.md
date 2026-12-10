@@ -457,6 +457,43 @@ Learning refuses, and changes nothing, when a line's glyphs cannot be
 matched with its label, or when a glyph is already known as another
 character (`--force` relabels).
 
+### Keeping fonts safe
+
+A learned font lives outside the repository and only on your machine (see
+the end of this section), so losing glyphs means relearning them screen by
+screen. `glyphs learn` therefore never loses any (`src/bin/wltemu/glyphs.rs`,
+`save_font`):
+
+- it writes the new version to `<font>.tmp.<pid>` beside the font, flushes
+  it to disk and renames it over the font: an interrupted learn leaves the
+  old font whole;
+- it refuses, and writes nothing, when the new font would have **fewer
+  glyphs** than the one on disk or would lack one of its templates, and when
+  the file on disk does not parse or cannot be read (an unreadable font is
+  not an empty one to start over from). `--force` writes it anyway;
+- it keeps the last three versions beside the font, `<font>.bak` (the one
+  just replaced), `<font>.bak.2`, `<font>.bak.3`: copy one back to undo a
+  learn;
+- it holds `<font>.lock` from reading the font to writing it, so two learns
+  of the same font at once do not each drop the other's glyphs (a lock older
+  than a minute, left by a learn that died, is taken over);
+- a learn that changes nothing does not rewrite the file.
+
+With `--commit` (or `WLTEMU_GLYPHS_COMMIT=1`), when the font's directory
+is the top of a git repository of its own (`git init
+~/.local/share/wltemu/glyphs`: a local repository, never pushed anywhere,
+since the fonts are renders of vendor firmware), the font is committed
+after each learn that changed it, with a message naming it and the glyphs
+added; only the font file is staged. A font in a directory *inside* some
+other work tree (beside a scenario in a wltemu checkout) is never committed
+there, nor one in a directory that is no repository: both only get a
+warning, and the font is written either way.
+
+When `wltemu script` fails and the final screen holds glyphs its font
+cannot read, it says so after the failure: how many, which font file, and
+the `glyphs show` / `glyphs learn` commands to run on the `final.png` it
+saved in `--out`.
+
 ### Touching letters
 
 A bold face draws some letters with no blank column between them; they

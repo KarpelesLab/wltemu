@@ -1090,6 +1090,18 @@ impl Font {
         s.answer().map(|p| text(&s, &p))
     }
 
+    /// How many glyphs of `bm` this font cannot read (each reads as
+    /// [`UNKNOWN`]): what a failed text condition reports, so the font can
+    /// be taught them (`wltemu glyphs learn`). A literal `?` the font knows
+    /// does not count.
+    pub fn unknown_glyphs(&self, bm: &Bitmap) -> usize {
+        segment_pitched(bm, self.pitch)
+            .iter()
+            .flat_map(|l| l.glyphs.iter())
+            .filter(|g| self.read_glyph(g).is_none())
+            .count()
+    }
+
     /// Every line of text on a bitmap, top to bottom.
     pub fn read(&self, bm: &Bitmap) -> Vec<String> {
         segment_pitched(bm, self.pitch)
@@ -1583,6 +1595,18 @@ pub(crate) mod tests {
         assert_eq!(f.read(&bm), ["HI"]);
         f.learn(&bm, Some(0), &["IH"], true).unwrap();
         assert_eq!(f.read(&bm), ["IH"]);
+    }
+
+    #[test]
+    fn unknown_glyphs_are_counted() {
+        let px = render(40, 8, &[(1, 1, "HI OK")]);
+        let bm = Bitmap::from_rgba(40, 8, &px);
+        let mut f = Font::default();
+        assert_eq!(f.unknown_glyphs(&bm), 4);
+        let hi = render(40, 8, &[(1, 1, "HI")]);
+        f.learn(&Bitmap::from_rgba(40, 8, &hi), None, &["HI"], false)
+            .unwrap();
+        assert_eq!(f.unknown_glyphs(&bm), 2);
     }
 
     #[test]

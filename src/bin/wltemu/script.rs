@@ -70,6 +70,12 @@ pub fn glyph_dir() -> PathBuf {
 
 /// Load the font a scenario names (or the override).
 pub fn font(l: &Loaded, over: Option<&str>) -> Result<Option<Font>, String> {
+    font_at(l, over).map(|f| f.map(|(_, f)| f))
+}
+
+/// The font a scenario names (or the override), and the file it was read
+/// from: what a failure on glyphs it does not know names, to learn them.
+pub fn font_at(l: &Loaded, over: Option<&str>) -> Result<Option<(PathBuf, Font)>, String> {
     let Some(name) = over.map(str::to_string).or_else(|| l.scenario.font.clone()) else {
         return Ok(None);
     };
@@ -81,7 +87,7 @@ pub fn font(l: &Loaded, over: Option<&str>) -> Result<Option<Font>, String> {
     for c in &candidates {
         if let Ok(t) = std::fs::read_to_string(c) {
             return Font::parse(&t)
-                .map(Some)
+                .map(|f| Some((c.clone(), f)))
                 .map_err(|e| format!("{}: {e}", c.display()));
         }
     }
@@ -778,7 +784,8 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     let (label, img, entry) = image_entry(&l, &model, &cache, image_over.as_deref())?;
     let boot = bootloader(&l, &model, &cache, entry.as_ref())?;
     let res = resources(&l, &model, &cache, entry.as_ref())?;
-    let f = font(&l, font_over.as_deref())?;
+    let (font_file, f) = font_at(&l, font_over.as_deref())?.unzip();
+    let out_dir = PathBuf::from(&out);
     let mut host = DirHost::new(PathBuf::from(out), !quiet, l.dir.clone());
     host.firmware = Some((model.clone(), cache.clone()));
     host.prefix = prefix.map(|d| PrefixDir {
@@ -812,6 +819,27 @@ pub fn main(mut args: Vec<String>) -> Result<bool, String> {
     }
     // The last screen, as the matrix keeps it: what a failure looked like.
     let _ = host.save("final.png", &o.final_png);
+    // A failure on a screen holding glyphs the font does not know: say
+    // which font and how to teach it them, from that very screen.
+    if !o.passed()
+        && let (Some(font), Some(file)) = (d.font(), &font_file)
+    {
+        let n = font.unknown_glyphs(&d.bitmap());
+        if n > 0 {
+            let frame = out_dir.join("final.png");
+            eprintln!(
+                "  note: {n} glyph(s) on the final screen are unknown to font {:?} ({}), read as `?`; \
+                 see them with `wltemu glyphs show {} --font {}` and teach them with \
+                 `wltemu glyphs learn {} {} --text \"line 1|line 2\"` (docs/automation.md, \"Reading text\")",
+                font.name,
+                file.display(),
+                frame.display(),
+                file.display(),
+                file.display(),
+                frame.display()
+            );
+        }
+    }
     eprintln!(
         "{}: {} ms of virtual time in {:.1?}; final screen {:016x}",
         if o.passed() { "PASSED" } else { "FAILED" },
