@@ -205,6 +205,33 @@ Notes from driving it:
   `sign-psbt.wlt` signs from the microSD card meanwhile, which is also a
   path the device offers.
 
+  Looked at again on rsemu 0.0.31 (2026-12-10), black-box, from a state
+  saved on the scan screen (`state save`) and the parts held up by
+  `tests/passport.rs` (`WLTEMU_PASSPORT_STATE`, `_QR`, `_PEEK`):
+  - same result on the interpreter and the JIT, and for every fragment
+    size that passes the size check: 10-, 20- and 30-byte fragments give
+    "Part declares 37 / 19 / 13 fragments, this decoder supports at most
+    0"; 60 and 200 give "The fragment size (66 / 197 bytes) is too big".
+    So the fragment-size limit is a non-zero number between those, and
+    only the sequence-count limit reads 0;
+  - the camera path is as the firmware set it up: the OVM7690 programmed
+    for 396 x 330 (RGB565 as rsemu reads `REG12`, white `FFFF`), DCMI in snapshot mode, DMA2
+    stream 1 from `DCMI_DR` into `0x30002384` (word transfers, normal
+    mode), and the frame is exactly 396 x 330 x 2 bytes, ending at
+    `0x30042074`; nothing past it is written (no DMA overrun);
+  - the QR decoder and the UR layer work: the first part's CBOR lands in
+    DTCM at `0x20006804` intact (`85 01 13 19 01 6F 1A DE AF 36 2D 54 ...`:
+    part 1 of 19, message 367 bytes, its CRC-32, a 20-byte fragment);
+  - the image's strings name the decoder: `foundation-ur-0.5.1`
+    (`fountain/decoder.rs`) on `heapless-0.8.0`, whose capacities are
+    fixed when the firmware is built, so a 0 that a unit does not have
+    must come from state the decoder (or what sizes it) finds at run time:
+    still not located. Not found in the camera, the DMA, or a memory
+    region missing from `stm32h753` (every SRAM is there, at its size).
+  - a single dense code (the whole PSBT as one UR part, 758 characters)
+    is not read at all on the 396 x 330 frame.
+  No QR sign-psbt scenario until this is found.
+
 Verified by `tests/passport.rs` (synthetic image in CI; a release with
 `WLTEMU_PASSPORT_BIN`, which prints the UART log, the entropy counts and
 the interrupt state, and takes `WLTEMU_PASSPORT_STATE`, `_SAVE`, `_KEYS`
@@ -287,4 +314,7 @@ round of a few instructions.
   resource the firmware sizes it from that the model gives as zero (a
   memory region, a camera or QR-decoder limit, something the bootloader
   leaves), or a model bug. A test with `WLTEMU_PASSPORT_QR`
-  (tests/passport.rs) reproduces it; the UART log says nothing.
+  (tests/passport.rs) reproduces it; the UART log says nothing. Ruled out
+  on 0.0.31: the camera frame (format, size, DMA bounds), the engine
+  (interpreter and JIT agree), the fragment size (*Notes from driving
+  it*).
