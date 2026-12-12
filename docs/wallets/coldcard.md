@@ -1326,8 +1326,42 @@ fw:7.0.0-beta1` with `bootloader fw:1.5.3Q:factory` boots; at 60 s of
 virtual time (271 s of host time) it shows "No PIN set / ENTER choose a
 PIN" under its status bar ("SHIFT SYM CAPS MASTER"), USB `39f2:0401`
 configured, genuine light red (dev-signed), and the GPU still blank
-(`gpu=blank`: CatCard does not program the C011). No scenario drives it
-further yet.
+(`gpu=blank`).
+
+The blank GPU is CatCard's behaviour, not the board's: read in its source
+(`crates/catcard-fw/src/gpu.rs` at v7.0.0-beta1), CatCard never programs
+the STM32C011 ("Its firmware update is not used either"). It only talks
+to the co-processor's application at 0x65, to show the activity bar
+during a blocking callgate call (`display::scroll_busy_bar`), and it
+probes it the first time: G_RESET released, `v` polled 50 times 10 ms
+apart; with no answer it logs "gpu: no answer at 0x65; no activity bar"
+and draws its own sweep instead (`SWEEP_AT_LOGIN`). On a unit that left
+the factory under stock firmware the C011 holds the stock application,
+which CatCard would find; the emulated unit boots CatCard on a factory
+bootloader with nothing ever written to the C011, so the probe finds
+nobody, as it would on a real unit in that state. A CatCard run on a
+unit whose C011 stock firmware programmed first (stock firmware, then
+CatCard installed over it) is not exercised.
+
+`scenarios/coldcard-q1-catcard.wlt` (2026-12-11) takes the Q further:
+PIN 12-3456 chosen ("New PIN prefix", the anti-phishing words "carry
+vast", the same words stock 1.5.3Q shows for the prefix 12 on this
+machine seed: both come from SE1), confirmed, "Setting PIN", the login
+(the words again, then the suffix) and the main menu (New, Scan QR,
+Settings, Import, Utils, Help); New wallet, 12 words, "Create wallet?",
+the entropy screens (SE1, SE2 and the S32's bytes), "Add your own?"
+(device only), "Entropy OK", the 12 words read off the LCD (left of the
+noise art, x < 250, scrolled a line a press) and checked as a valid
+BIP-39 mnemonic, the quiz ("Which is word 11?", three numbered choices)
+answered from them with `nth`, "Wallet created", and the master
+fingerprint in the status bar checked against the words (`btc
+fingerprint`). Not driven yet on the Q: USB (CatCard's protocol and
+pairing as on the Mk3), signing, a card.
+`catcard-q1.glyphs` reads every one of those screens since its `space`
+went from 5 to 8 (the 7x14 face's word gaps are 8 columns, the 10x20
+face's letters sit up to 7 apart: "prefi x" and "Col l ecti ng" before);
+what it does not read are pictures (the status bar's USB mark, the menu's
+icons).
 
 **CatCard Mk3 on the stock Mk3 bootloader** (2026-12-05). A CatCard `.dfu`
 carries no bootloader, so it runs on the bootloader element (`0x08000000`,

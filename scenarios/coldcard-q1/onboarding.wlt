@@ -87,7 +87,7 @@ press   enter
 wait    region 0 16 310 22 ~ "is?"                   within 30s
 repeat  20
   settle  500ms within 10s
-  capture Q region 10 18 78 16
+  capture Q region 0 16 310 22
   nth     W "$WORDS" "$Q"
   press-match "$W" 1 region 40 82 200 22 2 region 40 104 200 22 3 region 40 126 200 22
   wait    screen changed within 10s

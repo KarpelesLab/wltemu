@@ -20,6 +20,7 @@ slot A, `card slot 1 ...` for slot B), read off the LCD with
 | `onboarding.wlt` | New Seed Words -> 12 Words -> Dice Rolls (the entropy-source menu: Mash Keys, Dice Rolls, Coin Flips, View TRNG Words), 50 rolls typed, "Record these 12 secret words!" (all twelve on one screen, two columns) read off the LCD and checked as BIP-39 (`btc mnemonic`), the quiz ("Word N is?", three choices) answered from them, the first-seed story, the main menu; then View Identity's fingerprint checked against the words |
 | `sign-psbt.wlt` | on the restored wallet, `unsigned.psbt` (the Mk3's fixture, copied) from the card in slot A: Ready To Sign, "OK TO SEND?" (sending 0.00060000 BTC, fee 0.00001000 BTC, then "Change back: 0.00039000 BTC"), ENTER, "PSBT Signed"; the signed PSBT and the final transaction taken off the card and verified offline (txid 68dffdb4..., the one the Mk3 and Mk4 make from the same PSBT) |
 | `reflash-gpu.wlt` | on the PIN-set unit, Advanced/Tools -> I Am Developer. -> Reflash GPU: "We have version: 1.3.3", ENTER; the C011 back into its ROM bootloader (`b`, the application's EMPTY flag, G_RESET), erased and programmed again, "Upgraded/reflashed. New version is: 1.3.3" (rsemu 0.0.32 on; 0.0.31 said "GPU Flash Failed! gpu.py:294", rsemu#237). The menu presses are 300 ms apart, as a person follows the cursor |
+| `file-picker.wlt` | on the restored wallet, three PSBTs on the card (4580.psbt, BGJQ.psbt, XYZ.psbt): Ready To Sign shows a file picker, "[Sign All]" and the three names, each highlighted in turn with the down key | every name reads in the body face and highlighted (dark on amber): the capitals and digits the menus never show highlighted. 19 s of host time from the wallet's prefix state (2026-12-12) |
 
 `checkpoint q1-blank` marks the end of the shipped, PIN-set unit and
 `checkpoint q1-abandon` the restored one.
@@ -29,7 +30,10 @@ slot A, `card slot 1 ...` for slot B), read off the LCD with
 **rsemu 0.0.32**, 2026-12-10, 1.5.3Q factory image, on rsemu's default
 1 ms scheduler quantum (wltemu's 20 us STOP-GAP for rsemu#233 is gone):
 **all five pass**, each run with `wltemu script ... --prefix-state DIR`
-sharing one prefix cache. factory.inc (self-test PASS with the GPU's
+sharing one prefix cache. On 2026-12-12 (rsemu 0.0.32) `onboarding.wlt`
+passed again with the whole quiz title given to `nth` (1,830 s of host time
+from a blank unit), and the sixth, `file-picker.wlt`, passes (19 s from the
+restored wallet's prefix state). factory.inc (self-test PASS with the GPU's
 version read, Bag Me Now), pin.inc, `restore-qr.wlt` (73C5DA0A, 1,756 s
 of host time from a blank unit), `passphrase.wlt` (B4E3F5ED, 84 s from
 `q1-abandon`), `sign-psbt.wlt` (67 s from `q1-abandon`), `onboarding.wlt`
@@ -101,10 +105,13 @@ On 2026-12-10 the highlighted face's `x ( ) v / V f b` were learned from
 the Empty Wallet, Advanced/Tools and Settings menus with each item
 highlighted in turn; every item of those three menus now reads
 highlighted, and so does the title "Are you SURE ?!?", which
-`reflash-gpu.wlt` checks. Highlighted capitals seen: A C D E F H I K L
-M N O P R S T U V W; B G J Q X Y Z have not been checked highlighted.) A
-question mark reads like an unknown glyph, so `nth` is given the quiz
-title without it: `region 10 18 78 16`, inside the highlight bar, reads
-"Word 6 i" or "Word 10". The
+`reflash-gpu.wlt` checks. On 2026-12-11 the highlighted J Q X Y Z were
+learned, and B G checked, from Ready To Sign's file picker with two PSBTs
+named BGJQ.psbt, XYZ.psbt and 4580.psbt (`file-picker.wlt` keeps checking
+them), and the highlighted 7, 8 and 9 from the quiz: every capital and
+digit now reads highlighted.)
+Since an unknown glyph reads as U+FFFD rather than `?`, `nth` is given the
+whole quiz title, "Word 6 is?" (`region 0 16 310 22`), and refuses a
+title whose number it cannot read instead of misreading it. The
 colour screens of the self-test put their question in black boxes, which
 the scenarios do not read.
