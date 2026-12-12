@@ -216,21 +216,14 @@ const CLASSIC1S: Board = Board {
         // P = 2 from HSE (`RCC_PLLCFGR` = 0x05403C19), which RM0090 §7.3.2's
         // 1-2 MHz VCO input admits only for a 25 MHz HSE (an 8 MHz one gives
         // 0.32 MHz). So a 25 MHz crystal [?], and the core at 120 MHz; the
-        // MCU file's 8 MHz Discovery crystal ran it at 38.4 MHz.
+        // MCU file's 8 MHz Discovery crystal ran it at 38.4 MHz. Since rsemu
+        // 0.0.33 the crystal is the one parameter `hse-hz` (rsemu#238): RCC
+        // reads it from the `osc`, and the fixed domains (the flash's 8 MHz
+        // timing clock among them) stay put when it moves.
         Edit {
-            find: "  osc hse = 8000000 Hz",
-            replace: "  osc hse = 25000000 Hz",
+            find: "  param hse-hz = 8000000",
+            replace: "  param hse-hz = 25000000",
             why: "the 1S's HSE crystal is 25 MHz",
-        },
-        Edit {
-            find: "    clock-hz = 8000000\n    variant = \"f42x\"",
-            replace: "    clock-hz = 25000000\n    variant = \"f42x\"",
-            why: "the flash's timing clock is the 25 MHz crystal",
-        },
-        Edit {
-            find: "    variant = \"f4\"\n    hse     = 8000000",
-            replace: "    variant = \"f4\"\n    hse     = 25000000",
-            why: "RCC runs PLLCFGR over the 25 MHz crystal",
         },
         Edit {
             find: "  object lcd \"sitronix.st77xx\" {\n    variant   = \"st7789v\"\n    interface = lcd-interface\n    dcx-bit   = lcd-dcx-bit\n    width     = 240\n    height    = 240\n  }\n  map fmcbus 0 size 64M = mirror(lcd.i8080)   # NE1\n",
